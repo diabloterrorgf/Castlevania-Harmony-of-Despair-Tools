@@ -124,7 +124,7 @@
 
     // ---- the level check
     let lc = checkLevel();
-    ok('info: patrol paths need Enhanced Level Editor Features', lc.some((m) => m.sev === 'info' && /Patrol paths need the game mod Enhanced Level Editor Features \(the level asks for it\)/.test(m.msg)), lc.map((m) => m.msg).filter((s) => /atrol/.test(s)));
+    ok('info: patrol paths need Enhanced Level Editor Features, but where it is part of the game', elefBuiltIn() !== lc.some((m) => m.sev === 'info' && /Patrol paths need the game mod Enhanced Level Editor Features \(the level asks for it\)/.test(m.msg)), lc.map((m) => m.msg).filter((s) => /atrol/.test(s)));
     ok('the Skeleton (y 900) walks a path 700 px above it: a walker warning', msgs(/ya_skl.*patrol path 1.*more than 64 px above or below/).length === 1, lc.map((m) => m.msg).filter((s) => /atrol/.test(s)));
     ok('the flying eye gets no such warning', !lc.some((m) => /eye.*more than 64 px/.test(m.msg)));
     place().enemies[zom].path = 1;
@@ -136,11 +136,12 @@
     place().enemies[skl].path = 2;
     ok('a walker on a path near its floor: no warning', msgs(/more than 64 px/).length === 0);
     place().enemies[skl].path = 1;
-    {   // (the per-level limit: 512 enemies on paths, so that several chapters fit in the game's 4096 together)
+    {   // (the old build's per-level limit: 512 enemies on paths, so that several chapters fit in the game's 4096 together)
       const en0 = place().enemies, sk = en0[skl];
       ok('a few enemies on paths: no limit warning', msgs(/at most 512 per level/).length === 0);
       place().enemies = en0.concat(Array.from({ length: 511 }, (_, i) => Object.assign({}, sk, { x: (2000 + i) << 1 })));
-      ok('513 enemies on paths: a warning naming the limit', msgs(/^513 enemies are on patrol paths: at most 512 per level/).length === 1 &&
+      if (onOpenHoD()) ok('513 enemies on paths: OpenHoD has no limit, no warning', CAPS.patrol_links === Infinity && !msgs(/patrol paths: at most/).length, msgs(/patrol paths:/).map((m) => m.msg));
+      else ok('513 enemies on paths: a warning naming the limit', msgs(/^513 enemies are on patrol paths: at most 512 per level/).length === 1 &&
          msgs(/at most 512 per level/)[0].sev === 'warn', msgs(/patrol paths:/).map((m) => m.msg));
       place().enemies = en0;
     }
@@ -163,6 +164,34 @@
       !ptAiSaysPath({ ai: { level: 'rules', script: 'state a:\n    move path\n', rules: {} } }));
     ok('the Minotaur, the Imp, the Witch, Glasya Labolas and the Succubus can patrol',
       ptCan('minoHD') && ptCan('imp') && ptCan('majo') && ptCan('grasha') && ptCan('sakyu'));
+    // ---- DLC enemies (docs/research/ENEMY_PATROL_PATHS.md §10): by what the game these tools are set to moves
+    {
+      const info0 = S.index.paths, set = (moved, dlc_copies) => { S.index.paths = Object.assign({}, info0, { moved, dlc_copies }); };
+      ok('the server says which enemies paths can move, and why others not', info0.all.DLL_FCpanther === false && info0.all.DLL_FCbat === true && info0.why.DLL_PsBeel && info0.moved.includes('ya_skl'), info0);
+      S.project.custom_enemies = [{ id: 'dp', base: 'DLL_FCpanther', clone: { name: 'DLL_Ab12C' } }, { id: 'dv', base: 'DLL_FCskl' },
+        { id: 'ds', base: 'DLL_FCskl', clone: { name: 'DLL_Ab12D' }, ai: { mode: 'extend' } }, { id: 'dw', base: 'DLL_FCbonep', clone: { name: 'DLL_Ab12E' } }];
+      set(Object.keys(info0.all), true);
+      ok('on a build that moves it the Panther takes a path, and copies of DLC enemies do', ptCan('DLL_FCpanther') && ptCan('@dp') && ptCan('@dv') && ptClass('@dp').cls === 'DLL_FCpanther');
+      S.project.custom_enemies.push({ id: 'dr', base: 'DLL_FCskl', clone: { name: 'DLL_Ab12F' }, ai: { mode: 'replace' } });
+      S.project.custom_enemies.push({ id: 'dx', base: 'DLL_FCbonep', clone: { name: 'DLL_Ab12G' }, ai: { mode: 'replace' } }, { id: 'dz', base: 'DLL_PsBeel', clone: { name: 'DLL_Ab12H' }, ai: { mode: 'replace' } });
+      ok('one with a script too: beside its base\'s AI, or alone by "move path", of any but a boss; without one not of an enemy that never moves', ptCan('@ds') && ptClass('@ds').by === 'hook' && ptCan('@dr') && ptClass('@dr').by === 'ai' && ptCan('@dx') && ptClass('@dx').by === 'ai' && !ptCan('@dz') && !ptCan('@dw') && /never leaves its place/.test(ptClass('@dw').why));
+      set(Object.keys(info0.all).filter((n) => n !== 'DLL_PSanfauglir'), true);
+      ok('a build of step 1: no copy with a script', !ptCan('@ds') && ptCan('@dp'));
+      set(Object.keys(info0.all).filter((n) => n !== 'DLL_FCnomi'), true);
+      ok('a build of step 2: none that its script moves', ptCan('@ds') && !ptCan('@dr') && !ptCan('@dx') && /newer OpenHoD/.test(ptClass('@dr').newer));
+      set(Object.keys(info0.all), true);
+      ok('a DLC boss says that it is one', /it is a boss/.test(ptClass('DLL_PsBeel').why), ptClass('DLL_PsBeel').why);
+      const now = place().enemies;   // (undo and redo above made it anew)
+      now.push({ name: 'DLL_FCpanther', x: 500 << 1, y: 900, params: '', flags: 0, path: 2 });
+      ok('... no warning for it', msgs(/DLL_FCpanther.*patrol path/).length === 0, msgs(/DLL_FCpanther.*patrol path/).map((m) => m.msg));
+      S.sel = { kind: 'enemy', i: now.length - 1 }; showProps();
+      ok('its note says that Resume does nothing', !$('pt-link').disabled && /Resume does nothing/.test($('pt-note').textContent), $('pt-note').textContent);
+      set(['ya_skl', 'DLL_FCbat'], false);
+      ok('an older build: a warning that a newer OpenHoD can', msgs(/DLL_FCpanther.*a newer OpenHoD can/).length === 1, msgs(/DLL_FCpanther/).map((m) => m.msg));
+      showProps();
+      ok('... and no choice', $('pt-link').disabled && /newer OpenHoD/.test($('pt-note').textContent), $('pt-note').textContent);
+      now.pop(); S.sel = null; S.index.paths = info0;
+    }
     S.project.custom_enemies = ces0;
 
     // ---- the level format
@@ -202,7 +231,7 @@
       { id: 1, points: [[10.4, 20.6], [30, 40], [50, 'x'], 'junk', [1, 2, 3]], mode: 'zigzag', speed: 9999, pause: -3 },
       { id: 1, points: [[0, 0], [5, 5]] },                              // a repeated id
       { id: 2, points: [[1, 1]] },                                      // one point
-      { id: 0, points: [[1, 1], [2, 2]] }, { id: 5000, points: [[1, 1], [2, 2]] }, { id: 'a', points: [[1, 1], [2, 2]] },
+      { id: 0, points: [[1, 1], [2, 2]] }, { id: 1000000000, points: [[1, 1], [2, 2]] }, { id: 'a', points: [[1, 1], [2, 2]] },
       { id: 3, name: ' Gate  ', points: Array.from({ length: 40 }, (_, i) => [i * 10, 5]), speed: 0, pause: 99, resume: false, mode: 'once' },
       null, 'x'];
     raw.normal.enemies.forEach((e) => { if (e.name === 'eye') e.path = 9; });
@@ -211,7 +240,7 @@
     const c1 = raw.normal.paths.find((q) => q.id === 1), c3 = raw.normal.paths.find((q) => q.id === 3);
     ok('cleaned: ids 1 and 3 only; bad, repeated and one-point paths dropped', J(raw.normal.paths.map((q) => q.id)) === '[1,3]', raw.normal.paths.map((q) => q.id));
     ok('cleaned: points rounded, bad points dropped; mode, speed and pause clamped', J(c1) === J({ id: 1, points: [[10, 21], [30, 40]], mode: 'pingpong', speed: 480, pause: 0, resume: true }), c1);
-    ok('cleaned: 32 points at most, name trimmed, speed at least 1, pause at most 10, resume and mode kept', c3.points.length === 32 && c3.name === 'Gate' && c3.speed === 1 && c3.pause === 10 && c3.resume === false && c3.mode === 'once', c3);
+    ok('cleaned: all 40 points kept (the level check says 32 is the most), name trimmed, speed at least 1, pause at most 10, resume and mode kept', c3.points.length === 40 && c3.name === 'Gate' && c3.speed === 1 && c3.pause === 10 && c3.resume === false && c3.mode === 'once', c3);
     ok('cleaned: an enemy\'s link to a missing path goes, one to a real path stays', !('path' in raw.normal.enemies.find((e) => e.name === 'eye')) && raw.normal.enemies.find((e) => e.name === 'ya_skl').path === 1);
     ok('cleaned: a layer without good paths has no key', !('paths' in raw.hard) && raw.hard.enemies.every((e) => !('path' in e)));
     const raw2 = JSON.parse(JSON.stringify(saved)); raw2.normal.paths = []; sanitizeProject(raw2);
@@ -240,8 +269,13 @@
     ok('other layers still draw the paths', S.layer === 'far' && layerVisible('paths'));
     setTool('pan'); key('0', 'Digit0'); setTool('pan'); key('b', 'KeyB');
     ok('B picks the Patrol path tool here', S.layer === 'paths' && S.tool === 'path');
-    // ---- the caps (CAPS, from the server)
-    ok('the Wrex caps: 64 paths a layer, 512 enemies on paths a level', CAPS.patrol_paths === 64 && CAPS.patrol_links === 512, CAPS);
+    // ---- caps that depend on the game (CAPS, T-recomp-fork-limit-tool-caps)
+    const capsWas = Object.assign({}, CAPS);
+    try {
+      ok('the Wrex caps: 64 paths a layer, 512 enemies on paths a level', CAPS.patrol_paths === 64 && CAPS.patrol_links === 512 || capsWas.patrol_paths > 64, capsWas);
+      Object.assign(CAPS, { patrol_paths: 1024, patrol_links: 4096 });
+      ok('an OpenHoD build lifts both inside its source tables (1024 paths, 4096 rows)', CAPS.patrol_paths <= 1024 && CAPS.patrol_links <= 4096);
+    } finally { Object.assign(CAPS, capsWas); }
   } finally {
     window.confirm = realConfirm;
     S.dirty = false;

@@ -10,7 +10,7 @@
 
 #include "hubcore.h"   // (its SEH guest helpers)
 #include "ctxlayout.h"   // (f1's offset in the register file: HOD_CTX_F1)
-#include "gcfacts.h"     // (the game facts: gc::G, gc::F)
+#include "gcfacts.h"     // (the game facts shared with OpenHoD's model: gc::G, gc::F)
 
 namespace gc {
 
@@ -29,9 +29,28 @@ constexpr uint32_t kLauncherReturn = 0x8246FC40;   // (the hand-item launcher's 
 constexpr uint32_t kFnSpellPower = 0x82533878, kFnRecover = 0x8244E268, kFnAddMastery = 0x8245D008,
                    kFnLocalPlayer = 0x8245CCE8;
 
-// ---- the game facts the engine reads (gcfacts.h: one row per fact). global(g): the object (a slot's pointer; 0 none yet). get / getf: a field of obj, extra bytes on for an
+// ---- the game facts the engine shares with OpenHoD's game API model (gcfacts.h: one row per fact, named as fields.toml
+// names it). global(g): the object (a slot's pointer; 0 none yet). get / getf: a field of obj, extra bytes on for an
 // array element (save_equip's character and slot ...); 0 when unreadable. setf / set: a writable field. addr_of: where
 // a field starts (0 without obj), for a block copy of a whole array (the mastery words).
+#ifdef HOD_FORK_HOST
+// OpenHoD: no offsets here. The fork's bridge (src/hod/behaviour/bh_model.cpp) answers through hod::api::model: a fact
+// whose check failed at boot reads 0 and is not written, as an unreadable address does on the proxy.
+uint32_t fork_fact_global(uint8_t* b, G g);
+uint32_t fork_fact_get(uint8_t* b, F f, uint32_t obj, uint32_t extra);
+float fork_fact_getf(uint8_t* b, F f, uint32_t obj, uint32_t extra);
+bool fork_fact_setf(uint8_t* b, F f, uint32_t obj, float v);
+bool fork_fact_set(uint8_t* b, F f, uint32_t obj, uint32_t extra, uint32_t v);
+uint32_t fork_fact_addr(uint8_t* b, F f, uint32_t obj);
+uint32_t fork_entity_of(uint8_t* b, uint32_t handle);
+static uint32_t global(uint8_t* b, G g) { return fork_fact_global(b, g); }
+static uint32_t get(uint8_t* b, F f, uint32_t obj, uint32_t extra = 0) { return fork_fact_get(b, f, obj, extra); }
+static float getf(uint8_t* b, F f, uint32_t obj, uint32_t extra = 0) { return fork_fact_getf(b, f, obj, extra); }
+static void setf(uint8_t* b, F f, uint32_t obj, float v) { fork_fact_setf(b, f, obj, v); }
+static void set(uint8_t* b, F f, uint32_t obj, uint32_t extra, uint32_t v) { fork_fact_set(b, f, obj, extra, v); }
+static uint32_t addr_of(uint8_t* b, F f, uint32_t obj) { return fork_fact_addr(b, f, obj); }
+static uint32_t entity_of(uint8_t* b, uint32_t handle) { return fork_entity_of(b, handle); }
+#else
 static uint32_t global(uint8_t* b, G g) {
   const GlobalFact& x = kGlobalFacts[(int)g];
   return x.slot ? rd(b, x.addr) : x.addr;
@@ -62,6 +81,7 @@ static uint32_t entity_of(uint8_t* b, uint32_t handle) {   // handle -> object (
   if (!table || end < table || end - table > 65536 * 16 || end - table < 16 || off > end - table - 16) return 0;
   return rd(b, table + off) == handle ? rd(b, table + off + 4) : 0;
 }
+#endif
 static bool is_player(uint8_t* b, uint32_t o) { return (get(b, F::entity_kind, o) & 2) != 0; }
 static bool is_enemy(uint8_t* b, uint32_t o) { return (get(b, F::entity_kind, o) & 4) != 0; }
 static int32_t number(uint8_t* b, uint32_t p) { return (int32_t)get(b, F::player_number, p); }   // (the player number)

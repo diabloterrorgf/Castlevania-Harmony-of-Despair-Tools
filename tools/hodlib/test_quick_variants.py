@@ -16,6 +16,8 @@ import unittest
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TOOLS)
 from hodlib import customenemies as ce, enemylib, identity  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
+OLD = gamefiles.use_test_game()   # (OpenHoD's rules; the stock build's with run_all_tests.py --old-build)
 
 
 def bank(rows):
@@ -184,9 +186,60 @@ class MakeVariant(unittest.TestCase):
         self.assertEqual(v["art"], {"hue": 40.0})   # (the source's kept: unchanged colours are no change)
         self.assertNotIn("clone", v)
 
+    def game(self, *features):
+        """The game the tools are set to: an OpenHoD build with `features`."""
+        from unittest import mock
+        from hodlib import toolcaps
+        p = mock.patch.object(toolcaps, "has_feature", lambda name, exe=None: name in features)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_dlc_variant_colours_on_openhod(self):
+        """T-em-quick-variant-dlc-colours: an OpenHoD build with dlc-variant-names draws a DLC variant from sprite files
+        of its own names (C-fork-dlc-variant-names F1, F2), so its colours can change; its size still can't."""
+        self.game("dlc-variant-names")
+        src = self.saved(base="DLL_FCskl", kind="variant", art={"hue": 40})
+        v = enemylib.make_variant({"id": src["id"]}, {"name": "x", "art": {"hue": None, "tint": "#ff3020"}}, None, save_it=False)
+        self.assertEqual((v["kind"], v["art"]), ("variant", {"tint": "#ff3020"}))
+        self.assertEqual(enemylib.to_level(v)[1], ("DLL_FCskl", v["art"]))
+        with self.assertRaises(enemylib.EnemyLibError) as cm:
+            enemylib.make_variant({"id": src["id"]}, {"name": "x", "art": {"scale": 2}}, None, save_it=False)
+        self.assertIn("size can't change", str(cm.exception))
+
+    def test_dlc_variant_colours_refused_without_names(self):
+        """Beelzebub's module names no main sprite file, so his variants get no names of their own."""
+        self.game("dlc-variant-names")
+        self.assertIsNone(ce.variant_colours_refused("DLL_FCskl"))
+        src = self.saved(base="DLL_PsBeel", kind="variant")
+        with self.assertRaises(enemylib.EnemyLibError) as cm:
+            enemylib.make_variant({"id": src["id"]}, {"name": "x", "art": {"hue": 90}}, None, save_it=False)
+        self.assertIn("own module", str(cm.exception))
+
+    def test_the_bases_without_names(self):
+        """DLC_NO_OWN_SPRITES is what dlc_sprite_set says of the official modules (those of the player's DLC here)."""
+        from hodlib import library
+        folders = ce.package_folders(library.CONTENT) if library.CONTENT else {}
+        seen = 0
+        for base, (_, dirs) in ce.BASES.items():
+            try:
+                _, dlc = ce.base_record(base, folders)
+            except ce.CustomEnemyError:
+                continue
+            with tempfile.TemporaryDirectory() as tmp:
+                d = os.path.join(tmp, dirs[0])
+                shutil.copytree(os.path.join(dlc, "data", "enemy", dirs[0]), d)
+                got = ce.dlc_sprite_set(d, os.path.join(dlc, "dll", "enemy", base + ".dll"), dirs[0],
+                                                   ce.sprite_code(21, 0), base, {})
+            self.assertEqual(got is None, base in ce.DLC_NO_OWN_SPRITES, base)
+            seen += 1
+        if not seen:
+            self.skipTest("no official DLC here")
+
     def test_dlc_variant_colours_refused(self):
-        """B-em-dlc-variant-colours (GTC 7 2026-12-12, pair D): a DLC variant draws with the official DLC's sprites, so
-        a quick variant that changes its colours must be an own module; base-game copies and clones still may."""
+        """B-em-dlc-variant-colours (GTC 7 2026-12-12, pair D): in a game without dlc-variant-names a DLC variant draws
+        with the official DLC's sprites, so a quick variant that changes its colours must be an own module; base-game
+        copies and clones still may."""
+        self.game()
         src = self.saved(base="DLL_FCskl", kind="variant", art={"hue": 40})
         plain = self.saved(id="tpln1", base="DLL_FCskl", kind="variant")
         orig = enemylib.new   # (a game base's fresh enemy, without the player's DLC here)
@@ -211,7 +264,10 @@ class MakeVariant(unittest.TestCase):
         v = enemylib.make_variant({"id": cid}, {"name": "Big Bat", "stats": {"attack": {"mul": 1.5}}}, None)
         self.assertEqual(v["kind"], "clone")
         self.assertEqual(v["clone"]["name"], enemylib.clone_name(v["id"]))
-        self.assertNotEqual(v["clone"]["image_base"].lower(), src["clone"]["image_base"].lower())
+        if OLD:
+            self.assertNotEqual(v["clone"]["image_base"].lower(), src["clone"]["image_base"].lower())
+        else:   # (OpenHoD picks an address each time the module loads: the copy names none)
+            self.assertNotIn("image_base", v["clone"])
         self.assertEqual((v["attack"], v["gravity"], v["art"]["tint"]), (30, 0.5, "#00ff00"))
 
     def test_refusals(self):
@@ -246,6 +302,131 @@ class MakeVariant(unittest.TestCase):
             self.assertIn("from scratch", str(cm.exception))
         finally:
             enemylib.load = orig
+
+
+class LibraryKeeps(unittest.TestCase):
+    """What the library must not lose: an AI written before its base's own was picked, an export nobody could import, a
+    repainted page a full disk cut short."""
+    setUp, tearDown, saved = MakeVariant.setUp, MakeVariant.tearDown, MakeVariant.saved
+    AI = {"mode": "replace", "level": "script", "script": "state a:\n    wait 1\n",
+          "rules": {"setup": [], "rules": []}, "graph": {"states": [{"name": "start"}]},
+          "timeline": {"phases": [{"name": "p1", "lanes": [{"name": "l1", "blocks": [], "end": {"to": "loop"}}]}]}}
+
+    def test_base_ai_keeps_what_was_written(self):
+        clone = {"clone": {"name": "DLL_TSRC1", "image_base": "0x86000000"}}
+        for base, kind in (("zombi", {}), ("DLL_FCzombi", dict(clone, kind="clone"))):
+            for script in (self.AI["script"], "state a:\n    goto nowhere\n"):   # (a draft that does not compile too)
+                ai = dict(self.AI, mode="original", script=script)
+                e = self.saved(base=base, ai=ai, **kind)
+                self.assertEqual(e["ai"], ai)
+                self.assertNotIn("ai_error", e)   # (not in use: never compiled)
+                self.assertEqual(enemylib.load("tsrc1")["ai"], ai)
+                level = enemylib.to_level(e)[0]
+                self.assertNotIn("ai", level)     # (a level and what is built from it: as before)
+                self.assertNotIn("ai", ce.check_project({"custom_enemies": [dict(level, id="e1", ai=ai)]})[0][0])
+                back = enemylib.save(dict(e, ai=dict(e["ai"], mode="extend" if base == "zombi" else "replace")))
+                self.assertEqual((back["ai"]["script"], back["ai"]["rules"]), (script, self.AI["rules"]))
+            os.remove(enemylib.path("tsrc1"))
+        self.assertEqual(self.saved(ai={"mode": "original"})["ai"], {"mode": "original"})   # (a file from before)
+
+    def test_base_ai_from_scratch_builds_the_same(self):
+        from hodlib.scratch import aicomp, ownkind
+        self.assertIsNone(ownkind.check_ai("x", dict(self.AI, mode="original")))
+        self.assertIsNone(aicomp.check_ai(dict(self.AI, mode="original"))[2])
+
+    def own(self, sizes):
+        import numpy as np
+        from PIL import Image
+        from hodlib.scratch import ownedit
+        o = ownedit.new_own("texp1", 0x86100000)
+        for i, (w, h) in enumerate(sizes):
+            n = "t%d.png" % i
+            Image.fromarray(np.random.default_rng(i).integers(0, 256, (h, w, 3), dtype=np.uint8)).save(os.path.join(enemylib.ASSETS, n))
+            o["images"].append(n)
+            o["frames"].append({"src": i, "pivot": [0, 0]})
+        return enemylib.save({"id": "texp1", "base": "own", "kind": "own", "name": "Own", "own": o})
+
+    def test_export_only_what_imports(self):
+        out = os.path.join(self.tmp, "out")
+        e = self.own([(8, 8), (8, 8)])
+        p = enemylib.export_pack(e["id"], out)
+        with open(p, "rb") as f:
+            good = f.read()
+        self.assertEqual(enemylib.import_pack(good)["id"], "texp1")
+        old, enemylib.MAX_PACK = enemylib.MAX_PACK, 500
+        try:
+            with self.assertRaises(enemylib.EnemyLibError) as cm:
+                enemylib.export_pack(e["id"], out)
+            self.assertIn("fewer or smaller pictures", str(cm.exception))
+        finally:
+            enemylib.MAX_PACK = old
+        os.remove(os.path.join(enemylib.ASSETS, "t1.png"))
+        with self.assertRaises(enemylib.EnemyLibError) as cm:
+            enemylib.export_pack(e["id"], out)
+        self.assertIn("t1.png is missing", str(cm.exception))
+        self.assertEqual(os.listdir(out), [os.path.basename(p)])   # (no leftovers, the earlier export untouched)
+        with open(p, "rb") as f:
+            self.assertEqual(f.read(), good)
+
+    def test_page_upload_cut_short(self):
+        import base64
+        import builtins
+        import io
+        import struct
+        from PIL import Image
+        ed = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "editor")
+        if ed not in sys.path:
+            sys.path.insert(0, ed)
+        import enemymaker
+        folder = os.path.join(self.tmp, "base")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "f_T.csr"), "wb") as f:
+            f.write(bytes(0x20) + struct.pack(">HH", 16, 16) + bytes(64))
+        buf = io.BytesIO()
+        im = Image.new("P", (16, 16), 3)
+        im.putpalette([0] * 768)
+        im.save(buf, "PNG")
+        data = buf.getvalue()
+        url = "data:image/png;base64," + base64.b64encode(data).decode()
+
+        class Full:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self.f.close()
+
+            def write(self, b):
+                self.f.write(b[:len(b) // 2])
+                self.f.flush()
+                raise OSError(28, "No space left on device")
+
+        def full(p, mode="r", *a, **k):
+            f = builtins.open(p, mode, *a, **k)
+            return Full(f) if "w" in mode else f
+        real = enemymaker._base_folder
+        enemymaker._base_folder = lambda base: folder
+        try:
+            enemymaker.open = full
+            try:
+                with self.assertRaises(OSError):
+                    enemymaker.page("x", "f_T.csr", url)
+            finally:
+                del enemymaker.open
+            self.assertEqual(os.listdir(enemylib.ASSETS), [])   # (nothing half written)
+            name = enemymaker.page("x", "f_T.csr", url)["name"]
+            p = os.path.join(enemylib.ASSETS, name)
+            with open(p, "wb") as f:   # (one cut short by an older version)
+                f.write(data[:20])
+            self.assertEqual(enemymaker.page("x", "f_T.csr", url)["name"], name)
+            with open(p, "rb") as f:
+                self.assertEqual(f.read(), data)
+            self.assertEqual(os.listdir(enemylib.ASSETS), [name])
+        finally:
+            enemymaker._base_folder = real
 
 
 if __name__ == "__main__":

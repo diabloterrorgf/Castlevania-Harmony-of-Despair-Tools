@@ -369,8 +369,8 @@ class Validate(unittest.TestCase):
         cases = [
             ({"instances": {"n": 2}, "level": lv}, "needs setup.netplay"),
             ({"instances": {"n": 2}, "level": lv, "netplay": {"when": "make"}}, "needs setup.netplay"),
-            ({"instances": {"n": 2}, "level": dict(lv, chapter=100), "netplay": {"when": "after_start"}},
-             "chapter must be 12-31 or 33-99"),
+            ({"instances": {"n": 2}, "level": dict(lv, chapter=1000000), "netplay": {"when": "after_start"}},
+             "chapter must be 12-31 or 33-999999"),
             ({"instances": {"n": 2}, "netplay": {"when": "later"}}, "netplay.when"),
             ({"netplay": {"when": "later"}}, "netplay.when"),
             ({"netplay": {"enabled": "yes"}}, "netplay.enabled"),
@@ -382,6 +382,79 @@ class Validate(unittest.TestCase):
             self.assertTrue(any(want in e for e in errs), (setup, errs))
         errs = self.errs(kit({"instances": {"n": 2}}, [{"windows": 1}], top={"mods": [{"id": "x"}]}))
         self.assertTrue(any("setup.mods does not go" in e for e in errs), errs)   # (not dropped: still refused)
+
+    def test_instance_levels(self):
+        tmp = tempfile.mkdtemp(prefix="hs_il_")
+        try:
+            lvf = os.path.join(tmp, "b.json")
+            with open(lvf, "w") as f:
+                json.dump({"name": "zz_b"}, f)
+            lv = {"json": "a.json"}
+            good = {"instances": {"n": 3}, "level": lv, "instance_levels": {"2": {"json": lvf}, "3": {"json": lvf, "id": "zzb"}}}
+            self.assertEqual(self.errs(kit(good, [{"windows": 1}])), [])
+            self.assertEqual(self.errs(kit({"instances": {"n": 3}, "level": lv}, [{"windows": 1}])), [])   # (no key: as before)
+            bad = [
+                ({"2": {"json": lvf}}, {"instances": {"n": 2}}, "needs setup.level"),
+                ({"1": {"json": lvf}}, {}, "instance 1 is Play"),
+                ({"3": {"json": lvf}}, {}, "no instance of this launch (2-2)"),
+                ({"x": {"json": lvf}}, {}, "no instance of this launch"),
+                ({"2": {"json": os.path.join(tmp, "nope.json")}}, {}, "level name not found or unreadable"),
+                ({"2": {"json": lvf, "chapter": 20}}, {}, "does not go there"),
+                ({"2": {"json": lvf, "modules": ["DLL_ABBAT"]}}, {}, "does not go there"),
+                ({"2": {"json": lvf, "name": ""}}, {}, "name must be"),
+                ({"2": {"make": "no/such/make.py", "json": "x.json"}}, {}, "is not a file"),
+                ({"2": "b.json"}, {}, "{\"json\""),
+                ({}, {}, "setup.instance_levels is"),
+                ({"2": {"json": lvf}}, {"instances": {"n": 2, "override": {"n": 2}}}, "never written"),
+                ({"2": {"json": lvf}}, {"instances": {"n": 2, "tunnel": True}}, "does not go with setup.instances.tunnel"),
+            ]
+            for il, extra, want in bad:
+                s = {"instances": {"n": 2}, "level": lv, "instance_levels": il}
+                s.update(extra)
+                if "level" in extra:
+                    s.pop("level")
+                if want == "needs setup.level":
+                    s.pop("level")
+                errs = self.errs(kit(s, [{"windows": 1}]))
+                self.assertTrue(any(want in e for e in errs), (il, extra, errs))
+            errs = self.errs(kit({"level": lv, "instance_levels": {"2": {"json": lvf}}}, [{"press": "A"}]))
+            self.assertTrue(any("goes with setup.instances" in e for e in errs), errs)
+            errs = self.errs(kit({"instances": {"n": 2}, "level": lv, "instance_levels": {"2": {"json": lvf}}},
+                                 [{"windows": 1}], top={"mods": None}))
+            self.assertFalse(any("instance_levels" in e for e in errs), errs)
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_diff_package(self):
+        tmp = tempfile.mkdtemp(prefix="hs_dp_")
+        try:
+            a, b = os.path.join(tmp, "a"), os.path.join(tmp, "b")
+            for root, files in ((a, {"mod.json": "1", "data/x.dat": "same", "data/y.dat": "old", "s.lua": "L"}),
+                                (b, {"mod.json": "2", "data/x.dat": "same", "data/y.dat": "new", "data/z.dat": "extra",
+                                     "s.lua": "L"})):
+                for rel, t in files.items():
+                    os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+                    with open(os.path.join(root, rel), "w") as f:
+                        f.write(t)
+            self.assertEqual([r for r, _ in hs_mi.diff_package(a, b)], ["data/y.dat", "data/z.dat"])
+            os.remove(os.path.join(b, "data", "x.dat"))
+            with self.assertRaises(RuntimeError):   # (a file the shared package has and this one lacks)
+                hs_mi.diff_package(a, b)
+            with open(os.path.join(b, "data", "x.dat"), "w") as f:
+                f.write("same")
+            with open(os.path.join(b, "s.lua"), "w") as f:
+                f.write("OTHER")
+            with self.assertRaises(RuntimeError):   # (a different level script)
+                hs_mi.diff_package(a, b)
+            kl = hs_mi.KitLevel(os.path.join(tmp, "kit"), os.path.join(tmp, "game_mi"), lambda *x: None)
+            with self.assertRaises(RuntimeError):   # (no shared level installed)
+                kl.install_instance(2, {"json": "x"}, tmp)
+            kl.entry, kl.pkg, kl.pkg_folder = "e", 5, a
+            with self.assertRaises(RuntimeError):   # (instance 1 is never written)
+                kl.install_instance(1, {"json": "x"}, tmp)
+            self.assertFalse(os.path.exists(os.path.join(tmp, "instances")))
+        finally:
+            shutil.rmtree(tmp)
 
     def test_bad(self):
         cases = [
@@ -445,18 +518,20 @@ class MlPads(unittest.TestCase):
 
     def test_validate(self):
         good = [{"ml": "/api/launch_instance", "body": {"n": 2}}, {"inst_hs": "lobby quick --mode coop", "inst": 2},
-                {"inst_pad": "A:100", "inst": 2},
+                {"inst_pad": "A:100", "inst": 2}, {"run": ["py", "x.py"], "json": True, "as": "q2"}, {"inst_pad": "$q2.seq", "inst": 2},
                 {"hs": "play --minutes 1", "with_inst_hs": {"2": "play --minutes 1 --no-learn"}},
-                {"watch": "status", "seconds": 2, "inst": 2}]
+                {"watch": "status", "seconds": 2, "inst": 2},
+                {"inst_stop": 2}, {"ml": "/api/launch_instance", "body": {"n": 2}}]
         self.assertEqual(hs_run.validate(kit(dict(self.ML), good)), [])
         cases = [
-            (dict(self.ML, ml_pads=4), [{"press": "A"}], "ml_pads must be 2-3"),
-            (dict(self.ML, ml_pads=True), [{"press": "A"}], "ml_pads must be 2-3"),
+            (dict(self.ML, ml_pads=7), [{"press": "A"}], "ml_pads must be 2-6"),
+            (dict(self.ML, ml_pads=True), [{"press": "A"}], "ml_pads must be 2-6"),
             ({"ml_pads": 2}, [{"press": "A"}], "launch_by \"modloader\""),
             (dict(self.ML, instances={"n": 2}), [{"windows": 1}], "does not go with setup.instances"),
             (dict(self.ML), [{"inst_hs": "status", "inst": 3}], "\"inst\": 1-2"),
             (dict(self.ML), [{"windows": 1}], "not ml_pads"),
-            (dict(self.ML), [{"inst_stop": 2}], "not ml_pads"),
+            (dict(self.ML), [{"inst_stop": 1}], "inst_stop 1 does not go with setup.ml_pads"),
+            (dict(self.ML), [{"inst_stop": 3}], "inst_stop is an instance number 1-2"),
             (dict(self.ML), [{"netem": {}}], "not ml_pads"),
             ({"launch_by": "modloader"}, [{"inst_hs": "status", "inst": 2}], "or setup.ml_pads"),
         ]
@@ -540,6 +615,37 @@ class MlPads(unittest.TestCase):
         self.assertIn("quit", made["link"].lines)
         self.assertEqual(mp.bridges, {})
 
+    def test_inst_stop(self):
+        """The game goes by its own PID; the one started after it has its number and its pad."""
+        mp, _, pids = self.make()
+        killed = []
+
+        def kill(pid):
+            killed.append(pid)
+            pids.remove(pid)
+        mp.kill = kill
+        pids += [11, 22]
+
+        class B:
+            mi = mp
+        r = hs_run.Runner({"kit": "k", "title": "t", "launches": []}, B(), lambda m: None)
+        ok, txt = hs_mi.step(r, "inst_stop", {"inst_stop": 2}, {}, {}, self.tmp)
+        self.assertEqual((ok, txt, killed), (True, "inst_stop 2: instance 2 (pid 22) stopped", [22]))
+        with self.assertRaisesRegex(RuntimeError, "not killing"):      # (gone: its PID may be another process's now)
+            mp.stop_instance(2)
+        with self.assertRaisesRegex(RuntimeError, "has started 1 game"):
+            mp.stop_instance(3)
+        self.assertEqual(killed, [22])
+
+        def post():
+            pids.append(33)
+            return {"ok": True}
+        self.assertEqual(mp.launch(2, post), {"ok": True})
+        self.assertEqual((mp.pid_of(1), mp.pid_of(2)), (11, 33))
+        mp.kill = lambda pid: None                                     # (a game that does not go: said, not passed over)
+        with self.assertRaisesRegex(RuntimeError, "still runs"):
+            mp.stop_instance(2)
+
     def test_refusals(self):
         mp, made, _ = self.make(slots_before=[1])
         with self.assertRaises(RuntimeError) as e:
@@ -555,6 +661,30 @@ class MlPads(unittest.TestCase):
         with self.assertRaises(RuntimeError) as e:
             mp.start()
         self.assertIn("did not come up", str(e.exception))
+
+    def test_four_games(self):
+        """Four games: the 4th reads pad 4 in the background too (HOD_OWN_PADS), also when no other run is up."""
+        import hs_setup
+        for p in ("..", os.path.join("..", "modloader")):
+            sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), p))
+        import instances
+        self.assertEqual(hs_run.validate(kit(dict(self.ML, ml_pads=4), [{"inst_pad": "R:60", "inst": 4}, {"inst_stop": 4}])), [])
+        su = hs_setup.Setup(dict(self.ML, copy="game_mltest", ml_pads=4), os.path.join(self.tmp, "run"), lambda m: None)
+        shared, own = hs_setup.shared_run, os.environ.pop("HOD_OWN_PADS", None)
+        hs_setup.shared_run = lambda: False
+        try:
+            self.assertEqual(su.slot_env(), {})
+            su.mlpads = type("Mp", (), {"n": 3, "slots_got": [1, 2, 3]})
+            self.assertEqual(su.slot_env(), {})
+            self.assertEqual(instances.own_pad(4), "4f")   # (what the 4th game would get)
+            su.mlpads = type("Mp", (), {"n": 4, "slots_got": [1, 2, 3, 4]})
+            os.environ.update(su.slot_env())
+            self.assertEqual([instances.own_pad(n) for n in (1, 2, 3, 4)], ["1", "2", "3", "4"])
+        finally:
+            hs_setup.shared_run = shared
+            os.environ.pop("HOD_OWN_PADS", None)
+            if own is not None:
+                os.environ["HOD_OWN_PADS"] = own
 
     def test_setup_own_pads(self):
         import hs_setup
@@ -579,6 +709,12 @@ class MlPads(unittest.TestCase):
         class Mp:
             pids = {1: 11, 2: 22}
 
+            def heal_stop(self):
+                pass
+
+            def forget(self):
+                self.pids = {}
+
             def stop(self):
                 stopped.append(1)
         su.mlpads = Mp()
@@ -593,9 +729,16 @@ class MlPads(unittest.TestCase):
             os.makedirs(os.path.join(ld, sub), exist_ok=True)
             with open(os.path.join(ld, sub, "harmonyrecomp.log"), "w") as f:
                 f.write("[online] game messages: 1 sent\n")
+        rec = os.path.join(su.copy, "user", "cache", "shaders", "shareable")   # (and the game's shader recording)
+        os.makedirs(rec)
+        for n in ("58410A7A.rtv.d3d12.xpso", "58410A7A.xsh", "other.bin"):
+            with open(os.path.join(rec, n), "wb") as f:
+                f.write(b"XEPS")
         su.keep_logs()
         self.assertEqual(sorted(os.listdir(os.path.join(su.run, "logs"))),
-                         ["kit_game_logs_1_harmonyrecomp.log", "kit_instances_2_harmonyrecomp.log"])
+                         ["kit_game_logs_1_harmonyrecomp.log", "kit_instances_2_harmonyrecomp.log",
+                          "user_cache_shaders_shareable_58410A7A.rtv.d3d12.xpso",
+                          "user_cache_shaders_shareable_58410A7A.xsh"])
         plan = hs_setup.plan({"copy": "game_mltest", "source": "game_x", "launch_by": "modloader", "ml_pads": 2,
                               "env": {"HOD_R1_TYPES": "3"}})
         self.assertTrue(any("ml_pads" in x for x in plan) and any("HOD_R1_TYPES" in x for x in plan), plan)
@@ -656,7 +799,7 @@ class Tunnel(unittest.TestCase):
         su, h, win, ran = make_setup(self.tmp, n=2, env={"HOD_TEST_VAR": "netprobe"})
         su.prepare()
         su.pads()
-        self.assertEqual(h.m.ml_env, {"HOD_TEST_VAR": "netprobe"})
+        self.assertEqual(h.m.ml_env, {"HOD_LISTEN": "127.0.0.1", "HOD_LOG_FULL": "1", "HOD_TEST_VAR": "netprobe"})
         self.assertEqual(h.m.ml_start.__func__, FakeMictl.ml_start)      # (the wrapper is taken away again)
         self.assertFalse(h.tunnel)
         su.start()
@@ -669,7 +812,7 @@ class Tunnel(unittest.TestCase):
         self._kit_netem(h)
         su.prepare()
         su.pads()
-        self.assertEqual(h.m.ml_env, {"HOD_TEST_VAR": "netprobe", "HOD_FAKE_STEAM": "1",
+        self.assertEqual(h.m.ml_env, {"HOD_LISTEN": "127.0.0.1", "HOD_LOG_FULL": "1", "HOD_TEST_VAR": "netprobe", "HOD_FAKE_STEAM": "1",
                                       "HOD_TUNNEL_NETEM": su.netem_path})
         self.assertTrue(os.path.isabs(su.netem_path) and su.netem_path.endswith(os.path.join("L1", "netem.json")))
         with open(su.netem_path) as f:
@@ -1089,12 +1232,56 @@ class Setup(unittest.TestCase):
         self.assertEqual(open(os.path.join(other, "harmonyrecomp.toml"), "rb").read(), orig)
         self.assertNotIn("start 1", h3.calls)
 
+    def test_stage_long_list(self):
+        import struct
+        base = 0x41000000
+
+        def game(n, pos, run):   # (n entries: chapter 1000 + i, in a fake guest memory)
+            mem = bytearray(0x10000)
+            mgr, lst, ents, name = 0x100, 0x1000, 0x4000, 0x200
+            put = lambda a, v: struct.pack_into(">I", mem, a, v)  # noqa: E731
+            put(mgr + hs_mi.MGR_INDEX, run)
+            put(mgr + 0xCC, base + lst)
+            put(mgr + 0xD0, base + lst + 4 * n)
+            mem[name:name + 4] = b"abc\0"
+            for i in range(n):
+                put(lst + 4 * i, base + ents + 0x20 * i)
+                put(ents + 0x20 * i, 1000 + i)
+                put(ents + 0x20 * i + 0x10, base + name)
+
+            class M:
+                @staticmethod
+                def read(a, k):
+                    if a == hs_mi.SEL_STAGE:
+                        return bytes([pos])
+                    if a == hs_mi.STAGE_MGR:
+                        return struct.pack(">I", base + mgr)
+                    return bytes(mem[a - base:a - base + k]) if base <= a < base + len(mem) else None
+            w = hs_mi.Win32(None)
+            w._mem = lambda pid: M
+            return w.stage(1)
+        idle = hs_mi.IDLE_INDEX
+        s = game(150, 140, 140)   # (more than the 128 it took before)
+        self.assertEqual((len(s["rows"]), s["rows"][149], s["pos"]), (150, (1149, "abc"), 140))
+        self.assertTrue(hs_mi.stage_facts(s, 1140)["on_level"])
+        self.assertEqual(game(256, 255, 255)["pos"], 255)
+        s = game(1100, 255, 1050)   # (a position past the byte; the list goes over a page's end)
+        self.assertEqual((len(s["rows"]), s["pos"]), (1100, 1050))
+        self.assertTrue(hs_mi.stage_facts(s, 2050)["on_level"])
+        s = game(300, 255, idle)    # (in the lobby: not known, never chapter 1255)
+        self.assertEqual((s["pos"], s["run"]), (None, None))
+        self.assertFalse(hs_mi.stage_facts(s, 1255)["on_level"])
+        self.assertEqual(game(300, 7, idle)["pos"], 7)
+
     def test_stage_facts(self):
         self.assertEqual(hs_mi.stage_facts(None, None)["on_level"], None)
         f = hs_mi.stage_facts({"pos": 0, "rows": [(21, "a")]}, 21)
         self.assertEqual((f["chapter"], f["stage_name"], f["chapters"], f["on_level"]), (21, "a", [21], True))
         self.assertFalse(hs_mi.stage_facts({"pos": None, "rows": [(21, "a")]}, 21)["on_level"])
-        # Survival: +0xFC3 still says chapter 1, the running index 0 holds the arena (swapped in by survival-arena)
+        # Survival on a build with "survival-chapters": the chosen position runs
+        f = hs_mi.stage_facts({"pos": 1, "rows": [(1, "stage00_00"), (21, "stage21_00")], "run": 1}, 21)
+        self.assertEqual((f["on_level"], f["run_name"], f["on_run_level"]), (True, "stage21_00", True))
+        # an older one: +0xFC3 still says chapter 1, the running index 0 holds the arena (swapped in by survival-arena)
         f = hs_mi.stage_facts({"pos": 1, "rows": [(21, "stage21_00"), (1, "stage00_00")], "run": 0}, 21)
         self.assertEqual((f["on_level"], f["run_chapter"], f["run_name"], f["on_run_level"]), (False, 21, "stage21_00", True))
         f = hs_mi.stage_facts({"pos": 0, "rows": [(1, "stage00_00"), (21, "s")], "run": 0}, 21)   # (stock Survival)
@@ -1209,7 +1396,7 @@ class Setup(unittest.TestCase):
             if os.path.isdir(os.path.join(hs_mi.REPO, "projects", "enemymods", "DLL_ABBAT")):
                 kl = hs_mi.KitLevel(kit, game, logs.append)
                 kl.install({"json": lj, "modules": ["DLL_ABBAT"]})
-                self.assertTrue(os.path.isdir(os.path.join(kit, "projects", "enemymods", "DLL_ABBAT", "wrexxial")))
+                self.assertTrue(os.path.isdir(os.path.join(kit, "projects", "enemymods", "DLL_ABBAT", "harmonyrecomp")))
                 kl.uninstall()
             # a Survival arena: an older export of the same level elsewhere (the 12-05 leftover, chapter 14) is
             # forgotten (its file stays); a non-test arena still installed stops the install
@@ -1244,6 +1431,15 @@ class Setup(unittest.TestCase):
                 kl.install({"json": sj})
             self.assertIn("other Survival arenas", str(cm.exception))
             self.assertEqual(json.load(open(ml_state))["inst"], {"ua": 15})
+            real = hs_mi.survival_chapters   # (Survival's chapter chosen in the lobby: other arenas are no hindrance)
+            hs_mi.survival_chapters = lambda exe: True
+            try:
+                kl = hs_mi.KitLevel(kit, game, logs.append)
+                self.assertEqual(kl.install({"json": sj}), 12)
+                self.assertEqual(sorted(json.load(open(ml_state))["inst"].values()), [12, 15])
+                kl.uninstall()
+            finally:
+                hs_mi.survival_chapters = real
         finally:
             hs_setup._pefile = saved_pe
             forget_kit_modules(kit)

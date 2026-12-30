@@ -1,5 +1,7 @@
 # Chest drop pools
 
+_The files this text names that aren't in the release package are the tools' own notes and code: you don't need them to make a mod._
+
 How a treasure chest's two "pools" (the `treasureBox` gimmick's words 2 and 3) work, and why the level editor's
 "level pools" are an editor feature rather than a game file. Read from the TU2 main image's recompiled code and the
 game's data files (2026-11-11). Tags: **[code]** seen in the game code, **[data]** seen in the files,

@@ -10,6 +10,7 @@
 namespace bh {
 
 struct Mod;
+struct ModLock;
 
 struct ThreadState {
   Mod* held_mod;          // the one mod lock this worker holds (v0.6 A: at most one at a time)
@@ -22,11 +23,20 @@ struct ThreadState {
   bool broken;            // no block could be allocated: every blocking event answers as declared
   void* game_ctx;         // the game scope of the hook running here (bh_game.h): its register context, or null
   uint8_t* game_base;     // and its guest base
+  void* sound_ctx;        // the same of a hook whose handlers may only play sounds (bh_game.h SoundScope), or null
   uint32_t thinking;      // the declared enemy (its stand-in) whose think / dying handlers run here, or 0 (CotM plan
                           //  part C: hod.enemy_shot writes that enemy's request list only from its own update)
   uint32_t shot_thinking; // the declared shot (its exe wrapper) whose shot_think handlers run here, or 0 (part D2:
                           //  hod.spawn_shot only from there)
   bool spawning;          // a hod.spawn_shot game call is running on this worker (its shots' updates run no handlers)
+  // (a collision query and the mod locks kept for it: bh_hitlocks.h)
+  ModLock* kept;          // the locks kept for the query running here, a list; null: none
+  int query;              // collision queries running on this worker (inside one a mod lock is only tried)
+  bool looking;           // the running query only looks (its mask bit 0x40000000 is ours, not the game's)
+  bool look_passed;       // that look passed over an attack that can't hit again yet (features.h behaviour_look_pass)
+  uint32_t answer_frame;  // the frame answer_wait_ms counts
+  double answer_wait_ms;  // waits for handlers with an answer in that frame so far
+  uint32_t weapon[3];     // the weapon whose frame runs here (features.h BehaviourWeaponScope); all 0: none
 };
 
 static DWORD g_tls = TLS_OUT_OF_INDEXES;

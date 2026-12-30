@@ -1,6 +1,6 @@
 """Behaviour-engine boot check (HOD_PROXY_START_HERE.md 8.5). Run only with the user's OK and the test lock held.
 
-Makes a fresh copy of recomps/wrexxial/game (never game_fresh_v060), puts the dev proxy in it, starts the game with
+Makes a fresh copy of the older PC build (gamefiles.STOCK), puts the dev proxy in it, starts the game with
 only HOD_BEHAVIOUR=boot-check,demo and HOD_FEATURE_DATA=<copy>\bh_data (no Mod Loader; the demo mod is written there:
 one Lua script and one WebAssembly module that log a line each), waits, checks hodproxy.log for the engine lines and
 that the process stays alive and responding, then closes the game by its own PID and deletes nothing else.
@@ -16,8 +16,8 @@ import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
-SRC = os.path.join(ROOT, "recomps", "wrexxial", "game")
-COPY = os.path.join(ROOT, "recomps", "wrexxial", "game_bhboot")
+SRC = os.path.join(ROOT, "recomps", "gamefiles", "stock_v060", "game")
+COPY = os.path.join(ROOT, "work", "game_bhboot")
 DLL = os.path.join(ROOT, "tools", "hodproxy", "tests", "harness", "out", "proxy", "dxgi.dll")
 WANT = ["behaviour: engine api 1 (", "behaviour: self-check passed (Lua ok, WebAssembly ok)",
         "demo: [info] ", "main:1: demo Lua loaded\t1", "wasm: demo wasm loaded",

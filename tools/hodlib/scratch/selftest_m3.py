@@ -453,7 +453,7 @@ def t_m3codegen():
     from .selftest import codegen_report
     xex, info, _ = m3.build_xex()
     done = []
-    for prof in ("dojutsu", "wrexxial"):
+    for prof in ("dojutsu", "harmonyrecomp"):
         w = os.path.join(library.ROOT, "work", "enemy_modules", prof, m3.NAME)
         log = os.path.join(w, "codegen.log")
         if not os.path.exists(log):
@@ -479,8 +479,10 @@ def t_m3codegen():
 
 def _built_package(level, tmp):
     from .. import build_package
-    with open(level, encoding="utf-8") as f:
-        project = json.load(f)
+    project = level
+    if isinstance(level, str):
+        with open(level, encoding="utf-8") as f:
+            project = json.load(f)
     return project, build_package.build(project, install=False, out_dir=tmp)
 
 
@@ -491,11 +493,11 @@ def t_m3package():
         return "SKIPPED (M3's modules were not built here)"
     tmp = tempfile.mkdtemp(dir=os.path.join(library.ROOT, "work"))
     try:
-        project, res = _built_package(m3.LEVEL, tmp)
+        project, res = _built_package(m3.level(), tmp)
         dst = res["path"]
         recipe = json.load(open(os.path.join(dst, *ce.RECIPE.split("/")), encoding="utf-8"))
         e = recipe["enemies"][0]
-        assert e["base"] == "own" and e["ai"]["mode"] == "replace" and e["own"]["profiles"] == ["dojutsu", "wrexxial"]
+        assert e["base"] == "own" and e["ai"]["mode"] == "replace" and e["own"]["profiles"] == ["dojutsu", "harmonyrecomp"]
         st = os.path.join(dst, "data", "enemy", "own", m3.NAME.lower())
         info = ownkind.read_store(st)
         assert info["ai_sha256"] == ownkind.ai_sha(e["ai"])
@@ -577,7 +579,7 @@ def t_s1own():
         except ce.CustomEnemyError as ex:
             assert "another build" in str(ex), ex
         out.append("its own modules from another build: refused")
-        for prof in ("dojutsu", "wrexxial"):   # (its modules said to be from this build: then the other level is the clash)
+        for prof in ("dojutsu", "harmonyrecomp"):   # (its modules said to be from this build: then the other level is the clash)
             jp = ownkind.module_json(os.path.join(c, ce.MODULES_DIR, prof), m1.NAME, prof)
             mj = json.load(open(jp, encoding="utf-8"))
             mj["xex_sha256"] = info["sha256"][m1.NAME + ".xex"]

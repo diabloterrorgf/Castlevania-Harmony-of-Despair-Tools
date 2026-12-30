@@ -9,15 +9,17 @@ the cue in data/sound/bgmNN_def.dat with its title in the package's text (group 
 All game sound shares one 16 MiB heap, so the presets trade quality for length: the largest shipped stage
 track is ~5.1 MB, which holds the seconds shown below.
 """
+import hashlib
 import json
 import math
 import os
 import re
+import shutil
 import sys
 import uuid
 import zipfile
 
-from . import library
+from . import library, saveio
 
 ROOT = os.path.join(library.ROOT, "projects", "music")
 UPLOADS = os.path.join(library.ROOT, "work", "music_upload")
@@ -74,8 +76,16 @@ def music_room(mib):
     return STOCK_MUSIC + ((mib - 16) << 20)
 
 
+def grow_room():
+    """Bytes of the largest music bank the target game holds when it is an OpenHoD build whose sound memory grows by itself
+    ("heap-grow"), else 0: then the sizes are the sound-heap game mod's."""
+    from . import enemyproxy, toolcaps
+    return enemyproxy.GROW_BANK_MAX if toolcaps.has_feature("heap-grow") else 0
+
+
 def max_track():
-    return music_room(heap_sizes()[-1])
+    """Bytes of the largest track the target game (toolcaps.tool_exe) can hold."""
+    return grow_room() or music_room(heap_sizes()[-1])
 
 
 def heap_needed(nbytes):
@@ -87,13 +97,18 @@ def heap_needed(nbytes):
 
 
 def heap_note(nbytes, what="this track"):
-    """What a too-large music bank needs, for the player ("" when the stock game holds it)."""
+    """What a too-large music bank needs on the target game, for the player ("" when it holds the bank as it is)."""
+    from . import toolcaps
+    grow = grow_room()
+    if grow:
+        return "" if nbytes <= grow else ("%s is %.1f MB, more than %s can hold (%.0f MB): make it shorter or use XMA" % (
+            what, nbytes / 1e6, toolcaps.game_name(), grow / 1e6))
     m = heap_needed(nbytes)
     if m == 16:
         return ""
     if m is None:
-        return ("%s is %.1f MB, more than the game can hold even with the %s game mod at %d MiB (%.0f MB): make it "
-                "shorter or use XMA" % (what, nbytes / 1e6, HEAP_MOD_TITLE, heap_sizes()[-1], max_track() / 1e6))
+        return ("%s is %.1f MB, more than %s can hold even with the %s game mod at %d MiB (%.0f MB): make it "
+                "shorter or use XMA" % (what, nbytes / 1e6, toolcaps.game_name(), HEAP_MOD_TITLE, heap_sizes()[-1], max_track() / 1e6))
     return ("%s is %.1f MB, more than the stock game holds (%.1f MB): it needs the %s game mod (Mod Loader) set to "
             "%d MiB or more, or it does not play%s" % (what, nbytes / 1e6, STOCK_MUSIC / 1e6, HEAP_MOD_TITLE, m,
                                                        " (sizes above %d MiB are experimental)" % heap_safe()
@@ -140,8 +155,7 @@ def creator_id():
         pass
     v = uuid.uuid4().hex[:5].upper()
     os.makedirs(ROOT, exist_ok=True)
-    with open(p, "w", encoding="ascii") as f:
-        f.write(v)
+    saveio.write_whole(p, v.encode("ascii"))
     return v
 
 
@@ -150,13 +164,138 @@ def cue_for(title):
     return "BGM_U_%s_%s" % (base, creator_id())
 
 
+def _same_title(a, b):
+    return str(a).strip()[:60].strip().casefold() == str(b).strip()[:60].strip().casefold()
+
+
+def _title_at(cue):
+    """The title of the library track `cue`: None when there is none, "" when its file can't be read."""
+    try:
+        t = track(cue)
+        return t["title"] if t else None
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, AttributeError):
+        return ""
+
+
+def import_cue(title):
+    """The name a track titled `title` is imported under. cue_for keeps only 19 letters and digits of a title, so two
+    long titles, or any two in another script, came out as one name and the second song replaced the first. A title
+    that loses something gets a short hash of the whole title in its name instead, and so does one whose short name
+    another title has. A track of this very title keeps the name it has, so importing it again still asks to replace."""
+    plain = cue_for(title)
+    key = title.strip()[:60].strip().casefold()
+    base = re.sub(r"[^A-Z0-9]+", "_", title.upper()).strip("_")
+    lossy = len(base) > 19 or not base or any(c.isalnum() and not c.isascii() for c in title)
+    names = ["BGM_U_%s_%s_%s" % (base[:12].strip("_") or "TRACK", hashlib.sha256(
+        (key + "\n" * n).encode("utf-8", "replace")).hexdigest()[:6].upper(), creator_id()) for n in range(20)]
+    for cue in [plain] + names:
+        if _same_title(_title_at(cue) or "\n", key):
+            return cue
+    return next((cue for cue in ([] if lossy else [plain]) + names if _title_at(cue) is None), names[0])
+
+
+def put_in(new, cue):
+    """Move a finished track (its files in folder `new`, inside ROOT) into the library, over an older one of that name.
+    Everything is written before this, so a full disk leaves the older track whole; a bank or track file that can't be
+    replaced puts the older ones back. The previews go last and never stop it (_put_preview)."""
+    from . import chapterpack
+    old, moved = os.path.join(new, "old"), []
+    os.makedirs(old)
+    try:
+        for f in [cue + ext for ext in (".xwb", ".xsb", ".json")]:
+            here = os.path.join(ROOT, f)
+            if os.path.exists(here):
+                chapterpack.retry(os.replace, here, os.path.join(old, f))
+            moved.append(f)
+            if os.path.exists(os.path.join(new, f)):
+                chapterpack.retry(os.replace, os.path.join(new, f), here)
+    except OSError:
+        for f in moved:
+            if os.path.exists(os.path.join(old, f)):
+                chapterpack.retry(os.replace, os.path.join(old, f), os.path.join(ROOT, f))
+            elif os.path.exists(os.path.join(ROOT, f)):
+                os.remove(os.path.join(ROOT, f))
+        raise
+    for ext in (".wav", ".mp3"):
+        _put_preview(os.path.join(new, cue + ext), os.path.join(ROOT, cue + ext))
+
+
+def _put_preview(new, here):
+    """A preview put in place of the older one, or the older one taken away when there is no new one. Windows refuses to
+    move or delete a file the server is still sending (a paused player), but not to write over it."""
+    try:
+        if os.path.exists(new):
+            os.replace(new, here)
+        elif os.path.exists(here):
+            os.remove(here)
+    except OSError:
+        try:
+            if os.path.exists(new):
+                shutil.copyfile(new, here)
+            else:
+                open(here, "wb").close()   # (empty: no preview, musicpack._library_preview and the server's /music/)
+        except OSError:
+            pass   # (the older preview stays: the track itself is in)
+
+
+def new_folder():
+    """A folder in ROOT to make a track in, for put_in (the caller deletes it)."""
+    p = os.path.join(ROOT, "new_" + uuid.uuid4().hex[:12])
+    os.makedirs(p)
+    return p
+
+
+def audio_id(xwb):
+    """What a track's sound is (a hash of its audio): a music pack's loop and volume edit belongs to one sound."""
+    from . import xact
+    return hashlib.sha256(xact.read_wavebank(xwb).entries[0].data).hexdigest()[:16]
+
+
+def banks_ok(xsb, xwb):
+    """Whether a library track's banks can be read (one cut off by a full disk can't)."""
+    import struct
+    from . import xact
+    try:
+        return bool(xact.read_wavebank(xwb).entries and xact.read_soundbank(xsb, check_crc=False).sounds)
+    except (ValueError, IndexError, KeyError, struct.error):
+        return False
+
+
+# The tracks in the game's own music table (17 rows of name and title at 0x82103E88, put in the stage's list by sub_82599A20; the
+# DLC's and the mods' come from their bgmNN_def.dat). A cue in neither isn't found at a stage's start: no music, or the level's own
+TABLE_CUES = frozenset("BGM_" + n for n in "1_1 1_2 1_3 1_B1 1_B2 2_1 2_2 2_3 2_B1 2_B2 3_1 3_2 3_3 3_B1 3_B2 3_B3 3_B4".split())
+
+
+MENU_CUES = frozenset("BGM_%03d" % n for n in range(1, 13))   # (banks of the game's too, but in no table: see game_cues)
+
+
+def without_menu_music(project):
+    """A level that names the menus' music (the editor offered it until 2026-12-29) would be silent in the game: a copy that
+    plays BGM_1_1 instead, a boss the stage's music, a music zone nothing of its own -> (project, notes)."""
+    out, notes = dict(project), []
+    if out.get("bgm") in MENU_CUES:
+        notes.append("%s is the game's menu music and no level can play it: this level plays BGM_1_1 instead" % out["bgm"])
+        out["bgm"] = "BGM_1_1"
+    if out.get("bgm_boss") in MENU_CUES:
+        notes.append("%s is the game's menu music and no level can play it: this level's bosses keep the stage's music" % out["bgm_boss"])
+        out["bgm_boss"] = ""
+    lost = sorted({z["cue"] for z in out.get("music_zones") or [] if z["cue"] in MENU_CUES})
+    if lost:
+        notes.append("the music zones with %s are left out: that is the game's menu music and no level can play it" % ", ".join(lost))
+        out["music_zones"] = [z for z in out["music_zones"] if z["cue"] not in MENU_CUES]
+    return out, notes
+
+
 def game_cues(game_data, official_folders):
-    """The game's own music cues, sorted: the BGM_*.xsb banks of the game's data folder and the cue names in the official
-    DLC folders' bgm*_def.dat (the Level Editor's music list, and the Mod Loader's chapter music picks)."""
+    """The game's own music cues a stage can play, sorted: those of the game's table (TABLE_CUES) whose bank is in its data
+    folder, and the cue names in the official DLC folders' bgm*_def.dat (the Level Editor's music list, and the Mod
+    Loader's chapter music picks). BGM_001 to BGM_012 are banks too, the menus' music: no stage finds them by name."""
     import glob
     cues = set()
     for f in glob.glob(os.path.join(glob.escape(game_data or ""), "data", "sound", "BGM_*.xsb")) if game_data else []:
-        cues.add(os.path.splitext(os.path.basename(f))[0])
+        name = os.path.splitext(os.path.basename(f))[0]
+        if name in TABLE_CUES:
+            cues.add(name)
     for f in (g for d in official_folders for g in glob.glob(os.path.join(glob.escape(d), "data", "sound", "bgm*_def.dat"))):
         try:
             b = open(f, "rb").read()
@@ -189,6 +328,19 @@ def _fin(v):
     return x
 
 
+# (heap_note's text at the start of a track file's warning: until 2026-12-16 it was saved there at the import, for the
+# game of that day; the note is made again for the target game whenever the track is read)
+_OLD_HEAP_NOTE = re.compile(r"[^\n]{1,80}? is [\d.]+ MB, more than [^\n]*?(?:or use XMA|or it does not play"
+                            r"(?: \(sizes above \d+ MiB are experimental\))?)(?:\Z|;? ?Also: |; )")
+
+
+def track_warning(stored, nbytes):
+    """A library track's warning for the target game: heap_note for its size, then what its file says besides."""
+    rest = _OLD_HEAP_NOTE.sub("", str(stored or ""), count=1) if _OLD_HEAP_NOTE.match(str(stored or "")) else str(stored or "")
+    note = heap_note(nbytes)
+    return (note + (" Also: " + rest if rest else "") if note else rest)[:400]
+
+
 def _clean(t, cue):
     """Only well-formed fields reach the editor (track files can come from share packs)."""
     if not isinstance(t, dict) or not CUE_RE.match(cue) or t.get("cue") != cue:
@@ -200,7 +352,8 @@ def _clean(t, cue):
             "loop": bool(t.get("loop")), "loop_start_s": _fin(t.get("loop_start_s") or 0),
             "loop_end_s": _fin(t.get("loop_end_s") or 0), "bytes": int(_fin(t.get("bytes", 0))), "fits": bool(t.get("fits")),
             "source": str(t.get("source", ""))[:20], "soundfont": str(t.get("soundfont") or "")[:64],
-            "warning": str(t.get("warning", ""))[:400]}
+            "audio": str(t.get("audio") or "")[:16],   # (audio_id; "": imported before it was kept)
+            "warning": track_warning(t.get("warning"), int(_fin(t.get("bytes", 0))))}
 
 
 def track(cue):
@@ -220,7 +373,7 @@ def import_upload(data, filename, title, cue=None, preset="standard", loop=True,
     if preset not in PRESETS:
         raise ValueError("unknown quality preset")
     title = (title or os.path.splitext(os.path.basename(filename))[0]).strip()[:60]
-    cue = (cue or cue_for(title)).upper()
+    cue = (cue or import_cue(title)).upper()
     if not CUE_RE.match(cue):
         raise ValueError("cue names look like BGM_U_MY_SONG (letters, digits, _; at most 31 characters)")
     if cue in im._shipped_cues():
@@ -230,27 +383,32 @@ def import_upload(data, filename, title, cue=None, preset="standard", loop=True,
     rate, channels = PRESETS[preset]
     os.makedirs(UPLOADS, exist_ok=True)
     src = os.path.join(UPLOADS, uuid.uuid4().hex + ext)
-    open(src, "wb").write(data)
+    new = new_folder()
     try:
-        meta = im.import_track(src, cue, ROOT, loop=loop, loop_start_s=loop_start, loop_end_s=loop_end,
+        with open(src, "wb") as f:
+            f.write(data)
+        meta = im.import_track(src, cue, new, loop=loop, loop_start_s=loop_start, loop_end_s=loop_end,
                                volume_db=volume_db, rate=rate, channels=channels,
                                soundfont=(False if soundfont == "synth" else soundfont or None))
+        # Preview: the exact PCM the game gets, as a normal WAV for the browser.
+        from . import xact
+        with open(meta["xwb"], "rb") as f:
+            xwb = f.read()
+        im.write_wav(os.path.join(new, cue + ".wav"), xact.read_wavebank(xwb).entries[0].pcm_samples().astype("<i2"), rate)
+        info = {"cue": cue, "title": title, "file": os.path.basename(filename), "preset": preset, "rate": rate,
+                "channels": channels, "seconds": meta["seconds"], "loop": meta["loop"],
+                "loop_start_s": meta["loop_start_s"], "loop_end_s": meta["loop_end_s"], "bytes": meta["xwb_bytes"],
+                "fits": meta["fits_shipped_budget"], "source": meta["source"], "soundfont": meta["soundfont"],
+                "audio": audio_id(xwb),
+                "warning": ""}   # (its size's note is made when the track is read, for the game of that moment: _clean)
+        with open(os.path.join(new, cue + ".json"), "w") as f:
+            json.dump(info, f, indent=1)
+        put_in(new, cue)
     finally:
-        os.remove(src)
-    # Preview: the exact PCM the game gets, as a normal WAV for the browser.
-    from . import xact
-    wb = xact.read_wavebank(open(meta["xwb"], "rb").read())
-    pcm = wb.entries[0].pcm_samples()
-    im.write_wav(os.path.join(ROOT, cue + ".wav"), pcm.astype("<i2"), rate)
-    if os.path.exists(os.path.join(ROOT, cue + ".mp3")):   # (an XMA track of the same name replaced: its preview goes)
-        os.remove(os.path.join(ROOT, cue + ".mp3"))
-    info = {"cue": cue, "title": title, "file": os.path.basename(filename), "preset": preset, "rate": rate,
-            "channels": channels, "seconds": meta["seconds"], "loop": meta["loop"],
-            "loop_start_s": meta["loop_start_s"], "loop_end_s": meta["loop_end_s"], "bytes": meta["xwb_bytes"],
-            "fits": meta["fits_shipped_budget"], "source": meta["source"], "soundfont": meta["soundfont"],
-            "warning": meta.get("warning", "")}
-    json.dump(info, open(os.path.join(ROOT, cue + ".json"), "w"), indent=1)
-    return info
+        shutil.rmtree(new, ignore_errors=True)
+        if os.path.exists(src):
+            os.remove(src)
+    return dict(info, warning=track_warning("", info["bytes"]))
 
 
 def remove(cue):
@@ -285,7 +443,7 @@ def personalize_examples(projects_dir):
                                      loop=t["loop"], loop_start=(t["loop_start_s"] or None) if t["loop"] else None,
                                      loop_end=None if whole or not t["loop"] else t["loop_end_s"])
                 info.update(file=t["file"], source=t["source"], soundfont=t["soundfont"] or None)
-                json.dump(info, open(os.path.join(ROOT, new + ".json"), "w", encoding="utf-8"), indent=1)
+                saveio.write_whole(os.path.join(ROOT, new + ".json"), json.dumps(info, indent=1).encode("utf-8"))
             for f in sorted(os.listdir(projects_dir)):
                 p = os.path.join(projects_dir, f)
                 if not f.endswith(".json") or not os.path.isfile(p):
@@ -334,5 +492,8 @@ def package_tracks(cues):
             xsb, xwb = os.path.join(ROOT, cue + ".xsb"), os.path.join(ROOT, cue + ".xwb")
             if not (os.path.exists(xsb) and os.path.exists(xwb)):
                 raise ValueError("music %s is missing its banks; import it again" % cue)
+            with open(xsb, "rb") as a, open(xwb, "rb") as b:
+                if not banks_ok(a.read(), b.read()):
+                    raise ValueError("music %s is damaged; import it again" % cue)
             out.append((cue, t["title"], xsb, xwb))
     return out

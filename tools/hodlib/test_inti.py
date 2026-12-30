@@ -568,7 +568,7 @@ def golden(tmp):
                  for c in range(cw))
         check(ok, "%s: the icon is the drawn frame %d%s, centred" % (exe, icon["frame"], " cropped" * ("crop" in icon)))
         if read is None:
-            print("skip: the dev Wrexxial game is not here: the rom-sprite run needs its template")
+            print("skip: the older PC build is not here: the rom-sprite run needs its template")
             continue
         frames = [1, 2, 3, 4, 20, 40]
         for extra in ({}, {"palette": "frame"}, {"palette_from": [1, 2, 3, 4]}):
@@ -1099,7 +1099,7 @@ def golden_gg(tmp):
         check(all(rows[(16 - h) // 2 + r][(16 - w) // 2 + c] == px[r * w + c] for r in range(h) for c in range(w)),
               "%s: an icon from %s frame %d, centred" % (code, icon_bank, k))
         if read is None:
-            print("skip: the dev Wrexxial game is not here: the rom-sprite run needs its template")
+            print("skip: the older PC build is not here: the rom-sprite run needs its template")
             continue
         frames = [1, 2, 3, 4, 20, 40]
         out = romart.run(romart.parse(_sprite(code, {"format": "inti-osb", "file": bank}, frames)), files, read)

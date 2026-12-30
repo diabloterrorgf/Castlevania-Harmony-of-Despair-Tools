@@ -5,7 +5,7 @@ Hover over the code for the reason and what to do. When you ask for help, quote 
 went wrong. The codes never change meaning; new ones get new numbers.
 
 The check (`tools/hodlib/dlcdiag.py`) only reads files. It follows the way a DLC package reaches the game on
-Wrexxial's HarmonyRecomp (v0.6.0 read: `installer/`, `scripts/build.py`, `src/dlc.cpp`) and names the first step that
+The older PC build (v0.6.0 read: `installer/`, `scripts/build.py`, `src/dlc.cpp`) and names the first step that
 is broken:
 
 1. **The setup's DLC folder.** HarmonyRecomp-Setup.exe asks for a DLC folder and remembers it (registry
@@ -23,7 +23,7 @@ is broken:
 
 | Code | Meaning | What to do |
 |---|---|---|
-| DLC-0 | Not in the Mod Loader's content folder, and this game build has no DLC list to check further (Dojutsu's build, or Wrexxial's before v0.3.2). | Install the DLC with that game's own DLC setup. |
+| DLC-0 | Not in the Mod Loader's content folder, and this game build has no DLC list to check further (Dojutsu's build, or the older PC build before v0.3.2). | Install the DLC with that game's own DLC setup. |
 | DLC-1 | No package file for it was found: not in the game's `dlc` folder, not in the setup's DLC folder. | Copy the package from your console (`58410A7A\00000002`) into the setup's DLC folder and run the setup again. |
 | DLC-2 | The setup's DLC folder has it, but the game wasn't built with it. | Run the HarmonyRecomp setup again (Update / Repair). |
 | DLC-3 | It is in the game's `dlc` folder but not in `dlc_packages.txt`, and the setup's DLC folder doesn't have it. Each setup run builds the list from that folder only, so it drops the package again (the "the setup doesn't pick up my DLC" case). | Copy the file into the setup's DLC folder, then run the setup again. Keep that a folder of its own: with the game's `dlc` folder as the setup's DLC folder, the setup fails (it would copy each package onto itself). A game built by hand (no setup): build it again with the package in the folder given to `build.py --dlc-dir`. |

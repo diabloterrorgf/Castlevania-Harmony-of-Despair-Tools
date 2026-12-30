@@ -1,0 +1,405 @@
+# The fixed counts that stay in src/hod and src/online, each with its reason (read by check_limits.py, which says what they are).
+# <file>:<name>  <class>  <reason>
+#   game    the game fixes it: its players, ids, tables, buffers, or a value's range
+#   guard   against broken or hostile files and messages; an honest mod or level doesn't reach it
+#   format  the form of one name, text or message
+#   log     only lines of the log end there
+#   view    a page or a debug view shows so much of it
+#   own     OpenHoD's own bookkeeping: grows, or bounded by one of the above
+#   open    a real limit, not lifted yet: the reason names its task (HoD Tools docs/start_here/TASKS.md)
+hod/bestiary.h:kStockSlots  game  the game's own number, kept to know where ours begins
+hod/bosscopy.h:kCallDataMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/bus.cpp:g_raised[]  own  one for each thread of the game that is inside the call at once: it has 6
+hod/dlcspr.h:kMax  own  not used: dlcvar.cpp keeps any number of lines
+hod/dlcvar.h:kPathMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/enemyruns.cpp:kPathMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/files.h:kMaxSkipLog  log  lines said once or a stage: nothing but the log ends there
+hod/host.cpp:table.size()>32767  guard  a table not set up yet, or a broken file
+hod/musiczones.h:kSeats  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/musiczones.h:kMaxName  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/slots.h:kCount  own  the older form of a mod's module, which names one of 64 places; every other module goes where memory is free
+hod/slots.h:kPlayerCount  own  the places of character modules built for one address; the others go where memory is free
+hod/stagetime.h:kMaxName  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/stagetime.h:kMaxSeconds  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/stageorder/stageorder.cpp:kNameMax  format  letters of one gimmick's name in the stage file (the game's own record)
+hod/survivalarena.h:kMaxName  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/test_keystate.h:g_keys[]  game  the game's own page, keys, render lists or shaders
+hod/textkeys.h:kMaxText  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/textkeys.h:kMaxKey  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/textkeys.h:kMaxMissLogged  log  lines said once or a stage: nothing but the log ends there
+hod/textkeys.h:kMaxMissKept  log  ids with no text, for one list of the game API
+hod/tilemap.h:kMaxCells  game  4,095 cells a side: the game's stage size is 16 bits in pixels
+hod/tilemap_game.h:kTries  own  how often or how long something is tried or kept; everything gets its turn
+hod/api/api.cpp:g_drain_threads[]  own  one for each thread of the game that is inside the call at once: it has 6
+hod/api/api.cpp:seen->size()>1024  log  lines said once or a stage: nothing but the log ends there
+hod/api/api.h:kMaxEvents  guard  one client of the game API: a call past it is told so, and lists come in parts (from / next) or with numbers that show a gap
+hod/api/api_commands.cpp:kMaxItem  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/api/api_commands.cpp:kLobbyMax  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/api/api_ext.cpp:kStockSlots  game  the game's own number, kept to know where ours begins
+hod/api/api_ext.cpp:kMaxDepth  guard  levels of nesting: a broken or hostile file
+hod/api/api_ext.cpp:kShopMostOwned  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/api/api_ext.cpp:g_sound_book[]  guard  one client of the game API: a call past it is told so, and lists come in parts (from / next) or with numbers that show a gap
+hod/api/api_ext.cpp:kKeptNotices  log  lines said once or a stage: nothing but the log ends there
+hod/api/api_ext.h:kIdKindCount  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/api/api_gives.h:kMax  guard  one client of the game API: a call past it is told so, and lists come in parts (from / next) or with numbers that show a gap
+hod/api/api_input.h:kSeats  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/api/api_input.h:kMaxTicks  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/api/api_pipe.h:kMaxSnapshots  guard  one client of the game API: a call past it is told so, and lists come in parts (from / next) or with numbers that show a gap
+hod/api/api_pipe.h:kMaxSubs  guard  one client of the game API: a call past it is told so, and lists come in parts (from / next) or with numbers that show a gap
+hod/api/api_pipe.h:kMaxSnapshotReads  guard  one client of the game API: a call past it is told so, and lists come in parts (from / next) or with numbers that show a gap
+hod/api/api_pipe.h:kMaxInFlight  guard  one client of the game API: a call past it is told so, and lists come in parts (from / next) or with numbers that show a gap
+hod/api/api_reads.cpp:kMaxThings  guard  one client of the game API: a call past it is told so, and lists come in parts (from / next) or with numbers that show a gap
+hod/api/api_reads.cpp:count>8331  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/api/api_reads.cpp:kMost  guard  a memory read in the middle of a change: more sounds than any module queues in one update of one player
+hod/behaviour/bh_charports.h:kSlots  game  the game's 16 character numbers and one-byte ids; mod characters stand beside them
+hod/behaviour/bh_charports.h:kMaxClaims  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/bh_charuuid.h:kSeats  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/bh_enemybrain.h:kMaxSpeed  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/bh_grab.h:kGrabCalls  guard  grabs of 6 players between two frames; a call past it is told so
+hod/behaviour/bh_grab.h:kGrabTries  own  how often or how long something is tried or kept; everything gets its turn
+hod/behaviour/bh_grab.h:kGrabPlaceMax  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/bh_host.cpp:g_dir[]  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/bh_host.cpp:g_save_root[]  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/bh_overlay_layer.cpp:kSets  own  kept from earlier frames; a frame that asks for more gets them
+hod/behaviour/bh_overlay_layer.cpp:kAtlasMaxH  view  the overlay's letters: a texture's size
+hod/behaviour/bh_values.h:kOfficialChars  game  the game's 16 character numbers and one-byte ids; mod characters stand beside them
+hod/behaviour/proxy/hodproxy/bcxclasses.h:kVtSlots  game  a place in the game's object or its function table, not a count of ours
+hod/behaviour/proxy/hodproxy/cardicon.h:kChars  game  the game's own page, keys, render lists or shaders
+hod/behaviour/proxy/hodproxy/cardicon.h:kEquipSlots  game  the 15 equipment slots of the game, a row of its equipment list each
+hod/behaviour/proxy/hodproxy/cardicon.h:kLabelSlots  game  the game's own page, keys, render lists or shaders
+hod/behaviour/proxy/hodproxy/chapters.h:g_said[]  log  lines said once or a stage: nothing but the log ends there
+hod/behaviour/proxy/hodproxy/charhost.h:kMaxHostPlayers  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/charhost.h:g_base_tmpl[]  own  one for each base-game character's code that plays now: 6 players; a full one only looks it up again
+hod/behaviour/proxy/hodproxy/charhost.h:kMmapRecs  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/collshapes.h:kMaxRows  game  a stage has 256 rooms and 4,095 cells a side
+hod/behaviour/proxy/hodproxy/dlcreuse.h:kMaxSlots  own  DLC enemy modules loaded at once: the game has 42
+hod/behaviour/proxy/hodproxy/dlcreuse.h:kMaxPath  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/dlcreuse.h:kMaxName  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/enemystone.h:kMaxTenths  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/features.h:kRows  own  rows of the object table read at once; all of them are read, piece after piece
+hod/behaviour/proxy/hodproxy/behaviour/bh_cellrow.h:kMost  own  cells of a row read at once; a longer row is read piece after piece
+hod/behaviour/proxy/hodproxy/features.h:g_bh_net_resend[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/features.h:g_bh_cue_slot[]  own  one for each thread of the game that is inside the call at once: it has 6
+hod/behaviour/proxy/hodproxy/features.h:g_bh_cue_exact[]  own  one for each thread of the game that is inside the call at once: it has 6
+hod/behaviour/proxy/hodproxy/features.h:g_bh_guard[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/features.h:kBhShotVtMax  game  a place in the game's object or its function table, not a count of ours
+hod/behaviour/proxy/hodproxy/features.h:kBhRequestMax  game  a place in the game's object or its function table, not a count of ours
+hod/behaviour/proxy/hodproxy/features.h:kBhPalSlots  own  the older proxy's table; this build has none of that size
+hod/behaviour/proxy/hodproxy/features.h:kAirJumpRecs  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/features.h:kMoveSaidRecs  log  lines said once or a stage: nothing but the log ends there
+hod/behaviour/proxy/hodproxy/features.h:kKickAnsRecs  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/features.h:g_kick_words[]  own  the older proxy's table; this build has none of that size
+hod/behaviour/proxy/hodproxy/features.h:kAirDashRecs  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/features.h:g_jump_src[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/features.h:g_bmo_rec[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/features.h:g_bh_hurt[]  own  one for each thread of the game that is inside the call at once: it has 6
+hod/behaviour/proxy/hodproxy/features.h:g_bh_cancel_hit[]  own  one for each player's whip that a script cancelled and that still swings: 6 players
+hod/behaviour/proxy/hodproxy/features.h:g_bh_cancel_query[]  own  one for each thread of the game that is inside the call at once: it has 6
+hod/behaviour/proxy/hodproxy/features.h:g_bh_mp[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/features.h:g_bh_handling[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/features.h:g_bh_noload[]  own  one for each thread of the game that is inside the call at once: it has 6
+hod/behaviour/proxy/hodproxy/features.h:g_bh_nogive[]  own  one for each thread of the game that is inside the call at once: it has 6
+hod/behaviour/proxy/hodproxy/features.h:g_bh_body_scope[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/features.h:s_seen[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/features.h:g_bh_ability[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/features.h:g_vl_slot[]  own  one for each thread of the game that is inside the call at once: it has 6
+hod/behaviour/proxy/hodproxy/hub.h:kMaxHooks  own  OpenHoD's own hooks and features, made in its source; a start with too many says so and is caught by the tests
+hod/behaviour/proxy/hodproxy/hub.h:kMaxChain  own  OpenHoD's own hooks and features, made in its source; a start with too many says so and is caught by the tests
+hod/behaviour/proxy/hodproxy/hub.h:kMaxFeatures  own  OpenHoD's own hooks and features, made in its source; a start with too many says so and is caught by the tests
+hod/behaviour/proxy/hodproxy/hub.h:kMaxLate  own  OpenHoD's own hooks and features, made in its source; a start with too many says so and is caught by the tests
+hod/behaviour/proxy/hodproxy/hub.h:g_st_log[]  log  lines said once or a stage: nothing but the log ends there
+hod/behaviour/proxy/hodproxy/hub.h:kMaxThunks  own  OpenHoD's own hooks and features, made in its source; a start with too many says so and is caught by the tests
+hod/behaviour/proxy/hodproxy/hub.h:kMaxLateRows  own  OpenHoD's own hooks and features, made in its source; a start with too many says so and is caught by the tests
+hod/behaviour/proxy/hodproxy/lastrects.h:kSlots  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/ovl_list.h:kTextMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/ovl_raster.h:kLines  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/padmap.h:g_owner[]  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/roster_core.h:kSeats  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/widemap.h:kSlots  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/behaviour/bh_aiview.h:kRecs  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_anchor.h:kAnchorMaxSeconds  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_api.h:kCastKindMax  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_api.h:kItemKindMax  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_basemotions.h:kMotionMaxAction  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_basemotions.h:kMaxBaseMotions  own  the older proxy's count; here the table grows (bh_grow.h)
+hod/behaviour/proxy/hodproxy/behaviour/bh_budget.h:kBudgetOwners  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/behaviour/bh_bytes.h:kBinMaxValues  guard  the form of one WebAssembly module or call, checked before it runs; far past what a compiler writes
+hod/behaviour/proxy/hodproxy/behaviour/bh_castroute.h:kMaxRemaps  game  the free state slots of a character's code: 16 at most
+hod/behaviour/proxy/hodproxy/behaviour/bh_character_api.h:g_char_forced[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/behaviour/bh_character_api.h:kMaxMirror  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/behaviour/bh_character_api.h:kStreamQueue  guard  frames of one player's input that wait for a copy: a quarter of a second
+hod/behaviour/proxy/hodproxy/behaviour/bh_character_api.h:g_local_held[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/behaviour/bh_character_api.h:kVelMax  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_character_api.h:len>1024  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_charcommand.h:kMaxInput  game  the game's own command input: 20 values kept, 8 to a row
+hod/behaviour/proxy/hodproxy/behaviour/bh_colview.h:kRecs  own  the first room: it grows
+hod/behaviour/proxy/hodproxy/behaviour/bh_data.h:kDataMaxDepth  guard  levels of nesting: a broken or hostile file
+hod/behaviour/proxy/hodproxy/behaviour/bh_data.h:kMaxDataFiles  own  the older proxy's count; here the table grows (bh_grow.h)
+hod/behaviour/proxy/hodproxy/behaviour/bh_data.h:kDataMaxNumber  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_dbgstats.h:kStatRows  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_dbgstats.h:kMeasureMax  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_dbgstats.h:kPanelRing  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_dbgstats.h:kPanelWatchRows  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_debugdraw.h:kDebugTextMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_debugdraw.h:kWatchMax  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_debugdraw.h:kWatchValueMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_debugview.h:kMaxCellsCall  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_debugview.h:g_dv_last_read[]  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_debugview.h:kMaxCellRuns  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_debugview.h:kMaxRayCells  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_debugx.h:kDxFieldsMax  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_debugx.h:kDxJsonMax  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_debugx.h:kDxStatsJsonMax  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_deferred.h:kDeferOwners  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/behaviour/bh_deferred.h:g_owner_number[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/behaviour/bh_draw_api.h:kSpriteBlocks  own  blocks and hash heads of a table that grows
+hod/behaviour/proxy/hodproxy/behaviour/bh_draw_api.h:kMaxDrawList  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_drawlist.h:kDrawOwners  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/behaviour/bh_enemies.h:kMaxDeathTicks  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_enemies.h:kMaxShotCategory  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_enemyscript.h:kMax  format  letters of one name
+hod/behaviour/proxy/hodproxy/behaviour/bh_events.h:kMaxTicksPerFrame  own  how often or how long something is tried or kept; everything gets its turn
+hod/behaviour/proxy/hodproxy/behaviour/bh_events.h:kMaxPlayers  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/behaviour/bh_events.h:kEquipSlots  game  the game's 15 equipment slots and 4 skill slots a set
+hod/behaviour/proxy/hodproxy/behaviour/bh_events.h:n>256  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_feed.h:kLines  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_feed.h:kSlots  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_fill.h:kMaxFills  own  the older proxy's count; here the table grows (bh_grow.h)
+hod/behaviour/proxy/hodproxy/behaviour/bh_fill.h:kFillMaxSeconds  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_game_api.h:g_stone_end[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/behaviour/bh_game_api.h:g_hurt_rate[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/behaviour/bh_game_api.h:kMaxListPlayers  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/behaviour/bh_history.h:kHistoryPlayers  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/behaviour/bh_hurtbox.h:kHurtboxSlots  own  the older proxy's count; here the table grows (bh_grow.h)
+hod/behaviour/proxy/hodproxy/behaviour/bh_hurtbox.h:kTouchSlots  own  the older proxy's count; here the table grows (bh_grow.h)
+hod/behaviour/proxy/hodproxy/behaviour/bh_hurtbox.h:kTouchRepeatMax  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_inputsup.h:kSuppressPlayers  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/behaviour/bh_inputsup.h:kSuppressMaxReads  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_inputsup.h:kHoldMax  own  the older proxy's count; here the table grows (bh_grow.h)
+hod/behaviour/proxy/hodproxy/behaviour/bh_inputsup.h:kHoldWindowMax  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_inputsup.h:kHoldGenMax  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_loader.h:g_feature_dir[]  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_menudraw.h:kMenuDrawMax  own  the older proxy's count; here the table grows (bh_grow.h)
+hod/behaviour/proxy/hodproxy/behaviour/bh_menuitems.h:g_mitems_head[]  own  blocks and hash heads of a table that grows
+hod/behaviour/proxy/hodproxy/behaviour/bh_menuitems.h:kMenuValueChars  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_menutext.h:kMenuTextMax  own  the older proxy's count; here the table grows (bh_grow.h)
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kMaxNetOwners  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kMaxHostChars  game  the four free seats 12-15 of older mods; a character with a UUID has a run id, any number of them
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kMaxGrants  own  the older proxy's count; here the table grows (bh_grow.h)
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kMaxScriptStates  game  the free state slots of a character's code: 16 at most
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kMaxCharCommands  game  the game's command numbers 0-63, each once
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kMaxCharMotions  game  more than a character's motion table has: 311 at most
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kMaxMotionMap  game  more than a character's motion table has: 311 at most
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kMaxMapPlayers  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kMaxBorrowFields  game  every word of the largest ctrl once: 848 bytes
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kMaxBorrowRemaps  game  every state a character has, once
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kMaxCharMech  game  more than there are mechanic groups (26)
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kMaxModPreloads  own  the older proxy's count; here the table grows (bh_grow.h)
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kModBudgetLogCap  log  lines said once or a stage: nothing but the log ends there
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kLogLineMax  log  lines said once or a stage: nothing but the log ends there
+hod/behaviour/proxy/hodproxy/behaviour/bh_mod.h:kModMustLogCap  log  lines said once or a stage: nothing but the log ends there
+hod/behaviour/proxy/hodproxy/behaviour/bh_modlock.h:kMaxModDepth  guard  levels of nesting: a broken or hostile file
+hod/behaviour/proxy/hodproxy/behaviour/bh_move.h:kSpeedMaxPct  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_move.h:kJumpMaxK  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_move.h:kAttackMaxK  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_move.h:kGravMaxK  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_move.h:kGravMaxV  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_move.h:kKickMaxK  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_move.h:kRegenMax  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_netval.h:kNvDepth  guard  levels of nesting: a broken or hostile file
+hod/behaviour/proxy/hodproxy/behaviour/bh_panel.h:kPanelLines  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_record.h:kRecMax  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_record.h:kRecNameMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_record.h:kRecLineMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_record.h:len>512  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_reload.h:kCarryMaxDepth  guard  levels of nesting: a broken or hostile file
+hod/behaviour/proxy/hodproxy/behaviour/bh_sharedstore.h:kSharedKeyMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_sharedstore.h:kSharedStrMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_skill_api.h:kStatusMax  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_skill_api.h:kStatusSecondsMax  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_skill_api.h:g_martial[]  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md)
+hod/behaviour/proxy/hodproxy/behaviour/bh_solid.h:kSolidMaxTicks  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_solid.h:kSolidBoxMax  own  cells of one call and mods that have a line in the stage's numbers; the cells of all calls are not counted
+hod/behaviour/proxy/hodproxy/behaviour/bh_sound.h:kCueMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_sound.h:kVoiceTagMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_stable.h:kBlocks  own  blocks and hash heads of a table that grows
+hod/behaviour/proxy/hodproxy/behaviour/bh_store.h:kStoreMaxKeys  guard  keys of one mod's save file, which is at most 1 MB
+hod/behaviour/proxy/hodproxy/behaviour/bh_store.h:kStoreKeyMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_store.h:kStoreStrMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_store.h:kStoreMaxFrom  guard  other mods whose save one mod takes over; the Mod Loader says so
+hod/behaviour/proxy/hodproxy/behaviour/bh_store.h:kStoresTxtLineMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_strike.h:kStrikeKeyMax  game  the bits a hit's key has
+hod/behaviour/proxy/hodproxy/behaviour/bh_strike.h:kMaxEnemyBoxes  own  the first room: it grows
+hod/behaviour/proxy/hodproxy/behaviour/bh_strike.h:kStatusSecondsMaxStrike  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/behaviour/proxy/hodproxy/behaviour/bh_trace.h:kTraceMax  view  a debug view's rows, or what one debug call answers
+hod/behaviour/proxy/hodproxy/behaviour/bh_trace.h:kTraceNameMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasm_aot.h:g_aot_dir[]  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmcheck.h:kWasmMaxPages  guard  the form of one WebAssembly module or call, checked before it runs; far past what a compiler writes
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmcheck.h:kWasmMaxFuncs  guard  the form of one WebAssembly module or call, checked before it runs; far past what a compiler writes
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmcheck.h:kWasmMaxImports  guard  the form of one WebAssembly module or call, checked before it runs; far past what a compiler writes
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmcheck.h:kWasmMaxTypes  guard  the form of one WebAssembly module or call, checked before it runs; far past what a compiler writes
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmcheck.h:kWasmMaxLocals  guard  the form of one WebAssembly module or call, checked before it runs; far past what a compiler writes
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmcheck.h:kWasmMaxDepth  guard  levels of nesting: a broken or hostile file
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmcheck.h:len>1024  guard  the form of one WebAssembly module or call, checked before it runs; far past what a compiler writes
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmcheck.h:len>10000  guard  the form of one WebAssembly module or call, checked before it runs; far past what a compiler writes
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmpure.h:kPureMaxFrameLocals  guard  the form of one WebAssembly module or call, checked before it runs; far past what a compiler writes
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmpure.h:kPureMaxPages  guard  the form of one WebAssembly module or call, checked before it runs; far past what a compiler writes
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmtrace.h:kSrcMapMaxEntries  guard  the form of one WebAssembly module or call, checked before it runs; far past what a compiler writes
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmtrace.h:kSrcMapMaxSources  guard  the form of one WebAssembly module or call, checked before it runs; far past what a compiler writes
+hod/behaviour/proxy/hodproxy/behaviour/bh_wasmtrace.h:kSrcMapNameMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/behaviour/proxy/hodproxy/behaviour/bh_weaponclip.h:kWeaponClipPlayers  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/bossroom/bossroom.cpp:kSeats  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/chars/charpack.cpp:g_logged.size()>=4096  log  lines said once or a stage: nothing but the log ends there
+hod/chars/commands_game.cpp:kRows  game  the game's own command input: 20 values kept, 8 to a row
+hod/chars/commands_game.cpp:kMaxHistory  game  the game's own command input: 20 values kept, 8 to a row
+hod/chars/commands_game.cpp:kMaxRows  game  the game's command numbers 0-63, each once
+hod/chars/equip.h:kRowCount  game  the game's 15 equipment slots and 4 skill slots a set
+hod/chars/groups.h:kStockSlots  game  the game's 15 equipment slots and 4 skill slots a set
+hod/chars/groups.h:kMaxName  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/chars/looks.cpp:kMaxBody  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/chars/looks.cpp:kMaxStem  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/chars/looks_picker.h:kRowsShown  view  what one page shows; the rest scrolls
+hod/chars/looks_stage.cpp:kPlayerSlots  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/chars/palette.h:kKeep  view  what one page shows; the rest scrolls
+hod/chars/palette_name.h:kRows  view  what one page shows; the rest scrolls
+hod/chars/palette_name.h:kMaxLetters  view  what one page shows; the rest scrolls
+hod/chars/palette_name.h:kMaxBytes  view  what one page shows; the rest scrolls
+hod/chars/palette_pixels.cpp:kMaxSide  guard  a bigger frame is no body
+hod/chars/palette_rows.cpp:kRows  game  a palette row's number is one byte in the game's draw
+hod/chars/select.h:kSlotChars  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/chars/select.h:kStockRows  game  the game's 16 character numbers and one-byte ids; mod characters stand beside them
+hod/chars/sets.cpp:kDeviceSlots  game  XInput: 4 pads, and room
+hod/chars/sets.h:kSlots  game  the game's 15 equipment slots and 4 skill slots a set
+hod/chars/sets.h:kV1Sets  format  the first version of the save's chunk
+hod/grab/grab.h:kMaxEvents  guard  grabs of 6 players between two frames; a call past it is told so
+hod/grab/grab_game.cpp:kThingMost  own  px: a candle's box corner further than this from its place is no corner of it
+hod/ids/ids_game.h:kMaxConflictNotices  log  lines said once or a stage: nothing but the log ends there
+hod/ids/json_min.h:kMaxDepth  guard  levels of nesting: a broken or hostile file
+hod/ids/officialdlc.h:kContentNameMax  game  the bytes the console keeps of a package's name
+hod/ids/uuid.h:kKindCount  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/items/icons.h:kMaxPageHeight  game  a texture's size; a package may have any number of pages
+hod/items/icons_game.cpp:kMountMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/items/icons_game.cpp:kPathMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/items/items.h:kTypeCount  game  a value's range (a time, a speed, a number of the game), not a number of things
+hod/items/items_save.h:kEquipSlots  game  the game's 15 equipment slots and 4 skill slots a set
+hod/items/items_save.h:kEquipChars  game  the game's 16 character numbers and one-byte ids; mod characters stand beside them
+hod/items/itemtable.h:kMaxWeaponFiles  game  the sprite files the game loads for one weapon
+hod/items/martial.h:kRows  game  the game's own page, keys, render lists or shaders
+hod/items/wcat.cpp:kMaxName  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/items/weapon_files.cpp:said.size()>=256  log  lines said once or a stage: nothing but the log ends there
+hod/items/weapon_files.cpp:kCount  game  a number of the game: an ability, a place in a file
+hod/items/weapon_files.h:kMaxPath  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/items/weapon_files.h:kMaxStem  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/levelevents/levelevents.cpp:kSeats  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/levelrules/admit.h:kRowsKept  game  the game's own number, kept to know where ours begins
+hod/levelrules/levelrules.cpp:features.size()>=4096  guard  a table not set up yet, or a broken file
+hod/levelrules/levelrules.cpp:g_stage[]  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/levelrules/needed.cpp:kPoolName  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/levelrules/paths.cpp:g_stage[]  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/levelrules/paths.cpp:features.size()>=4096  guard  a table not set up yet, or a broken file
+hod/levelrules/paths_core.h:kHopTries  own  how often or how long something is tried or kept; everything gets its turn
+hod/net/history.h:kSlots  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/net/loadout_wire.h:kStockSlots  game  the game's 15 equipment slots and 4 skill slots a set
+hod/net/loadout_wire.h:kMaxLen  format  the length of one message of the game (10 bits); more goes in more messages
+hod/net/ports_player.cpp:g_last_place[]  game  one for each number a member of the game's session can have: one byte in its messages
+hod/net/ports_player.cpp:kMaxRecordBytes  guard  a table not set up yet, or a broken file
+hod/net/ports_types11_16.cpp:kCap  format  the length of one message of the game (10 bits); more goes in more messages
+hod/platform/longpaths.h:kShortPathChars  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/platform/wincompat.h:name.size()>=260  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/play/play_game.cpp:kEndHoldMax  own  how often or how long something is tried or kept; everything gets its turn
+hod/play/replay_ids.h:kEquipSlots  game  the game's 15 equipment slots and 4 skill slots a set
+hod/ports/bignumbers.cpp:kMost  game  the game's own number, kept to know where ours begins
+hod/ports/drawlayers.cpp:g_layers[]  game  the game's own page, keys, render lists or shaders
+hod/ports/drawlayers.h:kStockCap  game  the game's own number, kept to know where ours begins
+hod/ports/entitytable.h:kStockRows  game  the game's own number, kept to know where ours begins
+hod/ports/entitytable.h:kCap  game  a place in the game's object or its function table, not a count of ours
+hod/ports/filetable.h:kRecords  own  the records made at boot; it grows while the game runs
+hod/ports/loading_page.h:kMaxAsks  own  how often or how long something is tried or kept; everything gets its turn
+hod/ports/match_page.h:kRows  game  the rows of the game's own page after Co-op or Survival
+hod/ports/offscreen.cpp:kShaderCount  game  the game's own page, keys, render lists or shaders
+hod/ports/offscreen.cpp:kMostCorners  game  the game's own page, keys, render lists or shaders
+hod/ports/page_types.h:kForkTypeCount  game  the game's own page, keys, render lists or shaders
+hod/ports/page_types.h:kSettingsStockRows  game  the game's own number, kept to know where ours begins
+hod/ports/palette_late_game.cpp:kSlots  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+hod/ports/row_page.cpp:kVtSlots  game  a place in the game's object or its function table, not a count of ours
+hod/ports/save_record.cpp:kKillSlots  format  kill counts in the old save: the game's own 256 words
+hod/ports/save_record.cpp:kMasterySlots  format  mastery words of a character and kind in the old save: the game's own 50
+hod/ports/savefile.cpp:kMaxName  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/ports/soundcues.h:kRingOrders  game  the game's own number, kept to know where ours begins
+hod/ports/soundlists.h:kRingSlots  game  the game's own number, kept to know where ours begins
+hod/ports/soundlists.h:kKeptFree  game  the game's own number, kept to know where ours begins
+hod/ports/stagelist.h:kPicturesKept  own  a cache of the last pictures shown: every other one is asked for again when its row is picked
+hod/ports/stagelist.h:kStockSlots  game  the game's own number, kept to know where ours begins
+hod/ports/sysmenu.cpp:kStockRows  game  the game's own page, keys, render lists or shaders
+hod/quitstage/quitstage.cpp:kSeats  game  one for each player: the game's own table of the members' scores has 6 rows (GameData +19408)
+hod/quitstage/quitstage.cpp:kLimit  own  how often or how long something is tried or kept; everything gets its turn
+hod/scriptenemy/body.cpp:kMost  format  letters of one name, path or text: the game's own buffers, or a text's form
+hod/scriptenemy/body.h:kSlots  game  a place in the game's object or its function table, not a count of ours
+hod/scriptenemy/dlccopy.cpp:kMostSays  log  a script's me:say lines in the log, as the copies of base-game enemies have it: one in every frame must not fill the disk
+hod/scriptenemy/dlccopy.cpp:kSlots  game  a place in the game's object or its function table, not a count of ours
+hod/scriptenemy/modshots.cpp:kLimit  game  a place in the game's object or its function table, not a count of ours
+hod/scriptenemy/shot.h:kShotSlots  game  a place in the game's object or its function table, not a count of ours
+hod/spawn/spawn.h:kNameMax  format  letters of one name, path or text: the game's own buffers, or a text's form
+online/discord/discord_rpc.cpp:kMaxDepth  guard  levels of nesting: a broken or hostile file
+online/discord/discord_rpc.h:kMaxMembers  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+online/game/bossorders_game.cpp:kMostBytes  game  the longest message the game's own send takes (82441518: length + 2 up to 1022)
+online/game/chain.h:kMaxName  format  a player's name in a notice, in bytes: names have 15 letters at most
+online/game/chsync.h:kMaxSaid  log  lines said once or a stage: nothing but the log ends there
+online/game/chsync_game.cpp:kHoldLimit  guard  messages that wait although the game takes them every frame
+online/game/chsync_game.cpp:kAskMax  own  how often or how long something is tried or kept; everything gets its turn
+online/game/code_session.cpp:kMaxHeld  guard  connection messages that wait for the relay's address, a second or so; the library sends a lost one again
+online/game/ctl.h:kMaxCodeRoomMessage  guard  no mods or chapters over a room by code (the user's rule); the Mod Loaders' own words there are small
+online/game/desync.h:kMaxPlayers  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+online/game/desync_game.cpp:kOwnerSendLogLimit  log  lines said once or a stage: nothing but the log ends there
+online/game/desync_game.cpp:kBadLogLimit  log  lines said once or a stage: nothing but the log ends there
+online/game/desync_game.cpp:kOwnerLogLimit  log  lines said once or a stage: nothing but the log ends there
+online/game/desync_game.cpp:kEaseLogLimit  log  lines said once or a stage: nothing but the log ends there
+online/game/est.h:kNearMax  own  how often or how long something is tried or kept; everything gets its turn
+online/game/est.h:kTrackMax  own  how often or how long something is tried or kept; everything gets its turn
+online/game/gamesock.cpp:kInboxLimit  guard  messages that wait although the game takes them every frame
+online/game/gamesock.cpp:kMaxDatagram  format  one message of a lobby, a socket or Discord
+online/game/grabsync_game.cpp:kQueueMax  guard  grabs of 6 players between two frames; a call past it is told so
+online/game/grabsync_game.cpp:kLogMax  log  lines said once or a stage: nothing but the log ends there
+online/game/hostctx.h:kRegistrantMax  format  one message of a lobby, a socket or Discord
+online/game/idsync.h:kMaxPerPart  format  entries of one message: a longer table goes in as many as it takes
+online/game/idsync.h:kMaxPartBytes  format  bytes of one message: a longer table goes in as many as it takes
+online/game/label.h:kMaxLabel  format  letters of one name, path or text: the game's own buffers, or a text's form
+online/game/netlimits.h:kMaxGimmickArgs  guard  arguments of one stage event in a message: the game's own event holds no more, a bigger one is refused
+online/game/lobby.cpp:kMaxProperties  format  one message of a lobby, a socket or Discord
+online/game/lobby.cpp:kMaxContexts  format  one message of a lobby, a socket or Discord
+online/game/lobby.cpp:kMaxName  format  letters of one name, path or text: the game's own buffers, or a text's form
+online/game/lobby.cpp:kMaxQosData  format  one message of a lobby, a socket or Discord
+online/game/members_guest.cpp:kCount  game  a place in the game's object or its function table, not a count of ours
+online/game/members_guest.cpp:kSlots  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+online/game/members_guest.cpp:kMaxMembers  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+online/game/modmsg.h:kMaxName  format  letters of one name, path or text: the game's own buffers, or a text's form
+online/game/modmsg_game.h:kKeptValues  guard  messages that wait although the game takes them every frame
+online/game/modsync.h:kMaxPartBytes  format  one message of a lobby, a socket or Discord
+online/game/nettap.h:kStockQueueDepth  own  how many frames a remote player's messages are spread over
+online/game/nettap.h:kMaxQueueDepth  own  how many frames a remote player's messages are spread over
+online/game/palsync.h:kAskMax  own  how often or how long something is tried or kept; everything gets its turn
+online/game/pipe.cpp:s.queue.size()>256  guard  one client of the game API: a call past it is told so, and lists come in parts (from / next) or with numbers that show a gap
+online/game/portmap.cpp:size>1100  format  the longest message PCP allows (RFC 6887, 7)
+online/game/pred.h:kStampKeep  own  how often or how long something is tried or kept; everything gets its turn
+online/game/reltypes.h:kMaxLen  format  the length of one message of the game (10 bits); more goes in more messages
+online/game/seedwait.h:kLimit  own  how often or how long something is tried or kept; everything gets its turn
+online/game/steam_session.cpp:kMaxMembers  game  one for each player: the game seats 6 (OPENHOD_PLAYERS_LIMIT.md), the engine has room for 16
+online/link/link_gns.cpp:kNumLanes  format  one message of a lobby, a socket or Discord
+online/link/steam/link_steam.cpp:kNumLanes  format  one message of a lobby, a socket or Discord
+online/mesh/mesh.cpp:kMaxUnknownLinks  guard  messages that wait although the game takes them every frame
+online/mesh/mesh.cpp:kMaxEndpoint  format  letters of one name, path or text: the game's own buffers, or a text's form
+online/mesh/mesh.cpp:kMaxJoinKey  format  letters of one name, path or text: the game's own buffers, or a text's form
+online/room/client.cpp:kMaxCommands  guard  the host's words to the room server that wait while the line is broken; it lets in 6
+online/room/client.cpp:kMaxFaults  guard  broken messages of the room server on one connection; the next one ends it, and a new one is made
+online/room/door.cpp:kMostWords  format  the room server takes 8 messages of somebody who only knocks (OPENHOD_ROOM_CODE_INTERFACE.md)
+online/room/door.cpp:kMostAnswersAgain  guard  how often the host answers a repeated word of somebody who knocks
+online/room/door.cpp:kMostFaults  guard  messages of one player that can't be opened: an honest game sends none
+online/room/door.cpp:kMostAtDoor  guard  the room server lets 6 play and 4 wait
+online/room/message.h:kMaxDepth  guard  levels of nesting: a broken or hostile file
+online/room/message.h:kMaxListed  format  members in one room: the room server's own most, those away included
+online/room/message.h:kMaxData  format  one message between two players: the room server's own most
+online/room/message.h:kMaxPassText  guard  letters of a relay pass; Cloudflare's have about 100
+online/room/socket.h:kMaxServerText  format  one message of the room server: its own most
+online/room/socket.h:kMaxServerWaiting  guard  messages that wait although the game takes them every frame
+online/room/ws_other.cpp:kMaxQueue  guard  messages that wait although a thread of their own sends them
+online/room/ws_winhttp.cpp:kMaxQueue  guard  messages that wait although a thread of their own sends them

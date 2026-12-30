@@ -131,8 +131,8 @@ def main():
     a = ap.parse_args()
 
     src = "stage00_00"
-    meta, sfg, sbg, shit = load_cells(src)
-    brick = pick_solid_tile(src, sfg, shit)
+    meta, sfg, sbg, shapes = load_cells(src)
+    brick = pick_solid_tile(src, sfg, shapes)
     ref = lambda tile, bg=False: (1 << 24) | (0x800000 if bg else 0) | tile  # noqa: E731
 
     fg = np.zeros((H, W), np.uint32)

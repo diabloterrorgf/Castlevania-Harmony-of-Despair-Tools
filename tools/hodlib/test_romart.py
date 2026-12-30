@@ -27,9 +27,10 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import cotm_enemy_art as ea, dumps, gamepaths, hodmod, ooe_glyphs as og, resrecipes, romart  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 FAILS = []
-GAME = os.path.join(REPO, "recomps", "wrexxial", "game")
+GAME = gamefiles.GAME
 EXE = os.path.join(GAME, "harmonyrecomp.exe")
 CONTENT = os.path.join(GAME, "user", "0000000000000000", gamepaths.TITLE_ID, "00000002")
 OOE_ZIP = os.path.join(REPO, "Castlevania - Order of Ecclesia (USA) (En,Fr).zip")
@@ -144,6 +145,25 @@ def synthetic():
     m["sprites"].append(dict(m["sprites"][0], opd="p_Two.opd", col="c_Two.col", pages=["f_Mine_1.csr"]))
     refused(lambda: romart.parse(m), "twice", "a page name another sprite's stem gives")
 
+    print("-- a sprite's own animations (hodlib/moveart.py)")
+    OWN = {"move_art.json": "files/me/move_art.json", "slash.png": "files/me/slash.png"}
+
+    def with_own(own):
+        m = minimal()
+        m["sprites"][0].update(anims={"count": 1, "tail": 0, "default": [[0, 4]]}, own=own)
+        return m
+    po = romart.parse(with_own(OWN))
+    outs = romart.outputs(po)
+    check(po["sprites"][0]["own"] == OWN and romart.parse(json.loads(json.dumps(po))) == po and
+          set(romart.carried(po)) == set(OWN.values()) and
+          outs["f_Minem00.csr"] == ("package", "data/enemy/Mine/f_Minem00.csr"), "parsed, carried, its pages named")
+    for own, what in (({"slash.png": "files/me/slash.png"}, "no spec"), ({"move_art.json": "files/a"}, "no picture"),
+                      (dict(OWN, **{"a b.png": "files/x"}), "a bad animation name"),
+                      (dict(OWN, **{"slash.png": "files/../x.png"}), "a path with .."),
+                      (dict(OWN, **{"slash.png": 5}), "a path that is a number"), (["x"], "a list")):
+        refused(lambda: romart.parse(with_own(own)), "own is", "own: " + what)
+    bad(lambda m: m["sprites"][0].update(own=OWN), "own needs", "own animations on a sprite without anims")
+
     print("-- resrecipes (rom-sprite)")
     for bad_value in ({"rom": []}, dict(minimal(), sources={"e": {"format": []}}),
                       dict(minimal(), sprites=[dict(minimal()["sprites"][0], frames=[{"src": ["e"], "frame": 0}])])):
@@ -176,7 +196,7 @@ def synthetic():
 def game_reader():
     if not os.path.isfile(EXE) or not os.path.isdir(CONTENT):
         return None
-    gd = hodmod._wrexxial_game_data(EXE)
+    gd = hodmod.exe_game_data(EXE)
     stack = hodmod.Stack(gd, None, CONTENT)
 
     def read(rel):   # (as resrecipes.made's: a path under data/, or an official DLC's dlc:NN/data/...)
@@ -272,7 +292,7 @@ def main():
     notes()
     read = game_reader()
     if read is None:
-        print("skip: the dev Wrexxial game is not here (%s): the golden checks need its rbc08 files and DLC 04" % EXE)
+        print("skip: the older PC build is not here (%s): the golden checks need its rbc08 files and DLC 04" % EXE)
     else:
         golden_ooe(read)
         golden_cotm(read)

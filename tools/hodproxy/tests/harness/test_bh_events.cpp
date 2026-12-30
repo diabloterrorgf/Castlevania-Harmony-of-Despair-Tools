@@ -136,7 +136,7 @@ static void test_events() {
   ev_player_update(0.016);
   CHECK(gint(ma, "frames") == 0 && wi(mb, "frames") == 0, "frame: nothing before the first mark");
 
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   CHECK(gint(ma, "starts") == 1 && wi(mb, "starts") == 1, "stage_start: both mods");
   CHECK(wi(mb, "starts2") == 1, "stage_start: a handler whose slot a registration shifted still runs (by seq)");
   CHECK(ma->mod.nhandlers == 8 && mb->wasm[0]->nhandlers == 6, "stage_start: handlers registered in it");
@@ -178,7 +178,7 @@ static void test_events() {
 
   // a stage event whose lock stays busy fails that mod closed
   ma->mod.lock.owner.store(1);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   ma->mod.lock.owner.store(0);
   CHECK(ma->mod.off.load() && logged("its lock was busy for 100 ms at stage_start"), "lock: a stage event fails closed");
   reset();
@@ -219,7 +219,7 @@ static void test_wasm_on_rules() {
   write_text(a + "\\main.lua", "hod.on('stage_start', function() local x = 0 for i = 1, 500000 do x = x + i end ok = 1 end)");
   run("md");
   LoadedMod* md = find("md");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   CHECK(md && !md->mod.off.load() && gint(md, "ok") == 1, "stage_start: the load budget (500k loop fits)");
   reset();
 }
@@ -259,7 +259,7 @@ static void test_players() {
   lua_getglobal(mp->lua->L, "bad2");
   CHECK(!lua_toboolean(mp->lua->L, -2) && !lua_toboolean(mp->lua->L, -1), "players: filter player 5 / false refused");
   lua_pop(mp->lua->L, 2);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   for (int i = 0; i < 3; i++) pframe();
   CHECK(gint(mp, "g") == 3, "players: the global frame once per frame (not per player)");
   lua_getglobal(mp->lua->L, "gp");
@@ -270,7 +270,7 @@ static void test_players() {
   ev_player_update(1.0 / 60, 0x1000, 0);   // (a player update without a new mark: its own frame only)
   CHECK(gint(mp, "g") == 3 && gint(mp, "pt") == 7, "players: an unmarked update runs only its player's events");
   ev_stage_end();
-  ev_stage_start();   // (registers a handler filtered on the last stage's handle)
+  ev_stage_enter(); ev_stage_start();   // (registers a handler filtered on the last stage's handle)
   for (int i = 0; i < 2; i++) pframe();
   CHECK(gint(mp, "nkeys") == 4, "players: the next stage gives new handles");
   CHECK(gint(mp, "stale_runs") == 0, "players: a handle from the last stage matches nothing");
@@ -302,7 +302,7 @@ static void test_objects() {
   lua_getglobal(L, "bad");
   CHECK(!lua_toboolean(L, -1), "objects: filter kind 'boss' refused");
   lua_pop(L, 1);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   ev_obj_spawn(0x3000, K_ENEMY);
   ev_obj_spawn(0x4000, K_SHOT);
   CHECK(gint(mo, "sp") == 0, "objects: a pushed event waits for the frame point");
@@ -351,18 +351,52 @@ static void test_objects() {
   uint64_t h4 = obj_find(0x3000);
   CHECK(h3 && h4 && h3 != h4 && !handle_get(g_handles, h3, K_NONE, nullptr),
         "objects: a spawn over a lost remove gets a new handle (the old one stale)");
-  // the queue: 1024 per frame, the rest dropped
+  // the queue grows (T-recomp-fork-nolimit-script-tables b; 1,024 before, the rest dropped): 5,000 events in one frame
+  // all run, none dropped
   int before = (int)gint(mo, "sp");
-  for (uint32_t i = 0; i < 1100; i++) ev_obj_spawn(0x100000 + i * 16, K_SHOT);
+  for (uint32_t i = 0; i < 5000; i++) ev_obj_spawn(0x100000 + i * 16, K_SHOT);
   frame(1.0 / 60);
-  CHECK(gint(mo, "sp") - before == 1024 && g_objq_dropped == 76, "objects: 1024 events per frame, the rest dropped");
-  // stage_end: queued events and every handle go
+  CHECK(gint(mo, "sp") - before == 5000 && g_objq.dropped == 0 && g_objq.left() == 0, "objects: 5,000 events in one frame all run");
+  int rm0 = (int)gint(mo, "rm");
+  for (uint32_t i = 0; i < 5000; i++) ev_obj_remove(0x100000 + i * 16);
+  frame(1.0 / 60);
+  CHECK(gint(mo, "rm") - rm0 == 5000 && obj_find(0x100000) == 0 && obj_find(0x100000 + 4999 * 16) == 0,
+        "objects: and their 5,000 removes (the handles released)");
+  // drained in parts: a frame whose script budget is spent runs none and keeps them, in order, for the next frame
+  before = (int)gint(mo, "sp");
+  for (uint32_t i = 0; i < 3000; i++) ev_obj_spawn(0x200000 + i * 16, K_ACTOR);
+  budget_engine_set(g_budget_frame.load() + 1, kEngineFrameCost);   // (the next frame's budget already spent)
+  frame(1.0 / 60);
+  CHECK(gint(mo, "sp") == before && g_objq.left() == 3000 && obj_find(0x200000) == 0,
+        "objects: a frame with its budget spent keeps the events for the next");
+  ev_obj_spawn(0x300000, K_ACTOR);
+  frame(1.0 / 60);
+  CHECK(gint(mo, "sp") - before == 3001 && g_objq.left() == 0 && obj_find(0x200000 + 2999 * 16) && obj_find(0x300000),
+        "objects: the next frame runs them all, the later push after them (none lost)");
+  // an event waits at most one frame: put off once, it runs at the next drain even when that frame's budget is spent too
+  // (its handlers then refused, as any handler past the budget)
+  for (uint32_t i = 0; i < 10; i++) ev_obj_spawn(0x310000 + i * 16, K_ACTOR);
+  budget_engine_set(g_budget_frame.load() + 1, kEngineFrameCost);
+  frame(1.0 / 60);
+  for (uint32_t i = 0; i < 5; i++) ev_obj_spawn(0x320000 + i * 16, K_ACTOR);
+  budget_engine_set(g_budget_frame.load() + 1, kEngineFrameCost);
+  frame(1.0 / 60);
+  CHECK(g_objq.left() == 5 && obj_find(0x310000 + 9 * 16) && !obj_find(0x320000),
+        "objects: events put off once run at the next drain whatever its budget; newer ones wait");
+  frame(1.0 / 60);
+  CHECK(g_objq.left() == 0 && obj_find(0x320000 + 4 * 16), "objects: and the newer ones the frame after");
+  // stage_end: queued events, the drain's rest and every handle go
+  for (uint32_t i = 0; i < 4; i++) ev_obj_spawn(0x330000 + i * 16, K_ACTOR);
+  budget_engine_set(g_budget_frame.load() + 1, kEngineFrameCost);
+  frame(1.0 / 60);   // (4 put off)
   ev_obj_spawn(0x5000, K_ENEMY);
   uint64_t hp = obj_find(0x1000);
   ev_stage_end();
-  CHECK(g_objq_n == 0 && obj_find(0x1000) == 0 && !handle_get(g_handles, hp, K_NONE, nullptr) &&
-            g_objq_dropped == 0 && logged("76 object events dropped"),
-        "objects: stage_end clears the queue and releases every handle (the drops logged)");
+  g_objq.take();
+  CHECK(g_objq.queued() == 0 && g_objq.left() == 0 && obj_find(0x1000) == 0 && !handle_get(g_handles, hp, K_NONE, nullptr) &&
+            g_objq.dropped == 0,
+        "objects: stage_end clears the queue and the drain's rest and releases every handle");
+  Sleep(1100);   // (the 8,000 handles released above are reused after 1 s: test_registry needs nearly all 65,536)
   reset();
 }
 
@@ -383,7 +417,7 @@ static void test_wasm_objects() {
     printf("%s", g_log.c_str());
     return;
   }
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   ev_obj_spawn(0x3000, K_ENEMY);
   ev_obj_spawn(0x4000, K_SHOT);
   ev_obj_spawn(0x1000, K_PLAYER);
@@ -399,9 +433,10 @@ static void test_wasm_objects() {
   CHECK(wi(m, "hit5_n") == 1 && wi(m, "hit5_strike") == 0, "wasm hit, 5 arguments: a hit not made by a strike gives 0");
   {   // (parity 2a: a strike's hit gives the 5-argument handler the strike's WASM handle, as strike() returns it)
     const uint32_t slot = 7, gen = 0x123;
-    uint64_t sh = handle_make(g_handles, K_STRIKE, m->mod.index, 0x1000, slot << 20 | gen, 0);
+    while (g_strikes.n <= slot) g_strikes.add();
+    uint64_t sh = handle_make(g_handles, K_STRIKE, m->mod.index, 0x1000, strike_packed(slot, gen), 0);
     g_strikes[slot].used = true, g_strikes[slot].gen = gen, g_strikes[slot].h = sh;
-    ev_obj_hit(0x1000, K_PLAYER, 0x3000, K_ENEMY, 2.0f, 0, slot << 20 | gen);
+    ev_obj_hit(0x1000, K_PLAYER, 0x3000, K_ENEMY, 2.0f, 0, strike_packed(slot, gen));
     frame(1.0 / 60);
     CHECK(sh && wi(m, "hit5_n") == 2 && wi(m, "hit5_strike") == wasm_handle(sh) && wi(m, "hit_n") == 2,
           "wasm hit, 5 arguments: the strike's handle (wasm_handle); the 4-argument handler still runs");
@@ -433,7 +468,7 @@ static void test_hp() {
   CHECK(run("mh") == 1, "hp: the mod loads");
   LoadedMod* mh = find("mh");
   if (!mh || !mh->lua) return;
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   // the frame mark drains the queue (the stage loads before any player update)
   ev_obj_spawn(0x3000, K_ENEMY);
   ev_frame_mark();
@@ -488,7 +523,7 @@ static void test_input() {
   lua_getglobal(L, "bad");
   CHECK(!lua_toboolean(L, -1), "input: only player and character filter keys");
   lua_pop(L, 1);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   uint32_t h, pr, rl;
   bool c;
   auto in = [&](uint32_t held, uint32_t p0, uint32_t r0) {
@@ -533,13 +568,37 @@ static void test_registry() {
       handle_release(g_handles, h, now_ms());
     }
   }
-  CHECK(ok && g_nobjs == 1 && g_ntombs <= kObjSlots / 8 && obj_find(0x7000) == keep,
-        "registry: 40000 objects made and removed: lookups right, removed slots cleaned");
-  uint32_t made = 0;
-  for (uint32_t i = 0; i < kObjSlots; i++) made += obj_get(0x900000 + i * 4, K_SHOT) != 0;
-  CHECK(made == kObjMax - 1 && g_nobjs == kObjMax, "registry: full at three quarters (the rest refused)");
+  CHECK(ok && g_nobjs == 1 && g_ntombs <= g_nslots / 8 && obj_find(0x7000) == keep && g_nslots == kObjSlots0,
+        "registry: 40000 objects made and removed: lookups right, removed slots cleaned, table not grown");
+  // (T-recomp-fork-bh-registry-grow: the table grows past the old 3072; every object found, kinds and marks kept)
+  static uint64_t hs[20000];
+  ok = true;
+  for (uint32_t i = 0; i < 20000 && ok; i++)
+    ok = (hs[i] = obj_get(0x900000 + i * 4, i % 3 ? K_SHOT : K_ENEMY, -1, i % 7 == 0 ? 1 : 0)) != 0;
+  CHECK(ok && g_nobjs == 20001 && g_nslots == 32768, "registry: 20000 more objects all made (table doubled to 32768)");
+  ok = obj_find(0x7000) == keep;
+  for (uint32_t i = 0; i < 20000 && ok; i++) {
+    Kind kd = K_NONE;
+    ok = obj_find(0x900000 + i * 4, &kd) == hs[i] && kd == (i % 3 ? K_SHOT : K_ENEMY) &&
+         obj_adopt_early(0x900000 + i * 4, hs[i]) == (i % 7 == 0);
+  }
+  CHECK(ok, "registry: all 20001 found after growing, with their kinds and early marks");
+  for (uint32_t i = 0; i < 20000; i += 2) handle_release(g_handles, obj_forget(0x900000 + i * 4), now_ms());
+  ok = g_nobjs == 10001 && g_ntombs <= g_nslots / 8;
+  for (uint32_t i = 0; i < 20000 && ok; i++) ok = obj_find(0x900000 + i * 4) == (i % 2 ? hs[i] : 0);
+  CHECK(ok, "registry: half forgotten: the rest found, the forgotten gone, tombs cleaned");
+  // (the bound is the engine's handle table: a full one refuses cleanly, the registry stays right)
+  uint32_t made = 0, refused_at = 0;
+  for (uint32_t i = 0; i < 200000 && !refused_at; i++) {
+    if (obj_get(0x2000000 + i * 4, K_SHOT)) made++;
+    else refused_at = 0x2000000 + i * 4;
+  }
+  CHECK(refused_at && g_nobjs == 10001 + made && g_nobjs <= 65535 && g_nslots <= kObjSlotsMax &&
+            obj_find(refused_at) == 0 && obj_find(0x7000) == keep && obj_find(0x900004) == hs[1],
+        "registry: the handle table full refuses cleanly (0), nothing else lost");
   obj_release_all();
-  CHECK(g_nobjs == 0 && g_ntombs == 0, "registry: released");
+  CHECK(g_nobjs == 0 && g_ntombs == 0 && obj_find(0x7000) == 0, "registry: released");
+  Sleep(1100);   // (the released handles are reused after 1 s: the later tests need them)
 }
 
 
@@ -592,7 +651,7 @@ static void test_blocking() {
   LoadedMod* m = find("mb2");
   if (!m || !m->lua) return;
   CHECK(gint(m, "el_fire") == 0x100 && gint(m, "src_regen") == 2, "blocking: hod.elements and hod.mp_sources");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   double amt;
   uint32_t bits;
   bool cancel;
@@ -738,7 +797,7 @@ static void test_skills() {
   }
   CHECK(gint(m, "kind_glyph") == 6 && gint(m, "equip_screen") == MS_EQUIP, "skills: hod.cast_kinds, hod.menu_screens");
   CHECK(ev_draw_body_wanted(), "draw_body: wanted (registered at load)");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   lua_getglobal(L, "late_draw");
   CHECK(!lua_toboolean(L, -1), "draw_body: refused in stage_start");
   lua_pop(L, 1);
@@ -837,7 +896,7 @@ static void test_update_around() {
   lua_getglobal(m->lua->L, "bad");
   CHECK(!lua_toboolean(m->lua->L, -1), "update: filter kind refused");
   lua_pop(m->lua->L, 1);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   auto upd = [](uint32_t g, int32_t i, double dt) {
     ev_before_update(dt, g, i);
     ev_player_update(dt, g, i);
@@ -858,7 +917,7 @@ static void test_update_around() {
   lua_pop(m->lua->L, 1);
   ev_player_update(1.0 / 60, 0x1000, 0);
   ev_stage_end();
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   ev_frame_mark();
   upd(0x1000, 0, 1.0 / 60);
   upd(0x2000, 1, 1.0 / 60);
@@ -872,7 +931,7 @@ static void test_cast_miss() {
   write_text(a + "\\behaviour.txt", "api 1\nlua main\n");
   write_text(a + "\\main.lua", "hod.on('cast', function() error('boom') end, {miss = 'refuse', filter = {kind = 6}})\n");
   CHECK(run("mc3") == 1, "cast miss: the mod loads");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   LoadedMod* m = find("mc3");
   if (!m || !m->lua) return;
   m->mod.lock.owner.store(1);   // (another worker holds the mod's lock: the chain gets its declared miss, lock-free)
@@ -913,7 +972,7 @@ static void test_wasm_skills() {
   CHECK(wi(m, "skills_on") == 6, "wasm skills: six registrations");
   m->mod.loading = false;
   CHECK(ev_has(EV_CAST) && ev_has(EV_MENU) && !ev_has(EV_HURT), "wasm skills: ev_has sees WASM handlers");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   CHECK(ev_cast(0x1000, 0, 6, 3, 1) == CAST_REFUSE && ev_cast(0x1000, 0, 6, 4, 1) == CAST_HANDLED &&
             ev_cast(0x1000, 0, 6, 1, 1) == CAST_NATIVE && wi(m, "casts") == 3,
         "wasm skills: cast answers refuse / handled / native");
@@ -971,7 +1030,7 @@ static void test_items() {
   write_text(b2 + "\\behaviour.txt", "api 1\nlua main\nitem 13 71\n");
   write_text(b2 + "\\main.lua", "x = 1\n");
   CHECK(run("mi,mj") == 2, "items: both mods load");
-  CHECK(g_wants_items.load() && g_nitem_rows == 2 && item_row_owner(13, 71) == 1 && item_row_owner(13, 5) < 0,
+  CHECK(g_wants_items.load() && g_item_rows.size() == 2 && item_row_owner(13, 71) == 1 && item_row_owner(13, 5) < 0,
         "items: the item rows and the boot flag");
   LoadedMod* m = find("mi");
   if (!m || !m->lua) return;
@@ -984,7 +1043,7 @@ static void test_items() {
   lua_getglobal(L, "kinds_ok");
   CHECK(lua_toboolean(L, -1), "items: hod.item_kinds");
   lua_pop(L, 1);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   lua_getglobal(L, "late");
   CHECK(!lua_toboolean(L, -1), "items: miss= refused in stage_start");
   lua_pop(L, 1);
@@ -1058,8 +1117,30 @@ static void test_voice_language() {
   CHECK(vl("SOM4") == 1 && vl("SOM46") == 1, "voice: a tag not set is tried without its trailing digits");
   CHECK(vl("ALC") == 0 && vl("ALC6") == 0, "voice: a later call replaces an earlier one");
   CHECK(vl("C13") == -1, "voice: \"game\" set for a tag keeps it from \"*\"");
+  CHECK(vl("C131") == -1 && vl("C136") == -1 && vl("C1") == 1,
+        "voice: a host seat's cue with the player's number (VX_C131_ATK1) is that seat's");
   CHECK(vl("DEATH") == 1 && vl("MAJO") == 1 && vl("C12") == 1, "voice: \"*\" for every tag not set");
   CHECK(g_nvtags.load() == 4, "voice: one row per tag");
+  CHECK(voice_lang_of("C131", 4, false) == 1 && voice_lang_of("C13", 3, false) == -1,
+        "voice: seat 131's tag on Character Select is not seat 13's (no player's number after it)");
+  {   // (any number of tags: one per mod character and language)
+    Mod& vm = m->mod;
+    const bool was = vm.loading;
+    vm.loading = true;
+    const char* why = nullptr;
+    bool all = true;
+    char t[16];
+    for (int i = 0; i < 1000; i++) {
+      int tn = snprintf(t, sizeof t, "Q%08XQ", i);
+      all = voice_language_set(vm, t, (size_t)tn, i & 1, &why) && all;
+    }
+    vm.loading = was;
+    for (int i = 0; i < 1000; i++) {
+      int tn = snprintf(t, sizeof t, "Q%08XQ", i);
+      all = all && voice_lang_of(t, (size_t)tn) == (i & 1);
+    }
+    CHECK(all && !why && g_nvtags.load() == 1004 && vl("SOMA") == 1 && vl("ALC") == 0, "voice: 1000 more tags, each its own language");
+  }
   frame(0.016, 1);
   CHECK(gint(m, "late") == 0, "voice: refused once the mod has loaded");
   CHECK(vtag("VX_SOMA", 3, 4) && vtag("VXJ_SOM_ATK1", 4, 3) && vtag("VX_SOMA.xsb", 3, 4) &&
@@ -1071,7 +1152,7 @@ static void test_voice_language() {
             !voice_name_tag("VX__X", &p, &k) && !voice_name_tag("VX_ABCDEFGHIJKLMNOP_X", &p, &k) &&
             !voice_name_tag("V", &p, &k),
         "voice: not voice names");
-  g_nvtags.store(0), g_vlang_others.store(-1), g_vlang_on.store(false);   // (the next tests start without a choice)
+  g_vtags.store(nullptr), g_nvtags.store(0), g_vlang_others.store(-1), g_vlang_on.store(false);   // (the next tests start without a choice)
   reset();
 }
 
@@ -1099,8 +1180,40 @@ static void reload_ask(const char* lines) {
 }
 static void next_stage() {
   ev_stage_end();
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
 }
+#ifdef HOD_FORK_HOST
+// A mod with shots by name (T-recomp-fork-enemy-slots step 6.3): its declarations, and so the places its WebAssembly shot
+// values hold, stay through a reload; one that changes a preload line is refused
+static void test_reload_shots() {
+  const std::string d = mod_dir("rs"), kLines = "api 1\ndebug 1\nlua main\nenemy a module dll/enemy/dll_rs.dll beside\npreload a shot s\n"
+                                                "preload a 11 1\npreload a 11 2\npreload a 11 3\npreload a 11 4\n"
+                                                "shot s module dll/shot/dllshotrs.dll beside\n";
+  write_text(d + "\\behaviour.txt", kLines);
+  write_text(d + "\\main.lua", "v = 1");
+  CHECK(run("rs") == 1 && g_nenemy_decls == 2 && g_nenemy_preloads == 5, "reload shots: the mod loads, five preload lines");
+  LoadedMod* m = find("rs");
+  if (!m || g_nenemy_decls != 2) return;
+  const EnemyDecl e0 = g_enemy_decls[0], e1 = g_enemy_decls[1];
+  auto same = [&] {
+    return g_nenemy_decls == 2 && g_nenemy_preloads == 5 && !memcmp(&e0, &g_enemy_decls[0], sizeof e0) && !memcmp(&e1, &g_enemy_decls[1], sizeof e1) &&
+           enemy_preload(e0, 0).shot == 1 && enemy_preload(e0, 4).id == 4;
+  };
+  ev_stage_enter(); ev_stage_start();
+  write_text(d + "\\main.lua", "v = 2");
+  reload_ask("rs 1 stage\n");
+  g_log.clear();
+  next_stage();
+  CHECK(logged("rs: reload 1: done") && gint(m, "v") == 2 && same(), "reload shots: the same lines: done, the declarations stay");
+  write_text(d + "\\behaviour.txt", kLines + "preload a 11 5\n");
+  reload_ask("rs 2 stage\n");
+  g_log.clear();
+  next_stage();
+  CHECK(logged("rs: reload 2: refused") && logged("its enemies and shots") && gint(m, "v") == 2 && same(),
+        "reload shots: a preload line more: refused, nothing changes");
+  ev_stage_end();
+}
+#endif
 static void test_reload() {
   std::string a = mod_dir("rl"), b = mod_dir("rw"), c = mod_dir("rn");
   DeleteFileA((g_root + "\\behaviour\\reload.txt").c_str());
@@ -1130,7 +1243,7 @@ static void test_reload() {
   LoadedMod* rn = find("rn");
   if (!rl || !rw || !rn || !rl->lua || rw->nwasm != 1) return;
   CHECK(rl->manifest && rl->manifest_len == strlen(kMan) && rl->declared, "reload: the start's behaviour.txt is kept");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame(1.0 / 60);
   CHECK(gint(rl, "v") == 1 && gint(rl, "n") == 1 && gint(rl, "frames") == 1, "reload: version 1 runs");
   CHECK(wi(rw, "frames") == 1 && wi(rw, "starts") == 1, "reload: the WASM mod runs");
@@ -1305,7 +1418,7 @@ static bool lua_true(LoadedMod* m, const char* expr) {
 }
 static int live_timers(const Mod& m) {
   int n = 0;
-  for (const Timer& t : m.timers.t) n += t.id != 0 && !t.dead;
+  for (int i = 0; i < m.timers.cap; i++) n += m.timers.t[i].id != 0 && !m.timers.t[i].dead;
   return n;
 }
 static void test_hot_reload() {
@@ -1328,7 +1441,7 @@ static void test_hot_reload() {
   ModStore* st = hr->mod.store;
   st->loaded = st->ready = true;
   st->status = SS_OK;
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   for (int i = 0; i < 3; i++) frame(1.0 / 60);
   CHECK(gint(hr, "count") == 3 && smap_find(st->live, "saved", 5) >= 0, "hot: version 1 runs and saves");
 
@@ -1410,6 +1523,7 @@ static void test_hot_reload() {
   frame(1.0 / 60);
   int nh0 = hr->mod.nhandlers, tm0 = live_timers(hr->mod);
   size_t mem0 = 0;
+  const uint64_t graves_t0 = now_ms();
   for (int i = 0; i < 100; i++) {
     write_text(a + "\\main.lua", hot_src(100 + i));
     char line[64];
@@ -1428,8 +1542,9 @@ static void test_hot_reload() {
   CHECK(handle_count(g_handles, hr->mod.index, -1, K_TIMER) <= 1, "hot: no handles pile up");
   CHECK(mem1 <= mem0 + 64 * 1024, "hot: the mod's memory count stays flat over 100 reloads");
   if (mem1 > mem0 + 64 * 1024) printf("  (memory %zu -> %zu)\n", mem0, mem1);
-  CHECK(graves >= 100 && graves <= 120, "hot: one grave per reload (two per rollback), freed later");
-  if (graves > 120) printf("  (%d graves)\n", graves);
+  const uint64_t graves_took = now_ms() - graves_t0;   // (a busy PC: past kGraveMs the first ones are freed already, as they should)
+  CHECK((graves >= 100 || graves_took >= kGraveMs) && graves <= 120, "hot: one grave per reload (two per rollback), freed later");
+  if (graves < 100 || graves > 120) printf("  (%d graves, 100 reloads took %llu ms)\n", graves, (unsigned long long)graves_took);
   graves_sweep(true);
   CHECK(g_graves == nullptr && gint(hr, "count") >= 1, "hot: the graves free, the mod still runs");
   CHECK(smap_find(st->live, "saved", 5) >= 0 && hr->mod.store == st, "hot: the saved value survives 100 reloads");
@@ -1495,7 +1610,7 @@ static void test_record() {
   static uint8_t fake_base[16];
   g_game_base.store(fake_base);
   g_game.field = rec_field;
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   uint32_t h, pr, rl;
   bool c;
   auto in = [&](uint32_t guest, uint32_t held) {
@@ -1587,6 +1702,13 @@ static bool dx_field(uint8_t*, uint32_t p, int field, double* out) {
   if (field == PF_NUMBER) return *out = p == 0x1000 ? 0 : 1, true;
   return false;
 }
+#ifdef HOD_FORK_HOST   // (a message goes on the side channel, no game call; a whole number is 9 bytes packed)
+#define NET_CALLS(n) 0
+#define NET_SIZE "9"
+#else
+#define NET_CALLS(n) (n)
+#define NET_SIZE "2"
+#endif
 static int g_dx_spawn_events;
 static bool dx_call(void*, uint8_t*, GameFn fn, const uint64_t* a, int n, const double*, uint64_t* r3, double* f1) {
   if (fn == GF_SPAWN_EVENT && n >= 8 && a[2] == 11 && a[3] == 1) {   // (the game sends a mod message to every machine)
@@ -1688,7 +1810,7 @@ static void test_debugx() {
   g_game.field = dx_field;
   g_game.call = dx_call;
   g_game.hooks = dx_hooks;
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   static int ctx_tag;
   uint32_t h, pr, rl;
   bool c;
@@ -1735,11 +1857,11 @@ static void test_debugx() {
   lua_Integer mi = lua_tointeger(L, -1);
   lua_pop(L, 1);
   CHECK(mi >= 1000 && mi < 20000, "measure: the loop's instructions");
-  CHECK(lua_eval_str(L, "SENT") == "true" && g_dx_spawn_events == 2, "net: sent (and the WASM mod's)");
-  CHECK(logged("dx: [info] ") && logged(" net send: name=ping value=42 size=2 from=p1: sent"), "net: the send's line");
+  CHECK(lua_eval_str(L, "SENT") == "true" && g_dx_spawn_events == NET_CALLS(2), "net: sent (and the WASM mod's)");
+  CHECK(logged("dx: [info] ") && logged(" net send: name=ping value=42 size=" NET_SIZE " from=p1: sent"), "net: the send's line");
   upd();   // (the message comes back: drained at the frame)
   CHECK(lua_eval_str(L, "GOT .. ' ' .. GOT_FROM") == "42 0", "net: the handler got it");
-  CHECK(logged(" net recv: name=ping value=42 size=2 from=p1 (local)"), "net: the receive's line");
+  CHECK(logged(" net recv: name=ping value=42 size=" NET_SIZE " from=p1 (local)"), "net: the receive's line");
   in(0x1000, 32);
   CHECK(lua_eval_str(L, "LASTMARK") == "false" && logged("dx: limit: hod.debug.mark: 16 names"), "mark: 16 names, then false");
   in(0x1000, 64);
@@ -1771,6 +1893,7 @@ static void test_debugx() {
             fj.find("{\"name\":\"int\",\"value\":33,") != std::string::npos,
         "WASM debug_fields: the JSON list");
   CHECK(wi(dw, "nsmall") == nf, "WASM debug_fields: a small buffer gets the size");
+  CHECK(wi(dw, "ngone") == 2, "WASM debug_fields: a handle whose object has gone: an empty list, no trap");
   std::string hj = wasm_str(dw, "hooks_ptr", wi(dw, "nhooks"));
   CHECK(hj == "{\"base\":\"host:charlotte\",\"module\":\"seat 13\",\"entries\":[{\"name\":\"constructor\",\"status\":\"ok\"},"
               "{\"name\":\"try_hurt\",\"status\":\"ok\"},{\"name\":\"no_floor\",\"status\":\"missing\"},{\"name\":\"martial_query\","
@@ -1779,7 +1902,7 @@ static void test_debugx() {
   CHECK(wasm_str(dw, "bases_ptr", wi(dw, "nbases")).rfind("[\"host:simon\",", 0) == 0 && wi(dw, "nbad") == -1,
         "WASM debug_hooks: the bases; an unknown base -1");
   CHECK(wi(dw, "unmarked") == -1 && wi(dw, "marked") == 1 && wi(dw, "measured") >= 300, "WASM mark / measure");
-  CHECK(wi(dw, "net") == 1 && wi(dw, "sent") == 1 && logged("dw: [info] ") && logged(" net send: name=pong value=7 size=2 from=p1: sent"),
+  CHECK(wi(dw, "net") == 1 && wi(dw, "sent") == 1 && logged("dw: [info] ") && logged(" net send: name=pong value=7 size=" NET_SIZE " from=p1: sent"),
         "WASM debug_net and its send line");
   int32_t ns = wi(dw, "do_stats");
   std::string sj = wasm_str(dw, "stats_ptr", ns);
@@ -1796,6 +1919,88 @@ static void test_debugx() {
   g_game_base.store(nullptr);
   reset();
 }
+
+#ifdef HOD_FORK_HOST
+// hod.net between two mods whose ids have one hash (bh_loader.h net_tag_give): each has a number of its own and hears only its
+// own messages; the other PC's records come with our numbers (online/game/modsync.h)
+static uint32_t g_nt_tag, g_nt_sent;
+static bool nt_call(void*, uint8_t*, GameFn fn, const uint64_t* a, int n, const double*, uint64_t* r3, double*) {
+  if (r3) *r3 = 0;
+  if (fn != GF_SPAWN_EVENT || n < 8) return false;
+  g_nt_tag = (uint32_t)a[6];
+  ev_net_seen((uint32_t)a[0], (uint32_t)a[1], (uint32_t)a[6], (uint32_t)a[7]);
+  return true;
+}
+static void test_net_tags() {
+  std::string one, two;
+  std::vector<std::string> seen(0x8000);
+  for (int i = 0; two.empty(); i++) {
+    std::string id = "nt-" + std::to_string(i);
+    std::string& s = seen[net_hash16(id.c_str(), id.size()) & 0x7FFF];
+    if (s.empty()) s = id;
+    else one = s, two = id;
+  }
+  const char* lua = "GOT = 0 N = 0\n"
+                    "hod.on('input', function(p, held) if held == VAL then SENT = hod.net.send(p, 'ping', held) end end)\n"
+                    "hod.net.on('ping', function(s, v) GOT = v N = N + 1 end)\n";
+  const std::string ids[2] = {one, two};
+  for (int i = 0; i < 2; i++) {
+    std::string d = mod_dir(ids[i].c_str());
+    write_text(d + "\\behaviour.txt", "api 1\nlua main\n");
+    write_text(d + "\\main.lua", (i ? "VAL = 32\n" : "VAL = 16\n") + std::string(lua));
+  }
+  for (int order = 0; order < 2; order++) {
+    CHECK(run((order ? two + "," + one : one + "," + two).c_str()) == 2, "net tags: both mods load");
+    LoadedMod *a = find(one.c_str()), *b = find(two.c_str());
+    if (!a || !b || !a->lua || !b->lua) return;
+    LoadedMod* first = order ? b : a;
+    uint32_t ta = net_mod_tag(a->mod), tb = net_mod_tag(b->mod);
+    CHECK(net_id_tag(a->mod) == net_id_tag(b->mod) && ta != tb && (ta & 0x8000) && (tb & 0x8000), "net tags: two numbers");
+    CHECK(net_mod_tag(first->mod) == net_id_tag(first->mod), "net tags: the first one's is its hash, as always");
+    CHECK(logged("another mod's id has the same hash"), "net tags: the log says so");
+    GameBridge saved = g_game;
+    static uint8_t fake_base[16];
+    static int ctx_tag;
+    g_game_base.store(fake_base);
+    g_game.field = dx_field;
+    g_game.call = nt_call;
+    g_net_sent = [](uint32_t tag) { g_nt_sent = tag; };
+    g_net_data_send = [](uint32_t tag, const char*, size_t, const uint8_t*, size_t) { return g_nt_tag = tag, 0; };
+    ev_stage_enter(); ev_stage_start();
+    auto upd = [&]() {
+      GameScope scope(&ctx_tag, fake_base);
+      ev_frame_mark();
+      ev_player_update(1.0 / 60, 0x1000, 0);
+      ev_player_update(1.0 / 60, 0x2000, 1);
+    };
+    auto press = [&](uint32_t held) {
+      {
+        GameScope scope(&ctx_tag, fake_base);
+        uint32_t h = held, pr = held, rl = 0;
+        bool c = false;
+        ev_input(0x1000, 0, &h, &pr, &rl, &c);
+      }
+      upd();
+      upd();
+    };
+    upd();
+    press(16);
+    CHECK(g_nt_tag == ta && g_nt_sent == ta && gint(a, "GOT") == 16 && gint(b, "N") == 0, "net tags: the first mod's message");
+    press(32);
+    CHECK(g_nt_tag == tb && g_nt_sent == tb && gint(b, "GOT") == 32 && gint(a, "N") == 1, "net tags: the second mod's message");
+    NvBytes data;
+    nv_pack(data, nv_int(77));
+    CHECK(ev_net_data(0x2000, tb, "ping", 4, std::move(data)), "net tags: (from the other PC's player)");
+    upd();
+    upd();
+    CHECK(gint(b, "GOT") == 77 && gint(a, "N") == 1, "net tags: a remote message");
+    g_net_sent = nullptr, g_net_data_send = nullptr;
+    g_game = saved;
+    g_game_base.store(nullptr);
+    reset();
+  }
+}
+#endif
 
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
@@ -1820,9 +2025,15 @@ int main() {
   test_items();
   test_voice_language();
   test_reload();
+#ifdef HOD_FORK_HOST
+  test_reload_shots();
+#endif
   test_hot_reload();
   test_record();
   test_debugx();
+#ifdef HOD_FORK_HOST
+  test_net_tags();
+#endif
   printf("%d ok, %d failed\n", g_ok, g_fail);
   return g_fail ? 1 : 0;
 }

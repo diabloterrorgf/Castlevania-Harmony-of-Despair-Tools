@@ -17,11 +17,23 @@
 // (bh_engine_enter) takes locks and copies, and nothing in it raises; phase 3 builds Lua values and checks
 // bh_engine_dropped. The functions here have no lock to take: most are phase 1 then a plain push.
 #pragma once
+#include <algorithm>
+#include <bit>
 #include <cmath>
+#include <deque>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+#include <vector>
 #include "bh_data.h"
 #include "bh_game.h"
 #include "bh_objects.h"
 #include "bh_enemies.h"
+#include "bh_grow.h"      // (the tables all mods share: menu texts and pictures, fills, boxes)
+#include "bh_livemap.h"   // (bh_solid.h's cells)
+#include "bh_stable.h"    // (bh_sound.h's bank table)
 #include "bh_shared.h"
 #include "bh_lua.h"
 #include "bh_wasm.h"
@@ -29,12 +41,46 @@
 #include "bh_colview.h"   // (the debug view's capture table, namespace bhcv)
 #include "bh_aiview.h"    // (the AI view's capture table, namespace bhav)
 #include "bh_feed.h"      // (debug feeds from outside tools, namespace bhfeed)
+#include "bh_screenfit.h"   // (space "screen": screen_area, the debug draws)
 #include "../padmap.h"     // (padmap::reads: hod.key's pad buttons follow the copy's pad option)
 #include "../ovl_list.h"   // (hod.overlay's list for the proxy's overlay layer, namespace ovl: bh_overlay.h)
 
 namespace bh {
 
+#ifndef HOD_FORK_HOST
 static const int kApiVersion = 1;
+#else
+static const int kApiVersion = 2;   // (a mod's own `api` line picks its form: bh_values_api.h)
+static int api_clear_stage(lua_State* L);   // (OpenHoD's hod.clear_stage: src/hod/behaviour/bh_levelevents.h)
+static int api_skeletons_go_on(lua_State* L);   // (OpenHoD's hod.skeletons_go_on: the same file)
+static int api_next_chapter(lua_State* L);   // (OpenHoD's hod.next_chapter: the same file)
+static int api_spawn_enemy(lua_State* L);   // (OpenHoD's hod.spawn_enemy / hod.spawned: src/hod/behaviour/bh_spawn.h)
+static int api_spawned(lua_State* L);
+static int api_switch(lua_State* L);   // (OpenHoD's hod.switch .. hod.restore_blocks: src/hod/behaviour/bh_stageorder.h)
+static int api_switched(lua_State* L);
+static int api_end_survival(lua_State* L);   // (OpenHoD's hod.end_survival: src/hod/behaviour/bh_survivalend.h)
+static int api_copy_blocks(lua_State* L);
+static int api_clear_blocks(lua_State* L);
+static int api_restore_blocks(lua_State* L);
+m3ApiRawFunction(wapi_spawn_enemy);
+m3ApiRawFunction(wapi_spawned);
+static int api_enemy_info(lua_State* L);   // (OpenHoD's hod.enemy_info: src/hod/behaviour/bh_enemyinfo.h)
+static int api_pick_up_hint(lua_State* L);   // (OpenHoD's hod.pick_up_hint / hod.break_thing: src/hod/behaviour/bh_things.h)
+static int api_break_thing(lua_State* L);
+m3ApiRawFunction(wapi_enemy_info);
+static int api_grab(lua_State* L);   // (OpenHoD's hod.grab and its family: src/hod/behaviour/bh_grab.h)
+static int api_grab_offset(lua_State* L);
+static int api_throw(lua_State* L);
+static int api_release(lua_State* L);
+static int api_held(lua_State* L);
+static int api_things(lua_State* L);
+m3ApiRawFunction(wapi_grab);
+m3ApiRawFunction(wapi_grab_offset);
+m3ApiRawFunction(wapi_throw_held);
+m3ApiRawFunction(wapi_release_held);
+m3ApiRawFunction(wapi_held);
+m3ApiRawFunction(wapi_things);
+#endif
 
 // --- events -----------------------------------------------------------------------------------------------------------
 
@@ -189,13 +235,26 @@ static uint8_t event_of(const char* name) {
   return EV_NONE;
 }
 
+static const char* const kKindNames[K_MAX] = {"-",     "player", "enemy", "actor", "shot",   "strike", "hurtbox", "modifier",
+                                              "rule",  "claim",  "timer", "sound", "hazard", "result", "data",
+#ifdef HOD_FORK_HOST
+                                              "item value", "character value", "text",
+#endif
+};
+#ifdef HOD_FORK_HOST
+#include "bh_values_api.h"   // (script values: hod.item, hod.character; the calls' api 2 arguments)
+#include "bh_values_events.h"   // (an api 2 mod's events, their filters and whose a handler is)
+#endif
+
 static void events_recompute_mask(LuaMod* lm) {
   uint64_t m = 0;
   for (int i = 0; i < lm->nhandlers; i++) m |= 1ull << lm->handlers[i].event;
   lm->event_mask = m;
+  heard_changed(lm->mod);
 }
 
-// hod.on(event, fn [, {order = n, filter = {...}}]): at load or during stage_start only; at most 64 per mod
+// hod.on(event, fn [, {order = n, filter = {...}}]): at load or during stage_start only; at most 64 per mod in the older
+// proxy
 static int api_on(lua_State* L) {
   LuaMod* lm = lm_of(L);
   // phase 1: arguments (raising is allowed here)
@@ -212,12 +271,20 @@ static int api_on(lua_State* L) {
     return luaL_error(L, "hod.on('hurt_react'): this event is for a mod's host characters only");
   uint8_t ev = event_of(name);
   if (ev == EV_NONE) return luaL_error(L, "hod.on: unknown event '%s'", name);
+#ifndef HOD_FORK_HOST
+  if (ev >= EV_ROOM_CHANGED && ev <= EV_SWITCHED)   // (OpenHoD's level and grab events: no hook raises them in the proxy)
+    return luaL_error(L, "hod.on('%s'): an event of OpenHoD only", name);
+#endif
   if ((ev == EV_THINK || ev == EV_DYING) && !enemy_mod_has_any(lm->mod->index))
     return luaL_error(L, "hod.on('%s'): this mod declares no enemies (behaviour.txt enemy lines)", name);
   if (ev == EV_SHOT_THINK && !enemy_mod_has_any(lm->mod->index, true))
     return luaL_error(L, "hod.on('shot_think'): this mod declares no shots (behaviour.txt shot lines)");
   if (ev == EV_DRAW_BODY && !lm->load.loading)   // (its draw hooks are installed at boot only for mods that use it)
     return luaL_error(L, "hod.on('draw_body'): only while the mod loads");
+#ifdef HOD_FORK_HOST
+  const bhfork::Owners* who = nullptr;
+  if (lua_api2(L) && !via_net) who = api2_on_options(L, ev, name);
+#endif
   lua_Integer order = 0;
   int miss = CAST_NATIVE, result = CAST_NATIVE;
   bool item_ev = ev == EV_ITEM_USE || ev == EV_PICKUP;   // (result= and miss=: ITEM_EVENTS_RE.md §5.4)
@@ -298,6 +365,9 @@ static int api_on(lua_State* L) {
   }
   if (lm->nhandlers >= kMaxHandlers || lm->mod->nhandlers >= kMaxHandlers)
     return luaL_error(L, "hod.on: more than %d handlers", kMaxHandlers);
+  if (!array_room(lm->handlers, lm->handlers_cap, lm->nhandlers + 1) ||
+      (miss != CAST_NATIVE && !lm->cast_misses.at((size_t)lm->ncast_misses)))
+    return luaL_error(L, "hod.on: no memory for the handler");
   int filter_ref = has_filter ? luaL_ref(L, LUA_REGISTRYINDEX) : LUA_NOREF;   // (pops the filter; may raise: phase 1)
   lua_pushvalue(L, 2);
   int fn_ref = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -308,12 +378,19 @@ static int api_on(lua_State* L) {
   memmove(&lm->handlers[at + 1], &lm->handlers[at], sizeof(LuaHandler) * (size_t)(lm->nhandlers - at));
   lm->handlers[at] = {ev,     !lm->load.loading, (int32_t)order, lm->mod->reg_seq++, fn_ref,
                       filter_ref, (uint8_t)miss,  fkind,          findex,             (uint8_t)result};
+#ifdef HOD_FORK_HOST
+  lm->handlers[at].who = who;
+#endif
   lm->nhandlers++;
   lm->mod->nhandlers++;
   lm->event_mask |= 1ull << ev;
+  heard_changed(lm->mod);
   if (miss != CAST_NATIVE) {   // (at load only, one thread: the entry is complete before the count publishes it)
     LONG k = lm->ncast_misses;
     lm->cast_misses[k] = {(int32_t)order, lm->handlers[at].seq, fkind, findex, (uint8_t)miss, ev};
+#ifdef HOD_FORK_HOST
+    lm->cast_misses[k].who = who;
+#endif
     InterlockedExchange(&lm->ncast_misses, k + 1);
   }
   bh_engine_leave(L);
@@ -322,6 +399,8 @@ static int api_on(lua_State* L) {
 
 // An event argument the engine pushes outside a protected call (the unprotected-raise rule: no strings or tables)
 // (EmitArg: bh_deferred.h, which queues them)
+// (a text or table, EmitArg::VAL, is nil here: the handler's protected call makes it, nv_args_fill)
+static void nv_args_fill(lua_State* L, const EmitArg* a, int n);   // (bh_netval.h)
 static void emit_push(lua_State* L, const EmitArg& a) {
   switch (a.t) {
     case EmitArg::INT: lua_pushinteger(L, a.i); break;
@@ -364,6 +443,15 @@ static int lm_tramp_handler(lua_State* L) {
   if (i < 0 || i >= lm->nhandlers) return luaL_error(L, "hod: no handler");
   int fn_ref = lm->handlers[i].fn_ref, filter_ref = lm->handlers[i].filter_ref;   // (copies: the array may shift)
   EmitCtx* cx = (EmitCtx*)lm->emit_ctx;
+#ifdef HOD_FORK_HOST
+  if (!owners_hear(lm->handlers[i].who, lm->cur_event, (const EmitArg*)lm->emit_args, lm->emit_nargs,
+                   lm->mod->index)) {   // (api 2)
+    lua_settop(L, 0);
+    lua_pushboolean(L, 0);
+    lua_pushnil(L);
+    return 2;
+  }
+#endif
   if (filter_ref != LUA_NOREF) {
     bool ok = false;
     if (cx && cx->match) {
@@ -378,6 +466,10 @@ static int lm_tramp_handler(lua_State* L) {
       return 2;
     }
   }
+  if (lm->emit_args) nv_args_fill(L, (const EmitArg*)lm->emit_args, lm->emit_nargs);
+#ifdef HOD_FORK_HOST
+  if (lua_api2(L)) api2_event_args(L, lm->cur_event);
+#endif
   lua_rawgeti(L, LUA_REGISTRYINDEX, fn_ref);
   lua_insert(L, 1);
   lua_call(L, lua_gettop(L) - 1, 1);
@@ -390,11 +482,11 @@ static int lm_tramp_handler(lua_State* L) {
 // Releases the registry references of the mod's dead Lua timers (inside a protected call: luaL_unref writes the
 // registry); their slots become free
 static void lm_timers_release(lua_State* L, TimerSet& ts) {
-  for (int i = 0; i < kMaxTimers && ts.ndead; i++) {
+  for (int i = 0; i < ts.cap && ts.ndead; i++) {
     Timer& t = ts.t[i];
     if (t.kind != TK_LUA || !t.dead) continue;
     if (t.fn_ref != LUA_NOREF) luaL_unref(L, LUA_REGISTRYINDEX, t.fn_ref);
-    t = {};
+    timer_free(ts, i);
     ts.ndead--;
   }
 }
@@ -464,19 +556,25 @@ static int lm_emit(LuaMod* lm, uint8_t ev, const EmitArg* args, int nargs, EmitM
   return ran;
 }
 
+// lm_emit_run's next handler of ev at index from or later: one that only_seq asks for and that was there when the run
+// began (its number below end); -1: none
+static int lm_emit_next(const LuaMod* lm, uint8_t ev, int64_t only_seq, uint32_t end, int from) {
+  for (int i = from; i < lm->nhandlers; i++) {
+    const LuaHandler& h = lm->handlers[i];
+    if (h.event == ev && (int32_t)(h.seq - end) < 0 &&
+        (only_seq == -1 || h.seq == (uint32_t)only_seq || (only_seq == -2 && h.filter_ref != LUA_NOREF)))
+      return i;
+  }
+  return -1;
+}
 static int lm_emit_run(LuaMod* lm, uint8_t ev, const EmitArg* args, int nargs, EmitMatchFn match,
                        EmitResultFn on_result, void* ud, int64_t only_seq, EmitReadFn read) {
   lm->emit_failed = false;
   if (!(lm->event_mask & (1ull << ev)) || lm->mod->off.load()) return 0;
   lua_State* L = lm->L;
-  int idx[kMaxHandlers], n = 0;   // (this event's handlers now: registrations during the run wait for the next)
-  uint32_t seq[kMaxHandlers];
-  for (int i = 0; i < lm->nhandlers; i++)
-    if (lm->handlers[i].event == ev && (only_seq == -1 || lm->handlers[i].seq == (uint32_t)only_seq ||
-                                        (only_seq == -2 && lm->handlers[i].filter_ref != LUA_NOREF))) {
-      seq[n] = lm->handlers[i].seq;
-      idx[n++] = i;
-    }
+  const uint32_t end = lm->mod->reg_seq;   // (this event's handlers now: registrations during the run wait for the next)
+  int i = lm_emit_next(lm, ev, only_seq, end, 0);
+  const bool any = i >= 0;
   EmitCtx cx = {match, ud, read};
   uint8_t prev_event = lm->cur_event;
   void* prev_ctx = lm->emit_ctx;   // (a handler may emit again: nested entries)
@@ -485,12 +583,10 @@ static int lm_emit_run(LuaMod* lm, uint8_t ev, const EmitArg* args, int nargs, E
   bool prev_open = lm->reg_open;
   int ran = 0;
   bool failed = false;
-  if (n) rec_event(*lm->mod, ev, args, nargs);   // (hod.debug.record: bh_record.h)
-  for (int k = 0; k < n && !lm->mod->off.load(); k++) {
-    int i = idx[k];   // (a registration before it shifts the array: find it again by its seq)
-    if (i >= lm->nhandlers || lm->handlers[i].seq != seq[k])
-      for (i = 0; i < lm->nhandlers && lm->handlers[i].seq != seq[k]; i++) {}
-    if (i >= lm->nhandlers) continue;
+  if (any) rec_event(*lm->mod, ev, args, nargs);   // (hod.debug.record: bh_record.h)
+  while (i >= 0 && !lm->mod->off.load()) {
+    const int32_t order = lm->handlers[i].order;
+    const uint32_t seq = lm->handlers[i].seq;
     lua_pushcfunction(L, lm_tramp_handler);   // (a light C function: no allocation, the unprotected-raise rule)
     for (int a = 0; a < nargs; a++) emit_push(L, args[a]);
     lm->call_handler = i;
@@ -517,8 +613,13 @@ static int lm_emit_run(LuaMod* lm, uint8_t ev, const EmitArg* args, int nargs, E
       failed = true;
       if (ev == EV_STAGE_START && r != ENTRY_DECLARED) lm_fail_closed(lm, "a stage_start handler was stopped");
     }
+    int from = i + 1;   // (a registration in it may have shifted the list: the next is the first behind it in (order, seq))
+    if (i >= lm->nhandlers || lm->handlers[i].seq != seq)
+      for (from = 0; from < lm->nhandlers && (lm->handlers[from].order < order ||
+                     (lm->handlers[from].order == order && (int32_t)(lm->handlers[from].seq - seq) <= 0)); from++) {}
+    i = lm_emit_next(lm, ev, only_seq, end, from);
   }
-  if (n) rec_event_end(*lm->mod);
+  if (any) rec_event_end(*lm->mod);
   lm->emit_failed = failed;   // (after the loop: a nested emit inside a handler set it for its own run)
   return ran;
 }
@@ -647,6 +748,40 @@ static uint32_t bits_of(lua_State* L, int idx) {
   return bits;
 }
 
+// An option's element / status bits, checked (the value at idx; nil gives 0): bits, or a list of names, of mask's kinds
+// only. Anything else raises: a mistyped name gave 0, which a damage rule's `when` reads as "any hit"
+// (B-bh-element-name-typo). where: the call and its key, for the error
+static uint32_t bits_arg(lua_State* L, int idx, uint32_t mask, const char* where) {
+  static const char* const kBad = "%s must be hod.elements bits of the right kind, or a list of names such as {\"fire\"}";
+  idx = lua_absindex(L, idx);
+  if (lua_isnil(L, idx)) return 0;
+  int isint = 0;
+  const lua_Integer v = lua_tointegerx(L, idx, &isint);
+  if (isint) {
+    if (v & ~(lua_Integer)mask) luaL_error(L, kBad, where);
+    return (uint32_t)v;
+  }
+  if (lua_type(L, idx) != LUA_TTABLE) luaL_error(L, kBad, where);
+  const lua_Integer n = (lua_Integer)lua_rawlen(L, idx);
+  if (n > 32) luaL_error(L, "%s: more than 32 names", where);
+  uint32_t bits = 0;
+  for (lua_Integer i = 1; i <= n; i++) {
+    uint32_t bit = 0;
+    const bool str = lua_rawgeti(L, idx, i) == LUA_TSTRING;
+    if (str)
+      for (const auto& e : kElementBits)
+        if (!strcmp(lua_tostring(L, -1), e.name)) bit = e.bit & mask;
+    if (!bit) luaL_error(L, "%s: %s isn't one of its names", where, str ? lua_tostring(L, -1) : luaL_typename(L, -1));
+    bits |= bit;
+    lua_pop(L, 1);
+  }
+  if (!n) {   // ({fire = true}: keys instead of a list)
+    lua_pushnil(L);
+    if (lua_next(L, idx)) luaL_error(L, kBad, where);
+  }
+  return bits;
+}
+
 // mp_gain's source codes (hod.mp_sources): which game call gave the MP (its return address). 2 is the curse status's
 // MP drain (8244E138: the status loop's r30 == 1, vt+328 the status query, a negative amount); it was named "regen"
 // until K7 C4 prep, but natural regeneration never passes 8244E3C8 (its four exe callers: hit, curse, item, hearts):
@@ -658,6 +793,7 @@ enum MpSource : uint8_t { MPS_OTHER = 0, MPS_HIT, MPS_CURSE, MPS_ITEM, MPS_HEART
 #include "bh_draw_api.h"
 #include "bh_bytes.h"
 #include "bh_sound.h"
+#include "bh_netval.h"   // (what a mod sends to the other PCs, of any size)
 #include "bh_net.h"
 #include "bh_strike.h"
 #include "bh_fill.h"   // (v0.72 hod.enemy_fill: an enemy's flat-colour silhouette, draw-only)
@@ -874,6 +1010,10 @@ static int dv_eq(lua_State* L) {
 static int api_data(lua_State* L) {
   size_t n = 0;
   const char* name = luaL_checklstring(L, 1, &n);   // phase 1
+#ifdef HOD_FORK_HOST
+  if (lua_api2(L) && values_data_name(name, n))
+    return luaL_error(L, "hod.data: '%s' holds this start's numbers: use hod.%s(\"<name>\")", name, n == 5 ? "item" : "character");
+#endif
   const DataSet* ds = lm_of(L)->mod->data;
   int f = ds_file(ds, name, n);
   if (f < 0) {   // (lua_pushfstring has no precision: the name is cut here)
@@ -906,12 +1046,15 @@ static int api_timer_add(lua_State* L, bool every) {
   int64_t ticks = timer_ticks(s);
   if (ticks < 0) return luaL_error(L, "%s: s must be from 1/60 s to a year", what);
   TimerSet& ts = lm->mod->timers;
-  int slot = timers_free_slot(ts);
-  if (slot < 0 && ts.ndead) {
+  if (timers_free_slot(ts) < 0 && ts.ndead) {
+    if (ts.cap > 256) lm_charge(L, (size_t)ts.cap / 64);   // (the walk over a long list)
     lm_timers_release(L, ts);
-    slot = timers_free_slot(ts);
   }
-  if (slot < 0) return luaL_error(L, "%s: more than %d timers", what, kMaxTimers);
+  int slot = timers_new_slot(ts, lm->mod->mem);
+  if (slot < 0) {
+    if (ts.cap >= kMaxTimers) return luaL_error(L, "%s: more than %d timers", what, kMaxTimers);
+    return luaL_error(L, "%s: no memory left for another timer (the mod's 16 MB)", what);
+  }
   lua_pushvalue(L, 2);
   int ref = luaL_ref(L, LUA_REGISTRYINDEX);
   // phase 2: the timer (plain C); kept only if the outermost entry ends without a stop (timers_settle)
@@ -921,6 +1064,7 @@ static int api_timer_add(lua_State* L, bool every) {
   t.id = ts.next_id++;
   if (!ts.next_id) ts.next_id = 1;
   t.kind = TK_LUA;
+  ts.any.store(true, std::memory_order_relaxed);
   t.stage = !lm->load.loading;
   t.pending = true;
   ts.npending++;
@@ -938,6 +1082,7 @@ static int api_every(lua_State* L) { return api_timer_add(L, true); }
 static int api_cancel(lua_State* L) {
   lua_Integer id = luaL_checkinteger(L, 1);
   TimerSet& ts = lm_of(L)->mod->timers;
+  if (ts.cap > 256) lm_charge(L, (size_t)ts.cap / 64);   // (the walk over a long list)
   int i = id > 0 && id <= (lua_Integer)UINT32_MAX ? timers_find(ts, (uint32_t)id) : -1;
   if (i < 0 || ts.t[i].kind != TK_LUA) {
     lua_pushboolean(L, 0);
@@ -955,6 +1100,7 @@ static int lm_tramp_timer(lua_State* L) {
   int ref = lm->call_ref;
   lm->call_ref = LUA_NOREF;
   if (ref == LUA_NOREF) return luaL_error(L, "hod: no timer");
+  if (lm->val_args) nv_args_fill(L, (const EmitArg*)lm->val_args, lm->val_nargs);   // (a state's display: bh_character.h)
   lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
   lua_insert(L, 1);
   lua_call(L, lua_gettop(L) - 1, 0);
@@ -965,6 +1111,7 @@ static int lm_tramp_timer(lua_State* L) {
 // (Lua: a survivable time stop keeps an `every`; an error or fatal stop turns the mod off; WASM: any trap does). A
 // timer made or cancelled by an earlier one in the same tick is seen: the list is re-checked by id. lm: the mod's Lua
 // state, or null (its Lua timers then wait). From the tick drain point only (never inside an entry).
+static bool timer_due_before(const TimerDue& a, const TimerDue& b) { return a.due != b.due ? a.due < b.due : a.id < b.id; }
 static void timers_run(Mod& m, LuaMod* lm) {
   if (m.off.load()) return;
   TimerSet& ts = m.timers;
@@ -973,25 +1120,22 @@ static void timers_run(Mod& m, LuaMod* lm) {
     lua_pushcfunction(lm->L, lm_tramp_timer_sweep);
     lm_call(lm, 0, 0, kHandlerBudget, kHandlerCpuMs);
   }
-  struct Due {
-    int64_t due;
-    uint32_t id;
-  } due[kMaxTimers];
-  int n = 0;
-  for (int i = 0; i < kMaxTimers; i++) {
+  int n = 0, used = 0;
+  bool sorted = true;
+  for (int i = 0; i < ts.cap; i++) {
     const Timer& t = ts.t[i];
+    used += t.kind != TK_FREE;
     if (t.kind == TK_FREE || t.dead || t.pending || (t.kind == TK_LUA && !lm) || t.due > ts.now) continue;
-    Due d = {t.due, t.id};
-    int k = n++;
-    while (k > 0 && (due[k - 1].due > d.due || (due[k - 1].due == d.due && due[k - 1].id > d.id))) {
-      due[k] = due[k - 1];
-      k--;
-    }
-    due[k] = d;
+    if (!array_room(ts.due, ts.due_cap, n + 1)) break;   // (no memory: the rest at the next tick)
+    ts.due[n] = {t.due, t.id, i};
+    sorted = sorted && (!n || timer_due_before(ts.due[n - 1], ts.due[n]));
+    n++;
   }
+  if (!sorted) std::sort(ts.due, ts.due + n, timer_due_before);
+  if (!used) ts.any.store(false, std::memory_order_relaxed);   // (none left: bh_events.h skips the mod until it makes one)
   for (int k = 0; k < n && !m.off.load(); k++) {
-    int i = timers_find(ts, due[k].id);
-    if (i < 0) continue;
+    const int i = ts.due[k].slot;
+    if (!timer_is(ts, i, ts.due[k].id)) continue;
     Timer t = ts.t[i];   // (a copy: the slot may be killed or reused by the call)
     // an every is rescheduled now; an after stays live (hod.cancel sees it) but can't fire again until it is killed
     // after its call, or retried at the next tick when the call couldn't enter (stack headroom, a busy runtime)
@@ -1010,10 +1154,9 @@ static void timers_run(Mod& m, LuaMod* lm) {
                             kHandlerCpuMs) == WCALL_DECLARED;
     }
     if (!t.period) {
-      int j = timers_find(ts, t.id);   // (gone if the call cancelled it)
-      if (j >= 0) {
-        if (declared && !m.off.load()) ts.t[j].due = ts.now + 1;
-        else timer_kill(ts, j);   // (Lua keeps its reference until the next release)
+      if (timer_is(ts, i, t.id)) {   // (gone if the call cancelled it)
+        if (declared && !m.off.load()) ts.t[i].due = ts.now + 1;
+        else timer_kill(ts, i);   // (Lua keeps its reference until the next release)
       }
     }
   }
@@ -1021,13 +1164,18 @@ static void timers_run(Mod& m, LuaMod* lm) {
 
 // --- hod.vars (spec §5.10, v0.16/v0.17) --------------------------------------------------------------------------------
 // hod.vars(h) -> a proxy for the object's own table (players, enemies, actors, shots): v.key, v.key = value (any Lua
-// value of the mod's state), pairs(v), #v; at most 64 keys per object (v0.3 B). The tables live in the registry
+// value of the mod's state), pairs(v), #v; at most 64 keys per object in the older proxy (v0.3 B). The tables live in the registry
 // ("hod.vars": handle -> table, "hod.vars.n": handle -> key count), keyed by the handle's value (index + generation),
 // so a reused slot never sees an old object's vars; the engine drops an object's vars when it is removed
 // (lm_vars_purge; players keep theirs across death and revive). The proxy hands out no reference to the table itself.
 
-static const char* const kVarsMt = "hod.vars";
+// (the proxies' metatable has its own registry name: under "hod.vars", the store's, dropping the store took it along)
+static const char* const kVarsMt = "hod.vars.mt";
+#ifdef HOD_FORK_HOST   // (OpenHoD: they are in the mod's 16 MB)
+static const int kVarsMaxKeys = INT32_MAX;
+#else
 static const int kVarsMaxKeys = 64;
+#endif
 struct VarsProxy {
   uint64_t h;
 };
@@ -1036,6 +1184,7 @@ static bool vars_kind_ok(Kind k) { return k == K_PLAYER || k == K_ENEMY || k == 
 
 // Pushes the object's vars table, or nil when it has none and !create (inside a protected call)
 static void vars_push_store(lua_State* L, uint64_t h, bool create) {
+  if (create) lm_of(L)->has_vars.store(true, std::memory_order_relaxed);
   if (lua_getfield(L, LUA_REGISTRYINDEX, "hod.vars") != LUA_TTABLE) {
     lua_pop(L, 1);
     lua_newtable(L);
@@ -1184,6 +1333,22 @@ static void lm_vars_purge(LuaMod* lm, uint64_t h) {
   lm_call(lm, 1, 0, kHandlerBudget, kHandlerCpuMs);
 }
 
+// Drops every object's vars (a stage's start and end: all the object handles have gone or go with it). The objects still
+// there when a stage ends get no remove event, so their tables stayed until the mod's memory was full
+// (B-bh-vars-kept-over-stages)
+static int lm_tramp_vars_clear(lua_State* L) {
+  for (const char* t : {"hod.vars", "hod.vars.n"}) {
+    lua_pushnil(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, t);
+  }
+  return 0;
+}
+static void lm_vars_clear(LuaMod* lm) {
+  if (!lm || lm->mod->off.load() || !lm->has_vars.load(std::memory_order_relaxed)) return;
+  lua_pushcfunction(lm->L, lm_tramp_vars_clear);
+  if (lm_call(lm, 0, 0, kHandlerBudget, kHandlerCpuMs) == ENTRY_OK) lm->has_vars.store(false, std::memory_order_relaxed);
+}
+
 // --- hod.shared (bh_shared.h) -----------------------------------------------------------------------------------------
 
 static const int kSharedEntryCost = 8;   // instructions per value copied; bytes cost 1/16 each (v0.21 C)
@@ -1203,7 +1368,8 @@ static int api_shared_set(lua_State* L) {
     return 0;
   }
   // phase 1: the size (and every check)
-  uint32_t size = 0, entries = 0;
+  uint64_t size = 0;   // (bigger than 32 bits only before the check below)
+  uint32_t entries = 0, charged = 0;
   auto scalar_size = [&](int idx, bool key) -> int64_t {   // (-1: not allowed)
     switch (lua_type(L, idx)) {
       case LUA_TBOOLEAN: return key ? -1 : 1;
@@ -1215,6 +1381,12 @@ static int api_shared_set(lua_State* L) {
         if (n > (key ? kSharedKeyMax : kSharedStrMax)) return -2;
         return 5 + (int64_t)n;
       }
+#ifdef HOD_FORK_HOST
+      case LUA_TLIGHTUSERDATA: {
+        const uint64_t h = key || !lua_api2(L) ? 0 : lm_to_handle(L, idx, K_NONE);
+        return h && value_kind(handle_kind(h)) ? 9 : -1;
+      }
+#endif
       default: return -1;
     }
   };
@@ -1222,27 +1394,29 @@ static int api_shared_set(lua_State* L) {
     size = 5;
     lua_pushnil(L);
     while (lua_next(L, 2)) {   // (raw: a metatable's __pairs or __index is not used)
-      if (++entries > (uint32_t)kSharedTableMax) return luaL_error(L, "hod.shared.set: a table of more than 256 entries");
+      if (entries >= kSharedTableMax) return luaL_error(L, "hod.shared.set: a table of more than 256 entries");
+      if (++entries - charged == 1024) lm_charge(L, 1024 * kSharedEntryCost), charged = entries;   // (a long walk pays as it goes)
       int64_t ks = scalar_size(-2, true), vs = scalar_size(-1, false);
       if (ks == -2 || vs == -2) return luaL_error(L, "hod.shared.set: a string over 4 KB (keys: 64 bytes)");
       if (ks < 0) return luaL_error(L, "hod.shared.set: table keys are strings or integers");
       if (vs < 0) return luaL_error(L, "hod.shared.set: table values are booleans, numbers or strings (a flat table)");
-      size += (uint32_t)(ks + vs);
+      size += (uint64_t)(ks + vs);
       lua_pop(L, 1);
     }
   } else {
     int64_t vs = scalar_size(2, false);
     if (vs == -2) return luaL_error(L, "hod.shared.set: a string over 4 KB");
     if (vs < 0) return luaL_error(L, "hod.shared.set: values are booleans, numbers, strings or flat tables");
-    size = (uint32_t)vs;
+    size = (uint64_t)vs;
     entries = 1;
   }
   if (size > kSharedMaxBytes) return luaL_error(L, "hod.shared.set: over 256 KB");
-  lm_charge(L, (size_t)entries * kSharedEntryCost + size / 16);
+  if (size > lm->mod->mem.cap) return luaL_error(L, "hod.shared.set: the mod's 16 MB is full");
+  lm_charge(L, (size_t)(entries - charged) * kSharedEntryCost + (size_t)size / 16);
   // phase 2: the copy (plain C; lua_next and lua_to* on these types don't raise or allocate)
   bh_engine_enter(L);
-  uint8_t* blob = (uint8_t*)malloc(size ? size : 1);
-  SBuf b = {blob, 0, size, blob != nullptr};
+  uint8_t* blob = (uint8_t*)malloc(size ? (size_t)size : 1);
+  SBuf b = {blob, 0, (uint32_t)size, blob != nullptr};
   auto put = [&](int idx) {
     switch (lua_type(L, idx)) {
       case LUA_TBOOLEAN: sb_tag(b, lua_toboolean(L, idx) ? SV_TRUE : SV_FALSE); break;
@@ -1250,6 +1424,9 @@ static int api_shared_set(lua_State* L) {
         if (lua_isinteger(L, idx)) sb_int(b, (int64_t)lua_tointeger(L, idx));
         else sb_num(b, (double)lua_tonumber(L, idx));
         break;
+#ifdef HOD_FORK_HOST
+      case LUA_TLIGHTUSERDATA: sb_value(b, lm_to_handle(L, idx, K_NONE)); break;
+#endif
       default: {
         size_t n = 0;
         const char* s = lua_tolstring(L, idx, &n);   // (a string already: no conversion)
@@ -1284,6 +1461,7 @@ static void sv_push(lua_State* L, const SVal& v) {
     case SV_INT: lua_pushinteger(L, (lua_Integer)v.i); break;
     case SV_NUM: lua_pushnumber(L, v.d); break;
     case SV_STR: lua_pushlstring(L, v.s, v.n); break;
+    case SV_VALUE: lm_push_handle(L, (uint64_t)v.i); break;
     default: lua_pushnil(L); break;
   }
 }
@@ -1323,9 +1501,6 @@ static int api_shared_get(lua_State* L) {
 
 // --- debugging (v0.20, v0.21 C) ------------------------------------------------------------------------------------------
 
-static const char* const kKindNames[K_MAX] = {"-",     "player", "enemy", "actor", "shot",   "strike", "hurtbox", "modifier",
-                                              "rule",  "claim",  "timer", "sound", "hazard", "result", "data"};
-
 static void fmt_handle(char* b, size_t n, uint64_t h) {
   Kind k = handle_kind(h);
   snprintf(b, n, "<%s #%u gen=%u>", k < K_MAX ? kKindNames[k] : "?", handle_index(h), handle_gen(h));
@@ -1337,6 +1512,10 @@ static size_t api_format_args(LuaMod* lm, char* out, size_t room) {
   if (n < 0 || (size_t)n >= room) return 0;
   size_t o = (size_t)n;
   const EmitArg* a = (const EmitArg*)lm->emit_args;
+#ifdef HOD_FORK_HOST
+  EmitArg vals[kEvArgs];
+  if (a && lm->mod->api >= 2) a = api2_emit_args(lm->cur_event, a, lm->emit_nargs, vals);
+#endif
   for (int i = 0; a && i < lm->emit_nargs && o + 64 < room; i++) {
     char v[48];
     switch (a[i].t) {
@@ -1564,7 +1743,7 @@ static void api_open_lua(lua_State* L) {
                                   {"spend_mp", api_spend_mp}, {"restore_mp", api_restore_mp},
                                   {"floor_push", api_floor_push}, {"wall", api_wall},
                                   {"stage_size", api_stage_size}, {"camera", api_camera}, {"bytes", api_bytes},
-                                  {"sound", api_sound}, {"sound_bank", api_sound_bank}, {"stop_sound", api_stop_sound}, {"sound_playing", api_sound_playing},
+                                  {"sound", api_sound}, {"sound_everywhere", api_sound_everywhere}, {"sound_bank", api_sound_bank}, {"stop_sound", api_stop_sound}, {"sound_playing", api_sound_playing},
                                   {"actors", api_actors}, {"preload_shot", api_preload_shot},   // (v0.45 small calls)
                                   {"music", api_music}, {"music_now", api_music_now}, {"stage", api_stage},
                                   {"voice_language", api_voice_language},
@@ -1599,6 +1778,34 @@ static void api_open_lua(lua_State* L) {
   bv_open(L);
   vars_open(L);
   luaL_newlib(L, kFns);
+#ifdef HOD_FORK_HOST
+  lua_pushcfunction(L, api_mod_characters);   // (OpenHoD only: bh_sound.h; a mod tests type(hod.mod_characters))
+  lua_setfield(L, -2, "mod_characters");
+  lua_pushcfunction(L, api_clear_stage);   // (OpenHoD only: src/hod/behaviour/bh_levelevents.h; a mod tests type(hod.clear_stage))
+  lua_setfield(L, -2, "clear_stage");
+  lua_pushcfunction(L, api_skeletons_go_on);   // (OpenHoD only: the same file; a mod tests type(hod.skeletons_go_on))
+  lua_setfield(L, -2, "skeletons_go_on");
+  lua_pushcfunction(L, api_next_chapter);   // (OpenHoD only: the same file; a mod tests type(hod.next_chapter))
+  lua_setfield(L, -2, "next_chapter");
+  lua_pushcfunction(L, api_end_survival);   // (OpenHoD only: src/hod/behaviour/bh_survivalend.h; a mod tests type(hod.end_survival))
+  lua_setfield(L, -2, "end_survival");
+  lua_pushcfunction(L, api_spawn_enemy);   // (OpenHoD only: src/hod/behaviour/bh_spawn.h; a mod tests type(hod.spawn_enemy))
+  lua_setfield(L, -2, "spawn_enemy");
+  lua_pushcfunction(L, api_spawned);
+  lua_setfield(L, -2, "spawned");
+  lua_pushcfunction(L, api_enemy_info);   // (OpenHoD only: src/hod/behaviour/bh_enemyinfo.h; a mod tests type(hod.enemy_info))
+  lua_setfield(L, -2, "enemy_info");
+  lua_pushcfunction(L, api_pick_up_hint);   // (OpenHoD only: src/hod/behaviour/bh_things.h; a mod tests type(hod.break_thing))
+  lua_setfield(L, -2, "pick_up_hint");
+  lua_pushcfunction(L, api_break_thing);
+  lua_setfield(L, -2, "break_thing");
+  static const luaL_Reg kStageOrders[] = {{"switch", api_switch}, {"switched", api_switched}, {"copy_blocks", api_copy_blocks},
+                                          {"clear_blocks", api_clear_blocks}, {"restore_blocks", api_restore_blocks}, {nullptr, nullptr}};
+  luaL_setfuncs(L, kStageOrders, 0);   // (OpenHoD only: src/hod/behaviour/bh_stageorder.h; a mod tests type(hod.switch))
+  static const luaL_Reg kGrab[] = {{"grab", api_grab}, {"grab_offset", api_grab_offset}, {"throw", api_throw},
+                                   {"release", api_release}, {"held", api_held}, {"things", api_things}, {nullptr, nullptr}};
+  luaL_setfuncs(L, kGrab, 0);   // (OpenHoD only: src/hod/behaviour/bh_grab.h; a mod tests type(hod.grab))
+#endif
   static const luaL_Reg kShared[] = {{"get", api_shared_get}, {"set", api_shared_set}, {nullptr, nullptr}};
   luaL_newlib(L, kShared);
   lua_setfield(L, -2, "shared");
@@ -1657,7 +1864,12 @@ static void api_open_lua(lua_State* L) {
   lua_setfield(L, -2, "debug");
   overlay_api_register(L);   // (hod.overlay)
   g_lm_format_args = api_format_args;
+#ifdef HOD_FORK_HOST
+  values_open_lua(L);   // (api 2: hod.item, hod.character)
+  lua_pushinteger(L, lua_api2(L) ? lm_of(L)->mod->api : 1);   // (the mod's own form)
+#else
   lua_pushinteger(L, kApiVersion);
+#endif
   lua_setfield(L, -2, "api");
   lua_setglobal(L, "hod");
 }
@@ -1737,6 +1949,12 @@ static bool wd_find(IM3Runtime rt, const char* name, int32_t nl, const char* pat
   return true;
 }
 
+#ifdef HOD_FORK_HOST   // (an api 2 module asks for values: bh_values_api.h)
+#define WD_VALUES \
+  if (wasm_api2(runtime) && values_data_name(name, (size_t)nl)) m3ApiTrap("hod.data: items and characters hold this start's numbers: use item / character_value")
+#else
+#define WD_VALUES (void)0
+#endif
 #define WD_ARGS                                                                    \
   m3ApiGetArgMem(const char*, name);                                               \
   m3ApiGetArg(int32_t, nl);                                                        \
@@ -1745,6 +1963,7 @@ static bool wd_find(IM3Runtime rt, const char* name, int32_t nl, const char* pat
   if (nl < 0 || nl > 40 || pl < 0 || pl > 4096) m3ApiTrap("hod.data: name over 40 bytes or path over 4096"); \
   m3ApiCheckMem(name, (size_t)nl);                                                 \
   m3ApiCheckMem(path, (size_t)pl);                                                 \
+  WD_VALUES;                                                                       \
   uint32_t x;                                                                      \
   if (!wd_find(runtime, name, nl, path, pl, &x)) m3ApiTrap(wm_pay_trap(runtime));    \
   const DataSet* ds = ((WasmMod*)m3_GetUserData(runtime))->mod->data;
@@ -1831,7 +2050,7 @@ m3ApiRawFunction(wapi_data_key) {
 
 // --- WASM timers: after/every(f64 s, i32 fn) -> i32 id, cancel(i32 id) -> i32 (1: cancelled) ----------------------------
 // fn is an index into the module's function table (a C function pointer); the callback is void(i32 id). A bad s,
-// index or signature, or a 257th timer, traps (registration errors are fatal for WASM).
+// index or signature, or a timer past the most (the older proxy: 256; OpenHoD: the mod's 16 MB), traps (registration errors are fatal for WASM).
 static M3Result wt_add(IM3Runtime runtime, double s, int32_t fn, bool every, int32_t* out) {
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   int64_t ticks = timer_ticks(s);
@@ -1841,13 +2060,16 @@ static M3Result wt_add(IM3Runtime runtime, double s, int32_t fn, bool every, int
   if (m3_GetArgCount(f) != 1 || m3_GetArgType(f, 0) != c_m3Type_i32 || m3_GetRetCount(f) != 0)
     return "hod.after/every: the callback must be void(i32)";
   TimerSet& ts = wm->mod->timers;
-  int slot = timers_free_slot(ts);
-  if (slot < 0) return "hod.after/every: more than 256 timers";
+  int slot = -1;
+  wm_keep(wm, [&] { return (slot = timers_new_slot(ts, wm->mod->mem)) >= 0; });
+  if (slot < 0) return ts.cap >= kMaxTimers ? "hod.after/every: more than 256 timers"
+                                            : "hod.after/every: no memory left for another timer (the mod's 16 MB)";
   if (ts.next_id > 0x7FFFFFFFu) return "hod.after/every: out of timer ids";
   Timer& t = ts.t[slot];
   t = {};
   t.id = ts.next_id++;
   t.kind = TK_WASM;
+  ts.any.store(true, std::memory_order_relaxed);
   t.stage = !wm->mod->loading;
   t.fn = f;
   t.wasm_mod = wm;
@@ -1882,6 +2104,7 @@ m3ApiRawFunction(wapi_cancel) {
   m3ApiGetArg(int32_t, id);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   TimerSet& ts = wm->mod->timers;
+  if (ts.cap > 256 && !wm_pay(runtime, (uint64_t)ts.cap / 64)) m3ApiTrap(wm_pay_trap(runtime));
   int i = id > 0 ? timers_find(ts, (uint32_t)id) : -1;
   if (i < 0 || ts.t[i].kind != TK_WASM || ts.t[i].wasm_mod != wm) m3ApiReturn(0);
   timer_kill(ts, i);
@@ -1890,10 +2113,12 @@ m3ApiRawFunction(wapi_cancel) {
 
 // --- WASM hod.shared: numbers and strings (tables are Lua-only) --------------------------------------------------------
 //   shared_num(k, kl) -> f64             a number (true 1, false 0), NaN when missing or not a number
-//   shared_set_num(k, kl, f64) -> i32    1 kept, 0 refused (256 keys / 256 KB / the mod's 16 MB)
+//   shared_set_num(k, kl, f64) -> i32    1 kept, 0 refused (the mod's 16 MB; the older proxy: 256 keys / 256 KB)
 //   shared_str(k, kl, buf, bl) -> i32    a string's bytes (the size needed; written when it fits), -1 otherwise
 //   shared_set_str(k, kl, p, pl) -> i32  1 kept, 0 refused (and for strings over 4 KB)
 //   shared_del(k, kl) -> i32             1 when the key was there
+//   shared_value(k, kl) -> i32           OpenHoD, api 2: an item, character or text as the module holds it, 0 otherwise
+//   shared_set_value(k, kl, v) -> i32    the same kept: 1, 0 refused; a number that is none of them traps
 // Keys are 1-64 bytes: a key length outside that traps.
 
 #define WS_KEY                                                                    \
@@ -1917,9 +2142,9 @@ m3ApiRawFunction(wapi_shared_num) {
   m3ApiReturn(r);
 }
 
-static int32_t ws_put(SharedStore& st, Mod& m, const char* k, int32_t kl, uint8_t* blob, uint32_t n) {
+static int32_t ws_put(SharedStore& st, WasmMod* wm, const char* k, int32_t kl, uint8_t* blob, uint32_t n) {
   const char* why = nullptr;
-  if (shared_put(st, m, k, (size_t)kl, blob, n, &why)) return 1;
+  if (wm_keep(wm, [&] { return shared_put(st, *wm->mod, k, (size_t)kl, blob, n, &why); })) return 1;
   free(blob);
   return 0;
 }
@@ -1933,7 +2158,7 @@ m3ApiRawFunction(wapi_shared_set_num) {
   if (!blob) m3ApiReturn(0);
   SBuf b = {blob, 0, 9, true};
   sb_num(b, d);
-  m3ApiReturn(ws_put(st, *wm->mod, k, kl, blob, b.n));
+  m3ApiReturn(ws_put(st, wm, k, kl, blob, b.n));
 }
 
 m3ApiRawFunction(wapi_shared_str) {
@@ -1968,7 +2193,7 @@ m3ApiRawFunction(wapi_shared_set_str) {
   if (!blob) m3ApiReturn(0);
   SBuf b = {blob, 0, 5 + (uint32_t)pl, true};
   sb_str(b, p, (uint32_t)pl);
-  m3ApiReturn(ws_put(st, *wm->mod, k, kl, blob, b.n));
+  m3ApiReturn(ws_put(st, wm, k, kl, blob, b.n));
 }
 
 m3ApiRawFunction(wapi_shared_del) {
@@ -1980,12 +2205,41 @@ m3ApiRawFunction(wapi_shared_del) {
   m3ApiReturn(1);
 }
 
+#ifdef HOD_FORK_HOST
+m3ApiRawFunction(wapi_shared_value) {
+  m3ApiReturnType(int32_t);
+  WS_KEY;
+  if (!wasm_api2(runtime)) m3ApiTrap("hod.shared_value: for api 2 mods");
+  if (!wm_pay(runtime, kSharedEntryCost)) m3ApiTrap(wm_pay_trap(runtime));
+  int i = shared_find(st, k, (size_t)kl);
+  SVal v = {};
+  uint32_t at = 0;
+  if (i < 0 || !sv_read(st.s[i].blob, st.s[i].blen, &at, &v) || v.t != SV_VALUE) m3ApiReturn(0);
+  const uint64_t h = (uint64_t)v.i;
+  m3ApiReturn(handle_kind(h) == K_TEXT ? (int32_t)handle_gen(h) : value_to_wasm(h));
+}
+m3ApiRawFunction(wapi_shared_set_value) {
+  m3ApiReturnType(int32_t);
+  WS_KEY;
+  m3ApiGetArg(int32_t, w);
+  if (!wasm_api2(runtime)) m3ApiTrap("hod.shared_set_value: for api 2 mods");
+  const uint64_t h = wasm_text_ok(*wm->mod, (uint32_t)w) ? handle_pack(K_TEXT, 1, (uint32_t)w) : value_of_wasm(w);
+  if (!h) m3ApiTrap("hod.shared_set_value: the value is an item, a character or a text, not a number");
+  if (!wm_pay(runtime, kSharedEntryCost)) m3ApiTrap(wm_pay_trap(runtime));
+  uint8_t* blob = (uint8_t*)malloc(9);
+  if (!blob) m3ApiReturn(0);
+  SBuf b = {blob, 0, 9, true};
+  sb_value(b, h);
+  m3ApiReturn(ws_put(st, wm, k, kl, blob, b.n));
+}
+#endif
+
 #undef WS_KEY
 
 // --- WASM events: on(name_ptr, len, fn, order) -> i32 -----------------------------------------------------------------
 // fn: a table index. frame/tick callbacks are void(i32 player, f64 dt) (player 0: the global frame), stage_start and
 // stage_end void(). Only in hod_init or inside this module's stage_start handlers (those last until stage_end);
-// order -1000000..1000000; 64 registrations per mod with its Lua ones. Other events: not for WASM in this build (a
+// order -1000000..1000000; the older proxy: 64 registrations per mod with its Lua ones. Other events: not for WASM in this build (a
 // trap, as is any refusal: registration errors are fatal for WASM). The answered events (hurt, attack, mp_gain,
 // mastery, input) give their answer through hod.answer inside the handler (parity stage 5); net handlers come from
 // net_on (hod.net.on's form).
@@ -2005,6 +2259,7 @@ static const char* wasm_on_add(WasmMod* wm, uint8_t ev, const char* ev_name, con
     return "hod.on: the handler's signature doesn't fit the event";
   }
   if (wm->nhandlers >= kMaxWasmHandlers || wm->mod->nhandlers >= kMaxHandlers) return "hod.on: more than 64 handlers";
+  if (!array_room(wm->handlers, wm->handlers_cap, wm->nhandlers + 1)) return "hod.on: no memory for the handler";
   int at = wm->nhandlers;
   while (at > 0 && wm->handlers[at - 1].order > order) at--;   // (stable: equal orders keep their seq order)
   memmove(&wm->handlers[at + 1], &wm->handlers[at], sizeof(WasmHandler) * (size_t)(wm->nhandlers - at));
@@ -2012,6 +2267,7 @@ static const char* wasm_on_add(WasmMod* wm, uint8_t ev, const char* ev_name, con
   wm->event_mask |= 1ull << ev;
   wm->nhandlers++;
   wm->mod->nhandlers++;
+  heard_changed(wm->mod);
   return nullptr;
 }
 m3ApiRawFunction(wapi_on) {
@@ -2043,7 +2299,19 @@ m3ApiRawFunction(wapi_on) {
                {EV_HIT, "v(iiFi)"},     {EV_CHARACTER_SPAWN, "v(i)"}, {EV_STATE_ENTER, "v(ii)"},
                {EV_STATE_EXIT, "v(ii)"}, {EV_LAND, "v(i)"},          {EV_DISPLAY, "v(iiii)"},     // (stage 4)
                {EV_HURT, "v(iiFiii)"},  {EV_ATTACK, "v(ii)"},       {EV_MP_GAIN, "v(iFi)"},      {EV_MASTERY, "v(iiii)"},    {EV_SUBWEAPON_COST, "v(iiF)"},
-               {EV_INPUT, "v(iiii)"},   {EV_DRAW_BODY, "v(iii)"}};   // (stage 5)
+               {EV_INPUT, "v(iiii)"},   {EV_DRAW_BODY, "v(iii)"},   // (stage 5)
+#ifdef HOD_FORK_HOST
+               // (OpenHoD level events: room_changed(player, room, from), boss_defeated(enemy), stage_cleared(how:
+               //  0 boss, 1 rules, 2 script), gimmick(gimmick, message: 0 trigger, 1 on, 2 off, sender or 0))
+               {EV_ROOM_CHANGED, "v(iii)"}, {EV_BOSS_DEFEATED, "v(i)"}, {EV_STAGE_CLEARED, "v(i)"},
+               {EV_GIMMICK, "v(iii)"},
+               {EV_BOSS_ROOM, "v(ii)"},   // (boss_room(room, state: 0 fight, 1 done))
+               // (grabbed, thrown(player, enemy), throw_land(.., surface: 0 floor, 1 wall, 2 ceiling),
+               //  throw_hit(.., target), grab_end(.., reason 0-11: bh_grab.h); an enemy that is gone: 0)
+               {EV_GRABBED, "v(ii)"}, {EV_THROWN, "v(ii)"}, {EV_THROW_LAND, "v(iii)"}, {EV_THROW_HIT, "v(iii)"},
+               {EV_GRAB_END, "v(iii)"},
+#endif
+              };
   const char* sig = nullptr;
   for (const auto& s : kSigs)
     if (s.ev == ev) sig = s.sig;
@@ -2055,7 +2323,8 @@ m3ApiRawFunction(wapi_on) {
     m3ApiTrap("hod.on: WebAssembly takes frame, tick, before_update, after_update, stage_start, stage_end, equip, anim, "
               "menu, cast, cast_preload, cast_fire, store, item_use, pickup, think, dying, shot_think, spawn, remove, death, "
               "revive, hit, character_spawn, state_enter, state_exit, land, display, hurt, attack, mp_gain, mastery, subweapon_cost, input, "
-              "hurtbox_touch and draw_body in this engine build (net: net_on)");
+              "hurtbox_touch and draw_body in this engine build (net: net_on; OpenHoD also room_changed, boss_defeated, "
+              "stage_cleared, gimmick, boss_room, grabbed, thrown, throw_land, throw_hit and grab_end)");
   // (the Lua hod.on's refusals, the same rules)
   if ((ev == EV_STATE_ENTER || ev == EV_STATE_EXIT) && !wm->mod->nchars)
     m3ApiTrap("hod.on: state hooks are in this engine build for a mod's host characters only");
@@ -2095,6 +2364,7 @@ m3ApiRawFunction(wapi_on_miss) {
     if (wm->handlers[h].seq == seq) wm->handlers[h].miss = (uint8_t)miss;
   if (miss != CAST_NATIVE) {   // (at load only, one thread: the entry is complete before the count publishes it)
     LONG k = wm->nmisses;
+    if (!wm->misses.at((size_t)k)) m3ApiTrap("hod.on_miss: no memory for the handler");
     wm->misses[k] = {order, seq, (uint8_t)miss, ev};
     InterlockedExchange(&wm->nmisses, k + 1);
   }
@@ -2221,7 +2491,7 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"wall", "i(FF)", &wapi_wall},           {"stage_size", "i(*)", &wapi_stage_size},
                               {"camera", "i(*)", &wapi_camera},
                               {"bytes_len", "i(*i)", &wapi_bytes_len}, {"bytes_read", "i(*ii*i)", &wapi_bytes_read},
-                              {"sound", "i(*iFF)", &wapi_sound}, {"sound_bank", "i(*i*i)", &wapi_sound_bank},
+                              {"sound", "i(*iFF)", &wapi_sound}, {"sound_everywhere", "i(*i)", &wapi_sound_everywhere}, {"sound_bank", "i(*i*i)", &wapi_sound_bank},
                               {"sound_play", "i(*iFF)", &wapi_sound_play}, {"stop_sound", "i(i)", &wapi_stop_sound},   // (v0.45 small calls)
                               {"sound_playing", "i(i)", &wapi_sound_playing}, {"actors", "i(i*i)", &wapi_actors},
                               {"preload_shot", "i(ii)", &wapi_preload_shot},
@@ -2291,6 +2561,24 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"mirrored", "i(i*)", &wapi_char_mirrored},
                               {"draw_pivot", "i(iiFFFFFFiiFii*iii)", &wapi_draw_pivot},   // (parity 2c)
                               {"on_miss", "i(*iiii)", &wapi_on_miss},   // (parity 2d)
+#ifdef HOD_FORK_HOST
+                              // (OpenHoD only: enemies spawned at run time, src/hod/behaviour/bh_spawn.h)
+                              {"spawn_enemy", "i(*iFFii)", &wapi_spawn_enemy}, {"spawned", "i(i)", &wapi_spawned},
+                              {"enemy_info", "i(i*i)", &wapi_enemy_info},   // (bh_enemyinfo.h)
+                              {"grab", "i(iiiFFFFi)", &wapi_grab}, {"grab_offset", "i(iFF)", &wapi_grab_offset},   // (bh_grab.h)
+                              {"throw_held", "i(i*i)", &wapi_throw_held}, {"release_held", "i(i)", &wapi_release_held},
+                              {"held", "i(i*)", &wapi_held}, {"things", "i(FFFF*i)", &wapi_things},
+                              // (script values, api 2: bh_values_api.h)
+                              {"item", "i(*i)", &wapi_item}, {"character_value", "i(*i)", &wapi_character_value},
+                              {"value_str", "i(i*i*i)", &wapi_value_str}, {"text", "i(*i)", &wapi_text},
+                              {"stage_uuid", "i(*i)", &wapi_stage_uuid}, {"shot", "i(*i)", &wapi_shot},
+                              {"item_text_str", "i(i*i)", &wapi_item_text_str},
+                              {"net_send_num", "i(i*iF)", &wapi_net_send_num}, {"net_missed", "i()", &wapi_net_missed}, {"net_send_str", "i(i*i*i)", &wapi_net_send_str},
+                              {"arg_type", "i(i)", &wapi_arg_type}, {"arg_num", "F(i)", &wapi_arg_num}, {"arg_str", "i(i*i)", &wapi_arg_str},
+                              {"mirror_num", "i(iFF)", &wapi_char_mirror_num}, {"mirrored_num", "i(i*)", &wapi_char_mirrored_num},
+                              {"stream_num", "i(iF)", &wapi_char_stream_num}, {"streamed_num", "i(i*)", &wapi_char_streamed_num},
+                              {"shared_value", "i(*i)", &wapi_shared_value}, {"shared_set_value", "i(*ii)", &wapi_shared_set_value},
+#endif
                               {"modify_item", "i(iiii)", &wapi_modify_item}};   // (v0.41 hod.modify_item)
   g_wasm_imps = kImps, g_wasm_nimps = (int)(sizeof kImps / sizeof kImps[0]);   // (the AOT tier's table, bh_wasm.h)
   for (const WasmImport& i : kImps) {
@@ -2306,6 +2594,11 @@ static bool api_link_wasm(WasmMod* wm, void*) {
     if (!r && i.fn == &wapi_nearest_enemy) g_wants_targets.store(true);
     if (!r && i.fn == &wapi_strike_target) g_wants_strikes.store(true), g_wants_boxes.store(true);   // (G11)
     if (!r && i.fn == &wapi_enemy_boxes) g_wants_boxes.store(true);   // (G3: the box table at 823C4C40)
+#ifdef HOD_FORK_HOST
+    if (!r && i.fn == &wapi_enemy_info) g_wants_boxes.store(true), g_wants_sizes.store(true);   // (its size)
+    if (!r && i.fn == &wapi_grab)   // (its damage, and the size of what flies)
+      g_wants_strikes.store(true), g_wants_boxes.store(true), g_wants_sizes.store(true);
+#endif
     if (!r && i.fn == &wapi_collision_boxes) g_wants_colview.store(true);   // (the capture rows at boot, as Lua's)
     if (!r && i.fn == &wapi_body_history) g_wants_history.store(true);   // (G6: the player updates record)
     if (!r && i.fn == &wapi_weapon_clip) g_wants_wclip.store(true);   // (the clip hooks at boot)

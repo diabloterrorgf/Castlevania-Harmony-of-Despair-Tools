@@ -23,8 +23,18 @@
   .cb-side { position: sticky; top: 0; align-self: start; }
   .cb-prev { display: flex; gap: 8px; } .cb-prev figure { margin: 0; flex: 1; text-align: center; }
   .cb-prev canvas { width: 100%; background: var(--stage); border: 1px solid var(--border); image-rendering: pixelated; }
+  .cb-head { display: flex; gap: 12px; margin-top: 6px; }
+  .cb-head canvas { background: var(--stage); border: 1px solid var(--border); flex: none; }
+  #cb-head-pic { cursor: crosshair; touch-action: none; } #cb-head-face { border-radius: 50%; }
   .cb-prev figcaption { font-size: 11px; color: var(--muted); }
   .cb-big { font-size: 15px; padding: 6px 16px; background: var(--acc); color: var(--bg); border-color: var(--acc); }
+  #cb-cs-figs figure { margin: 0; text-align: center; font-size: 11px; color: var(--muted); padding: 3px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
+  #cb-cs-figs figure.sel { border-color: var(--acc); color: var(--fg); } #cb-cs-figs figure.own { font-weight: bold; }
+  #cb-cs-figs figure.look { border-style: dashed; border-color: var(--border); } #cb-cs-figs figure.look.sel { border-color: var(--acc); }
+  #cb-cs-figs figure.look figcaption { max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #cb-cs-figs canvas { background: var(--stage); image-rendering: pixelated; display: block; margin: auto; }
+  #cb-cs-cols { gap: 4px; } #cb-cs-cols input { width: 30px; height: 26px; padding: 0; border: 2px solid var(--border); border-radius: 4px; background: none; }
+  #cb-cs-cols input.own { border-color: var(--acc); }
   .cb-notes li { margin: 3px 0; } .ok { color: var(--weapon); } .bad { color: var(--attack); }
 </style>
 </head>
@@ -46,8 +56,8 @@
       <h3>Name</h3>
       <div class="cb-row">
         <label>Name <input id="cb-name" type="text" maxlength="24" value="New Hunter"></label>
-        <label title="The character seat it is built for (the Mod Loader moves it to a free seat at each start)">Seat
-          <select id="cb-seat"><option>12</option><option selected>13</option><option>14</option><option>15</option></select></label>
+        <label title="Pages of 4 skill slots, switched in a stage with the Next skill set button (default A while the skill button is held).">Skill sets
+          <input type="number" id="cb-sets" min="1" max="16" value="1" style="width:4em"></label>
       </div>
       <textarea id="cb-bio" maxlength="200" placeholder="Biography (shown on Character Select)"></textarea>
     </section>
@@ -70,6 +80,10 @@
         <label>Body of <select id="cb-body"></select></label>
         <span id="cb-body-info" class="muted small"></span>
       </div>
+      <div id="cb-rom" class="cb-row small hidden">
+        <button id="cb-rom-pick" type="button" title="Your own copy of the game: a .nds ROM or a .zip of one">Choose the ROM…</button>
+        <span id="cb-rom-info" class="muted"></span>
+      </div>
       <div id="cb-body-moves" class="hidden">
         <div class="muted small">These moves of the frame have no animation of their own in this body: each shows the
           closest one until you pick another. Click a row to preview it.</div>
@@ -77,12 +91,67 @@
       </div>
     </section>
 
-    <section class="cb-part">
+    <section class="cb-part" id="cb-costumes-part">
+      <h3>Costumes <span class="tag">the 8 colours of Character Select</span></h3>
+      <div class="muted small">Each costume is a row of 15 colours. Pick a costume, then a colour below it (or click the
+        figure) to change it. Colours you don't touch stay the body's own.</div>
+      <div id="cb-cs-figs" class="cb-row"></div>
+      <div id="cb-cs-cols" class="cb-row"></div>
+      <div class="cb-row small">
+        <label>Copy from <select id="cb-cs-from"></select></label><button id="cb-cs-copy" type="button">Copy</button>
+        <button id="cb-cs-reset" type="button" title="This costume back to the body's own colours">Reset costume</button>
+        <button id="cb-cs-export" type="button" title="All 8 costumes as a 16 x 8 picture: one row per costume, one pixel per colour">Save palette PNG</button>
+        <button id="cb-cs-import" type="button" title="A 16 x 8 picture as saved here (16 x 1: the picked costume only)">Open palette PNG…</button>
+        <input id="cb-cs-file" type="file" accept="image/png" class="hidden">
+      </div>
+      <div class="cb-row small">
+        <b>More colours and sprites</b>
+        <button id="cb-lk-add" type="button" title="One more entry in Character Select's colour picker, starting from the picked figure's colours">Add a colour</button>
+        <span id="cb-lk-edit" class="cb-row hidden">
+          <label>Name <input id="cb-lk-name" maxlength="24" size="14"></label>
+          <label title="The game's colour that a player without this mod sees, and that weapon effects follow">Stands in <select id="cb-lk-base"></select></label>
+          <button id="cb-lk-pics" type="button" title="PNGs named by frame number (0012.png), each as big as that frame's own picture; 0012_-2_3.png moves it by x and y. At most 15 colours together">Sprite pictures…</button>
+          <input id="cb-lk-file" type="file" accept="image/png" multiple class="hidden">
+          <button id="cb-lk-nopics" type="button">No pictures</button>
+          <label title="The character's own pictures in bigger pixels">Mosaic <select id="cb-lk-mosaic"></select></label>
+          <button id="cb-lk-del" type="button">Remove</button>
+        </span>
+      </div>
+      <div class="muted small">Each one is one more entry in the colour picker: colours, pictures for some frames (the rest stay the body's)
+        or a mosaic. Hit boxes and timing stay the character's. A player without this mod sees the colour it stands in for.</div>
+      <div id="cb-cs-info" class="muted small"></div>
+    </section>
+
+    <section class="cb-part" id="cb-voice-part">
       <h3>Voice</h3>
       <div class="cb-row">
         <label>Voice of <select id="cb-voice"></select></label>
         <span id="cb-voice-info" class="muted small"></span>
       </div>
+      <details class="small">
+        <summary>Single lines, recordings, select voice</summary>
+        <div class="muted" style="margin-top:6px"><b>Who hears a line</b>: the lines of a fight get quieter with the distance and
+          fall silent far away; names, chat and team skill calls are heard all over the map. <b>Heard everywhere</b> changes that
+          for one line, also when it plays a recording. If a player sets <b>Character voices</b> to Everywhere, that wins: they hear
+          every line everywhere. With Default or Local, your choice here counts.</div>
+        <div class="muted" style="margin-top:6px"><b>Single lines</b>: lines that come from someone else, or are silent.
+          The others stay the voice picked above.</div>
+        <table id="cb-vo-lines"></table>
+        <div class="cb-row"><select id="cb-vo-line"></select><button id="cb-vo-add" type="button">Change this line</button></div>
+        <div class="muted" style="margin-top:6px"><b>Recordings</b>: your own sound files, up to 8 seconds each and 60 in
+          all. They travel with the mod and play in both voice languages.</div>
+        <ul id="cb-vo-own"></ul>
+        <div class="cb-row"><button id="cb-vo-open" type="button">Add recordings…</button>
+          <input id="cb-vo-file" type="file" accept="audio/*,.wav" multiple class="hidden"></div>
+        <div class="muted" style="margin-top:6px"><b>Character Select</b>: what the character says when it is picked. A custom
+          character says nothing until you pick one.</div>
+        <div id="cb-vo-select" class="cb-row"></div>
+        <div class="muted" style="margin-top:6px"><b>Extra lines</b>: lines for your own moves. Pick them as a move event's
+          cue (own:NAME) under Make your own move.</div>
+        <table id="cb-vo-extra"></table>
+        <div class="cb-row"><input id="cb-vo-name" type="text" maxlength="16" placeholder="NAME" size="14"><button id="cb-vo-xadd" type="button">Add extra line</button></div>
+      </details>
+      <div id="cb-voice-msg" class="muted small"></div>
     </section>
 
     <section class="cb-part">
@@ -98,6 +167,7 @@
     <section class="cb-part">
       <h3>Movement</h3>
       <div id="cb-move"></div>
+      <div id="cb-abil" class="small"></div>
       <div class="muted small">All 12 characters walk, jump and fall at the same base speed; these scale it.</div>
     </section>
 
@@ -105,9 +175,39 @@
       <h3>Weapon <span class="tag">the frame's own</span></h3>
       <div class="cb-row">
         <label>Name <input id="cb-wname" type="text" maxlength="40" placeholder="(name)'s Weapon"></label>
-        <label title="The weapon's global index (145-499; 145-146 and 147-163 belong to other mods). Two mods that are on together need different ones">Index <input id="cb-windex" type="number" min="164" max="499"></label>
       </div>
       <input id="cb-wdesc" type="text" maxlength="120" placeholder="Description" style="width:100%">
+    </section>
+
+    <section class="cb-part" id="cb-equips-part">
+      <h3>Equipment</h3>
+      <div class="cb-row"><label title="Everything the frame's own character may equip">
+        <input type="checkbox" id="cb-eq-like" checked> What <span id="cb-eq-likename"></span> equips</label></div>
+      <div id="cb-eq-kinds" class="cb-row small"></div>
+      <div class="cb-row small"><input id="cb-eq-pick" list="cb-items-dl" placeholder="Also these items: name, id or another mod's item UUID" style="flex:1">
+        <button id="cb-eq-add" type="button">Add</button></div>
+      <ul id="cb-eq-items" class="small"></ul>
+      <div id="cb-eq-info" class="muted small"></div>
+      <datalist id="cb-items-dl"></datalist>
+    </section>
+
+    <section class="cb-part" id="cb-record-part">
+      <h3>Starting equipment <span class="tag">the character's record</span></h3>
+      <div class="muted small">What the character wears the first time it is played in a save, and which slots the
+        player can't change (they keep their item). Leave a slot blank to keep the frame's own; 0 empties it.</div>
+      <table id="cb-rec-slots" class="small"></table>
+      <div class="cb-row small"><label title="Souls, dark magic and spells always grow with the copies owned of the listed items">Weapon attack grows with <select id="cb-rec-by"></select></label>
+        <span id="cb-rec-room" class="muted"></span></div>
+      <div class="cb-row small"><input id="cb-rec-gpick" list="cb-items-dl" placeholder="Growth item: name, id or another mod's item UUID" style="flex:1">
+        <button id="cb-rec-gadd" type="button">Add</button></div>
+      <ul id="cb-rec-gitems" class="small"></ul>
+      <div id="cb-rec-info" class="muted small"></div>
+    </section>
+
+    <section class="cb-part" id="cb-mech-part">
+      <h3>Mechanics <span class="tag">from other characters</span></h3>
+      <div class="muted small">Give the character something only another one can do. One of them can be on RB. Casts (souls, glyphs, spells and more) go in the skill slots and take no move slot; the character may equip their items. Weapon skills and martial arts are typed as their own character types them; each takes one move slot.</div>
+      <div id="cb-mech"></div>
     </section>
 
     <section class="cb-part">
@@ -130,6 +230,14 @@
         <button id="cb-portrait-clear" type="button">Placeholder</button>
         <span id="cb-portrait-info" class="muted small">A placeholder figure is drawn when none is given (400 x 600 PNG works best).</span>
       </div>
+      <div id="cb-head" class="cb-head hidden">
+        <canvas id="cb-head-pic" width="200" height="300"></canvas>
+        <div>
+          <p class="small">Drag a square over the head in your picture. The game shows that part beside the life bar.</p>
+          <canvas id="cb-head-face" width="80" height="80"></canvas>
+          <p id="cb-head-info" class="muted small"></p>
+        </div>
+      </div>
     </section>
   </div>
 
@@ -144,7 +252,7 @@
     </section>
     <section class="cb-part">
       <h3>Build</h3>
-      <p class="small muted">Builds a game mod and adds it to the Mod Loader. Turn it on there and start: the art and
+      <p class="small muted">Builds a game mod for OpenHoD and adds it to the Mod Loader. Turn it on there and start: the art and
         voices are copied from your own game files then, so the mod itself holds none of the game and can be shared.</p>
       <button id="cb-build" class="cb-big" type="button">Build and add</button>
       <ul id="cb-notes" class="cb-notes small"></ul>
@@ -156,6 +264,10 @@
 <script src="/bh_graph.js"></script>
 <script src="/bh_tracks.js"></script>
 <script src="/charbuild_custom.js"></script>
+<script src="/charbuild_fields.js"></script>
+<script src="/charbuild_costumes.js"></script>
+<script src="/charbuild_voice.js"></script>
+<script src="/charbuild_mechanics.js"></script>
 <script src="/charbuild.js"></script>
 </body>
 </html>

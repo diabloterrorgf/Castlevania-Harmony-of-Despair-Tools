@@ -4,9 +4,10 @@ An enemy is projects/enemies/<id>.json:
   {"format": 1, "id", "version", "name", "desc", "base", "kind": "variant" | "clone" | "basegame", stats (customenemies.FIELDS),
    "resist", "bestiary", "portrait" (a picture in projects/assets), "sounds" (clones and
    base-game copies: [{"name", "file": a WAV in projects/assets}], hodlib/enemysounds.py), "art" {hue, sat, light, colors, pages},
-   "clone": {"name": "DLL_XXXXX", "image_base": "0x86000000"} (clones only), "gravity" (clones and basegame only: its
-   own gravity multiplier, customenemies.clean_gravity; absent = as its base), "boss" / "floor_break" (basegame only:
-   the stage's boss or not, and Gergoth's fall, customenemies.BASE_GAME_BOSSES; absent = as its base)}
+   "clone": {"name": "DLL_XXXXX", "image_base": "0x86000000"} (clones only; no image_base when made for OpenHoD),
+   "gravity" (clones and basegame only: its own gravity multiplier, customenemies.clean_gravity; absent = as its base), "boss" / "floor_break" (basegame only:
+   the stage's boss or not, and Gergoth's fall, customenemies.BASE_GAME_BOSSES; absent = as its base),
+   "can_grab" ("yes" | "no", any kind: OpenHoD's enemy grab, hodlib/enemygrab.py; absent = the default)}
   * variant: the base's code under a case-flipped name, made per level (hodlib/customenemies.py). Colours belong to
     the base's sprite folder, so in a level they are shared with other variants of the same base.
   * clone: an enemy module of its own (hodlib/enemyclone.py): its own name, guest address, code, globals and sprite
@@ -37,8 +38,9 @@ import uuid
 import wave
 import zipfile
 
-from . import customenemies, identity, library
+from . import customenemies, forkids, identity, library, saveio
 from . import safejson  # (JSON from outside: depth-checked)
+from . import ziputil  # (zips from other people: bounded reads)
 
 ROOT = library.ROOT
 LIB = os.path.join(ROOT, "projects", "enemies")
@@ -99,12 +101,12 @@ def validate(e):
         kind = "basegame"
     elif e.get("kind") == "basegame":
         raise EnemyLibError("%s is not a base-game enemy" % str(e.get("base"))[:40])
-    entry = {k: e[k] for k in ("id", "base", "name", "desc", "bestiary", "portrait", "sounds", "resist", "gravity", "boss", "floor_break") + STATS if k in e}
+    entry = {k: e[k] for k in ("id", "base", "name", "desc", "bestiary", "portrait", "sounds", "resist", "gravity", "boss", "floor_break", "can_grab") + STATS if k in e}
     if kind == "basegame":
         entry["art"] = e.get("art") or {}
     if kind == "clone":
         cl = e.get("clone") or {}
-        entry["clone"] = {"name": cl.get("name"), "image_base": cl.get("image_base")}
+        entry["clone"] = {k: cl.get(k) for k in ("name", "image_base") if k == "name" or cl.get(k) is not None}
         if isinstance(cl.get("boss"), bool):   # (customenemies.check_project keeps it only when unlike its base)
             entry["clone"]["boss"] = cl["boss"]
         if cl.get("name") != clone_name(e["id"]):
@@ -112,7 +114,7 @@ def validate(e):
         entry["art"] = e.get("art") or {}
     try:
         enemies, _ = customenemies.check_project({"custom_enemies": [entry]})
-        art = customenemies.clean_art(e.get("name") or e["id"], e.get("art") or {}) if e.get("art") else {}
+        art = customenemies.clean_art(e.get("name") or e["id"], e.get("art") or {}, base=e.get("base")) if e.get("art") else {}
     except customenemies.CustomEnemyError as ex:
         raise EnemyLibError(str(ex))
     c = dict(enemies[0])
@@ -131,7 +133,9 @@ def validate(e):
     if kind == "basegame" and isinstance(e.get("ai"), dict) and e["ai"].get("mode", "original") not in customenemies.basegame_modes(e["base"]):
         raise EnemyLibError("\"only my AI\" is not available for %s yet: pick \"its base's AI plus mine\"" % e["base"])
     if kind == "clone":
-        out["clone"] = {"name": c["clone"]["name"], "image_base": "0x%08X" % c["clone"]["image_base"]}
+        out["clone"] = {"name": c["clone"]["name"]}
+        if "image_base" in c["clone"]:
+            out["clone"]["image_base"] = "0x%08X" % c["clone"]["image_base"]
         if "boss" in c["clone"]:   # (the stage's boss or not, unlike its base: enemyclone.clone_fixes)
             out["clone"]["boss"] = c["clone"]["boss"]
     if kind in ("clone", "basegame"):
@@ -142,7 +146,7 @@ def validate(e):
             except enemyai.ScriptError as ex:
                 if not isinstance(e["ai"], dict) or e["ai"].get("mode") not in enemyai.MODES:
                     raise EnemyLibError("the AI is damaged (%s)" % ex)
-                keep = {k: e["ai"][k] for k in ("mode", "level", "rules", "graph", "script", "timeline") if k in e["ai"]}
+                keep = {k: e["ai"][k] for k in ("mode", "level", "rules", "graph", "script", "timeline", "lua", "anims", "converted_from") if k in e["ai"]}
                 try:
                     safejson.check_depth(keep, safejson.MAX_DEPTH - 8)   # (a draft is saved as it is: room for its files)
                 except ValueError:
@@ -151,7 +155,7 @@ def validate(e):
                     text = json.dumps(keep, default=str, allow_nan=False)
                 except ValueError:
                     raise EnemyLibError("the AI is damaged (a number that is not finite)")
-                if len(text) > enemyai.MAX_SCRIPT * 10:   # (all forms together, as check() keeps them)
+                if len(text) > enemyai.MAX_SCRIPT * 10 + enemyai.MAX_LUA * 2:   # (all forms together, as check() keeps them)
                     raise EnemyLibError("the AI is too large")
                 out["ai"] = json.loads(text)
                 out["ai_error"] = str(ex)
@@ -162,18 +166,21 @@ def validate(e):
 
 
 def _own_entry(own):
-    """A level's "own" part of an enemy made from scratch: its module's name and address (+ its shots' names, M5)."""
-    out = {"name": own["name"], "image_base": own["image_base"]}
+    """A level's "own" part of an enemy made from scratch: its module's name and address, if it names one (+ its shots'
+    names, M5)."""
+    out = {k: own[k] for k in ("name", "image_base") if k in own}
     if own.get("shots"):
         out["shots"] = [s["name"] for s in own["shots"]]
     if own.get("boss"):   # (a boss: the level check counts it among the stage's bosses; ownkind.stage checks the build)
         out["boss"] = True
+    if own.get("object"):   # (a thing to pick up, throw and break: hodlib/things.py)
+        out["thing"] = True
     return out
 
 
 def _own_shots(own):
     from .scratch import ownkind
-    return ownkind.own_shots([s["name"] for s in own.get("shots") or ()], int(own["image_base"], 16))
+    return ownkind.own_shots([s["name"] for s in own.get("shots") or ()], own)
 
 
 def _validate_own(e):
@@ -187,8 +194,11 @@ def _validate_own(e):
         raise EnemyLibError(str(ex))
     if own["name"] != clone_name(e["id"]) or own["stem"] != e["id"]:
         raise EnemyLibError("an enemy made from scratch has the game name and sprite stem of its id")
-    entry = {k: e[k] for k in ("id", "base", "name", "desc", "bestiary", "portrait", "sounds", "resist") + STATS if k in e}
+    entry = {k: e[k] for k in ("id", "base", "name", "desc", "bestiary", "portrait", "sounds", "resist", "can_grab") + STATS if k in e}
     entry["own"] = _own_entry(own)
+    if own.get("object"):   # (a thing: no Compendium page, no points, nothing it does by itself)
+        entry.update(bestiary=False, points=0)
+        e = {k: v for k, v in e.items() if k != "ai"}
     try:
         enemies, _ = customenemies.check_project({"custom_enemies": [entry]})
     except customenemies.CustomEnemyError as ex:
@@ -203,11 +213,18 @@ def _validate_own(e):
     if e.get("ai"):   # (its AI, compiled into its XEX for "my AI"; a draft that does not compile yet is kept, with its error)
         from . import enemyai
         from .scratch import aicomp
+        if isinstance(e["ai"], dict) and "lua" in e["ai"]:   # (what the names in its Lua stand for: its animations as they are now)
+            from . import enemylua
+            e = dict(e, ai=dict(e["ai"], anims=enemylua.anim_names([a.get("name") for a in own.get("anims") or []])))
         try:
             out["ai"], _, _ = aicomp.check_ai(e["ai"], _own_shots(own), [x["name"] for x in c.get("sounds") or ()])
         except enemyai.ScriptError as ex:
+            from . import scriptenemies
             out["ai"] = _ai_draft(e["ai"], ex)
-            out["ai_error"] = str(ex)
+            if scriptenemies.script_runs(own, out["ai"], str(e.get("name") or e["id"]), [x["name"] for x in c.get("sounds") or ()]):
+                out["ai_script_only"] = True   # (no draft: the game runs it from its script, only the old way can't say it)
+            else:
+                out["ai_error"] = str(ex)
     out["modified"] = _int(e.get("modified"), "save time")
     return out
 
@@ -217,13 +234,13 @@ def _ai_draft(ai, ex):
     from . import enemyai
     if not isinstance(ai, dict) or ai.get("mode") not in enemyai.MODES:
         raise EnemyLibError("the AI is damaged (%s)" % ex)
-    keep = {k: ai[k] for k in ("mode", "level", "rules", "graph", "script", "timeline") if k in ai}
+    keep = {k: ai[k] for k in ("mode", "level", "rules", "graph", "script", "timeline", "lua", "anims", "converted_from") if k in ai}
     try:
         safejson.check_depth(keep, safejson.MAX_DEPTH - 8)
         text = json.dumps(keep, default=str, allow_nan=False)
     except ValueError:
         raise EnemyLibError("the AI is damaged (nested too deep, or a number that is not finite)")
-    if len(text) > enemyai.MAX_SCRIPT * 10:
+    if len(text) > enemyai.MAX_SCRIPT * 10 + enemyai.MAX_LUA * 2:
         raise EnemyLibError("the AI is too large")
     return json.loads(text)
 
@@ -245,6 +262,23 @@ def _engine_now():
         return engine_version()
     except OSError:   # (no engine sources here: nothing to compare)
         return None
+
+
+def art_scale(e):
+    """An enemy's size (art.scale; 1.0 when it has none)."""
+    try:
+        return float((e.get("art") or {}).get("scale") or 1.0)
+    except (TypeError, ValueError, AttributeError):
+        return 1.0
+
+
+def _scale_as_now(d, e, prof):
+    """Whether a clone's built module has its body boxes at its size as it is now (enemymodule.build's "scale")."""
+    try:
+        with open(os.path.join(d, "%s.%s.json" % (e["clone"]["name"], prof)), encoding="utf-8") as f:
+            return float(safejson.load(f).get("scale") or 1.0) == art_scale(e)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
 
 
 def _boss_as_now(d, e, prof):
@@ -273,16 +307,22 @@ def _engine_of(d, name, prof):
 
 def old_engine_notes(project):
     """Notes (never refusals) for the level's cloned enemies whose built modules record other AI engine sources than
-    these tools' (older or newer tools alike: a hash tells no order; or none: built before 0.1.1): what a chapter or
-    share pack carries would run with the rules it was built with."""
+    these tools' (older or newer tools alike: a hash tells no order; or none: built before 0.1.1). And one for its
+    copies of DLC enemies, which not every player can use (levelmodules.clone_note)."""
+    from . import levelmodules
+    note = levelmodules.clone_note(project) if isinstance(project, dict) else ""
+    out = [note] if note else []
     now = _engine_now()
+    from . import dlccopies
     if now is None:
-        return []
-    out = []
+        return out
+    direct = dlccopies.supported()
     for c in project.get("custom_enemies") or [] if isinstance(project, dict) else []:
         clone = c.get("clone") if isinstance(c, dict) else None
         name = str(clone.get("name", "")) if isinstance(clone, dict) else ""
         if not customenemies.clone_letters_ok(name):
+            continue
+        if direct and dlccopies.on_official(c, project["custom_enemies"]):   # (nothing of a build runs)
             continue
         built = customenemies.module_profiles(name)
         if any(_engine_of(d, name, prof) != now for prof, d in built.items()):
@@ -375,8 +415,17 @@ def load(eid):
         raise EnemyLibError("%s is damaged (%s)" % (eid, ex))
 
 
+def other_sdk(name, prof):
+    """Whether this PC's library of the enemy `name` for `prof` was built for another SDK than the game in use runs on."""
+    from . import enemyproxy, library
+    d, exe = customenemies.module_profiles(name).get(prof), library.PATHS.get("exe")
+    return bool(d and exe) and enemyproxy.runtime_of(exe)[1] == prof and \
+        enemyproxy.built_for_other_sdk(exe, prof, os.path.join(d, "harmonyrecomp_%s.dll" % name))
+
+
 def list_all():
     """Every enemy of the library (damaged files are listed with their error)."""
+    from . import dlccopies
     out = []
     for f in sorted(os.listdir(LIB)) if os.path.isdir(LIB) else []:
         if not f.endswith(".json") or not ID_RE.match(f[:-5]):
@@ -385,11 +434,16 @@ def list_all():
             e = load(f[:-5])
             if e["kind"] == "clone":
                 built = customenemies.module_profiles(e["clone"]["name"])
-                e["modules"] = sorted(built)
+                e["modules_other_sdk"] = sorted(p for p in built if other_sdk(e["clone"]["name"], p))
+                e["modules"] = sorted(set(built) - set(e["modules_other_sdk"]))
+                if dlccopies.loops(e):   # (the page: it needs a build also where copies run on the official module)
+                    e["own_build"] = True
                 e["modules_old_engine"] = sorted(p for p, d in built.items() if _engine_of(d, e["clone"]["name"], p) != _engine_now()
-                                                 or not _boss_as_now(d, e, p))
+                                                 or not _boss_as_now(d, e, p) or not _scale_as_now(d, e, p))
             elif e["kind"] == "own":
                 e["build"] = build_state(e)
+                e["modules_other_sdk"] = [p for p in e["build"]["modules"] if other_sdk(e["own"]["name"], p)]
+                e["build"]["modules_stale"] = sorted(set(e["build"]["modules_stale"]) | set(e["modules_other_sdk"]))
                 e["modules"] = e["build"]["modules"]
             out.append(e)
         except EnemyLibError as ex:
@@ -422,14 +476,28 @@ def new_identity(eid):
     """Give the enemy its own identity (a copy made outside the tools, design 12 D3): a new uuid, forked_from the old."""
     e = load(eid)
     e["uuid"], e["forked_from"] = identity.fork(e["uuid"], e["name"])
+    _shot_id(e)
     _write(e)
     return e
 
 
+def _shot_id(e):
+    """Give an enemy made from scratch the id of its projectiles, from its uuid (ownkind.shot_id). One whose shot module
+    has a guest address keeps the id that comes from an address."""
+    if e["kind"] != "own":
+        return
+    from .scratch import ownkind
+    e["own"].pop("shot_id", None)
+    if e["own"].get("shots") and not e["own"].get("shot_base"):
+        e["own"]["shot_id"] = ownkind.shot_id(e["uuid"])
+
+
 def save(e, version=None, keep_uuid=False):
     """Write the enemy (its version goes up by one, or is `version` when given: an import keeps the file's);
-    returns what was written. (M5) An enemy made from scratch that has projectiles gets a guest address for their
-    module the first time (kept after: its host libraries are built for it)."""
+    returns what was written. (M5) An enemy made from scratch that has projectiles gets their id from its uuid (_shot_id).
+    Only one that names a guest address, saved for a game that needs them, gets an address for their module instead, the
+    first time (kept after: its host libraries are built for it)."""
+    from . import toolcaps
     old = None
     try:
         old = load(e["id"])
@@ -437,22 +505,19 @@ def save(e, version=None, keep_uuid=False):
         pass
     own = e.get("own") if isinstance(e, dict) else None
     if isinstance(own, dict) and own.get("shots") and not own.get("shot_base"):
-        keep = old.get("own", {}).get("shot_base") if old and old.get("kind") == "own" else None
-        if not keep:   # (never its own address: a new enemy's is not in the library yet)
-            for _ in range(64):
-                sb = "0x%08X" % free_slot()
-                if sb.lower() != str(own.get("image_base", "")).lower():
-                    keep = sb
-                    break
-            else:
-                raise EnemyLibError("no free guest address left for its projectiles' module")
-        e = dict(e, own=dict(own, shot_base=keep))
+        was = old.get("own", {}) if old and old.get("kind") == "own" else {}
+        keep = was.get("shot_base")
+        if not keep and own.get("image_base") is not None and was.get("shot_id") is None and not toolcaps.is_openhod():
+            # (never its own address: a new enemy's is not in the library yet)
+            keep = "0x%08X" % free_slot(avoid=(customenemies.clone_base(own),))
+        if keep:
+            e = dict(e, own=dict(own, shot_base=keep))
     e = validate(e)
-    same_module = lambda a, b: (a["name"], a["image_base"]) == (b["name"], b["image_base"])   # (its "boss" may change: a rebuild)
+    same_module = lambda a, b: (a["name"], a.get("image_base")) == (b["name"], b.get("image_base"))   # (its "boss" may change: a rebuild)
     if old and old["kind"] == "clone" and (e["kind"] != "clone" or not same_module(old["clone"], e["clone"]) or old["base"] != e["base"]):
         raise EnemyLibError("a cloned enemy keeps its base and kind (its modules are built for them): make a new one")
     if old and old["kind"] == "own" and (e["kind"] != "own" or old["own"]["name"] != e["own"]["name"]
-                                         or old["own"]["image_base"] != e["own"]["image_base"]):
+                                         or old["own"].get("image_base") != e["own"].get("image_base")):
         raise EnemyLibError("an enemy made from scratch keeps its kind, game name and guest address: make a new one")
     if old and old["kind"] == "own" and old["own"].get("shot_base") and e["own"].get("shot_base") not in (None, old["own"]["shot_base"]):
         raise EnemyLibError("an enemy made from scratch keeps its projectiles' guest address: make a new one")
@@ -468,16 +533,15 @@ def save(e, version=None, keep_uuid=False):
         e["uuid"] = identity.mint()
     e["version"] = (old["version"] if old else 0) + 1 if version is None else max(int(version), 1)
     e["modified"] = int(time.time())
+    _shot_id(e)
     _write(e)
     return e
 
 
 def _write(e):
+    from . import saveio
     os.makedirs(LIB, exist_ok=True)
-    tmp = path(e["id"]) + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(e, f, indent=1, ensure_ascii=False)
-    os.replace(tmp, path(e["id"]))
+    saveio.write_whole(path(e["id"]), json.dumps(e, indent=1, ensure_ascii=False).encode("utf-8"))
 
 
 def delete(eid):
@@ -570,7 +634,7 @@ def build_users(market=None):
         users.setdefault(n, []).extend("the level %s" % x for x in levels)
     if market:
         from . import enemyproxy
-        for prof in ("dojutsu", "wrexxial"):
+        for prof in ("dojutsu", "harmonyrecomp", "hodfork"):
             for folder, info, _ in enemyproxy.package_modules(market, prof):
                 who = "the installed package %s" % os.path.basename(folder)
                 if who not in users.get(info["name"].lower(), []):
@@ -587,13 +651,17 @@ def stored_builds():
 
 def leftover_builds(market=None):
     """[{"name", "profiles"}] of the kept builds nothing uses (each holds a guest address for good). Folders a
-    removal left half deleted (DLL_X.<hex>.old) are swept here."""
+    removal left half deleted (DLL_X.<hex>.old) are swept here, and what builds left beside a store (ownkind.sweep_store)."""
+    from .scratch import ownkind
     store = customenemies.module_store()
     for n in os.listdir(store) if os.path.isdir(store) else []:
         if re.fullmatch(r"DLL_[A-Za-z0-9]{5}\.[0-9a-f]{6}\.old", n):
             shutil.rmtree(os.path.join(store, n), ignore_errors=True)
+    for n, _d in stored_builds():
+        ownkind.sweep_store(n)
     users = build_users(market)
-    return [{"name": n, "profiles": sorted(p for p in os.listdir(d) if os.path.isdir(os.path.join(d, p)))}
+    return [{"name": n, "profiles": sorted(p for p in os.listdir(d) if os.path.isdir(os.path.join(d, p))
+                                             and not p.endswith((".tmp", ".old")))}   # (never a build being written: ownkind.write_store)
             for n, d in stored_builds() if n.lower() not in users]
 
 
@@ -715,14 +783,17 @@ def _new_id():
 
 
 def used_slots(market=None):
-    """Guest image bases taken: the library's clones, every built module kept here (also those that came with
-    levels), and the modules of the packages installed in `market`."""
+    """Guest image bases taken: the library's clones that name one, every built module kept here (also those that came
+    with levels), and the modules of the packages installed in `market`. Modules that run at any address take none."""
+    from . import relocmodule
     used = set()
     for e in list_all():
         if e.get("kind") == "clone":
-            used.add(int(e["clone"]["image_base"], 16))
+            if e["clone"].get("image_base"):
+                used.add(int(e["clone"]["image_base"], 16))
         elif e.get("kind") == "own":   # (made from scratch: its module holds an address as a clone's does)
-            used.add(int(e["own"]["image_base"], 16))
+            if e["own"].get("image_base"):
+                used.add(int(e["own"]["image_base"], 16))
             if e["own"].get("shot_base"):   # (M5: and its shot module another)
                 used.add(int(e["own"]["shot_base"], 16))
     store = customenemies.module_store()
@@ -740,28 +811,32 @@ def used_slots(market=None):
                         used.add(int(str(info["shot_base"]), 16))
                 except (OSError, ValueError, TypeError, AttributeError, RecursionError, customenemies.CustomEnemyError):
                     pass
-        for prof, d in customenemies.module_profiles(name).items():
+        for prof, d in customenemies.module_profiles(name, any_origin=True).items():
             try:
                 with open(os.path.join(d, "%s.%s.json" % (name, prof)), encoding="utf-8") as f:
-                    used.add(int(str(safejson.load(f).get("image_base", "")), 16))
+                    info = safejson.load(f)
+                if not relocmodule.runs_anywhere(info):
+                    used.add(int(str(info.get("image_base", "")), 16))
             except (OSError, ValueError, AttributeError):
                 pass
     if market:
         from . import enemyproxy
-        for prof in ("dojutsu", "wrexxial"):
+        for prof in ("dojutsu", "harmonyrecomp", "hodfork"):
             for _, info, _ in enemyproxy.package_modules(market, prof):
-                used.add(info["image_base"])
+                if not info.get("relocatable"):
+                    used.add(info["image_base"])
     return used
 
 
-def free_slot(market=None):
+def free_slot(market=None, avoid=()):
     """A free guest address, picked at random among the free ones: authors who never met each other then rarely pick
     the same one (two levels whose clones share an address cannot be installed together). The slots the CotM
     enemies' modules keep for themselves (moduleclone.RESERVED_SLOTS) are never picked. Slots 0-31 come first while
-    one is free (a clone there also loads with a proxy older than the 64 slots); then slots 32-63."""
+    one is free (a clone there also loads with a proxy older than the 64 slots); then slots 32-63. avoid: more addresses
+    never to pick."""
     from .enemyclone import SLOTS, SLOT_RUNS, SLOT_COUNT
     from .moduleclone import RESERVED_SLOTS
-    used = set(used_slots(market)) | set(RESERVED_SLOTS) | customenemies.kit_slots()   # (and the game mods' enemy kits')
+    used = set(used_slots(market)) | set(RESERVED_SLOTS) | customenemies.kit_slots() | set(avoid)   # (and the game mods' enemy kits')
     first = SLOT_RUNS[0][1]
     for run in (SLOTS[:first], SLOTS[first:]):
         free = [b for b in run if b not in used]
@@ -770,10 +845,23 @@ def free_slot(market=None):
     raise EnemyLibError("every guest address for cloned enemies is in use (%d): free one first" % SLOT_COUNT)
 
 
+def new_base(market=None):
+    """The guest address a new enemy's module gets (an int), or None for OpenHoD, which picks one each time the module
+    loads (hodlib/relocmodule.py): such an enemy names none."""
+    from . import toolcaps
+    return None if toolcaps.is_openhod() else free_slot(market)
+
+
+def _new_clone(eid, market=None):
+    """The "clone" part of a new clone: its game name, and its guest address where it needs one."""
+    ib = new_base(market)
+    return dict({"name": clone_name(eid)}, **({} if ib is None else {"image_base": "0x%08X" % ib}))
+
+
 def new(base, kind, content_dir, market=None):
     """A new enemy made from `base` (the base's own values), not saved yet."""
     if base == customenemies.OWN_BASE or kind == "own":
-        return _new_own(market)
+        return _new_own(market, thing=kind == "thing")
     folders = customenemies.package_folders(content_dir)
     try:
         if base in customenemies.BASE_GAME:   # (the game's own record; no module, so no guest address)
@@ -792,7 +880,7 @@ def new(base, kind, content_dir, market=None):
     e["hp"] = max(1, e["hp"])
     e["resist"] = v["resist"]
     if kind == "clone":
-        e["clone"] = {"name": clone_name(eid), "image_base": "0x%08X" % free_slot(market)}
+        e["clone"] = _new_clone(eid, market)
     return validate(e)
 
 
@@ -801,8 +889,9 @@ def new(base, kind, content_dir, market=None):
 # colours and stats, keeping the source's code, AI, animations and sounds. It is an ordinary library enemy of the
 # source's kind (a DLC base: a variant, or a clone when asked; a base-game class: a base-game copy; a library enemy:
 # its kind, a clone getting a name and guest address of its own), so it lists, places and packages like any other.
-# Size is not offered: see ENEMY_AI.md "Quick variants: why no size".
-VARIANT_ART_KEYS = ("hue", "sat", "light", "tint", "tint_amount", "swap", "colors")
+# Size (art.scale, T-em-variant-scale): its own main sprite set rewritten at that size at install (hodlib/spritescale,
+# ENEMY_AI.md 4.10.1); an art key, but a DLC variant (it runs the official module) never has one: the clone message.
+VARIANT_ART_KEYS = ("hue", "sat", "light", "tint", "tint_amount", "swap", "colors", "scale")
 ITEM_STATS = ("common", "rare", "soul")   # (item references: set only, never multiplied)
 
 
@@ -874,12 +963,12 @@ def make_variant(source, spec, content_dir, market=None, save_it=True):
         if src["kind"] == "own":
             raise EnemyLibError("an enemy made from scratch has no quick variants: its art and code are built for its "
                                 "own name (copy its pieces with \"Start from…\" instead)")
-        keep = ("base", "kind", "desc", "bestiary", "portrait", "sounds", "resist", "gravity", "boss", "floor_break",
+        keep = ("base", "kind", "desc", "bestiary", "portrait", "sounds", "resist", "gravity", "boss", "floor_break", "can_grab",
                 "art", "ai") + STATS
         e = {k: json.loads(json.dumps(src[k])) for k in keep if k in src}
         e["id"] = _new_id()
         if src["kind"] == "clone":   # (a module of its own: a new game name and guest address; its boss setting kept)
-            e["clone"] = {"name": clone_name(e["id"]), "image_base": "0x%08X" % free_slot(market)}
+            e["clone"] = _new_clone(e["id"], market)
             if "boss" in src["clone"]:
                 e["clone"]["boss"] = src["clone"]["boss"]
         e["uuid"], e["forked_from"] = identity.fork(src["uuid"], src["name"])
@@ -912,10 +1001,15 @@ def make_variant(source, spec, content_dir, market=None, save_it=True):
             else:
                 a[k] = v
         if a != before and e["kind"] == "variant" and e["base"] not in customenemies.BASE_GAME:
-            # (a DLC variant runs the official module, which draws with the official DLC's sprite files: its colours
-            #  never reach the game, B-em-dlc-variant-colours; GTC 7 2026-12-12 pair D. An own module's do)
-            raise EnemyLibError("a variant of a DLC enemy draws with the official DLC's sprites in the game, so its "
-                                "colours can't change: make it as an own module (clone) to change them")
+            # (a DLC variant runs the official module: its body box is the official one, and its colours reach the game
+            #  only where its sprite files get names of their own, customenemies.variant_colours_refused)
+            if a.get("scale") != before.get("scale"):
+                raise EnemyLibError("a variant of a DLC enemy runs the official DLC's module, so its size can't change: "
+                                    "make it as an own module (clone) to change it")
+            why = customenemies.variant_colours_refused(e["base"])
+            if why:
+                raise EnemyLibError("a variant of this DLC enemy can't change its colours: %s. Make it as an own module "
+                                    "(clone) to change them" % why)
         if a:
             e["art"] = a
         else:
@@ -936,30 +1030,37 @@ def make_variant(source, spec, content_dir, market=None, save_it=True):
     return save(e) if save_it else validate(e)
 
 
-def _new_own(market=None):
-    """A new enemy made from scratch (no art yet), with the from-scratch record defaults, not saved yet."""
+def _new_own(market=None, thing=False):
+    """A new enemy made from scratch (no art yet), with the from-scratch record defaults, not saved yet. thing: an object to pick up,
+    throw and break (things.py), with our barrel and its explosion to start from."""
     from .scratch import ownedit, records
     eid = _new_id()
     e = {"id": eid, "uuid": identity.mint(), "version": 0, "kind": "own", "base": customenemies.OWN_BASE, "name": "New enemy", "desc": "",
          "bestiary": True, "resist": [0] * customenemies.RESIST[1]}
     e.update({k: records.DEFAULTS[k] for k in STATS})
-    e["own"] = ownedit.new_own(eid, free_slot(market))
+    e["own"] = ownedit.new_own(eid, new_base(market))
+    if thing:
+        from . import things_art
+        e.update(name="Exploding barrel", hp=1, attack=0, points=0, bestiary=False)
+        e["own"].update(things_art.own(os.path.join(ROOT, "projects", "assets")))
     return validate(e)
 
 
 def to_level(e):
     """(custom_enemies entry, (sprite folder, colours) for the level's enemy_art or None) of a library enemy."""
-    entry = {k: e[k] for k in ("base", "name", "desc", "bestiary", "portrait", "sounds", "resist", "gravity", "boss", "floor_break") + STATS if k in e}
+    entry = {k: e[k] for k in ("base", "name", "desc", "bestiary", "portrait", "sounds", "resist", "gravity", "boss", "floor_break", "can_grab") + STATS if k in e}
     entry["library"] = {"id": e["id"], "version": e["version"]}
+    if e.get("uuid"):   # (what it is on every PC: an install tells two enemies of one game name apart by it)
+        entry["library"]["uuid"] = e["uuid"]
     if e["kind"] == "own":   # (its build is in the module store; the level names it, and its AI for "my AI")
         entry.pop("gravity", None)
         entry["own"] = _own_entry(e["own"])
         if e["own"]["move"]["think"] == "ai" and e.get("ai") and e["ai"].get("mode", "original") != "original" \
-                and not e.get("ai_error"):
+                and not e.get("ai_error") and not e.get("ai_script_only"):   # (that one is in its description: scriptenemies.py)
             entry["ai"] = e["ai"]
         return entry, None
     if e["kind"] == "clone":
-        entry["clone"] = {"name": e["clone"]["name"], "image_base": e["clone"]["image_base"]}
+        entry["clone"] = {k: e["clone"][k] for k in ("name", "image_base") if k in e["clone"]}
         if "boss" in e["clone"]:
             entry["clone"]["boss"] = e["clone"]["boss"]
         if e.get("art"):
@@ -977,15 +1078,21 @@ def to_level(e):
 
 
 def build_modules(eid, content_dir, log=print, profiles=None):
-    """Build a cloned enemy's module for every recomp that can build here (hodlib/enemymodule.py). Returns
+    """Build a cloned enemy's module for every recomp that can build here (hodlib/enemymodule.py): for OpenHoD one
+    library that runs at any address (hodlib/relocmodule.py), for the others one for the clone's own address. Returns
     {"built": [profile], "skipped": {profile: why}}."""
-    from . import enemyclone, enemymodule
     e = load(eid)
     if e["kind"] == "own":
         return build_own(eid, content_dir, log, profiles)
     if e["kind"] != "clone":
         raise EnemyLibError("only cloned enemies have modules")
-    base, name, ib = e["base"], e["clone"]["name"], int(e["clone"]["image_base"], 16)
+    return build_clone(e, content_dir, log, profiles)
+
+
+def build_clone(e, content_dir, log=print, profiles=None):
+    """build_modules for a cloned enemy `e`: one of the library, or a level's own entry ("base", "name", "clone", "art")."""
+    from . import enemyclone, enemymodule, relocmodule
+    base, name, ib = e["base"], e["clone"]["name"], customenemies.clone_base(e["clone"])
     try:
         _, dlc = customenemies.base_record(base, customenemies.package_folders(content_dir))
     except customenemies.CustomEnemyError as ex:
@@ -1006,10 +1113,18 @@ def build_modules(eid, content_dir, log=print, profiles=None):
         if why:
             res["skipped"][prof] = why
             continue
+        anywhere = enemymodule.PROFILES[prof].get("relocatable")
+        if not anywhere and not e["clone"].get("image_base"):
+            res["skipped"][prof] = customenemies.NO_ADDRESS
+            continue
         log("%s: %s" % (enemymodule.PROFILES[prof]["title"], "building"))
+        try:   # (the same image at another base: what moves between the two is what the library moves when it loads)
+            other = customenemies.clone_image(base, name, relocmodule.other_base(ib), src, e["name"], boss) if anywhere else None
+        except customenemies.CustomEnemyError as ex:
+            raise EnemyLibError(str(ex))
         try:
             enemymodule.build(prof, tmp, name, ib, os.path.join(customenemies.module_store(), name, prof),
-                              base=base, base_image=base_image, boss=boss, log=lambda m, p=prof: log("%s: %s" % (enemymodule.PROFILES[p]["title"], m)))
+                              base=base, base_image=base_image, boss=boss, scale=art_scale(e), reloc=other, log=lambda m, p=prof: log("%s: %s" % (enemymodule.PROFILES[p]["title"], m)))
         except enemymodule.ModuleBuildError as ex:
             res["skipped"][prof] = str(ex)   # (its build folder stays for a look at what went wrong)
             continue
@@ -1030,6 +1145,8 @@ def build_own(eid, content_dir, log=print, profiles=None):
         raise EnemyLibError("not an enemy made from scratch")
     if e.get("ai_error") and e["own"]["move"]["think"] == "ai":
         raise EnemyLibError("its AI does not compile yet (%s): fix it first" % e["ai_error"])
+    if e.get("ai_script_only") and e["own"]["move"]["think"] == "ai":
+        raise EnemyLibError("nothing to build: the game runs it from its script, which can do more than a build")
     why = _own_name_clash(e["own"]["name"])   # (never over a deleted clone's host libraries that levels use)
     if why:
         raise EnemyLibError("not built: " + why)
@@ -1064,7 +1181,7 @@ def build_state(e):
         files += [os.path.join(st, "own.json"), os.path.join(st, "portrait.dds"), os.path.join(st, own["name"] + ".xex")]
         files += [os.path.join(sp, f) for f in sorted(os.listdir(sp))] if os.path.isdir(sp) else []
         files += [ownkind.module_json(d, own["name"], p) for p, d in sorted(customenemies.module_profiles(own["name"]).items())]
-        key = (ASSETS, json.dumps([own, e.get("ai"), e.get("portrait"), [x.get("name") for x in e.get("sounds") or () if isinstance(x, dict)]], sort_keys=True), tuple((f, _stat(f)) for f in files))
+        key = (ASSETS, json.dumps([own, e.get("ai"), e.get("portrait"), [[x.get("name"), x.get("heard")] for x in e.get("sounds") or () if isinstance(x, dict)]], sort_keys=True), tuple((f, _stat(f)) for f in files))
         hit = _STATE_CACHE.get(e.get("id"))
         if hit and hit[0] == key:
             return copy.deepcopy(hit[1])
@@ -1078,21 +1195,51 @@ def build_state(e):
 
 
 # ------------------------------------------------------------------------------------------------ .hodenemy
+def lets_go_too(eid):
+    """What to say after an export: the enemies of the library (or a mod) that this one lets go aren't in its file. "" without any."""
+    from . import scriptenemies
+    from .scratch import ownedit
+    own = load(eid).get("own") or {}
+    rows = [r for r in own.get("lets_go") or [] if not r["enemy"].startswith("game:")]
+    if not rows:
+        return ""
+    names = {identity.parse(e["uuid"]): e.get("name") for e in list_all() if identity.is_uuid(e.get("uuid"))}
+    from . import gamenames
+    said = [names.get(u) or r["name"] for r in rows for u in [ownedit.let_go_uuid(r)] if not gamenames.by_uuid(u)]
+    return "It lets go %s, which %s not in this file: export %s too" % (
+        " and ".join(filter(None, [", ".join(said[:-1]), said[-1]])), "is" if len(said) == 1 else "are", "it" if len(said) == 1 else "them") if said else ""
+
+
 def export_pack(eid, out_dir):
     """Write <out_dir>/<name>-<id>.hodenemy; returns its path."""
     e = load(eid)
-    own_built = e["kind"] == "own" and _own_shareable_build(e)   # (made from scratch: its build travels when current)
-    if e["kind"] == "clone" or own_built:   # (modules built before paths were mapped away hold the user folder: not shared)
-        from .enemymodule import PrivatePathError, check_shareable
-        try:
-            check_shareable(os.path.join(d, f) for d in customenemies.module_profiles(_module_name(e), shared=True).values()
-                            for f in os.listdir(d) if f.endswith((".dll", ".json")))
-        except PrivatePathError as ex:
-            raise EnemyLibError("not exported: its %s, then export again" % ex)
+    from .sharepack import _image_ok
+    for pic in _own_pictures(e):   # (its frames need each one: an import refuses a file without it, so say it here)
+        if not _image_ok(_asset_bytes(os.path.basename(pic))):
+            raise EnemyLibError("not exported: its picture %s is missing (or is not a usable image): add it again in the "
+                                "Art tab" % pic)
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, "%s-%s%s" % (re.sub(r"[^A-Za-z0-9_-]", "_", e["name"])[:40] or "enemy", eid, EXT))
+    tmp = "%s.%s.tmp" % (out, uuid.uuid4().hex[:6])   # (an earlier export stays until this one is whole)
+    try:
+        size = _write_pack(e, tmp)
+        if size > MAX_PACK:   # (as _import_pack counts: nobody could import it)
+            raise EnemyLibError("not exported: its pictures and sounds are %d MB together, and an enemy file "
+                                "holds %d MB at most: use fewer or smaller pictures" % (-(-size >> 20), MAX_PACK >> 20))
+        os.replace(tmp, out)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return out
+
+
+def _write_pack(e, out):
+    """Write the enemy's .hodenemy to `out`: what it is, never its code (hodlib/levelmodules.py). -> its files' size unpacked."""
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("enemy.json", json.dumps(e, indent=1, ensure_ascii=False))
+        pair = forkids.pack_pair(e)   # (its uuid with its module's name, for an OpenHoD install: hodlib/forkids.py)
+        if pair:
+            z.writestr(forkids.PACK_IDS, pair)
         pics = [e.get("portrait")] + list((e.get("art") or {}).get("pages", {}).values()) + _own_pictures(e)
         for pic in {p for p in pics if p}:
             src = os.path.join(ASSETS, os.path.basename(pic))
@@ -1102,17 +1249,7 @@ def export_pack(eid, out_dir):
             src = os.path.join(ASSETS, os.path.basename(snd))
             if os.path.exists(src):
                 z.write(src, "sounds/" + os.path.basename(snd))
-        if own_built:   # its store (own.json, XEX, sprites, portrait): never when it holds game pictures (own_built)
-            from .scratch import ownkind
-            st = os.path.join(customenemies.module_store(), e["own"]["name"], "own")
-            for rel in ownkind.shared_files(st, ownkind.read_store(st)):   # (only the files its build lists, M4d)
-                z.write(os.path.join(st, *rel.split("/")), "own/" + rel)
-        if e["kind"] == "clone" or own_built:
-            for prof, d in customenemies.module_profiles(_module_name(e), shared=True).items():
-                for f in os.listdir(d):
-                    if f.endswith((".dll", ".json")):
-                        z.write(os.path.join(d, f), "modules/%s/%s" % (prof, f))
-    return out
+        return sum(i.file_size for i in z.infolist())
 
 
 def _module_name(e):
@@ -1127,141 +1264,33 @@ def _own_pictures(e):
     return list(own.get("images") or []) + ([own["sheet"]["image"]] if own.get("sheet") else [])
 
 
-def _own_shareable_build(e):
-    """Whether an enemy made from scratch's build goes into its .hodenemy: a current build, with no game pictures in
-    it (user decision 2: the base game's or a DLC's pictures are referenced, never shared; the importer builds it from
-    their own game files)."""
-    from .scratch import ownedit
-    return not ownedit.drawn_art(e["own"]) and not build_state(e)["stale"]   # (2026-12-05: nor a ROM's pictures)
-
-
 def _identity(e):
     """What a clone's or own enemy's modules are built for: two copies with one id must agree on it."""
     if e.get("kind") == "own":
-        return ("own", e["own"]["name"], e["own"]["image_base"].lower())
+        return ("own", e["own"]["name"], str(e["own"].get("image_base")).lower())
     return (e.get("kind"), e.get("base"), json.dumps(e.get("clone"), sort_keys=True))
 
 
-def _layout():
-    from .enemyclone import LAYOUT
-    return LAYOUT
+OLD_MODULE_RE = re.compile(r"modules/[^/]+/[^/]+\Z")   # (where files of tools before 2026-12-22 kept enemy DLLs)
 
 
-OWN_FILE_RE = re.compile(r"own/(own\.json|DLL_[A-Za-z0-9]{5}\.xex|portrait\.dds|sprites/[pfc]_[a-z0-9_]{1,12}\.(opd|csr|col))\Z")
+OLD_CODE_RE = re.compile(r"own/[^/]+\.xex\Z", re.I)   # (and where they kept an own enemy's build: nothing in own/ is read)
 
 
-def _import_own_build(z, names, e, wrote=None):
-    """A .hodenemy's build of an enemy made from scratch (own/: own.json, XEX, sprites, portrait; modules/<profile>/)
-    into the module store, checked: own.json names this enemy, every file it lists is there with its SHA-256 and
-    nothing else is; each module is this enemy's, built from that XEX. A build already here is never replaced.
-    wrote: gets what it wrote (import_pack takes it back on a later failure). -> notes."""
-    import hashlib
-    from .scratch import ownkind
-    wrote = [] if wrote is None else wrote
-    notes = []
-    name, ib = e["own"]["name"], int(e["own"]["image_base"], 16)
-    files = {n[4:]: n for n in names if n.startswith("own/") and not n.endswith("/")}
-    if not files:
-        if not customenemies.module_profiles(name):
-            notes.append("it brings no build: build it in the Enemy Maker")
-        return notes
-    from .scratch import ownedit
-    if ownedit.uses_game_art(e["own"]):   # (user decision 2: game pictures are never shared, whatever own.json says)
-        notes.append("its build in the file is left out: it draws pictures from the game, so it is built from your "
-                     "own game files (build it in the Enemy Maker)")
-        return notes
-    if ownedit.uses_rom_art(e["own"]):   # (2026-12-05: nor a ROM's pictures)
-        notes.append("its build in the file is left out: it draws pictures from a ROM, so it is built from your own "
-                     "copy (Art: From a ROM…, then build it in the Enemy Maker)")
-        return notes
-    mine_re = re.compile(r"(%s\.xex|portrait\.dds|own\.json|sprites/[pfc]_%s[0-9]*\.(opd|csr|col))\Z"
-                         % (re.escape(name), re.escape(e["own"]["stem"])))   # (only this enemy's names)
-    try:
-        if any(not OWN_FILE_RE.match(n) or not mine_re.match(rel) for rel, n in files.items()) or "own.json" not in files:
-            raise ValueError("unexpected files")
-        info = safejson.loads(z.read("own/own.json"))
-        if not isinstance(info, dict) or info.get("kind") != "own" or info.get("format") != ownkind.FORMAT \
-                or info.get("name") != name or int(str(info.get("image_base")), 16) != ib or info.get("game_art") \
-                or (isinstance(info.get("rom"), dict) and info["rom"].get("art")):
-            raise ValueError("not this enemy's build")
-        ownkind.check_info(info, "its build")   # ("sha256" a dict of checksums, the portrait's record)
-        listed = {(fn if fn.endswith(".xex") else "sprites/" + fn): sha for fn, sha in info["sha256"].items()}
-        if info.get("portrait"):   # (its checksum; none recorded: a build from before that record, unchecked)
-            listed.setdefault("portrait.dds", info.get("portrait_sha256"))
-        if set(listed) | {"own.json"} != set(files) or (name + ".xex") not in listed:
-            raise ValueError("files missing or extra")
-        for rel, sha in listed.items():
-            if sha is not None and hashlib.sha256(z.read(files[rel])).hexdigest() != sha:
-                raise ValueError("a file differs from its record")
-        xex_sha = listed[name + ".xex"]
-    except (ValueError, TypeError, KeyError, AttributeError, RecursionError, customenemies.CustomEnemyError):
-        notes.append("its build in the file is damaged or not this enemy's: left out (build it again)")
-        return notes
-    if not _own_name_clash(name):   # (only once the file's build is checked: unused ones go, so its own fit; installs
-                                    #  keep their own copies of modules)
-        gone = _drop_foreign_modules(name)
-        if gone:
-            notes.append("removed the unused modules (%s) of a deleted cloned enemy that had its game name %s"
-                         % (", ".join(gone), name))
-    st = ownkind.store(name)
-    if os.path.isdir(st):
-        try:
-            mine = ownkind.read_store(st).get("sha256", {}).get(name + ".xex")
-        except (OSError, ValueError, customenemies.CustomEnemyError):
-            mine = None
-        if mine != xex_sha:
-            notes.append("another build of it is here already: kept that one (build it again if it is not current)")
-            return notes
-    else:
-        tmp = st + ".%s.tmp" % uuid.uuid4().hex[:6]
-        wrote.append(tmp)
-        for rel, n in files.items():
-            p = os.path.join(tmp, *rel.split("/"))
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, "wb") as f:
-                f.write(z.read(n))
-        os.replace(tmp, st)
-        wrote[-1] = st
-        notes.append("brought its build (its XEX: native code that runs in the game; keep enemies like this to people "
-                     "you trust)")
-    for prof in ("dojutsu", "wrexxial"):
-        dll_n, json_n = "modules/%s/harmonyrecomp_%s.dll" % (prof, name), "modules/%s/%s.%s.json" % (prof, name, prof)
-        if dll_n not in names or json_n not in names:
-            continue
-        try:
-            mi = safejson.loads(z.read(json_n))
-            ok = (isinstance(mi, dict) and mi.get("name") == name and mi.get("profile") == prof
-                  and int(str(mi.get("image_base", "")), 16) == ib and mi.get("xex_sha256") == xex_sha
-                  and mi.get("layout") == _layout())
-        except (ValueError, TypeError, RecursionError):
-            ok = False
-        if not ok:
-            notes.append("its module for %s does not match its build: left out (build it again)" % prof)
-            continue
-        d = os.path.join(customenemies.module_store(), name, prof)
-        out = {os.path.join(d, os.path.basename(dll_n)): z.read(dll_n), os.path.join(d, os.path.basename(json_n)): z.read(json_n)}
-        have = [p for p in out if os.path.exists(p)]
-        if any(open(p, "rb").read() != out[p] for p in have):
-            notes.append("another build of its module for %s is here already: kept that one" % prof)
-            continue
-        if len(have) == len(out):
-            continue
-        if not os.path.isdir(d):   # (taken back too on a later failure)
-            os.makedirs(d)
-            wrote.append(d)
-        for p, b in out.items():
-            if p not in have:
-                wrote.append(p)
-                with open(p, "wb") as f:
-                    f.write(b)
-        notes.append("brought its module for %s: native code that runs in the game (keep enemies like this to people "
-                     "you trust)" % prof)
-    for other in list_all():
-        if other.get("kind") in ("clone", "own") and other["id"] != e["id"] and \
-                int(other[other["kind"]]["image_base"], 16) == ib:
-            notes.append("it uses the same guest address as your %s: levels with both cannot be installed together"
-                         % other.get("name"))
-    return notes
+def _old_code(n):
+    return bool(OLD_MODULE_RE.match(n) or OLD_CODE_RE.match(n))
+
+
+def _address_notes(e):
+    """Notes of the library enemies whose modules are built for the guest address the imported enemy `e` names too (none on
+    OpenHoD, whose builds run at any address)."""
+    from . import toolcaps
+    ib = str(e[e["kind"]].get("image_base") or "").lower()
+    if not ib or toolcaps.is_openhod():
+        return []
+    return ["it uses the same guest address as your %s: levels with both cannot be installed together" % o.get("name")
+            for o in list_all() if o.get("kind") in ("clone", "own") and o["id"] != e["id"]
+            and _module_name(o) != _module_name(e) and str(o[o["kind"]].get("image_base") or "").lower() == ib]
 
 
 def import_pack(data, replace=False):
@@ -1270,25 +1299,24 @@ def import_pack(data, replace=False):
     different one is refused). The same clone: a copy here with the same content stays as it is (no question; nothing
     of it is written again, its version is left as it is); one whose content differs is replaced only when `replace` (else ReplaceQuestion, before
     anything is written: edits made here would be lost), whatever the version numbers say (they count saves per copy,
-    so a higher number here is no proof of anything). An import that fails after writing pictures (or a build) takes
-    back what it wrote."""
+    so a higher number here is no proof of anything). Code in a file (older
+    tools' exports: DLLs, and the Xbox code of an enemy made from scratch) is left out: this PC builds the enemy from its
+    description. An import that fails after writing pictures takes back what it wrote."""
     wrote = []
     try:
         return _import_pack(data, replace, wrote)
     except BaseException:
         for p in reversed(wrote):
             _drop(p)
-            parent = os.path.dirname(p)   # (a build's DLL_X folder it made, left empty)
-            if os.path.basename(p) == "own" and os.path.isdir(parent) and not os.listdir(parent):
-                os.rmdir(parent)
         raise
 
 
 def _import_pack(data, replace, wrote):
+    from . import levelmodules
     from .sharepack import ASSET_RE
     notes, replaced_v, same = [], None, False
     try:
-        z = zipfile.ZipFile(io.BytesIO(data))
+        z = ziputil.SafeZip(io.BytesIO(data))
     except zipfile.BadZipFile:
         raise EnemyLibError("not an enemy file (.hodenemy)")
     with z:
@@ -1312,6 +1340,10 @@ def _import_pack(data, replace, wrote):
             why = _own_name_clash(e["own"]["name"])   # (a deleted clone's modules under its name that levels use)
             if why:
                 raise EnemyLibError("not imported: " + why)
+        bad = levelmodules.hidden_programs(z, _old_code)
+        if bad:
+            raise EnemyLibError("the enemy file holds a program where none belongs (%s): not imported" % bad[0])
+        dlls = sum(1 for n in names if OLD_MODULE_RE.match(n) and n.lower().endswith((".dll", ".so")))
         if os.path.exists(path(e["id"])):
             if e["kind"] in ("clone", "own"):   # (its modules are built for its name: never given a new id)
                 old = load(e["id"])
@@ -1375,14 +1407,14 @@ def _import_pack(data, replace, wrote):
                 new_pic = "%s_%d%s" % (stem[:50], k, ext)
                 k += 1
             if not os.path.exists(os.path.join(ASSETS, new_pic)):
-                open(os.path.join(ASSETS, new_pic), "wb").write(blob)
+                saveio.write_whole(os.path.join(ASSETS, new_pic), blob)
                 wrote.append(os.path.join(ASSETS, new_pic))   # (taken back when the import fails later)
             where[pic] = new_pic
         if e.get("sounds") and not same:   # its sounds' WAV files (sounds/): each to a name of its own, as the pictures
             swhere, kept = {}, []
             for s in e["sounds"]:
                 if s.get("rom") is not None:   # (from the player's ROM: no file, decoded on install)
-                    kept.append({"name": s["name"], "rom": s["rom"]})
+                    kept.append(dict({"name": s["name"], "rom": s["rom"]}, **{k: s[k] for k in ("heard",) if k in s}))
                     continue
                 f = s["file"]
                 if f not in swhere:
@@ -1398,11 +1430,11 @@ def _import_pack(data, replace, wrote):
                             new_f = "%s_%d.wav" % (f[:-4][:50], k)
                             k += 1
                         if not os.path.exists(os.path.join(ASSETS, new_f)):
-                            open(os.path.join(ASSETS, new_f), "wb").write(blob)
+                            saveio.write_whole(os.path.join(ASSETS, new_f), blob)
                             wrote.append(os.path.join(ASSETS, new_f))   # (taken back when the import fails later)
                         swhere[f] = new_f
                 if swhere[f]:
-                    kept.append({"name": s["name"], "file": swhere[f]})
+                    kept.append(dict({"name": s["name"], "file": swhere[f]}, **{k: s[k] for k in ("heard",) if k in s}))
             if kept:
                 e["sounds"] = kept
             else:
@@ -1420,54 +1452,27 @@ def _import_pack(data, replace, wrote):
                 e["own"]["images"] = [where[p] for p in e["own"]["images"]]
             if e["own"].get("sheet"):
                 e["own"]["sheet"]["image"] = where[e["own"]["sheet"]["image"]]
-        if e["kind"] == "own":   # its build (store and modules), when the file brings one: never replacing a build here
-            notes.extend(_import_own_build(z, names, e, wrote))
-        if e["kind"] == "clone":   # its modules: native code (said so), each recomp's pair as one, never replacing a build
-            name = e["clone"]["name"]
-            for prof in ("dojutsu", "wrexxial"):
-                dll_n, json_n = "modules/%s/harmonyrecomp_%s.dll" % (prof, name), "modules/%s/%s.%s.json" % (prof, name, prof)
-                if dll_n not in names or json_n not in names:
-                    continue
-                try:
-                    info = safejson.loads(z.read(json_n))
-                    from .enemyclone import LAYOUT
-                    ok = (isinstance(info, dict) and info.get("name") == name and info.get("profile") == prof
-                          and int(str(info.get("image_base", "")), 16) == int(e["clone"]["image_base"], 16)
-                          and info.get("layout") == LAYOUT)
-                except (ValueError, TypeError, RecursionError):
-                    ok = False
-                if not ok:
-                    notes.append("its module for %s does not match the enemy or is from an older version: left out (build it again)" % prof)
-                    continue
-                d = os.path.join(customenemies.module_store(), name, prof)
-                files = {os.path.join(d, os.path.basename(dll_n)): z.read(dll_n), os.path.join(d, os.path.basename(json_n)): z.read(json_n)}
-                have = [p for p in files if os.path.exists(p)]   # (never replace any part of a build that is here)
-                if any(open(p, "rb").read() != files[p] for p in have):
-                    try:   # (kept; but say so when that build is for another address or an older layout)
-                        mine = safejson.load(open(os.path.join(d, os.path.basename(json_n)), encoding="utf-8"))
-                        fits = (int(str(mine.get("image_base", "")), 16) == int(e["clone"]["image_base"], 16)
-                                and mine.get("layout") == LAYOUT)
-                    except (OSError, ValueError, TypeError):
-                        fits = False
-                    notes.append("another build of its module for %s is here already: kept that one%s" % (prof, "" if fits else
-                                 ", but it does not fit this enemy: build its modules again in the Enemy Maker"))
-                    continue
-                if len(have) == len(files):
-                    continue
-                os.makedirs(d, exist_ok=True)
-                for p, b in files.items():
-                    if p not in have:
-                        open(p, "wb").write(b)
-                notes.append("brought its module for %s: native code that runs in the game (keep enemies like this "
-                             "to people you trust)" % prof)
-            if not customenemies.module_profiles(name):
-                notes.append("it brings no built modules: build them in the Enemy Maker")
-            for other in list_all():
-                if other.get("kind") == "clone" and other["clone"]["name"] != name and \
-                        int(other["clone"]["image_base"], 16) == int(e["clone"]["image_base"], 16):
-                    notes.append("it uses the same guest address as your %s: levels with both cannot be installed together"
-                                 % other.get("name"))
-        if same:   # (only modules it brought, if any, were added)
+        if e["kind"] == "own":
+            gone = _drop_foreign_modules(e["own"]["name"])   # (its name is free: checked above; installs keep their own copies)
+            if gone:
+                notes.append("removed the unused modules (%s) of a deleted cloned enemy that had its game name %s"
+                             % (", ".join(gone), e["own"]["name"]))
+            if any(OLD_CODE_RE.match(n) for n in names):
+                notes.append("its code in the file was left out, it can't be used from a shared file: the enemy is made "
+                             "from its description instead")
+            if not customenemies.module_profiles(e["own"]["name"]):
+                from . import scriptenemies
+                if not scriptenemies.supported():
+                    notes.append("it is built on your PC: Build modules")
+            notes.extend(_address_notes(e))
+        if dlls:   # (from tools before 2026-12-22)
+            notes.append(levelmodules.ignored_note(dlls))
+        if e["kind"] == "clone":
+            from . import dlccopies
+            if not (dlccopies.supported() and dlccopies.on_official(e, [e])) and not customenemies.module_profiles(e["clone"]["name"]):
+                notes.append("its module is built on your PC: Build modules")
+            notes.extend(_address_notes(e))
+        if same:
             return {"id": e["id"], "name": e["name"], "notes": notes}
         # the file's version is kept (levels made from it compare library versions), never below a copy it replaced
         old_v = int(load(e["id"]).get("version") or 0) if os.path.exists(path(e["id"])) else 0

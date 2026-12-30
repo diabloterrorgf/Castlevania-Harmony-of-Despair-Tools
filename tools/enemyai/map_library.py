@@ -40,7 +40,7 @@ def image_info(moddir):
     base = size = None
     with open(os.path.join(moddir, "harmonyrecomp_pch.h"), encoding="utf-8", errors="replace") as f:
         for line in f:
-            m = re.match(r"#define REX_IMAGE_BASE (0x[0-9A-Fa-f]+)", line)
+            m = re.match(r"#define REX_IMAGE_BASE(?:_BUILT)? (0x[0-9A-Fa-f]+)", line)
             if m: base = int(m.group(1), 16)
             m = re.match(r"#define REX_IMAGE_SIZE (0x[0-9A-Fa-f]+)", line)
             if m: size = int(m.group(1), 16)

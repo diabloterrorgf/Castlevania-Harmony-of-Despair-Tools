@@ -1,0 +1,7 @@
+# test_bh_stagelife.cpp: the online role question and the death sequence's ticks, verbatim out of features.h
+behaviour_enemy_any_instead
+behaviour_role_ask
+behaviour_enemy_sync_send
+behaviour_game_enemy_owned
+behaviour_death_ticks_less
+behaviour_death_ticks_shown

@@ -77,7 +77,7 @@ Kinds (params checked by parse(kind, params), run by run(kind, params, read)):
   def-clone       a new data/player/*.def made from another one (an official DLC's, like dlc:15/data/player/
                    player_simon.def), with fields set
                    {"from": "dlc:15/data/player/player_simon.def", "from_sha256": "...", "size": source length,
-                    "check": [[offset, type, value], ...], "set": [[offset, type, value], ...],
+                    "check": [[offset, type, value], ...], "set": [[offset, type, value], ...] (up to 128),
                     "bits": [[offset, "u8"|"u16"|"u32", or, clear], ...], "text_ids": [offset, ...],
                     "cut": offset (optional), "append": [["u8"|"u16"|"u32", value], ...] (optional, with cut),
                     "record": offset (optional)}
@@ -139,6 +139,7 @@ KINDS = ("chest-items", "table-row", "text-bank", "text-add", "def-field", "enem
          "font-glyphs")
 TYPES = {"u8": (">B", 1), "u16": (">H", 2), "u32": (">I", 4)}
 MAX_ROWS = 64
+MAX_DEF_SETS = 128   # (a def-clone's "set": a character host's record with its whole growth list, Soma's 50 items)
 SEAT_MIN, SEAT_MAX = 12, 15    # (a character's seat: charseats.SEATS)
 SEAT_NAME_AT, SEAT_NAME_LEN = 0x6C, 16   # (the record's module name, "Test<seat>")
 MAX_TABLE_ROWS = 32   # (records in one table-row table, or appended by one recipe)
@@ -217,10 +218,13 @@ def _text_ids(lst, what, size):
 
 
 def _package_byte(pkg, what):
-    """The top byte of a text id in package pkg (a base file: 0)."""
-    if pkg is None or isinstance(pkg, bool) or not isinstance(pkg, int) or not 0 <= pkg <= 63:
-        raise RecipeError("%s: text ids need the number of the package the file goes in (0 to 63)" % what)
-    return pkg * 4
+    """The top byte of a text id in package pkg (a base file: 0). Above 63 it is only right on a game with
+    "wide-text-banks": whoever picks the number knows the game (chapterpack.top_package)."""
+    from . import chapterpack
+    if pkg is None or isinstance(pkg, bool) or not isinstance(pkg, int) or not 0 <= pkg <= chapterpack.TEXT_PACKAGES:
+        raise RecipeError("%s: text ids need the number of the package the file goes in (0 to %d)" % (
+            what, chapterpack.TEXT_PACKAGES))
+    return chapterpack.wide_bank(pkg) >> 24
 
 
 def _set_text_ids(row, offsets, pkg, what):
@@ -426,7 +430,7 @@ def parse(kind, p):
         return {"drops": out}
     if kind == "font-glyphs":
         from . import font_glyphs
-        if set(p) != {"set"} or p.get("set") not in font_glyphs.SETS:
+        if set(p) != {"set"} or not isinstance(p["set"], str) or p["set"] not in font_glyphs.SETS:
             raise RecipeError("font-glyphs: {set: %s}" % " | ".join(sorted(font_glyphs.SETS)))
         return {"set": p["set"]}
     # def-field
@@ -550,7 +554,11 @@ def _host_table_row(p):
     clips are the sprite's, so a mod whose body art draws its weapon names its own). The game looks for a DLC row's
     weapon sprites in the package that holds the row (CHARACTER_HOST_DESIGN.md 12j), so that package must carry their
     p/f/c files in data/opd/weapon/wp/. As the plain recipe it stands for, plus "host", "seat", "missing" and, when
-    given, "utility" (n > 0) and "sprites"."""
+    given, "utility" (n > 0) and "sprites". The row's template-character slot gets the seat's sprite ids too ("sprites",
+    else the template's seat_sprites: e.g. Alucard's art published as p_wp0c, where his own slot's 0 would name the
+    game's p_wp00): the row is the package's own and its mask is the seat's bit only, so no official character draws
+    from it, and an OpenHoD character that declares weapon_sprites.like = the template character (charbuild does)
+    reads that slot with no seat slot used (OPENHOD_CHAR_MODULES.md §6)."""
     from . import behaviourmod   # (the templates' one loader)
     src = p["from"]
     if set(src) != {"host"}:
@@ -588,6 +596,7 @@ def _host_table_row(p):
     own, mine = template.sprite_offset(w["slot"]), template.sprite_offset(seat)
     rows = [{"row": w["row"], "check": [[mask_at, "u32", w["mask"]], [own, "u32", w["sprites"]]],
              "set": [[mask_at, "u32", template.seat_bit(seat)], [mine, "u32", sprites]] +
+                    ([[own, "u32", sprites]] if own != mine else []) +
                     [[o, "u32", 0] for o in kind.text]}]   # (its name and description: index 0 of the package's own
     #                    bank, groups 0 and 1: a row's text indexes are its package's)
     rows += [{"row": w["row"], "check": [[mask_at, "u32", w["mask"]]], "fill": HOST_UTILITY_FILL,
@@ -619,7 +628,7 @@ def _parse_def_clone(p):
         size = file_size - (rec - 4)
     out = {"from": _path(p.get("from"), "def-clone from", dlc=True), "size": file_size,
            "check": _def_fields(p.get("check", []), "def-clone check", size),
-           "set": _def_fields(p.get("set", []), "def-clone set", size)}
+           "set": _def_fields(p.get("set", []), "def-clone set", size, limit=MAX_DEF_SETS)}
     if rec is not None:
         out["record"] = rec
     if not out["from"].endswith(".def"):
@@ -999,8 +1008,11 @@ def _def_clone(src, p, pkg=None):
             out[off:off + n] = v.encode("ascii").ljust(n, b"\0")
     if "seat" in p:   # ("parking": a benched character's parking id 17-31, CHARACTER_ROSTER_DESIGN §7, which the
         # Mod Loader alone adds after the parse, modpackage.bench: the id is the parking id, the module name the seat's)
+        # ("module_name": a seatless character's on OpenHoD with "char-modules", modpackage.seatless: H<template> or
+        # C<TAG>, with "parking" its def id placeholder, OPENHOD_CHAR_MODULES.md T-2 / E-5)
         struct.pack_into(TYPES["u32"][0], out, 0x04, p.get("parking", p["seat"]))
-        out[SEAT_NAME_AT:SEAT_NAME_AT + SEAT_NAME_LEN] = ("Test%d" % p["seat"]).encode("ascii").ljust(SEAT_NAME_LEN, bytes(1))
+        out[SEAT_NAME_AT:SEAT_NAME_AT + SEAT_NAME_LEN] = (p.get("module_name") or "Test%d" % p["seat"]).encode(
+            "ascii").ljust(SEAT_NAME_LEN, bytes(1))
     if p["text_ids"]:
         _set_text_ids(out, p["text_ids"], pkg, "def-clone")
     if "cut" in p:

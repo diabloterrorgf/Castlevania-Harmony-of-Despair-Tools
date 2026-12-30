@@ -1,6 +1,6 @@
-"""Online play switches in a Wrexxial game COPY's harmonyrecomp.toml.
+"""Online play switches in an older game COPY's harmonyrecomp.toml.
 
-Wrexxial's HarmonyRecomp has online co-op off by default (netplay_enabled = false): the game then runs the SDK's offline
+The older PC build has online co-op off by default (netplay_enabled = false): the game then runs the SDK's offline
 behaviour (no Live sign-in), so the Multiplayer menus can't start. A copy a test launches needs
     netplay_enabled = true, netplay_name = "<= 15 chars>", netplay_server = "" (LAN only) or a server address.
 Only top-level keys are touched (a key after a [table] would belong to that table); line endings and a BOM stay.

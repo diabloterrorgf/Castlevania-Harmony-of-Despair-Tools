@@ -20,10 +20,11 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, HERE)
 sys.path.insert(0, TOOLS)
+from hodlib import gamefiles  # noqa: E402
 import template as T  # noqa: E402
 
 FAILS = []
-GEN = os.path.join(REPO, "recomps", "wrexxial", "HarmonyRecomp", "generated")
+GEN = gamefiles.RECOMPILED
 
 
 def check(ok, what):
@@ -242,7 +243,7 @@ def fingerprints():
           "code_sig: a rebased lis keeps the fingerprint, any other change doesn't")
     turn = os.path.join(GEN, "dll_fusimon", "harmonyrecomp_init.h")
     src = None
-    dlc = os.path.join(REPO, "recomps", "wrexxial", "HarmonyRecomp", "assets", "dlc")
+    dlc = gamefiles.PACKAGES
     for d in sorted(os.listdir(dlc)) if os.path.isdir(dlc) else []:
         p = os.path.join(dlc, d, "dll", "enemy", "DLL_FuSimon.dll")
         if os.path.isfile(p):
@@ -266,7 +267,7 @@ def fingerprints():
 def real_module(t):
     path = T.default_module(t)
     if not path:
-        print("skip  Simon's module file (no recomps/wrexxial assets with DLC 15)")
+        print("skip  Simon's module file (no recomps/gamefiles assets with DLC 15)")
         return
     from hodlib import enemyclone, playermodule as pm, xexclone
     if not os.path.isfile(enemyclone.HODXEX):

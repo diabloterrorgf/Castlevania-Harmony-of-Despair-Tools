@@ -1,7 +1,20 @@
 """The tools' version: the release package's name, the program's file properties, both pages and start-up messages,
 and the "made with" stamp every file the tools write carries (levels, share packs, .hodchapter, .hodmod)."""
-VERSION = "0.10.1-SUPERALPHA"
-NUMERIC = "0.10.1.0"   # (the Windows file version: four numbers)
+
+# HoD Tools' version. THE ONLY PLACE: everything else takes it from here (test_version.py). The number is the user's to choose, for every
+# release (docs/start_here/RELEASES_START_HERE.md, step 2). OpenHoD, the game, has its own in its version.txt.
+VERSION = "1.0.0"
+
+
+def numeric(version):
+    """The Windows file version of a version: four numbers. "1.0.0" -> "1.0.0.0"."""
+    parts = version.split("-")[0].split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        raise ValueError("a version is three numbers, with -WORDS after them or without: " + version)
+    return ".".join(parts + ["0"])
+
+
+NUMERIC = numeric(VERSION)
 NAME = "HoD Level Editor and Mod Loader"
 
 EDITOR = "HoD Level Editor"
@@ -44,13 +57,29 @@ LOADER = "HoD Mod Loader"
 # Identity keys (docs/research/UUID_IDENTITY_DESIGN.md 11, checked against 0.5.5-SUPERALPHA's editor) need no number:
 # uuid, forked_from and same_level_as are top-level keys, which every editor since 0.0.3-ALPHA keeps when it saves;
 # an older editor rebuilds custom_enemies[] from the keys it knows and so drops their uuid and their library uuid and
-# {mod, enemy} references, but an enemy's uuid is always v5(level uuid, "enemy/<id>") and the references are found
+# {mod, enemy} references, but an enemy's uuid is always v5(level uuid, "enemy/<id>") (or its "same_as", format 18) and the references are found
 # again from the enemy library and the game mods when the level is opened here, so nothing is lost. Share packs: the
 # same (an older importer keeps the project as it is).
 # The Survival layer (survival, survival_hard: hodlib/survivalarena.py) needs no number either: top-level keys an older
 # editor keeps; it only builds the level without the layer's two set files (no arena), and its share pack check skips
 # them.
-LEVEL_FORMAT = 12   # (12: a room number above 255, the project's collision layer is "hit32"; hodlib/roomids.py)
+LEVEL_FORMAT = 23   # (23: parts of the game that a shared level lacks on this PC, missing_pieces (hodlib/gamepieces.py): an older editor would
+#                     open it with holes and say nothing, and a resize there would spoil the note;
+#                     22: players can pick up things (pick_up_things), or an enemy that is a thing ("object", hodlib/things.py): an older
+#                     editor would drop that on save;
+#                     20: the level leads into another chapter, next_chapter: an older editor would drop that on save;
+#                     19: the stage goes on when every player is a skeleton, skeletons_go_on: an older editor would drop that on save;
+#                     18: an enemy that is the same as another level's ("same_as", identity.same_as): an older editor would
+#                     drop that on save, and the two would be counted apart;
+#                     17: an enemy made from scratch with its whole description and script ("own": {"def"}, hodlib/scriptenemies.py):
+#                     an older editor would drop them on save, and the enemy with them;
+#                     16: an enemy with a module of its own that names no guest address (made for OpenHoD, which gives its
+#                     module one each time it loads): an older editor would drop it on load;
+#                     15: boss rooms, boss_rooms: OpenHoD rooms that seal their doors; an older editor would drop it on save;
+#                     14: a level script, level_script: Lua text run by OpenHoD while a stage of the chapter plays; an older
+#                     editor would drop it on save;
+#                     13: per-cell collision shapes, collision_shape_cells: more than 16 shapes in a room, OpenHoD;
+#                     12: a room number above 255, the project's collision layer is "hit32"; hodlib/roomids.py)
 
 # Share packs (.hodlevel.zip, "version" in their manifest; hodlib/sharepack.py): an importer refuses a higher version
 # than it knows as "made with a newer version of the tools".
@@ -69,7 +98,19 @@ LEVEL_FORMAT = 12   # (12: a room number above 255, the project's collision laye
 #      importer's own ROM; an older editor would skip it
 #  10  a room number above 255 (the level is format 12; its collision layer is "hit32"): an older editor would read the
 #      cells as 16 bits and lose the rooms
-SHARE_PACK_VERSION = 10
+#  11  per-cell collision shapes (more than 16 shapes in a room, OpenHoD; the level is format 13): an older editor
+#      would read those cells as their room's code 0x10 shape or as air
+#  12  a level script (level_script; the level is format 14): an older editor would drop it on import
+#  13  boss rooms (boss_rooms; the level is format 15): an older editor would drop them on import
+#  14  an enemy with a module of its own that names no guest address (the level is format 16): an older editor would drop it
+#  15  an enemy made from scratch as data and script (the level is format 17): an older editor would look for its build
+#  16  an enemy that is the same as another level's (the level is format 18): an older editor would drop that on save
+#  17  the stage goes on when every player is a skeleton (the level is format 19): an older editor would drop that on import
+#  18  the level leads into another chapter (the level is format 20): an older editor would drop that on import
+#  19  parts copied from the game's own stages are named, not carried (game_pieces, hodlib/gamepieces.py; the importer's own game
+#      fills them in, and the saved level is as it always was: no level format of its own): an older editor would show holes
+#  20  players can pick up things, or an enemy is a thing (the level is format 22): an older editor would drop that on import
+SHARE_PACK_VERSION = 20
 
 
 def made_with(tool, **extra):

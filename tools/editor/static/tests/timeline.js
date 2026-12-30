@@ -4,8 +4,8 @@
 // for the test (deleted at the end): the tab shows for "only my AI"; palette chip click and drag add blocks; a block
 // drag reorders and moves to another lane; a grip drag changes its time; the inspector edits a block (move speed and
 // "until" condition, an attack's timed sound); phases add / rename; a lane rename updates the lanes going to it; the
-// random end's weights; the AI check runs (OK); the playhead marks a block while the preview plays; Edit as script and
-// back is lossless; a hand-edited script opens read-only, the level stays "script"; save and reload keeps the timeline.
+// random end's weights; the AI check runs (OK); the playhead marks a block while the preview plays; Change it in Lua and
+// back is lossless; a line the timeline has no block for is named and the script stays; save and reload keeps the timeline.
 // Run on an editor page:
 //   await (await fetch('/static/tests/timeline.js', { cache: 'no-store' })).text().then((t) => (0, eval)(t))
 (async () => {
@@ -225,65 +225,61 @@
       await waitFor(() => /^OK/.test($('ai-status').textContent));
       ok('fixed: OK again, no block marked', /^OK/.test($('ai-status').textContent) && !q('#ai-timeline .tl-block.err') && JSON.stringify(tl()) === keep);
 
-      // Edit as script, and back: lossless
-      const tlBefore = canon(tl());
+      // Change it in Lua, and back: lossless
+      const tlBefore = canon(tl()), tlData = JSON.parse(tlBefore);
+      const toTl = () => q('#ai-tabs button[data-level="timeline"]').click();
       $('ai-to-script').click();
-      await waitFor(() => ai().level === 'script');
-      ok('Edit as script: level "script", the made script shown, the timeline kept beside it', ai().level === 'script' && /^# timeline 1/.test(ai().script) && vis('ai-script')
-        && !vis('ai-timeline') && canon(tl()) === tlBefore);
-      const sNum = ai().script.replace(/cooldown|wait 1\.[0-9]+/, (m) => m);   // (unchanged: read back as is)
-      ai().script = sNum.replace(/attack 2\n/, 'attack 4\n');
-      q('#ai-tabs button[data-level="timeline"]').click();
+      await waitFor(() => ai().level === 'lua' && $('ai-text').value);
+      ok('Change it in Lua: level "lua", the made script shown, the timeline kept beside it', ai().level === 'lua' && /^-- timeline 1/.test(ai().lua) && $('ai-text').value === ai().lua && vis('ai-script')
+        && !vis('ai-timeline') && canon(tl()) === tlBefore, (ai().lua || '').slice(0, 80));
+      toTl();
       await waitFor(() => ai().level === 'timeline');
-      ok('back to Timeline: read back (an animation number changed by hand comes back), level "timeline"', ai().level === 'timeline' && lane(0).blocks[2].anim === 4
-        && canon(Object.assign(JSON.parse(tlBefore).phases[0].lanes[0].blocks[2], { anim: 4 })) === canon(lane(0).blocks[2]), lane(0).blocks[2]);
-      lane(0).blocks[2].anim = 2;
-      const tlNow = canon(tl());
-      ok('otherwise identical', tlNow === tlBefore, [tlNow.length, tlBefore.length]);
-      // a hand-edited script: read-only, the level stays "script"
+      ok('back unchanged: the very same timeline', ai().level === 'timeline' && canon(tl()) === tlBefore && vis('ai-timeline') && !vis('ai-script'));
       $('ai-to-script').click();
-      await waitFor(() => ai().level === 'script');
-      ai().script = ai().script.replace('    # block cooldown', '    say "mine"\n    # block cooldown');
-      const handScript = ai().script;
-      q('#ai-tabs button[data-level="timeline"]').click();
-      await waitFor(() => !!q('#ai-timeline .tl-ro'));
-      ok('a hand-edited script: the Timeline tab read-only with the note and its line; level stays "script", the script kept', ai().level === 'script' && ai().script === handScript
-        && vis('ai-timeline') && !vis('ai-script') && /say/.test(q('#ai-timeline .tl-ro').textContent) && !!q('#ai-timeline .tl-readonly'), q('#ai-timeline .tl-ro') && q('#ai-timeline .tl-ro').textContent);
-      const nb = lane(0).blocks.length;
-      click(chip('wait'));
-      ok('read-only: a chip click changes nothing', lane(0).blocks.length === nb && ai().level === 'script');
-      q('#ai-timeline button[data-act="ro-script"]').click();
-      ok('"Edit it as a script" shows the script again', vis('ai-script') && !vis('ai-timeline') && ai().level === 'script');
-      q('#ai-tabs button[data-level="timeline"]').click();
-      await waitFor(() => !!q('#ai-timeline .tl-ro'));
-      const keepScript = ai().script;
-      ai().script = 'state b:\n    move stop\n'; w.aiRender();
-      ok('the read-only view goes when the script it was made for is replaced (Start from…, Copy)', !w.eval('TL.ro') && vis('ai-script') && !q('#ai-timeline .tl-ro'));
-      ai().script = keepScript;
-      q('#ai-tabs button[data-level="timeline"]').click();
-      await waitFor(() => !!q('#ai-timeline .tl-ro'));
+      await waitFor(() => ai().level === 'lua');
+      const was = lane(0).blocks[2].anim;
+      ok('the attack is there by its animation', ai().lua.includes('me:attack('), ai().lua);
+      setVal($('ai-text'), ai().lua.replace(/me:attack\("[^"]+"\)/, 'me:attack("animation_4")'), 'input');
+      toTl();
+      await waitFor(() => ai().level === 'timeline');
+      ok('an animation changed in the script comes back', ai().level === 'timeline' && lane(0).blocks[2].anim === 4, [was, lane(0).blocks[2], $('ai-cant').textContent]);
+      lane(0).blocks[2].anim = was; w.changed(true);
+      const canonTl = (x) => canon(JSON.parse(JSON.stringify(x), (k, v) => (v === false || v === '' || (Array.isArray(v) && !v.length && k === 'events') ? undefined : v)));
+      ok('otherwise the same', canonTl(tl()) === canonTl(tlData), [canonTl(tl()), canonTl(tlData)]);
+      // a line the timeline has no block for: named, nothing changed
+      $('ai-to-script').click();
+      await waitFor(() => ai().level === 'lua');
+      const hand = ai().lua.replace('  -- block cooldown', '  me:heal()\n  -- block cooldown');
+      setVal($('ai-text'), hand, 'input');
+      toTl();
+      await waitFor(() => vis('ai-cant'));
+      ok('a line of its own: the page says which line it can\'t show; the script stays', ai().level === 'lua' && ai().lua === hand && !vis('ai-timeline') && !vis('ai-script') && /can't show line \d+/.test($('ai-cant').textContent)
+        && /stays as it is/.test($('ai-cant').textContent) && q('#ai-tabs button.on').dataset.level === 'timeline', $('ai-cant').textContent);
+      q('#ai-cant button[data-act="back"]').click();
+      ok('"Back to the script" shows it again', vis('ai-script') && !vis('ai-cant') && ai().lua === hand);
+      toTl();
+      await waitFor(() => vis('ai-cant'));
       const mine = PS.cur, other = JSON.parse(JSON.stringify(mine));
-      other.id = 'zz_tl_other'; other.ai = { mode: 'replace', level: 'script', script: 'state a:\n    move stop\n', timeline: JSON.parse(tlBefore) };
+      other.id = 'zz_tl_other'; other.ai = { mode: 'replace', level: 'lua', lua: 'local e = hod.enemy("o")\nfunction e.states.a(me) me:stop() end\n', timeline: JSON.parse(tlBefore) };
       PS.cur = other; w.aiRender();
-      ok('another enemy picked while the read-only view shows: its own script is shown, no note, no "go back"', !w.eval('TL.ro') && vis('ai-script') && !vis('ai-timeline')
-        && !q('#ai-timeline .tl-ro') && $('ai-text').value === other.ai.script, [w.eval('!!TL.ro'), vis('ai-script'), vis('ai-timeline'), !!q('#ai-timeline .tl-ro'), $('ai-text').value]);
+      ok('another enemy picked meanwhile: its own script, no note', !vis('ai-cant') && vis('ai-script') && $('ai-text').value === other.ai.lua);
       PS.cur = mine; w.aiRender();
-      q('#ai-tabs button[data-level="timeline"]').click();
-      await waitFor(() => !!q('#ai-timeline .tl-ro'));
-      q('#ai-timeline button[data-act="ro-back"]').click();
-      await waitFor(() => ai().level === 'timeline' && vis('ai-timeline') && !q('#ai-timeline .tl-ro'));
-      ok('"Go back to the timeline you had": level "timeline", editable', ai().level === 'timeline' && !q('#ai-timeline .tl-ro') && canon(tl()) === tlBefore);
+      toTl();
+      await waitFor(() => vis('ai-cant'));
+      q('#ai-cant button[data-act="old"]').click();
+      await waitFor(() => ai().level === 'timeline' && vis('ai-timeline'));
+      ok('"Show the timeline you had instead": the timeline again, the script kept beside it', ai().level === 'timeline' && !!ai().lua && !vis('ai-cant') && canonTl(tl()) === canonTl(tlData));
 
       // save and reload
       await waitFor(() => /^OK/.test($('ai-status').textContent));
       await w.save();
       await w.loadLib();
       await w.select(sc.id);
-      ok('saved and reloaded: level "timeline", the same timeline', ai().level === 'timeline' && canon(tl()) === tlBefore && vis('ai-timeline'),
+      ok('saved and reloaded: level "timeline", the same timeline', ai().level === 'timeline' && canonTl(tl()) === canonTl(tlData) && vis('ai-timeline'),
         [ai().level, canon(tl()), tlBefore]);
       const lib = await api('/api/enemylib');
       const saved = lib.enemies.find((e) => e.id === sc.id);
-      ok('the library file keeps it', saved && saved.ai.level === 'timeline' && canon(saved.ai.timeline) === tlBefore);
+      ok('the library file keeps it', saved && saved.ai.level === 'timeline' && canonTl(saved.ai.timeline) === canonTl(tlData));
     } finally {
       w.confirm = realConfirm;
       try { w.eval('S.cur = null; S.dirty = false; TL.ro = null'); } catch (e) { /* gone */ }

@@ -202,13 +202,12 @@ def t_m2level():
             ys = {round(f.y) for f in fr}
             assert max(ys) - min(ys) >= 40, "walker D never crossed the slopes"
         out.append("%s x %d-%d, %d turns" % ("ABCD"[i], min(xs), max(xs), fr[-1].turns))
-    if os.path.exists(m2.LEVEL):
-        p = json.load(open(m2.LEVEL, encoding="utf-8"))
-        hit = np.frombuffer(base64.b64decode(p["hit"]), "<u2").reshape(p["height"], p["width"]) & 0xFF
-        assert hit.tolist() == cells, "the level file's collision differs from m2.level_cells"
-        assert [e["name"] for e in p["normal"]["enemies"]] == ["@fungo"] * len(m2.WALKERS)
-        assert p["custom_enemies"][0]["own"] == {"name": m2.NAME, "image_base": "0x%08X" % m2.IMAGE_BASE}
-        out.append("level file matches")
+    p = m2.level()
+    hit = np.frombuffer(base64.b64decode(p["hit"]), "<u2").reshape(p["height"], p["width"]) & 0xFF
+    assert hit.tolist() == cells, "the level's collision differs from m2.level_cells"
+    assert [e["name"] for e in p["normal"]["enemies"]] == ["@fungo"] * len(m2.WALKERS)
+    assert p["custom_enemies"][0]["own"] == {"name": m2.NAME, "image_base": "0x%08X" % m2.IMAGE_BASE}
+    out.append("level matches")
     return "; ".join(out)
 
 
@@ -217,7 +216,7 @@ def t_m2codegen():
     from .selftest import codegen_report
     xex, info, _ = _m2()
     done = []
-    for prof in ("dojutsu", "wrexxial"):
+    for prof in ("dojutsu", "harmonyrecomp"):
         w = os.path.join(library.ROOT, "work", "enemy_modules", prof, m2.NAME)
         log = os.path.join(w, "codegen.log")
         if not os.path.exists(log):

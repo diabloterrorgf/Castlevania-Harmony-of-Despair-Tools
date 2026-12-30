@@ -42,6 +42,7 @@ def main():
     check(w("x = 1\nélan = 2\nhod.log('x')") == [], "a non-ASCII letter outside a string never raises")
     check(w("local s = \"unclosed") == [], "an unclosed string ends the tokens")
     check(w("local s = 'a\\z\n   b'\nhod.qq()")[0].startswith("main:3:"), "\\z skips new lines (counted)")
+    check([x[:8] for x in w("-- a\rhod.zzz()\r\n--[[ b\r]]\n\rhod.zzy()")] == ["main:2: ", "main:5: "], "a line ends at CR, CR LF and LF CR too, as in Lua")
     r = luanames.check([("s%d" % i, b"hod.zz()") for i in range(60)])
     check(len(r) == luanames.MAX_WARNINGS + 1 and r[-1].startswith("..."), "at most 50 warnings, then ...")
     root = os.path.dirname(os.path.dirname(HERE))

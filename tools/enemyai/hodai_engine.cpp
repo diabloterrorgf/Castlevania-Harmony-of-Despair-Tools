@@ -1,3618 +1,777 @@
-// HoD enemy AI engine: compiled into a cloned enemy's module (hodlib/enemymodule.py adds it to the module's sources)
-// so the enemy runs the AI made in the Enemy Maker. Facts: docs/research/ENEMY_AI.md.
-//
-// How it hooks in: every generated function `sub_X` is a weak alias of `__imp__sub_X` (both SDKs, made for hooks).
-// This file defines the clone's THINK function (vtable slot 7, +28, called each frame with dt in f1) strongly, so the
-// game's calls (and the module's function table) reach it; it calls `__imp__` for the enemy's own think when wanted.
-//
-// What it reads and writes (the DLC enemy object is a mirror the exe copies in before think and back after; the exe
-// moves the body: position += velocity * dt, collision and gravity when enabled):
-//   +156/+160 nearest player's position (0,0: none), +17596 its handle (-1: none), +164/+168 own position,
-//   +172/+176 velocity (px/s), +67 airborne, +488/+492 HP / max HP (floats), +553 gravity on, +568..+619 wall,
-//   ceiling and floor probes (the exe answers before think; the engine's own fallback when it can't ask the exe's
-//   collision queries itself, see kExeWallL), +620/+624 offset, +629 on, +628 answer: the cell code
-//   probe (CellCodeAt, also answered before think), +668..+680 the box rectangle (l, t, r, b ints),
-//   +688 / +689 collision box request (from that rectangle) / all collision off,
-//   parts vector +696 (132-byte parts: +0 animation, +28 changed, +40 finished, +48 flip 0/2 by HODAI_FLIP_*),
-//   +17480 attack box off (1) / on (0), +456 shot request vector (60-byte requests; the exe empties it after think).
-// The writes go through the DLC enemy library's own functions on the clone object wherever the library has one (see
-// "The DLC enemy library's own functions" below: speed s123, position s122, gravity s163, collision off s75, flip s186,
-// visible s187, scale s192, animation s199, the base's own turn function and PushEffect); the engine stores a field
-// itself only where no library function exists (the box request +668/+688, the probes, +17480, part +16) or as the
-// fail-closed fallback.
-//
-// Build defines (enemymodule.py): HODAI_HEADER (the module's generated header), HODAI_THINK / HODAI_THINK_IMP
-// (sub_X / __imp__sub_X of the clone's think), HODAI_AI_AREA (guest address of the AI area in the clone's image),
-// HODAI_BASE_BOX / HODAI_BOX_IN_THINK (how the base asks for collision), HODAI_BOX_L/T/R/B (the body box for "walls on"),
-// HODAI_WALK_L/T/R/B (a walker's box when the base's own rectangle can't be read: enemyclone.WALK_BOX),
-// HODAI_TURN / _KIND / _N / _SIG / _SIDE (the base's own turn function in the clone, enemyclone.TURN) with
-// HODAI_TURN_PARTS / _OPP / _VBIT / _PARTS2 (the parts it writes: how many of the first list, which of them it flips
-// the other way, which get Ryukibi's vertical bit, and how many of the second list +712) and
-// HODAI_PUSH_FX / _N / _SIG (its PushEffect, enemyclone.PUSH_EFFECT) and HODAI_PART_BREAK / _N / _SIG / HODAI_PARTS
-// (its own part break, enemyclone.PART_BREAK: Legion's), each only for the bases that have one, and
-// HODAI_FLIP_LEFT / HODAI_FLIP_RIGHT (the part flip its own code stores for each side, enemyclone.FLIP), and
-// HODAI_NO_FLIP (1: its own code never turns its body, enemyclone.NO_FLIP: the engine only keeps the AI's side).
-// HODAI_WIDE_SPOT / _IMP, or HODAI_WIDE_MOVE / _IMP / _AT (enemyclone.WIDE_POINTS: the base's function that unpacks
-// an online host's point, overridden to unwrap it on stages over 6553.6 px).
-#include HODAI_HEADER
-
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <unordered_map>
-
-#include "hodai_game.h"
-#include "hodai_sound.h"
-#include "hodai_vm.h"
-
-// (memory the host may read: the exe's code words the engine checks before it calls the exe's queries, as the HoD
-// proxy's gok. The module imports kernel32 already; windows.h is used when the module's header brought it)
-#if defined(_WINDOWS_) || defined(_MEMORYAPI_H_)
-using HodaiMbi = MEMORY_BASIC_INFORMATION;
-#else
-struct HodaiMbi {
-  void* BaseAddress;
-  void* AllocationBase;
-  unsigned long AllocationProtect;
-  unsigned short PartitionId;
-  unsigned long long RegionSize;
-  unsigned long State, Protect, Type;
-};
-extern "C" __declspec(dllimport) unsigned long long __stdcall VirtualQuery(const void*, HodaiMbi*, unsigned long long);
-// (HOD_AI_SEED, the fixed-seed switch for tests: the module links without the CRT, so no getenv)
-extern "C" __declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableA(const char*, char*, unsigned long);
-#ifdef HODAI_ROOM_X   // (RoomXScope: its own image's word pages made writable)
-extern "C" __declspec(dllimport) int __stdcall VirtualProtect(void*, unsigned long long, unsigned long, unsigned long*);
-#endif
-#endif
-
-// How the base asks the game for collision (enemyclone.COLLISION): 688 a box from its rectangle (+668), 687 a box from
-// its sprite (+664), 686 one feet point (Dracula), 0 never (no physics: no collision and no gravity from the game; such
-// an enemy flies, and passes through walls, until the AI says "walls on": then the engine asks for HODAI_BOX_*)
-#ifndef HODAI_BASE_BOX
-#define HODAI_BASE_BOX 688
-#endif
-#ifndef HODAI_FLIP_RIGHT     // the part flip (+48) the base's own code stores facing right / left (enemyclone.FLIP:
-#define HODAI_FLIP_RIGHT 2   // art that faces left is mirrored (2) to face right; the Bone Pillar, Death, the Ghost,
-#define HODAI_FLIP_LEFT 0    // the Medusa Head, the Fleaman and Hisyouka have art that faces right: 0 right, 2 left)
-#endif
-#ifndef HODAI_NO_FLIP        // 1: the base's own code never turns its body (enemyclone.NO_FLIP: no part flip store, no
-#define HODAI_NO_FLIP 0      // s186 call anywhere in it): the engine flips nothing and keeps the AI's side itself
-#endif
-#ifndef HODAI_BOX_IN_THINK   // 1: the base asks for it in its think only (the Merman, the Fish Head): not in mode 2
-#define HODAI_BOX_IN_THINK 0
-#endif
-#ifndef HODAI_BOX_L          // the body box the engine asks for when the base has none of its own (enemyclone.FLY_BOX):
-#define HODAI_BOX_L (-8)     // px from the position (sprite pivot), y down: l, t, r, b as the exe's box request (+668);
-#define HODAI_BOX_T (-8)     // the exe makes the feet and wall points symmetric about the pivot, at most 25 px each side
-#define HODAI_BOX_R 8
-#define HODAI_BOX_B 8
-#endif
-
-extern "C" void HODAI_THINK_IMP(PPCContext& __restrict ctx, uint8_t* base);
-
-namespace {
-
-constexpr uint32_t kAiAreaSize = 0x10000;
-constexpr uint32_t kGravSize = 8;               // (the gravity record, the area's last 8 bytes: enemyclone.write_gravity)
-constexpr uint32_t kSoundsSize = 40;            // (its own sounds' record, just before it: enemyclone.write_sounds)
-constexpr uint32_t kExeAllocate = 0x82441500;   // (size in r3) -> guest pointer in r3; the same in both recomps
-constexpr uint32_t kExeFree = 0x8245BE70;
-constexpr double kMaxSpeed = 3000.0;            // px/s: the most the engine ever writes (and never NaN or inf)
-constexpr int kMaxLifts = 4;                    // 8 px moves a "walls on" may make to get its box out (32 px)
-constexpr int kRetryFrames = 8;                 // frames between two checks while the box cannot come yet
-constexpr int kJumpKeepFrames = 30;             // a jump kept while the box check runs is dropped when older (0.5 s)
-constexpr uint32_t kMaxQueuedShots = 16;        // shot requests the vector at +456 may hold (the exe empties it each think)
-constexpr uint32_t kMaxQueuedRects = 32;        // attack rectangles the vector at +396 may hold (the exe empties it each
-                                                // frame after it registered them: s107)
-constexpr int kRectsPerFrame = 8;               // `hitbox` rectangles one think may push
-enum { MODE_NONE = 0, MODE_EXTEND = 1, MODE_REPLACE = 2 };
-
-struct Program {
-  bool loaded = false, ok = false;
-  int mode = MODE_NONE;
-  hodai::Program prg;
-};
-Program g_program;
-
-struct Enemy {
-  uint32_t handle = 0;
-  hodai::State vm;
-  // format 2 (GameHost::ext): the velocity setting (move 8, px a frame), its HP at its last think (-1 not read yet) and
-  // whether it fell since, this think's dt
-  double vel_x = 0, vel_y = 0, hp_last = -1, dt = 1.0 / 60;
-  bool hit = false;
-  hodai::Rate snd, fx;   // (sound / effect caps: hodai::Rate)
-  uint32_t rects_frame = 0xFFFFFFFFu;   // (the think whose `hitbox` rectangles rects_n counts)
-  int rects_n = 0;
-  int harmless_box = -1;   // (harmless on: +17480 as it was before; -1 off)
-  double home_x = 0, home_y = 0, leash = 0, time_in_state = 0;
-  int move = -1;                 // enemyai.MOVES; -1: the AI never moved it (its own AI keeps moving it)
-  double speed = 0;
-  int gravity = -1, walls = -1;  // -1: as the enemy set them
-  double attack_left = 0;
-  int box_before = -1;           // the touch/attack box flag +17480 before an `attack` (restored after it); -1: none
-  bool box_touched = false;      // the engine turned the box on at some point (replace start, an attack)
-  int start_gravity = -1;        // +553 as the enemy had it when the AI started (given back if it is revived)
-  // what the game runs for it now: physics (collision: a box, or Dracula's feet point), and a whole box (a body that
-  // walls, floors and ceilings stop); set at the start from the base, changed only by `walls`
-  bool physics = false, box = false;
-  // a "walls on" waiting for its box (bases without one of its own; see the box check before GameHost). lift: 1 while
-  // it waits; lift_q: the question of this check out now (kQuestions), -1 between two checks (lift_wait frames to the
-  // next one); lifts: 8 px moves made since the "walls on"; lift_dir: +1 lifted up, -1 lowered in this check
-  int lift = 0, lift_q = -1, lift_wait = 0, lifts = 0, lift_dir = 0;
-  // in this check: the head's test point solid / the head deep, their pushes (head down > 0, feet up < 0), the push the
-  // game will make; boxed_now: the check asked for the box this frame (its speed is held at 0 this frame too)
-  bool head_solid = false, head_deep = false, boxed_now = false;
-  int head_push = 0, feet_push = 0, push = 0;
-  double jump_h = 0;             // a jump said while it waits for its box (the latest height): done once the box is on,
-  int jump_age = 0;              // if that is at most kJumpKeepFrames frames after it was said (jump_age: frames since)
-  double jumped = 0;             // a jump made this think (its height): its speed again in apply with the horizontal
-                                 // speed the move ended with (the game caps the whole step)
-  double fall_t = 0;             // the air time of the engine's own gravity while walls are off (hodgame::fall)
-  hodgame::JumpCache jc;         // (the last jump_speed answer)
-  // beside its own AI (mode 1), while the box check holds it: the speed it would have had (its own think's, or the
-  // AI's move), given back before its own think next frame (the exe copies its speed back before every think, so its
-  // own think would read the held 0: a base that keeps its speed across frames, such as the bat's swoop, would lose it)
-  bool own_held = false;
-  float own_vx = 0, own_vy = 0;
-  // the engine's cell code question is out (+620..+629 as the enemy had them are kept and given back before its own
-  // think next frame; Dracula and the Fish Man use this probe themselves: in mode 1 the engine never asks for them,
-  // kOwnProbe); cell: its answer, -1: none
-  bool cell_asked = false;
-  uint8_t own_628 = 0, own_629 = 0;
-  uint32_t own_620 = 0, own_624 = 0;
-  int cell = -1;
-  // the box check's question asked through the exe's cell query itself (GameHost::ask): its offset from the position,
-  // answered at the start of the next think (as the probe would be); cell_mailbox: the direct query failed last time,
-  // the next question goes through the probe (B-em-legion-walls-no-box: the probe's origin is not the position)
-  bool cell_direct = false, cell_mailbox = false;
-  float cell_dx = 0, cell_dy = 0;
-  // the side the AI chose last (+1 right, -1 left; 0 none yet: set at its start from its body). The facing where a
-  // turn shows nothing (turn_shows: a base whose own code never turns its body, or one with no parts such as Legion):
-  // patrol, forward, shots and the probes go by it, so patrol does not turn back and forth at a wall it cannot turn at
-  int side = 0;
-  bool side_kept = false;        // the engine stored the turn function's side float itself (the fallback turn)
-  uint32_t rng = 1;
-  bool started = false;
-  // its home room in mode 2: its own room +545 at its first think in a room (B-em-oa-room-home-unset: +543 is the base's own
-  // state 0's store, which a copy that replaces its AI never runs; a live copy's +543 never matched its room)
-  int home_room = 0;
-  // `hide` (show 0): the body parts it hid (they were shown), shown again by the next `show`; hid: a hide since the
-  // last show (AI_ENGINE_SHARED_RULES.md §3)
-  uint32_t hid_mask = 0;
-  bool hid = false;
-  // a base kept hidden until the fight starts (HODAI_START_HIDDEN, AI_ENGINE_SHARED_RULES.md §4): hidden_start while
-  // the engine still holds it back; look_owned: the AI has used show / hide / opacity (it shows itself, its intro)
-  bool hidden_start = false, look_owned = false;
-  // `own state N` (HODAI_OWN_STATE, AI_ENGINE_SHARED_RULES.md §8): own_n the base's own state its own think runs now
-  // (-1 none); own_auto: the engine started it (his room measure at the replace start: the AI waits meanwhile);
-  // own_frames: thinks it has run; own_box: the touch box +17480 before it; own_look: parts 0..2 shown before (bit i);
-  // own_grav: the game's gravity +553 before a state that needs it on (his hops, leap, charge; -1 none)
-  // own_seen: R. Queen Medusa's loop (state 1) has reached her flight (2); own_cap: Chimyriad's frame cap for this
-  // state, from his measured room (0: the kind's own_cap)
-  int own_n = -1, own_frames = 0, own_box = -1, own_grav = -1, own_cap = 0;
-  bool own_auto = false, own_seen = false;
-  uint32_t own_look = 0;
-};
-std::unordered_map<uint32_t, Enemy> g_enemies;
-// The seeds (hodai::SeedSwitch, AI_ENGINE_SHARED_RULES.md §1): HOD_AI_SEED read once per module
-hodai::SeedSwitch g_seed;
-const hodai::SeedSwitch& seed_switch() {
-  if (g_seed.state < 0) {
-    char v[24] = {};
-    unsigned long n = GetEnvironmentVariableA("HOD_AI_SEED", v, sizeof v);
-    g_seed.set(n > 0 && n < sizeof v ? v : nullptr);
-  }
-  return g_seed;
-}
-// The game's own random number for this enemy, as its own code asks it (R. The Count, 0x8BF14E60: rand(key) through
-// +17392 with the key +17404, r3 back): only when +17392 holds the exe's function the stand-in passes in (0x825C0818,
-// ENEMY_AI.md "The services the stand-in passes in") and the key is set; 0 otherwise. sp: a frame on the guest stack
-// (the caller checked its room); r1 is put back, the rest of the context by the caller's restore
-constexpr uint32_t kDllRand = 17392, kDllKey = 17404, kExeRand = 0x825C0818;
-uint32_t game_rand(PPCContext& ctx, uint8_t* base, uint32_t obj, uint32_t sp) {
-  const uint32_t key = REX_LOAD_U32(obj + kDllKey);
-  if (REX_LOAD_U32(obj + kDllRand) != kExeRand || key == 0xFFFFFFFFu) return 0;
-  auto r1 = ctx.r1;
-  ctx.r1.u64 = sp;
-  ctx.r3.u64 = key;
-  REX_CALL_INDIRECT_FUNC(kExeRand);
-  const uint32_t r = ctx.r3.u32;
-  ctx.r1 = r1;
-  return r;
-}
-// The enemy's own gravity (apply_gravity, at the end of this namespace), per DLL object: its exe stand-in, found through
-// the game's own handle lookup, and that stand-in's gravity scale +232 as found and as written
-struct Grav {
-  uint32_t handle = 0, standin = 0;   // (standin 0: none found yet: looked up again every kStandInRetry thinks)
-  bool tried = false;
-  uint16_t wait = 0;                  // (thinks until the next lookup while none is found)
-  float own = 0, set = 0;             // (own: +232 as the stand-in has it by itself; set: the engine's last write, 0 none)
-};
-std::unordered_map<uint32_t, Grav> g_grav;
-double standin_k(uint8_t* base, uint32_t obj);   // (the gravity scale the game applies to it: for the jump solver)
-
-// whether the game gives this enemy physics by itself: its base asks for collision, and (in mode 2, where its own think
-// does not run) not only from its think
-inline bool has_collision() {   // physics: a box, or (686) Dracula's single feet point
-  return HODAI_BASE_BOX != 0 && !(HODAI_BOX_IN_THINK && g_program.mode == MODE_REPLACE);
-}
-// whether the base asks for a whole box itself (688 / 687) where it runs in this mode: it walks (falls, stands on
-// floors) by default. The others fly by default; "walls on" gives them the engine's box (HODAI_BOX_*). Dracula's feet
-// point counts as no box until it is checked in the game that he stands on floors with it.
-inline bool base_box() {
-  return (HODAI_BASE_BOX == 688 || HODAI_BASE_BOX == 687) && !(HODAI_BOX_IN_THINK && g_program.mode == MODE_REPLACE);
-}
-// the engine's box, as the exe works out its wall points' x (82243B90): |floor((l - r) / 2)| = ceil((r - l) / 2), at
-// most 25 (the same as floor((r - l) / 2) for the even widths of enemyclone.FLY_BOX)
-constexpr int kBoxHalfRaw = (HODAI_BOX_R - HODAI_BOX_L + 1) / 2;
-constexpr int kBoxHalf = kBoxHalfRaw > 25 ? 25 : kBoxHalfRaw < 0 ? 0 : kBoxHalfRaw;
-// whether the base's own code uses the cell code probe (+620..+629): Dracula (sub_8BF12380, sub_8BF12B08) and the Fish
-// Man (sub_88911588 .. sub_88912630); no other DLC enemy touches it outside the shared library code (a scan of the 42
-// modules). Where its own think runs (mode 1) the engine leaves the probe to it: Dracula reads +628 == 0 as "the cell
-// I asked is free" and scans on, so a question of the engine's (or its answer put back) would spoil his scan. (The
-// Fish Man asks for its own box in its think, so in mode 1 it never waits for the engine's box anyway.)
-constexpr bool kOwnProbe = HODAI_BASE_BOX == 686 || (HODAI_BASE_BOX == 688 && HODAI_BOX_IN_THINK);
-
-// The exe's read-only collision queries, asked by the engine itself for wall_ahead / ledge_ahead (review round 38: the
-// probe mailbox +568..+619 gives one point a side and one floor point, too few for a box's wall points, the deeper
-// ledge probe and the slope rules): the stage-guarded services 0x8225B080 (left wall) / 0x8225B0C8 (right wall) /
-// 0x8225B150 (floor) that a DLC enemy's own probes go through, and the cell type query sub_823C31D8 (a read-only leaf)
-// given the stage pointer *0x8291D918; called as the module calls the exe's allocator (REX_CALL_INDIRECT_FUNC: the
-// same addresses in both recomps). Before the first call the code there is checked against the words the tools know
-// (the HoD proxy's checks for its engine, hodai_exe.h): a word that differs or can't be read leaves the engine on the
-// mailbox probes (without the cell query's words: the queries, with the fallback slope rule). The probe logic is
-// hodai_game.h's, the same as on base-game clones. (A module has no logging path: nothing says when it falls back to
-// the mailbox. The HoD proxy checks the same words for base-game clones and logs a mismatch in hodmods/hodproxy.log
-// when any are installed; a DLC module that fell back still turns at walls and ledges from the mailbox answers.)
-constexpr uint32_t kExeWallL = 0x8225B080, kExeWallR = 0x8225B0C8, kExeFloor = 0x8225B150, kExeCell = 0x823C31D8,
-                   kExeStageVar = 0x8291D918, kExeSlopeA = 0x82245998, kExeSlopeB = 0x82245A80;
-constexpr uint32_t kCellRead = 28;   // (the stage object bytes sub_823C31D8 reads: +16 header, +20 / +24 its layers)
-constexpr uint32_t kCellsMax = 1u << 22;   // (a map's cells believed: width * height from its header)
-// While a ReadScope is open (one think's long walk, e.g. the Fuma trio's handle-table search), readable() remembers
-// the last 8 readable regions it found and answers from them without a VirtualQuery: on the guest's large committed
-// regions each query can take a millisecond, and thousands of them froze the game for seconds (game test 2026-12-03,
-// FT1.1). Nothing is freed during one think on the game thread, so a region found readable stays readable until the
-// scope closes.
-struct ReadCache {
-  const uint8_t* lo[8] = {};
-  const uint8_t* hi[8] = {};
-  int open = 0, next = 0;
-};
-ReadCache g_read;
-struct ReadScope {
-  ReadScope() { g_read.open++; }
-  ~ReadScope() {
-    if (--g_read.open == 0) g_read = ReadCache();
-  }
-  ReadScope(const ReadScope&) = delete;
-  ReadScope& operator=(const ReadScope&) = delete;
-};
-inline bool readable(uint8_t* base, uint32_t a, uint32_t n) {   // (committed, not guarded, one region)
-  if (!a || uint64_t(a) + n > 0x100000000ull) return false;
-  const uint8_t* p = base + a;
-  if (g_read.open)
-    for (int i = 0; i < 8; i++)
-      if (g_read.lo[i] && p >= g_read.lo[i] && p + n <= g_read.hi[i]) return true;
-  HodaiMbi m;
-  if (!VirtualQuery(p, &m, sizeof m) || m.State != 0x1000 /* MEM_COMMIT */) return false;
-  if (m.Protect & (0x01 /* PAGE_NOACCESS */ | 0x100 /* PAGE_GUARD */)) return false;
-  const uint8_t* lo = (const uint8_t*)m.BaseAddress;
-  const uint8_t* hi = lo + m.RegionSize;
-  if (g_read.open) {
-    g_read.lo[g_read.next] = lo;
-    g_read.hi[g_read.next] = hi;
-    g_read.next = (g_read.next + 1) % 8;
-  }
-  return p + n <= hi;
-}
-constexpr uint32_t bl_word(uint32_t pc, uint32_t target) { return 0x48000001u | ((target - pc) & 0x03FFFFFCu); }
-int g_exe_queries = -1;   // -1 not checked yet; 0 none (the mailbox probes); 1 the probe services; 2 and the cell query
-int exe_queries(uint8_t* base) {
-  if (g_exe_queries >= 0) return g_exe_queries;
-  auto code_is = [&](uint32_t pc, uint32_t w) { return readable(base, pc, 4) && REX_LOAD_U32(pc) == w; };
-  const uint32_t kStageLoad = 0x814AD918;   // lwz r10,-0x26e8(r10): the stage pointer 0x8291D918
-  bool probes = code_is(kExeWallL + 0x18, kStageLoad) && code_is(kExeWallL + 0x28, bl_word(kExeWallL + 0x28, 0x823C2468)) &&
-                code_is(kExeWallR + 0x18, kStageLoad) && code_is(kExeWallR + 0x28, bl_word(kExeWallR + 0x28, 0x823C2720)) &&
-                code_is(kExeFloor + 0x14, kStageLoad) && code_is(kExeFloor + 0x28, bl_word(kExeFloor + 0x28, 0x823C2D80));
-  bool cells = probes && code_is(kExeWallL + 0xC, 0x3D408292u) && code_is(kExeCell, 0xFBE1FFF8u) &&
-               code_is(kExeCell + 4, 0x80C30014u) && code_is(kExeCell + 8, 0x2B060000u) &&
-               code_is(0x82244348, bl_word(0x82244348, kExeCell)) && code_is(0x822443CC, bl_word(0x822443CC, kExeCell)) &&
-               code_is(0x82244360, bl_word(0x82244360, kExeSlopeA)) && code_is(0x82244380, bl_word(0x82244380, kExeSlopeB)) &&
-               code_is(kExeSlopeA, 0x546B063Eu) && code_is(kExeSlopeA + 4, 0x2B0B0041u) &&
-               code_is(kExeSlopeB, 0x546B063Eu) && code_is(kExeSlopeB + 4, 0x2B0B0043u);
-  g_exe_queries = cells ? 2 : probes ? 1 : 0;
-  return g_exe_queries;
-}
-
-// The x extent [*l, *r) of the room of the cell at (x, y) along its row (the stage's cell word: room in the high
-// byte, as the HoD proxy's stage_room_row reads it); false: no stage, outside the map, or no room there. Used by
-// RoomXScope (Ryukotsuki clones) and by format 2's room_left / room_right (AI_ENGINE_SHARED_RULES.md §5)
-bool roomx_row(uint8_t* base, float x, float y, float* l, float* r) {
-  const uint32_t st = readable(base, kExeStageVar, 4) ? REX_LOAD_U32(kExeStageVar) : 0;
-  if (!st || !readable(base, st + 0x10, 8)) return false;
-  const uint32_t hdr = REX_LOAD_U32(st + 0x10), cells = REX_LOAD_U32(st + 0x14);
-  if (!hdr || !cells || !readable(base, hdr + 4, 4)) return false;
-  const int w = REX_LOAD_U8(hdr + 4) << 8 | REX_LOAD_U8(hdr + 5), h = REX_LOAD_U8(hdr + 6) << 8 | REX_LOAD_U8(hdr + 7);
-  if (!(x >= 0.0f && y >= 0.0f && x < 1048576.0f && y < 1048576.0f)) return false;
-  const int cx = int(x / 16.0f), cy = int(y / 16.0f);
-  if (w <= 0 || h <= 0 || cx >= w || cy >= h || !readable(base, cells + uint32_t(cy * w) * 2, uint32_t(w) * 2)) return false;
-  const uint32_t row = cells + uint32_t(cy * w) * 2;
-  const uint8_t rm = REX_LOAD_U8(row + uint32_t(cx) * 2);
-  if (!rm) return false;
-  int a = cx, b = cx;
-  while (a > 0 && REX_LOAD_U8(row + uint32_t(a - 1) * 2) == rm) a--;
-  while (b < w - 1 && REX_LOAD_U8(row + uint32_t(b + 1) * 2) == rm) b++;
-  *l = a * 16.0f;
-  *r = (b + 1) * 16.0f;
-  return true;
-}
-
-// Format 2's exe calls (GameHost::ext), each checked once by its words, fail closed (the same words the HoD proxy checks
-// for base-game clones): the positional sound sub_82250AD8(id, x, y) (it checks the id itself); IsWaterAt
-// sub_823C2340(x, y) (asked only with the stage set); the line test sub_8224E890(&a, &b) (f1 0.0 when clear); the
-// particle of the Axe Knight's dust (a 0x90-byte block from the heap holder 0x828F5778's +0x30 through the allocator
-// sub_825FC4B0, sub_8222DD18(obj, f1 65535, &params), its vtable 0x821E08C8's +0x18 (obj, &pos), sub_822328E8(&handle,
-// obj), its +0 (obj, 1) when the handle is -1)
-constexpr uint32_t kExeSound = 0x82250AD8, kExeWater = 0x823C2340, kExeSight = 0x8224E890, kExeAlloc = 0x825FC4B0,
-                   kExeFxMake = 0x8222DD18, kExeFxReg = 0x822328E8, kExeFxVt = 0x821E08C8, kExeHeap = 0x828F5778;
-int g_fmt2 = -1;   // bits: 1 sound, 2 water, 4 sight, 8 effect (-1 not checked yet)
-int fmt2_calls(uint8_t* base) {
-  if (g_fmt2 >= 0) return g_fmt2;
-  auto code_is = [&](uint32_t pc, uint32_t w) { return readable(base, pc, 4) && REX_LOAD_U32(pc) == w; };
-  int f = 0;
-  if (code_is(kExeSound + 0xC, 0x7C8B07B4u) && code_is(kExeSound + 0x10, 0x7CAA07B4u)) f |= 1;
-  if (code_is(kExeWater + 0x20, 0x83EBD918u) && code_is(kExeWater + 0x34, bl_word(kExeWater + 0x34, 0x823C3F30))) f |= 2;
-  if (code_is(kExeSight + 0xC, 0xC0030000u) && code_is(kExeSight + 0x14, 0xC1A30004u)) f |= 4;
-  if (code_is(0x822F5384, bl_word(0x822F5384, kExeFxMake)) && code_is(0x822F53BC, bl_word(0x822F53BC, kExeFxReg)) &&
-      code_is(0x822F5340, 0x38800090u) && code_is(0x822F5348, bl_word(0x822F5348, kExeAlloc)) &&
-      code_is(kExeFxMake + 0x20, 0x3D60821Eu) && code_is(kExeFxMake + 0x28, 0x396B08C8u) && readable(base, kExeFxVt, 0x1C) &&
-      readable(base, kExeHeap + 0x30, 4))
-    f |= 8;
-  g_fmt2 = f;
-  return f;
-}
-
-// The box check before the engine's box (bases without one of their own). The game puts an enemy back where it was,
-// every frame (82243EA8, the 16 px freeze), while one of the box's points starts 16 px or more inside a solid [seen in
-// code, r26-r28; not checked in the game]. Each frame with a box, in this order:
-// - the first push (r25): the centre feet's floor depth at B (test point b - 1 + 1 from the position: y = B) when it is
-//   1..16 px, else the head's ceiling depth at T (head point t + 1, tested at - 1: y = T) when 1..16 px; both: none
-//   (with no vertical speed). Deeper is not pushed. Everything below is tested at y + that push;
-// - with no horizontal speed, the wall points (x = +-(hw + 1), y as the box's wall points), right side first: a wall
-//   cell (code & 2; the wall queries 823C2720 / 823C2468 look at that one cell) at its far column (15 on the right, 0
-//   on the left: 16 px in) freezes [0x82244640-0x822448EC]; nearer its edge, it is pushed out toward the body, into
-//   the cell beside it: when that one is a wall too, the next frame freezes there the same way;
-// - the feet (centre (floor((l + r) / 2), b - 1), sides (floor((l - r) / 2) at least -25, floor((r - l) / 2) at most
-//   25, b - 1)): the first one in a floor (code & 1, the floor query 823C2D80's test) freezes when its test point and
-//   the cell above it (16 px up) are both floor [0x82244918-0x82244A70, 0x82245010-0x82245188];
-// - the head: its test point and the cell below it both ceiling (code & 2, 823C29C8) [0x82244A94-0x82244BA8].
-// So before it asks for the box the engine asks the cell code probe (+620/+624 offset, +629 on, the answer +628 before
-// the next think; out of the level: 3), one cell a frame (kQuestions): the head (T, then T + 16 when T is solid) and
-// the centre feet (B, then B - 16), which give the push; the other one of those two again after the push, the side
-// feet (B - 16 first: free -> fine), the walls (the point's cell; when it is a wall, its column from the position, and
-// the cell beside it toward the body), all at y + push. The centre feet deep with the head's test point free (sunk in
-// a floor): up 8 px; the head deep with the feet free: down 8 px (then the whole check again; at most kMaxLifts moves
-// after a "walls on", one way in a check). The centre feet deep with the head's test point solid too (the body inside
-// a wall or a floor block, e.g. flying through a thick wall), anything else deep (a side foot, a wall point), or no
-// move left: no box now and no move, the check again kRetryFrames later (the enemy flies on without collision
-// meanwhile, and gets the box once it is clear). While the check runs, and in the frame the box is asked for, the
-// engine holds its speed at 0, sideways and up and down (so the answers stay true where it asks for the box, and the
-// game's push is the one worked out); beside its own AI (mode 1) the speed it would have had is given back before its
-// own think the next frame, so a base that keeps its speed across frames (the bat's swoop, the Medusa Head's state 2)
-// goes on with it after the check. A jump said meanwhile is kept and done the frame after the box came, unless it is
-// older than kJumpKeepFrames by then (the AI has moved on). Not held: a base that writes its own position in its own
-// code beside the AI (mode 1: Death, Gaibon, the Medusa Head in its state 3 where it writes its position...); it can
-// be stuck once the box comes.
-// Half cells and slopes count as whole cells here, and a side foot in a wall counts as deep (the game's horizontal
-// push out of walls, which it adds to the feet, is not modelled). The known limit: this is not the game's whole
-// collision step; "walls on" inside a space tighter than the box (a corridor lower than the box, beside a pillar
-// thinner than the box) can still give it a box that leaves it stuck there until the AI says "walls off".
-constexpr int floor_div2(int v) { return v >= 0 ? v / 2 : -((1 - v) / 2); }
-constexpr int kFeetX[3] = {floor_div2(HODAI_BOX_L + HODAI_BOX_R),
-                           floor_div2(HODAI_BOX_L - HODAI_BOX_R) < -25 ? -25 : floor_div2(HODAI_BOX_L - HODAI_BOX_R),
-                           floor_div2(HODAI_BOX_R - HODAI_BOX_L) > 25 ? 25 : floor_div2(HODAI_BOX_R - HODAI_BOX_L)};
-constexpr int kBoxTall = HODAI_BOX_B > HODAI_BOX_T ? HODAI_BOX_B - HODAI_BOX_T : HODAI_BOX_T - HODAI_BOX_B;
-constexpr int kWallN = (kBoxTall - 4) / 16 > 10 ? 10 : (kBoxTall - 4) / 16 < 0 ? 0 : (kBoxTall - 4) / 16;
-constexpr int wall_y(int i) { return kWallN == 0 ? floor_div2(HODAI_BOX_T + HODAI_BOX_B) : HODAI_BOX_B - 4 - 16 * i; }
-// questions: 0 head T, 1 T + 16; 2 centre feet B, 3 B - 16; 4-5 after a push: the head (push up) or the centre feet
-// (push down) again, at the pushed y (4 the test point, 5 the cell beyond it); 6-7 left foot (B - 16, then B), 8-9
-// right foot; then per wall point i (0..kWallN) and side (right, left): its cell, then the cell beside it toward the
-// body. Feet and walls at y + push.
-constexpr int kQuestions = 10 + 4 * (kWallN + 1);
-struct Question { int dx, dy, bit; };
-constexpr Question question(int q, int push) {
-  constexpr int cx = kFeetX[0], T = HODAI_BOX_T, B = HODAI_BOX_B;
-  switch (q) {
-    case 0: return {cx, T, 2};
-    case 1: return {cx, T + 16, 2};
-    case 2: return {cx, B, 1};
-    case 3: return {cx, B - 16, 1};
-    case 4: return push < 0 ? Question{cx, T + push, 2} : Question{cx, B + push, 1};
-    case 5: return push < 0 ? Question{cx, T + push + 16, 2} : Question{cx, B + push - 16, 1};
-    case 6: case 8: return {kFeetX[q / 2 - 2], B + push - 16, 1};
-    case 7: case 9: return {kFeetX[q / 2 - 2], B + push, 1};
-    default: break;
-  }
-  int k = (q - 10) / 2, side = k % 2 ? -1 : 1;
-  return {side * (kBoxHalf + 1) - (q % 2 ? side * 16 : 0), wall_y(k / 2) + push, 2};
-}
-
-// guest memory (big-endian), through the module's own macros
-inline float ld_f32(uint8_t* base, uint32_t a) {
-  uint32_t u = REX_LOAD_U32(a);
-  float f;
-  memcpy(&f, &u, 4);
-  return f;
-}
-inline double clampv(double v) { return std::isfinite(v) ? (v > kMaxSpeed ? kMaxSpeed : v < -kMaxSpeed ? -kMaxSpeed : v) : 0.0; }
-// After a guest call the context is put back, except the FP control word cache: it must keep matching the real one
-inline void restore(PPCContext& ctx, const PPCContext& saved) {
-  auto fp = ctx.fpscr;
-  ctx = saved;
-  ctx.fpscr = fp;
-}
-inline void st_f32(uint8_t* base, uint32_t a, float f) {
-  uint32_t u;
-  memcpy(&u, &f, 4);
-  REX_STORE_U32(a, u);
-}
-
-// Its own sounds (hodlib/enemysounds.py, hodai_sound.h): the record "HAIS" before the gravity record (enemyclone.
-// write_sounds: the count, its tag), read each think. Its bank VX_ENEMY_<tag> is asked for once a stage from the
-// package its stand-in came from (the stand-in's +0xF3B4 "<mount>:", as its Init builds a DLC boss's voice path), by
-// the first of its enemies to think with room for a call; own_sound N then plays cue VX_<tag>_S<NN> at its position
-// through sub_82239218 once both its banks are in the game's lists. Fail closed: no record, a damaged one, the two
-// calls' code not as read, no stand-in found, an unreadable string: no sounds of its own (the AI goes on).
-uint32_t find_standin(uint8_t* base, uint32_t obj, uint32_t handle);
-constexpr uint32_t kStandInMount = 0xF3B4, kSndDllHandle = 17404;   // (kDllHandle below: the stand-in's handle)
-struct OwnSounds {
-  int code = -1;          // (the calls' code as read: -1 not checked yet)
-  int count = 0;          // (this think's record: 0 none)
-  char tag[hodsnd::kTagMax + 1] = {};
-  char path[128] = {};    // (its bank's path this stage: "" not built yet)
-  hodsnd::Bank bank;
-};
-OwnSounds g_snd;
-bool area_sounds(uint8_t* base) {   // (the record read again: count and tag; a changed tag starts afresh)
-  const uint8_t* r = base + HODAI_AI_AREA + kAiAreaSize - kGravSize - kSoundsSize;
-  char tag[hodsnd::kTagMax + 1] = {};
-  int n = 0;
-  if (!memcmp(r, "HAIS", 4) && r[4] >= 1 && r[4] <= hodsnd::kMaxSounds && !r[5] && !r[6] && !r[7]) {
-    memcpy(tag, r + 8, hodsnd::kTagMax);
-    if (hodsnd::tag_ok(tag)) n = r[4];
-  }
-  if (!n) tag[0] = 0;
-  if (strcmp(tag, g_snd.tag)) {
-    memcpy(g_snd.tag, tag, sizeof tag);
-    g_snd.path[0] = 0;
-    g_snd.bank = hodsnd::Bank();
-  }
-  g_snd.count = n;
-  if (n && g_snd.code < 0) {
-    auto code_is = [&](uint32_t pc, uint32_t w) { return readable(base, pc, 4) && REX_LOAD_U32(pc) == w; };
-    g_snd.code = hodsnd::code_ok(code_is) ? 1 : 0;
-  }
-  return n && g_snd.code == 1;
-}
-// `voice "VX_NAME"` (EXT 49): the game's play by name (hodsnd::kPlay) and its sound table's address words as read,
-// checked once on their own (a clone with no Sounds list of its own never checks g_snd.code)
-int g_voice_code = -1;   // (-1 not checked yet, 0 not as read: no voices, 1 as read)
-bool voice_code(uint8_t* base) {
-  if (g_voice_code < 0) {
-    auto code_is = [&](uint32_t pc, uint32_t w) { return readable(base, pc, 4) && REX_LOAD_U32(pc) == w; };
-    g_voice_code = hodsnd::code_ok(code_is) && hodsnd::table_ok(code_is) ? 1 : 0;
-  }
-  return g_voice_code == 1;
-}
-auto snd_game(uint8_t* base) {
-  auto ok = [base](uint32_t a, uint32_t n) { return readable(base, a, n); };
-  return hodsnd::Game<decltype(ok)>{base, ok};
-}
-// its bank's path from its stand-in's mount (once a stage: a new stage builds it again, as another package may bring it)
-bool snd_path(uint8_t* base, uint32_t obj) {
-  if (g_snd.path[0] && g_snd.bank.mgr) return true;
-  if (!readable(base, obj + kSndDllHandle, 4)) return false;
-  uint32_t st = find_standin(base, obj, REX_LOAD_U32(obj + kSndDllHandle)), s = st + kStandInMount;
-  if (!st || !readable(base, s, 0x1C)) return false;
-  uint32_t len = REX_LOAD_U32(s + 0x14), txt = REX_LOAD_U32(s + 0x18) >= 0x10 ? REX_LOAD_U32(s + 4) : s + 4;
-  if (len < 2 || len > 0x20 || !readable(base, hodsnd::host(txt), len) || REX_LOAD_U8(txt + len - 1) != ':') return false;
-  char mount[0x24] = {};
-  for (uint32_t i = 0; i + 1 < len; i++) {
-    char c = char(REX_LOAD_U8(txt + i));
-    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
-    mount[i] = c;
-  }
-  return hodsnd::bank_path(g_snd.path, sizeof g_snd.path, mount, g_snd.tag);
-}
-// each think, before the enemy's own: its bank asked for when its stage wants it (a call on its own frame below r1)
-void own_sounds_think(PPCContext& ctx, uint8_t* base, uint32_t obj) {
-  if (!area_sounds(base)) return;
-  auto g = snd_game(base);
-  uint32_t m = 0;
-  float el = 0;
-  if (g.stage_running(&m, &el) && (m != g_snd.bank.mgr || el < g_snd.bank.elapsed)) g_snd.path[0] = 0;
-  if (!g_snd.path[0] && !snd_path(base, obj)) return;
-  if (!hodsnd::want_load(g_snd.bank, g, g_snd.path)) return;
-  uint32_t sp0 = ctx.r1.u32;
-  if (sp0 < 0x3000 || !readable(base, (sp0 - 0x2000) & ~15u, 0x2000)) {
-    g_snd.bank.tried = false;   // (no room this think: the next one asks)
-    return;
-  }
-  PPCContext saved = ctx;
-  uint32_t sp = (sp0 - 0x100) & ~15u, t = sp + 0x80;
-  REX_STORE_U32(sp, sp0);
-  memcpy(base + t, g_snd.path, strlen(g_snd.path) + 1);
-  ctx.r1.u64 = sp;
-  ctx.r3.u64 = t;
-  REX_CALL_INDIRECT_FUNC(hodsnd::kLoad);
-  restore(ctx, saved);
-}
-
-// The AI area is read again whenever it changes: the game keeps one module per clone, and each installed level writes
-// its own copy of the AI into its package's clone XEX, so a later level may bring another AI (or none).
-uint8_t g_header[12];
-uint64_t g_hash = 0;
-
-uint64_t area_hash(const uint8_t* p, uint32_t n) {   // FNV-1a
-  uint64_t h = 1469598103934665603ull;
-  for (uint32_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
-  return h;
-}
-
-// full: also compare the program bytes (each time a new enemy starts); otherwise only the 12-byte header (each frame)
-void refresh_program(uint8_t* base, bool full) {
-  const uint8_t* area = base + HODAI_AI_AREA;   // (guest memory as stored: big-endian bytes)
-  uint32_t len = uint32_t(area[8]) << 24 | uint32_t(area[9]) << 16 | uint32_t(area[10]) << 8 | area[11];
-  bool valid = !memcmp(area, "HAIM", 4) && (area[4] == MODE_EXTEND || area[4] == MODE_REPLACE) &&
-               len <= kAiAreaSize - 12 - kGravSize - kSoundsSize;   // (the records at the area's end are not the program's)
-  bool same = g_program.loaded && !memcmp(g_header, area, 12);
-  uint64_t h = 0;
-  if (same && full && valid) {
-    h = area_hash(area + 12, len);
-    same = h == g_hash;
-  }
-  if (same) return;
-  memcpy(g_header, area, 12);
-  g_program.loaded = true;
-  g_program.ok = false;
-  g_program.mode = MODE_NONE;
-  // (the area only changes after the module was unloaded and loaded again, so these enemies are gone: their
-  // addresses may hold other objects now and must not be written)
-  g_enemies.clear();
-  g_grav.clear();
-  if (!valid) return;
-  g_hash = h ? h : area_hash(area + 12, len);
-  if (!g_program.prg.load(area + 12, len)) return;
-  g_program.mode = area[4];
-  g_program.ok = true;
-}
-
-uint32_t part_addr(uint8_t* base, uint32_t obj, int i) {
-  uint32_t b = REX_LOAD_U32(obj + 696), e = REX_LOAD_U32(obj + 700);
-  if (!b || b + (i + 1) * 132 > e) return 0;
-  return b + i * 132;
-}
-int part_count(uint8_t* base, uint32_t obj) {
-  uint32_t b = REX_LOAD_U32(obj + 696), e = REX_LOAD_U32(obj + 700);
-  return (b && e > b) ? int((e - b) / 132) : 0;
-}
-
-// The cell code probe for the engine: offset (+620/+624), on (+629); the exe answers the collision byte of that cell at
-// +628 before the next think (out of the level: 3). The offset is NOT from the position: the think wrapper
-// (sub_82252E88, 0x82253080-0x822531A4) adds it to sub_822400E0(stand-in, part 0, list 0): the world position of the
-// stand-in's sprite part 0 (+88 plus that part's vt+60) when the stand-in has one (sub_82240C18: +278 set, +281 clear,
-// part 0 in its list +264), else the constant (0, 0) at 0x82931AC0. Legion has no parts, so every question was asked
-// around the map's origin and answered solid (B-em-legion-walls-no-box). So the engine asks the exe's cell query itself
-// where it can (GameHost::ask) and uses this probe only as the fallback. The enemy's own probe state is kept the first
-// time and put back by give_back_cell (before its own think next frame, or when the question is dropped).
-void ask_cell(uint8_t* base, uint32_t obj, Enemy& e, float dx, float dy) {
-  if (!e.cell_asked) {
-    e.own_620 = REX_LOAD_U32(obj + 620);
-    e.own_624 = REX_LOAD_U32(obj + 624);
-    e.own_628 = REX_LOAD_U8(obj + 628);
-    e.own_629 = REX_LOAD_U8(obj + 629);
-    e.cell_asked = true;
-  }
-  st_f32(base, obj + 620, dx);
-  st_f32(base, obj + 624, dy);
-  REX_STORE_U8(obj + 629, 1);
-}
-// (give_back_cell / take_cell, after Lib: the answer byte +628 goes back through the library's s44)
-
-// ---- The DLC enemy library's own functions, called on the clone object (the clone is our own copy of the DLC module,
-// so its library code is ours to call; the engine writes a field itself only where the library has no function for
-// it, or as the fail-closed fallback below). Facts: docs/research/ENEMY_AI.md 2.2 and ENEMY_DLLS.md 6.6.
-// - Library slots, called through the object's vtable (+0) as the DLC enemies' own code calls them (`lwz r11,0(r3);
-//   lwz r11,<slot*4>(r11); mtctr r11; bctrl`): the same 309-slot layout and the same leaf bodies in all 40 DLC bases
-//   (each body's words below, read from every base's image; none has an image-relative word, so a clone's copy is
-//   word for word the same). Before its first call each slot is checked: the vtable inside the module's image, its
-//   target inside the module's code, and every word of the target the one listed; a slot that differs is never called.
-// - The base's own turn function (HODAI_TURN, enemyclone.TURN: 16 bases have one), and its PushEffect for the shot
-//   vector (HODAI_PUSH_FX, enemyclone.PUSH_EFFECT: 22 bases link it), are checked once by a signature of their words
-//   (FNV-1a over the words, each lis/addis immediate masked: the clone's image is the base's moved by whole 64 KB
-//   steps, so only those halves differ); a signature that differs leaves the turn to the library's s186 and the shot
-//   to the engine's own push. The turn function writes its parts unchecked (as the library's part setters do), so it
-//   is called only when the object has the parts it writes (HODAI_TURN_PARTS of the first list, HODAI_TURN_PARTS2 of
-//   the second; Dracula's by his form); else the fallback turn below.
-// - Every call goes through the guest-stack room check (Lib::room) first; without room, or with a slot that did not
-//   check out, the engine makes the same stores as the library function itself (its last resort).
-struct LibSlot {
-  uint16_t off;   // vtable offset (slot * 4)
-  uint8_t n;      // words of its body
-  uint32_t w[11];
-};
-enum { L_OFF689, L_POS, L_VEL, L_GRAV, L_FLIP, L_VIS, L_SCALE, L_ANIM, L_CELL, L_S178, L_S228, L_S212, L_LINK, L_N };
-constexpr LibSlot kLibSlots[L_N] = {
-    {300, 2, {0x988302B1u, 0x4E800020u}},                                         // s75  stb r4,689(r3): all collision off
-    {488, 5, {0xC0040000u, 0xD00300A4u, 0xC0050000u, 0xD00300A8u, 0x4E800020u}},  // s122 position (*r4, *r5) -> +164/+168
-    {492, 5, {0xC0040000u, 0xD00300ACu, 0xC0050000u, 0xD00300B0u, 0x4E800020u}},  // s123 velocity (*r4, *r5) -> +172/+176
-    {652, 2, {0x98830229u, 0x4E800020u}},                                         // s163 stb r4,553(r3): gravity on/off
-    {744, 5, {0x814302B8u, 0x1D640084u, 0x7D6A5A14u, 0x90AB0030u, 0x4E800020u}},  // s186 part r4 +48 = r5 (flip)
-    {748, 5, {0x814302B8u, 0x1D640084u, 0x7D6A5A14u, 0x98AB0029u, 0x4E800020u}},  // s187 part r4 +41 = r5 (visible)
-    {768, 6, {0x814302B8u, 0x1D640084u, 0x7D6A5A14u, 0xD02B0038u, 0xD02B003Cu, 0x4E800020u}},   // s192 part r4 scale f1
-    {796, 11, {0x814302B8u, 0x1D640084u, 0x7D6A5A14u, 0x39400000u, 0x39200001u, 0xD02B0054u, 0x90AB0000u, 0x98CB002Bu,
-               0x994B0028u, 0x992B001Cu, 0x4E800020u}},   // s199 SetAnim(part r4, anim r5, mode r6 -> +43, f1 -> +84)
-    {176, 2, {0x98830274u, 0x4E800020u}},                                         // s44  stb r4,628(r3): the cell answer
-    {712, 6, {0x814302B8u, 0x1D640084u, 0x7D6A5A14u, 0x3940FFFFu, 0xB14B0068u, 0x4E800020u}},   // s178 part r4 +104 = -1
-    {912, 4, {0x816302B8u, 0x1D440084u, 0x7C6B502Eu, 0x4E800020u}},              // s228 -> part r4's animation +0
-    {848, 5, {0x814302C8u, 0x1D640084u, 0x7D6A5A14u, 0x90AB0030u, 0x4E800020u}},  // s212 second list's part r4 +48 = r5
-    {1172, 2, {0x9083447Cu, 0x4E800020u}},                                        // s293 stw r4,17532(r3): link request
-};
-constexpr uint32_t kVtableBytes = 309 * 4;
-inline bool in_image(uint32_t a, uint32_t n) {   // (the module's own image / code, where the build says it is)
-#ifdef REX_IMAGE_BASE
-  return uint64_t(a) >= uint64_t(REX_IMAGE_BASE) && uint64_t(a) + n <= uint64_t(REX_IMAGE_BASE) + uint64_t(REX_IMAGE_SIZE);
-#else
-  return a != 0;
-#endif
-}
-inline bool in_code(uint32_t a, uint32_t n) {
-#ifdef REX_CODE_BASE
-  return uint64_t(a) >= uint64_t(REX_CODE_BASE) && uint64_t(a) + n <= uint64_t(REX_CODE_BASE) + uint64_t(REX_CODE_SIZE);
-#else
-  return in_image(a, n);
-#endif
-}
-uint32_t g_lib_vt = 1;            // the vtable the slots were checked for (1: none yet)
-uint32_t g_lib_fn[L_N] = {};      // each slot's function there, 0 when it did not check out
-void lib_check(uint8_t* base, uint32_t vt) {
-  g_lib_vt = vt;
-  for (int k = 0; k < L_N; k++) {
-    const LibSlot& s = kLibSlots[k];
-    uint32_t fn = 0;
-    if (in_image(vt, kVtableBytes) && readable(base, vt, kVtableBytes)) {
-      uint32_t a = REX_LOAD_U32(vt + s.off);
-      bool ok = (a & 3) == 0 && in_code(a, 4u * s.n) && readable(base, a, 4u * s.n);
-      for (int i = 0; ok && i < s.n; i++) ok = REX_LOAD_U32(a + 4u * i) == s.w[i];
-      if (ok) fn = a;
-    }
-    g_lib_fn[k] = fn;
-  }
-}
-// (FNV-1a over the words as stored, big-endian, each lis/addis (opcode 15) with its immediate masked)
-uint64_t code_sig(uint8_t* base, uint32_t a, uint32_t n) {
-  uint64_t h = 0xCBF29CE484222325ull;   // (the FNV-1a offset basis, as enemyclone's signatures were made)
-  for (uint32_t i = 0; i < n; i++) {
-    uint32_t w = REX_LOAD_U32(a + 4 * i);
-    if ((w >> 26) == 15) w &= 0xFFFF0000u;
-    for (int b = 24; b >= 0; b -= 8) h = (h ^ ((w >> b) & 0xFF)) * 1099511628211ull;
-  }
-  return h;
-}
-int g_turn_ok = -1, g_push_ok = -1, g_break_ok = -1;   // -1 not checked yet, 0 no (or none in this base), 1 checked
-bool own_fn_ok(uint8_t* base, int& cache, uint32_t a, uint32_t n, uint64_t sig) {
-  if (cache < 0) cache = a && n && (a & 3) == 0 && in_code(a, 4 * n) && readable(base, a, 4 * n) && code_sig(base, a, n) == sig;
-  return cache != 0;
-}
-bool turn_ok(uint8_t* base) {
-#ifdef HODAI_TURN
-  return own_fn_ok(base, g_turn_ok, HODAI_TURN, HODAI_TURN_N, HODAI_TURN_SIG);
-#else
-  (void)base;
-  return false;
-#endif
-}
-// The base's own part break (HODAI_PART_BREAK, enemyclone.PART_BREAK: Legion's 0x8BF13308(this, part)), which its
-// own think calls for every part first thing each frame; checked by its signature as the turn function is
-bool break_ok(uint8_t* base) {
-#ifdef HODAI_PART_BREAK
-  return own_fn_ok(base, g_break_ok, HODAI_PART_BREAK, HODAI_PART_BREAK_N, HODAI_PART_BREAK_SIG);
-#else
-  (void)base;
-  return false;
-#endif
-}
-bool push_ok(uint8_t* base) {
-#ifdef HODAI_PUSH_FX
-  return own_fn_ok(base, g_push_ok, HODAI_PUSH_FX, HODAI_PUSH_FX_N, HODAI_PUSH_FX_SIG);
-#else
-  (void)base;
-  return false;
-#endif
-}
-
-uint32_t list2_count(uint8_t* base, uint32_t obj) {   // (the second parts list, begin +712 / end +716: Ryukibi's)
-  uint32_t b = REX_LOAD_U32(obj + 712), e = REX_LOAD_U32(obj + 716);
-  return (b && e > b) ? (e - b) / 132 : 0;
-}
-#ifdef HODAI_TURN
-#ifndef HODAI_TURN_PARTS     // (a build of the tools before the part counts: part 0 only, the fewest any turn writes)
-#define HODAI_TURN_PARTS 1
-#endif
-#ifndef HODAI_TURN_OPP
-#define HODAI_TURN_OPP 0
-#endif
-#ifndef HODAI_TURN_VBIT
-#define HODAI_TURN_VBIT 0
-#endif
-#ifndef HODAI_TURN_PARTS2
-#define HODAI_TURN_PARTS2 0
-#endif
-// What the turn function stores beyond its side float and parts (enemyclone.TURN_PROBE / TURN_S178 / TURN_FLIP0, read
-// from each function): its floor probe, +568 = side * HODAI_TURN_PROBE_X, +572 = HODAI_TURN_PROBE_Y, +616 = 1 (the
-// zombie's 88411FC0..88411FDC, Kyokotsu's 89213678..89213694, seven more: HODAI_TURN_PROBE 1); s178 on part 0 (its
-// +104 = -1: the Warg's 88E11900, Ryukotsu's 8BF125EC); flip 0 while part 0 plays animations HODAI_TURN_FLIP0_LO..HI
-// (Ryukotsu's 8BF125B0..8BF125C0). The fallback turn makes them too
-#ifndef HODAI_TURN_PROBE
-#define HODAI_TURN_PROBE 0
-#define HODAI_TURN_PROBE_X 0
-#define HODAI_TURN_PROBE_Y 0
-#endif
-#ifndef HODAI_TURN_S178
-#define HODAI_TURN_S178 0
-#endif
-#ifndef HODAI_TURN_FLIP0_LO
-#define HODAI_TURN_FLIP0_LO 1
-#define HODAI_TURN_FLIP0_HI 0
-#endif
-// Dracula's turn function (kind 2) and his think: his form +17624 (r5 = 3 reads it) says which parts it flips (forms
-// 0 / 1: parts 1 and 2; 2: part 0; 4: all three; others none), and his facing byte +17640 (1 right) is what his own
-// code passes it in r4: his states store it, then call it (8BF14C38, 8BF14EB0; his think turns him by it each frame:
-// 8BF1308C, 8BF13BC4, 8BF14160 ...). (sub_8BF14FA8; ENEMY_DLLS.md 6.6)
-constexpr uint32_t kDraculaForm = 17624, kDraculaFace = 17640;
-// Ryukibi's turn function adds the vertical flip (+1) to part 0 when its float +17620 is <= 0.0 (89293958, 89293998)
-constexpr uint32_t kRyukibiVSrc = 17620;
-uint32_t dracula_parts(uint8_t* base, uint32_t obj) {   // (bit i: part i, as his turn function for his form now)
-  uint32_t f = REX_LOAD_U32(obj + kDraculaForm);
-  return f == 0 || f == 1 ? 6u : f == 2 ? 1u : f == 4 ? 7u : 0u;
-}
-// the object has every part the base's own turn function writes (it writes them unchecked)
-bool turn_parts_ok(uint8_t* base, uint32_t obj) {
-  int need = HODAI_TURN_PARTS;
-  if (HODAI_TURN_KIND == 2) {
-    uint32_t m = dracula_parts(base, obj);
-    need = m & 4 ? 3 : m & 2 ? 2 : m & 1 ? 1 : 0;
-  }
-  return part_count(base, obj) >= need && list2_count(base, obj) >= uint32_t(HODAI_TURN_PARTS2);
-}
-#endif
-#ifdef HODAI_TURN
-// R. The Count in "Only my AI" (turn kind 2; AI_ENGINE_SHARED_RULES.md §6), what his skipped think does each frame:
-// - his body box: descriptor +17452's part +17456 (Init stores 3, no part: no box, so he could not be hit) is part 2,
-//   his head, in forms 0 / 1 and part 0 in form 2 (the tail of 0x8BF12380 and his think 0x8BF12800 pick it while that
-//   part's fader says hittable; a hidden part's box does not count, ENEMY_AI.md "The body box", and `harmless` turns
-//   the box off: the script's hide / harmless are his faders' shown / hittable);
-// - his head's drawn offset: part 2 +64 / +68 = +17684 / +17688, which his rise moves from 0 to the word 0x8BF01D38
-//   (-44.0, read in the module 2026-12-08) and which stays there for the fight: drawn 44 px up in forms 0 / 1.
-constexpr uint32_t kDraculaBoxPart = 17456;
-constexpr float kDraculaHeadY = -44.0f;
-void dracula_frame(uint8_t* base, uint32_t obj) {
-  if (HODAI_TURN_KIND != 2) return;
-  const uint32_t f = REX_LOAD_U32(obj + kDraculaForm);
-  if (f == 0 || f == 1) REX_STORE_U32(obj + kDraculaBoxPart, part_addr(base, obj, 2) ? 2u : 3u);
-  else if (f == 2) REX_STORE_U32(obj + kDraculaBoxPart, part_addr(base, obj, 0) ? 0u : 3u);
-}
-#endif
-// The part its own code plays its body's animations on (`anim`, an attack's animation, anim_done, anim_frame;
-// AI_ENGINE_SHARED_RULES.md §3): part 0, except R. The Count (turn kind 2): part 1 in his forms 0 and 1 (his teleport's
-// anim 2 and hellfire's anim 3 are SetAnim stores on part 1: 0x8BF12F50, 0x8BF13348), part 0 in his true form
-int anim_part(uint8_t* base, uint32_t obj) {
-#ifdef HODAI_TURN
-  if (HODAI_TURN_KIND == 2) {
-    const uint32_t f = REX_LOAD_U32(obj + kDraculaForm);
-    if (f == 0 || f == 1) return 1;
-  }
-#endif
-  (void)base;
-  (void)obj;
-  return 0;
-}
-// Its body parts (bit i: part i), which the picture actions act on (AI_ENGINE_SHARED_RULES.md §3): the parts its own
-// turn function flips (enemyclone.TURN: the first HODAI_TURN_PARTS of the first list; R. The Count by his form,
-// dracula_parts), only those it has; part 0 for a base without one (or no part at all: 0)
-uint32_t body_parts(uint8_t* base, uint32_t obj) {
-  uint32_t m = 1;
-#ifdef HODAI_TURN
-  if (HODAI_TURN_KIND == 2) {
-    if (uint32_t d = dracula_parts(base, obj)) m = d;
-  } else {
-    m = HODAI_TURN_PARTS >= 1 && HODAI_TURN_PARTS <= 8 ? (1u << HODAI_TURN_PARTS) - 1u : 1u;
-  }
-#endif
-  const int n = part_count(base, obj);
-  return n >= 32 ? m : m & ((1u << n) - 1u);
-}
-// The body parts a reveal shows (a `show` with no hide before it, a start-hidden copy's first `opacity`, an own state's
-// end): its body parts without the ones its own code shows only at one moment (enemyclone.EFFECT_PARTS: R. Red
-// Skeleton's death animation, the trio's partner heads; B-em-ai-show-hidden-parts). Never none while it has a body part
-#ifndef HODAI_EFFECT_PARTS
-#define HODAI_EFFECT_PARTS 0u
-#endif
-uint32_t look_parts(uint8_t* base, uint32_t obj) {
-  const uint32_t m = body_parts(base, obj), l = m & ~uint32_t(HODAI_EFFECT_PARTS);
-  return l ? l : m;
-}
-// whether turning it shows: a base whose own code turns its body, with parts. Else (enemyclone.NO_FLIP: the Phantom
-// Bat, Queen Medusa, the Fire Pillar, Peepilliary, Beelzebub and Legion store no flip and call no s186 anywhere in
-// their own code; Legion has no parts in its first list at all) the engine flips nothing (the art keeps the way its
-// own code draws it) and keeps the AI's side itself (Enemy::side)
-inline bool turn_shows(uint8_t* base, uint32_t obj) { return !HODAI_NO_FLIP && part_count(base, obj) > 0; }
-
-// The calls on one object. Each call clobbers the volatile registers; only r1 is put back here (the next call's
-// stack), the rest of the context by the think's restore before its next use of it (as GameHost::ask).
-// A call that takes pointers (s122 / s123 and PushEffect) gets a frame of its own: r1 lowered by kFrame for the call,
-// the arguments at kArgs above the new r1, so the callee's frame and anything it calls (PushEffect's grow calls the
-// exe's allocator) grow below them, never over them; all of it inside the 8 KB room() checked below r1.
-constexpr uint32_t kFrame = 0x100, kArgs = 0x80;
-struct Lib {
-  PPCContext& ctx;
-  uint8_t* base;
-  uint32_t obj;
-  int8_t room_c = -1;   // (this think's room(): read once; r1 is the same before every call)
-  Lib(PPCContext& c, uint8_t* b, uint32_t o) : ctx(c), base(b), obj(o) {}
-  // room on the guest stack for a call (as the HoD proxy's gok(sp - 0x2000) before its guest calls): the 8 KB below
-  // r1 committed and readable, r1 itself believable. Without it the engine calls nothing this think (it reads the
-  // mailbox probes instead of the exe's queries, and makes the library's stores itself)
-  bool room() {
-    if (room_c < 0) {
-      uint32_t sp = ctx.r1.u32;
-      room_c = int8_t(sp >= 0x3000 && readable(base, (sp - 0x2000) & ~15u, 0x2000) ? 1 : 0);
-    }
-    return room_c != 0;
-  }
-  uint32_t slot(int k) {   // the checked library function of slot k on this object, 0: none (or no room)
-    if (!room()) return 0;
-    uint32_t vt = REX_LOAD_U32(obj);
-    if (vt != g_lib_vt) lib_check(base, vt);
-    return g_lib_fn[k];
-  }
-  // sp: the r1 for the call (frame()), 0 the caller's own
-  void call(uint32_t fn, uint64_t r4, uint64_t r5 = 0, uint64_t r6 = 0, double f1 = 0, uint32_t sp = 0) {
-    auto r1 = ctx.r1;
-    if (sp) ctx.r1.u64 = sp;
-    ctx.r3.u64 = obj;
-    ctx.r4.u64 = r4;
-    ctx.r5.u64 = r5;
-    ctx.r6.u64 = r6;
-    ctx.f1.f64 = f1;
-    REX_CALL_INDIRECT_FUNC(fn);
-    ctx.r1 = r1;
-  }
-  // the frame for a call that takes pointers (see kFrame): its r1, the back chain to the caller's r1 at +0 as a guest
-  // frame has it; the arguments go at sp + kArgs (only called after room())
-  uint32_t frame() {
-    uint32_t sp = (ctx.r1.u32 - kFrame) & ~15u;
-    REX_STORE_U32(sp, ctx.r1.u32);
-    return sp;
-  }
-  // two floats for a setter that takes pointers (s122 / s123), in the call's frame
-  void call_pair(uint32_t fn, float a, float b) {
-    uint32_t sp = frame(), t = sp + kArgs;
-    st_f32(base, t, a);
-    st_f32(base, t + 4, b);
-    call(fn, t, t + 4, 0, 0, sp);
-  }
-  void velocity(double vx, double vy) {   // s123 (the exe's own push setter for +172/+176)
-    float fx = float(clampv(vx)), fy = float(clampv(vy));
-    if (uint32_t fn = slot(L_VEL)) return call_pair(fn, fx, fy);
-    st_f32(base, obj + 172, fx);
-    st_f32(base, obj + 176, fy);
-  }
-  void position(float x, float y) {   // s122
-    if (uint32_t fn = slot(L_POS)) return call_pair(fn, x, y);
-    st_f32(base, obj + 164, x);
-    st_f32(base, obj + 168, y);
-  }
-  void gravity(uint8_t on) {   // s163 (vt+652), as the DLC enemies' Init and death code call it
-    if (uint32_t fn = slot(L_GRAV)) return call(fn, on);
-    REX_STORE_U8(obj + 553, on);
-  }
-  // s75 (vt+300): 1 all collision off, as the Fish Man's, Dracula's, the Hbsr's and the Fish Head's code call it; 0
-  // takes back an "off" still pending
-  void collision_off(uint8_t v = 1) {
-    if (uint32_t fn = slot(L_OFF689)) return call(fn, v);
-    REX_STORE_U8(obj + 689, v);
-  }
-  // part setters (the library's take the index unchecked: the caller makes sure the part is there)
-  void flip(int part, uint32_t flags) {   // s186
-    if (uint32_t fn = slot(L_FLIP)) return call(fn, uint64_t(part), flags);
-    REX_STORE_U32(REX_LOAD_U32(obj + 696) + part * 132 + 48, flags);
-  }
-  void visible(int part, bool on) {   // s187
-    if (uint32_t fn = slot(L_VIS)) return call(fn, uint64_t(part), on ? 1 : 0);
-    REX_STORE_U8(REX_LOAD_U32(obj + 696) + part * 132 + 41, on ? 1 : 0);
-  }
-  void scale(int part, float s) {   // s192 (x and y)
-    if (uint32_t fn = slot(L_SCALE)) return call(fn, uint64_t(part), 0, 0, double(s));
-    uint32_t p = REX_LOAD_U32(obj + 696) + part * 132;
-    st_f32(base, p + 56, s);
-    st_f32(base, p + 60, s);
-  }
-  void anim(int part, uint32_t n, uint8_t mode, float speed) {   // s199 SetAnim: +0, +43, +84; +40 = 0, +28 = 1
-    if (uint32_t fn = slot(L_ANIM)) return call(fn, uint64_t(part), n, mode, double(speed));
-    uint32_t p = REX_LOAD_U32(obj + 696) + part * 132;
-    st_f32(base, p + 84, speed);
-    REX_STORE_U32(p + 0, n);
-    REX_STORE_U8(p + 43, mode);
-    REX_STORE_U8(p + 40, 0);
-    REX_STORE_U8(p + 28, 1);
-  }
-  void cell_answer(uint8_t v) {   // s44 (vt+176): the cell code probe's answer byte +628
-    if (uint32_t fn = slot(L_CELL)) return call(fn, v);
-    REX_STORE_U8(obj + 628, v);
-  }
-  // s212 (vt+848, lwz r10,0x2C8(r3) / mulli / add / stw r5,48 / blr: the same body in all 40 DLC bases): part r4 of
-  // the second list (+712) gets flip r5 (Ryukibi's turn copies part 0's flip there); without the slot or room the same
-  // store directly
-  void flip2(int part, uint32_t flags) {
-    if (uint32_t fn = slot(L_S212)) return call(fn, uint64_t(part), flags);
-    REX_STORE_U32(REX_LOAD_U32(obj + 712) + part * 132 + 48, flags);
-  }
-  // s293 (vt+1172, stw r4,17532(r3)): asks the game to link the object of handle r4 (the exe answers it before the next
-  // think: s294 +17536 then holds that object), as the Fuma trio's setup calls it after its partner lookup
-  void link(uint32_t handle) {
-    if (uint32_t fn = slot(L_LINK)) return call(fn, handle);
-    REX_STORE_U32(obj + 17532, handle);
-  }
-  void part_unlink(int part) {   // s178 (vt+712): part +104 (u16) = -1, as the Warg's and Ryukotsu's turns call it
-    if (uint32_t fn = slot(L_S178)) return call(fn, uint64_t(part));
-    uint32_t p = REX_LOAD_U32(obj + 696) + part * 132;
-    REX_STORE_U8(p + 104, 0xFF);
-    REX_STORE_U8(p + 105, 0xFF);
-  }
-  // s228 (vt+912, lwz r11,0x2B8(r3) / mulli / lwzx r3 / blr): part r4's animation +0, as Ryukotsu's own turn reads it
-  // (its flip 0 in its animations 4..10); without the slot or room the same load directly
-  uint32_t anim_of(int part) {
-    if (uint32_t fn = slot(L_S228)) {
-      call(fn, uint64_t(part));
-      return ctx.r3.u32;
-    }
-    return REX_LOAD_U32(REX_LOAD_U32(obj + 696) + part * 132);
-  }
-  // the base's own turn function (enemyclone.TURN), side +1 right / -1 left: kind 1 takes the side in f1 (it compares
-  // it with 0.0), kind 2 is Dracula's (r4 = 1 facing right, r5 = 3: the parts of his form now, as his think calls it;
-  // his facing byte +17640 is stored first with the same value, as his own states do before they call it, so his
-  // think, which turns him by that byte each frame beside the AI, keeps the AI's side).
-  // false: none, or not checked out, or no room, or the object lacks a part it writes (the caller's fallback turn)
-  bool turn(int dir) {
-#ifdef HODAI_TURN
-    if (!room() || !turn_ok(base) || !turn_parts_ok(base, obj)) return false;
-    if (HODAI_TURN_KIND == 2) {
-      uint8_t right = dir > 0 ? 1 : 0;
-      REX_STORE_U8(obj + kDraculaFace, right);   // (his own field: no library setter; his code stores it, as here)
-      call(HODAI_TURN, right, 3);
-    } else {
-      call(HODAI_TURN, 0, 0, 0, dir > 0 ? 1.0 : -1.0);
-    }
-    return true;
-#else
-    (void)dir;
-    return false;
-#endif
-  }
-  // the base's PushEffect(this, &request) for the 60-byte request vector +456 (the library's push_back and its grow,
-  // through the factory's allocator); false: none in this base, not checked out, or no room
-  bool push_effect(const uint8_t* req) {
-#ifdef HODAI_PUSH_FX
-    if (!room() || !push_ok(base)) return false;
-    uint32_t sp = frame(), t = sp + kArgs;   // (the record in the call's frame, above its r1: the grow's allocator
-    memcpy(base + t, req, 60);               // call runs below it. Guest memory as stored: built big-endian already)
-    call(HODAI_PUSH_FX, t, 0, 0, 0, sp);
-    return true;
-#else
-    (void)req;
-    return false;
-#endif
-  }
-};
-
-// the engine's cell code question taken back: the enemy's own probe state as it was (the answer byte through s44)
-void give_back_cell(Lib& lib, Enemy& e) {
-  if (!e.cell_asked) return;
-  uint8_t* base = lib.base;
-  uint32_t obj = lib.obj;
-  REX_STORE_U32(obj + 620, e.own_620);
-  REX_STORE_U32(obj + 624, e.own_624);
-  lib.cell_answer(e.own_628);
-  REX_STORE_U8(obj + 629, e.own_629);   // (the probe off again, unless the enemy had it on)
-  e.cell_asked = false;
-}
-// the answer to the engine's question, read before anything else runs this frame (-1: none was asked)
-void take_cell(Lib& lib, Enemy& e) {
-  e.cell = -1;
-  if (!e.cell_asked) return;
-  uint8_t* base = lib.base;
-  e.cell = REX_LOAD_U8(lib.obj + 628);
-  give_back_cell(lib, e);
-}
-
-// The side it faces: +1 right, -1 left. Where a turn shows nothing (turn_shows), the AI's own side (Enemy::side, once
-// it has one). Where the base's own turn function is used, its own side field (HODAI_TURN_SIDE: the float that
-// function sets to -1.0 / 1.0, or the engine's fallback turn did) when it holds one (else, before its first turn, the
-// flip); otherwise part 0's flip, read by the base's own convention (HODAI_FLIP_RIGHT: 2 for art that faces left, 0
-// for the six whose art faces right; any other flip counts as left, as before)
-int facing(uint8_t* base, uint32_t obj, const Enemy& e) {
-  if (e.side && !turn_shows(base, obj)) return e.side;
-#ifdef HODAI_TURN_SIDE
-  if (turn_ok(base) || e.side_kept) {
-    float s = ld_f32(base, obj + HODAI_TURN_SIDE);
-    if (s >= 0.5f && s <= 2.0f) return 1;
-    if (s <= -0.5f && s >= -2.0f) return -1;
-  }
-#endif
-  uint32_t p = part_addr(base, obj, 0);
-  return p && REX_LOAD_U32(p + 48) == uint32_t(HODAI_FLIP_RIGHT) ? 1 : -1;
-}
-// turn it to a side: the AI's side kept (Enemy::side); nothing more where a turn shows nothing (turn_shows). Else the
-// base's own turn function (only when it faces the other way: its function also sets its own side and, in most bases,
-// its floor probe; its flips are left as it made them, e.g. Ryukotsu's flip 0 in some of its animations), else the
-// fallback turn: the library's s186 on each part whose flip is not that side's. Where the base has a turn function
-// whose words checked out but which the engine could not call (no room on the guest stack, a part it writes missing),
-// the fallback makes that function's stores: its side float (and Dracula's facing byte), its floor probe (+568 = side
-// * x, +572 = y, +616 = 1), only the parts it writes, each by its rule (Kyokotsu's part 1 the other way, Ryukibi's
-// vertical bit on part 0 and its second list's part 0 a copy of part 0's flip, Dracula's parts by his form,
-// Ryukotsu's flip 0 in its animations 4..10), and s178 on part 0 (the Warg, Ryukotsu). Where its words differ, none of
-// that is trusted (the offsets and rules are the base's as read): the plain s186 turn of a base without one, no side
-// float, no facing byte, no probe. The last resort (the user's rule: the game's functions first, ours only without
-// them)
-void turn_to(Lib& lib, Enemy& e, int dir) {
-  uint8_t* base = lib.base;
-  uint32_t obj = lib.obj;
-  e.side = dir;
-  if (!turn_shows(base, obj)) return;
-  if (turn_ok(base) && (facing(base, obj, e) == dir || lib.turn(dir))) return;
-  uint32_t want = dir > 0 ? uint32_t(HODAI_FLIP_RIGHT) : uint32_t(HODAI_FLIP_LEFT);
-  int n = part_count(base, obj);
-#ifdef HODAI_TURN
-  if (turn_ok(base)) {
-    uint32_t other = dir > 0 ? uint32_t(HODAI_FLIP_LEFT) : uint32_t(HODAI_FLIP_RIGHT);
-    float side = dir > 0 ? 1.0f : -1.0f;
-    st_f32(base, obj + HODAI_TURN_SIDE, side);   // (its own field: no library setter)
-    e.side_kept = true;
-    uint32_t mask = (1u << HODAI_TURN_PARTS) - 1;
-    if (HODAI_TURN_KIND == 2) {
-      REX_STORE_U8(obj + kDraculaFace, dir > 0 ? 1 : 0);
-      mask = dracula_parts(base, obj);
-    }
-    for (int i = 0; i < n && i < 32; i++) {
-      if (!(mask >> i & 1)) continue;
-      uint32_t f = (HODAI_TURN_OPP >> i & 1) ? other : want;
-      if ((HODAI_TURN_VBIT >> i & 1) && ld_f32(base, obj + kRyukibiVSrc) <= 0.0f) f |= 1;
-      if (i == 0 && HODAI_TURN_FLIP0_LO <= HODAI_TURN_FLIP0_HI) {   // (Ryukotsu: flip 0 in those animations; part 0's
-        uint32_t an = lib.anim_of(0);                                 // animation through s228, as its own turn)
-        if (an >= uint32_t(HODAI_TURN_FLIP0_LO) && an <= uint32_t(HODAI_TURN_FLIP0_HI)) f = 0;
-      }
-      if (REX_LOAD_U32(part_addr(base, obj, i) + 48) != f) lib.flip(i, f);
-    }
-    if (HODAI_TURN_PARTS2 > 0 && list2_count(base, obj) >= 1 && n >= 1)   // (the second list's setter s212)
-      lib.flip2(0, REX_LOAD_U32(part_addr(base, obj, 0) + 48));
-    if (HODAI_TURN_S178 && n >= 1) lib.part_unlink(0);
-    if (HODAI_TURN_PROBE) {   // (the probe offsets have no setter: the engine's own stores, as elsewhere)
-      st_f32(base, obj + 568, side * float(HODAI_TURN_PROBE_X));
-      st_f32(base, obj + 572, float(HODAI_TURN_PROBE_Y));
-      REX_STORE_U8(obj + 616, 1);
-    }
-    return;
-  }
-#endif
-  for (int i = 0; i < n; i++)
-    if (REX_LOAD_U32(part_addr(base, obj, i) + 48) != want) lib.flip(i, want);
-}
-
-void end_attack(uint8_t* base, uint32_t obj, Enemy& e);
-
-// ---- `own state N` (EXT 48, "Only my AI"): the base's own state N, run by its own think (AI_ENGINE_SHARED_RULES.md
-// §8; the read: docs/research/ai_copies/DLL_FcDracula_OWN_STATE.md). Per base (enemyclone.OWN_STATE ->
-// HODAI_OWN_STATE, the kind): 1 R. The Count. The action starts state N as his own set-state 0x8BF14EF0(N, send 0)
-// does (with send 0 it only stores the state +17604, its step +17608 = 0 and the run flag +17617 = 1: .1 6340), and
-// writes that state's inputs as his deciders do (0x8BF149B8 form 1, 0x8BF14C58 form 2); then, each think while it
-// runs, the engine calls his whole own think (HODAI_THINK_IMP) with his decider's gate +17616 blanked for the call
-// (so a finished state never chains into one he picks) instead of the AI's moves, dracula_frame, the probes (state 0
-// owns +620..+629) and the start-hidden show; the AI waits in the action (the compiler's loop on own_running). It
-// stops when the run flag drops or the state leaves N (his death's 11, an online message), for state 5 once his head
-// flight is over too, or after kOwnMaxFrames (kOwnJumpFrames for his hops, leap and charge); then his speed is
-// (0, vy) ((0, 0) when stopped), the AI's side his own (+17704), the look as his faders left it (a later `show` shows
-// what they hid), his touch box +17480 the AI's, and for a jumping state the game's gravity as it was before.
-// Kinds 2 (Chimyriad) and 3 (R. Queen Medusa): below kind 1's block. Each kind gives own_allowed / own_start /
-// own_end and the think loop's own_stopped / own_limit / own_gate_begin / own_gate_end / own_replace_start.
-#ifndef HODAI_OWN_STATE
-#define HODAI_OWN_STATE 0
-#endif
-#ifdef HODAI_ROOM_X   // (kind 4's vanish spots follow RoomXScope's words, below)
-bool roomx_ok(uint8_t* base);
-inline bool own_roomx_on(uint8_t* base) { return roomx_ok(base); }
-#else
-inline bool own_roomx_on(uint8_t*) { return false; }
-#endif
-#if HODAI_OWN_STATE == 1
-constexpr uint32_t kOwnState = 17604, kOwnStep = 17608, kOwnRun = 17617, kOwnGate = 17616, kOwnPick = 17600,
-                   kOwnForm = 17624, kOwnCol = 17636, kOwnFace = 17640, kOwnShots = 17648, kOwnHeadY = 17688,
-                   kOwnFlight = 17700, kOwnSide = 17704, kOwnL = 17740, kOwnR = 17744, kOwnCols = 17748,
-                   kOwnBox = 17480;
-// his faders (part 0, 1, 2): +0 mode (0: leave as it is), +12 shown (his think copies it to the part's +41 each frame),
-// +13 hittable (his box part +17456 counts only while set)
-constexpr uint32_t kOwnFader[3] = {17784, 17768, 17752};
-constexpr float kOwnHeadUp = -44.0f;      // (part 2's offset in forms 1 / 2 after his rise: the word 0x8BF01D38)
-constexpr int kOwnAutoFrames = 600;       // his room measure at the start: given up after 10 s (it waits for +600;
-                                          // its probes go one 16 px cell a frame: a 2816 px room took 200+ frames,
-                                          // B-em-ai-own-state-measure-cut)
-constexpr int kOwnMaxFrames = 1800;       // a state still running after 30 s is stopped
-// his hops (6), leap (7) and charge (9) jump: they take off with an upward vy, wait for the game's gravity to turn it
-// (vy >= 0), then for the floor answer +600, and snap his y to his measured floor +17736 (OWN_STATE.md §5, read
-// R-own-1). "Only my AI" turns his gravity +553 off, so the engine turns it on for their call (own_grav) and stops them
-// sooner when they never land (a pit, collision lost)
-constexpr uint32_t kOwnFloorY = 17736, kOwnHop = 17676, kOwnStand = 600;
-constexpr int kOwnJumpFrames = 600;       // a jumping state still running after 10 s is stopped
-constexpr double kOwnFloorTol = 8.0;      // px: he stands on his measured floor (a guess: half a cell)
-inline bool own_jumps(int n) { return n == 6 || n == 7 || n == 9; }
-// whether state n may start now (the read's safety table, §3): his room measure (state 0) gives the columns +17748
-// that 2 / 3 / 5 / 9 need; 1 ends in form 1 and 0 / 4 belong to his first form; 5 needs form 1 and the six parts of
-// his second list (his head flight's); 6 / 7 / 8 / 9 / 10 are his true form's (form 2). The jumping ones (6 / 7 / 9)
-// also need the game's collision (no gravity and no floor answer without it: not after "walls off", not with all
-// collision off +689) and him standing on the floor his room measure found (the landing snaps him onto that floor)
-bool own_allowed(uint8_t* base, uint32_t obj, const Enemy& e, int n) {
-  const uint32_t f = REX_LOAD_U32(obj + kOwnForm);
-  const bool measured = int32_t(REX_LOAD_U32(obj + kOwnCols)) > 0;
-  if (own_jumps(n)) {
-    if (f != 2 || !measured || !has_collision() || e.walls == 0 || REX_LOAD_U8(obj + 689)) return false;
-    const double y = ld_f32(base, obj + 168), floor_y = double(int32_t(REX_LOAD_U32(obj + kOwnFloorY)));
-    return REX_LOAD_U32(obj + kOwnStand) != 0 && std::isfinite(y) && std::fabs(y - floor_y) <= kOwnFloorTol;
-  }
-  switch (n) {
-    case 0: case 1: case 4: return f <= 1;
-    case 2: case 3: return f <= 1 && measured;
-    case 5: return f == 1 && measured && list2_count(base, obj) >= 6;
-    case 8: case 10: return f == 2;
-    default: return false;
-  }
-}
-// The start (the caller checked he is not dying, nothing runs and the mode). arg: the AI's COLUMN (< 0: none); r01 a
-// random number in [0, 1) for his own column pick. False: not started (not allowed now)
-bool own_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, int n, double arg, double r01, bool automatic) {
-  if (!automatic && !own_allowed(base, obj, e, n)) return false;
-  const int cols = int32_t(REX_LOAD_U32(obj + kOwnCols)), left = int32_t(REX_LOAD_U32(obj + kOwnL)),
-            right = int32_t(REX_LOAD_U32(obj + kOwnR));
-  const double px = ld_f32(base, obj + 156), x = ld_f32(base, obj + 164);
-  const bool given = std::isfinite(arg) && arg >= 0;
-  auto clamp_col = [&](double c) { return c < 0 ? 0 : c > cols - 1 ? cols - 1 : int(c); };
-  switch (n) {
-    case 2: {   // his teleport (0x8BF149B8): column c = RandInt(-2, N + 2) clamped to 0..N-1, facing right near the left
-                // end (c < 4), left near the right end (c >= N - 4), else toward the player from that column's x
-      const int c = clamp_col(given ? std::floor(arg) : std::floor(-2 + (cols + 4) * r01));
-      int turn = 1;
-      if (c >= 4) {
-        if (c >= cols - 4) {
-          turn = 0;
-        } else {
-          int cx = left + 16 * c;
-          if (cx < left + 16) cx = left + 16;
-          if (cx > right - 16) cx = right - 16;
-          turn = double(cx) > px ? 0 : 1;
-        }
-      }
-      REX_STORE_U32(obj + kOwnCol, uint32_t(c));
-      REX_STORE_U8(obj + kOwnFace, uint8_t(turn));
-      break;
-    }
-    case 3: {   // his dash (0x8BF149B8): column 0 while his side float +17704 > 0, else N - 1; the AI's column goes to
-                // the nearer end
-      int c = ld_f32(base, obj + kOwnSide) > 0.0 ? 0 : cols - 1;
-      if (given) c = 2 * clamp_col(std::floor(arg)) < cols - 1 ? 0 : cols - 1;
-      REX_STORE_U32(obj + kOwnCol, uint32_t(c));
-      break;
-    }
-    case 4: {   // his hellfire (0x8BF149B8): its count +17648 = 17 when his vt+64 (Hard) answers, else 1; that method
-                // called as he calls it (r3 only), else the Hard byte +560 the engine's hard_mode reads
-      bool hard = REX_LOAD_U8(obj + 560) != 0;
-      const uint32_t vt = REX_LOAD_U32(obj);
-      if (lib.room() && in_image(vt, 68) && readable(base, vt + 64, 4)) {
-        const uint32_t fn = REX_LOAD_U32(vt + 64);
-        if ((fn & 3) == 0 && in_code(fn, 4) && readable(base, fn, 4)) {
-          lib.call(fn, 0);
-          hard = (lib.ctx.r3.u32 & 0xFF) != 0;
-        }
-      }
-      REX_STORE_U32(obj + kOwnShots, hard ? 17u : 1u);
-      break;
-    }
-    case 6:   // his hops (0x8BF14C58): the pattern +17676 = RandInt % 5 (0..4, his byte table 0x8BF01D2C of hop pairs),
-              // or the AI's COLUMN argument as the pattern
-      REX_STORE_U8(obj + kOwnHop, uint8_t(given ? (arg > 4 ? 4 : int(arg)) : int(std::floor(5 * r01)) % 5));
-      [[fallthrough]];
-    case 7: case 8: case 9: case 10:   // his true form's (0x8BF14C58): facing the player (+17640 1: right)
-      REX_STORE_U8(obj + kOwnFace, uint8_t(px - x > 0 ? 1 : 0));
-      break;
-    default: break;
-  }
-  REX_STORE_U32(obj + kOwnState, uint32_t(n));   // (0x8BF14EF0(n, 0))
-  REX_STORE_U32(obj + kOwnStep, 0);
-  REX_STORE_U8(obj + kOwnRun, 1);
-  REX_STORE_U32(obj + kOwnPick, 0);              // (his decider's own step back to idle)
-  e.own_look = 0;
-  for (int i = 0; i < 3; i++) {   // his faders follow the parts as they are now (else his think would show his Init's)
-    const uint32_t p = part_addr(base, obj, i), fd = obj + kOwnFader[i];
-    if (!p) continue;
-    const uint8_t shown = REX_LOAD_U8(p + 41) ? 1 : 0;
-    e.own_look |= uint32_t(shown) << i;
-    REX_STORE_U32(fd, 0);
-    REX_STORE_U8(fd + 12, shown);
-    REX_STORE_U8(fd + 13, e.harmless_box < 0 ? 1 : 0);
-  }
-  // (his head in its fight pose: his think copies +17688 to part 2 each frame, and the replace start wrote the part,
-  // not the field; in form 0 it stays 0: his rise moves it up from there)
-  const float hy = ld_f32(base, obj + kOwnHeadY);
-  if (REX_LOAD_U32(obj + kOwnForm) >= 1 && hy == 0.0f) st_f32(base, obj + kOwnHeadY, kOwnHeadUp);
-  e.own_box = REX_LOAD_U8(obj + kOwnBox);
-  REX_STORE_U8(obj + kOwnBox, 0);
-  // a jumping state: the game's gravity on before his think's first call (his takeoff happens in it, and the exe's
-  // step after the think pulls him down), as it was given back in own_end
-  e.own_grav = -1;
-  if (own_jumps(n)) {
-    e.own_grav = REX_LOAD_U8(obj + 553);
-    lib.gravity(1);
-  }
-  e.own_n = n;
-  e.own_auto = automatic;
-  e.own_frames = 0;
-  if (!automatic) {   // (his own state shows him as it does: the AI's intro)
-    e.look_owned = true;
-    e.hidden_start = false;
-  }
-  return true;
-}
-// After his room measure (state 0): its left / right +17740 / +17744 are the nearest walls its probes found, so in a
-// level with no wall between two rooms they lie in the next room and his teleport, dash, head flight and charge run
-// into it (B-em-oa-dracula-leaves-room). They are cut to his room's cells along his row (as room_left / room_right
-// read them) and N +17748 = (R - L + 15) / 16 + 1 made again; a walled room (the game's) stays as it measured
-void own_room_cut(uint8_t* base, uint32_t obj) {
-  if (int32_t(REX_LOAD_U32(obj + kOwnCols)) <= 0 || !readable(base, obj + 164, 8)) return;
-  const float x = ld_f32(base, obj + 164), y = ld_f32(base, obj + 168);
-  float l = 0, r = 0;
-  if (!roomx_row(base, x, y - 8.0f, &l, &r) && !roomx_row(base, x, y - 32.0f, &l, &r) && !roomx_row(base, x, y, &l, &r))
-    return;
-  const int left = int32_t(REX_LOAD_U32(obj + kOwnL)), right = int32_t(REX_LOAD_U32(obj + kOwnR));
-  const int nl = std::max(left, int(l)), nr = std::min(right, int(r));
-  if ((nl == left && nr == right) || nr - nl < 64) return;   // (unchanged, or under 4 columns left: his own kept)
-  REX_STORE_U32(obj + kOwnL, uint32_t(nl));
-  REX_STORE_U32(obj + kOwnR, uint32_t(nr));
-  REX_STORE_U32(obj + kOwnCols, uint32_t((nr - nl + 15) / 16 + 1));
-}
-// After it stopped (or was stopped): see above. Forced (its time ran out): the run flag and his head flight cleared,
-// and his form's body shown (a glide may have left it hidden). The engine's own room measure gives the parts back as
-// they were (it shows his head at its end)
-void own_end(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, bool forced) {
-  if (forced) {
-    REX_STORE_U8(obj + kOwnRun, 0);
-    REX_STORE_U8(obj + kOwnFlight, 0);
-  }
-  if (e.own_auto) {
-    for (int i = 0; i < 3; i++)
-      if (part_addr(base, obj, i)) lib.visible(i, (e.own_look >> i & 1) != 0);
-  } else {
-    if (forced) {
-      const uint32_t m = look_parts(base, obj);   // (its look: effect parts, B-em-ai-show-hidden-parts, not)
-      for (int i = 0; i < 3; i++)
-        if ((m >> i & 1) && part_addr(base, obj, i)) lib.visible(i, true);
-    }
-    // (forced, or a jump ended early by his death's 11 or an online message: no speed at all; with the gravity given
-    // back off below, an airborne vy would carry him on. A jump that landed has vy 0 already)
-    lib.velocity(0.0, forced || own_jumps(e.own_n) ? 0.0 : ld_f32(base, obj + 176));
-    e.move = -1;
-    const double s = ld_f32(base, obj + kOwnSide);
-    if (s > 0) e.side = 1;
-    else if (s < 0) e.side = -1;
-    uint32_t hidden = 0;   // (the body parts his faders left hidden: a later `show` shows them; effect parts not)
-    const uint32_t m = look_parts(base, obj);
-    for (int i = 0; i < 3; i++)
-      if (m >> i & 1)
-        if (uint32_t p = part_addr(base, obj, i))
-          if (!REX_LOAD_U8(p + 41)) hidden |= 1u << i;
-    e.hid = hidden != 0;
-    e.hid_mask = hidden;
-  }
-  REX_STORE_U8(obj + kOwnBox, e.harmless_box >= 0 ? 1 : uint8_t(e.own_box));
-  // the game's gravity as it was before a jumping state (his charge turns it off and on itself and ends with it on)
-  if (e.own_grav >= 0) lib.gravity(uint8_t(e.own_grav));
-  if (e.own_n == 0) own_room_cut(base, obj);
-  e.own_grav = -1;
-  e.own_n = -1;
-  e.own_auto = false;
-  e.own_frames = 0;
-}
-// the think loop's per-kind parts: it stopped when the run flag drops or the state leaves N (state 5's head flight
-// goes on in his think after the state: until it lands or part 2 is hidden)
-bool own_stopped(uint8_t* base, uint32_t obj, const Enemy& e) {
-  if (REX_LOAD_U8(obj + kOwnRun) && int32_t(REX_LOAD_U32(obj + kOwnState)) == e.own_n) return false;
-  return !(e.own_n == 5 && REX_LOAD_U8(obj + kOwnFlight) && REX_LOAD_U8(obj + kOwnFader[2] + 12));
-}
-inline int own_limit(const Enemy& e) {
-  return e.own_auto ? kOwnAutoFrames : own_jumps(e.own_n) ? kOwnJumpFrames : kOwnMaxFrames;
-}
-inline int own_gate_begin(uint8_t* base, uint32_t obj) {   // (his decider picks nothing during the call)
-  const uint8_t g = REX_LOAD_U8(obj + kOwnGate);
-  REX_STORE_U8(obj + kOwnGate, 0);
-  return g;
-}
-inline void own_gate_end(uint8_t* base, uint32_t obj, int g) { REX_STORE_U8(obj + kOwnGate, uint8_t(g)); }
-// at the replace start: his room measure (state 0, which his activation queued and his skipped think never ran), run
-// by the engine with the AI waiting, so his room columns are there for his teleport, dash, transform and charge.
-// Given up after kOwnAutoFrames (it waits for his floor answer +600)
-void own_replace_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e) {
-  if (REX_LOAD_U32(obj + kOwnForm) <= 1 && int32_t(REX_LOAD_U32(obj + kOwnCols)) <= 0)
-    own_start(lib, base, obj, e, 0, -1.0, 0.0, true);
-}
-
-#elif HODAI_OWN_STATE == 2
-// ---- Chimyriad (DLL_FuRyukibi; the read: docs/research/ai_copies/DLL_FuRyukibi_OWN_STATE.md). +17600 is the state
-// itself, +17604 its step, +17616 the "entered" flag (0: the state's entry block runs on the next call; never blanked,
-// or no state would end). +17617 is not a run flag but the freeze his death's end sets (it must be 0), +17619 a death
-// request. No set-state function: a start is +17600 = N, +17616 = 0. His states 2 / 4 / 5 / 6 / 7 end by writing
-// +17600 = 3 (his choose) themselves, which first runs on the next call: so it stopped when +17600 != N, and since
-// "only my AI" never calls his think otherwise, no park state is needed. None needs the game's gravity (they write y
-// or vx themselves): it is off for the call. The engine runs his room measure (0) at the replace start and stops it
-// at step 2, before his partner search (which waits forever without partners)
-constexpr uint32_t kOwnState = 17600, kOwnStep = 17604, kOwnEntered = 17616, kOwnFreeze = 17617, kOwnDeath = 17619,
-                   kOwnHover = 17636, kOwnSpot = 17640, kOwnWallL = 17656, kOwnWallR = 17660, kOwnFirst = 17664,
-                   kOwnShots = 17668, kOwnGlideL = 17744, kOwnGlideR = 17748, kOwnSide = 17612;
-// his measure grows its probes 8 px a frame until all four answered: a wide room needs a while (2400 px from his
-// spot: 300 frames); his own code has no limit
-constexpr int kOwnAutoFrames = 480;
-constexpr double kOwnHoverTol = 8.0;      // px: at his hover height (glide / flip / charge / stream snap y to it)
-inline int own_cap(int n) { return n == 2 ? 120 : n == 5 ? 240 : 900; }
-// 4 glide, 6 charge, 7 stream fly across his measured room at 100 px/s (150 on Hard) before their dip / shots / run
-// (GTC 4 2026-12-09: a 13-shot stream in a 2655-px room ran past 900 frames, and the forced stop left him 24 px under
-// his hover height, so own_allowed refused every later 4-7): the room's width at 100 px/s, 1.5 times over, plus 10 s
-// for the stream's 13 shots (4.55 s), the charge's crossing and waits, the dips; at least own_cap, at most 90 s
-int own_cap_for(uint8_t* base, uint32_t obj, int n) {
-  const int c = own_cap(n);
-  if (n != 4 && n != 6 && n != 7) return c;
-  const double w = ld_f32(base, obj + kOwnGlideR) - ld_f32(base, obj + kOwnGlideL);
-  if (!std::isfinite(w) || w <= 0) return c;
-  const double f = 60.0 * (1.5 * (w < 20000 ? w : 20000) / 100.0 + 10.0);
-  return f <= c ? c : f >= 5400 ? 5400 : int(f);
-}
-inline bool own_measured(uint8_t* base, uint32_t obj) {
-  const double l = ld_f32(base, obj + kOwnGlideL), r = ld_f32(base, obj + kOwnGlideR), h = ld_f32(base, obj + kOwnHover);
-  return std::isfinite(l) && std::isfinite(r) && std::isfinite(h) && r > l && h != 0.0;
-}
-// 2 rise: measured, in the measured room (his measure wrote +543); 4 glide, 5 flip, 6 charge, 7 stream: also at his
-// hover height (their dips snap y to it); 5 writes into his second list's first part unchecked
-bool own_allowed(uint8_t* base, uint32_t obj, const Enemy& e, int n) {
-  if (n != 2 && n != 4 && n != 5 && n != 6 && n != 7) return false;
-  if (REX_LOAD_U8(obj + kOwnFreeze) || REX_LOAD_U8(obj + kOwnDeath)) return false;
-  if (!own_measured(base, obj) || REX_LOAD_U8(obj + 545) != REX_LOAD_U8(obj + 543)) return false;
-  if (n == 2) return true;
-  if (n == 5 && list2_count(base, obj) < 1) return false;
-  const double y = ld_f32(base, obj + 168);
-  return std::isfinite(y) && std::fabs(y - ld_f32(base, obj + kOwnHover)) <= kOwnHoverTol;
-}
-bool own_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, int n, double arg, double r01, bool automatic) {
-  if (!automatic && !own_allowed(base, obj, e, n)) return false;
-  const bool given = std::isfinite(arg) && arg >= 0;
-  const double x = ld_f32(base, obj + 164);
-  if (n == 4) {   // his glide's spot 0..15 (his choose: RandInt(0, 150000) / 10000, one up when >= the spot he is at)
-    int s;
-    if (given) {
-      s = arg > 15 ? 15 : int(arg);
-    } else {
-      s = int(std::floor(15 * r01));
-      if (s > 14) s = 14;
-      if (s >= int32_t(REX_LOAD_U32(obj + kOwnSpot))) s++;
-    }
-    REX_STORE_U32(obj + kOwnSpot, uint32_t(s));
-  } else if (n == 6 || n == 7) {   // the wall spot he flies to first: 1 the left one (his rule: the nearer)
-    const bool left = given ? arg != 0
-                            : std::fabs(ld_f32(base, obj + kOwnWallL) - x) < std::fabs(ld_f32(base, obj + kOwnWallR) - x);
-    REX_STORE_U8(obj + kOwnFirst, left ? 1 : 0);
-    if (n == 7) REX_STORE_U32(obj + kOwnShots, 0);
-  }
-  REX_STORE_U32(obj + kOwnState, uint32_t(n));
-  REX_STORE_U8(obj + kOwnEntered, 0);
-  lib.velocity(0.0, 0.0);   // (his rise never writes a speed)
-  e.own_grav = REX_LOAD_U8(obj + 553);   // (the game's gravity off for the call: it would sink him)
-  lib.gravity(0);
-  e.own_n = n;
-  e.own_auto = automatic;
-  e.own_frames = 0;
-  e.own_cap = own_cap_for(base, obj, n);
-  e.own_seen = false;
-  if (!automatic) {
-    e.look_owned = true;
-    e.hidden_start = false;
-  }
-  return true;
-}
-void own_end(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, bool forced) {
-  const uint32_t p0 = part_addr(base, obj, 0);
-  // (a forced stop of 2 / 4-7: as their own end, +17600 = 3, his choose, which runs only on a later own state's call;
-  // and y back at his hover height, which their dips / sinks / shots had left (56 / 48 / 24 px under it): else every
-  // later 4-7 is refused (own_allowed: |y - hover| > 8) and he stays in his script copies for good)
-  if (forced && e.own_n != 0 && !e.own_auto) {
-    REX_STORE_U32(obj + kOwnState, 3u);
-    const double h = ld_f32(base, obj + kOwnHover), x = ld_f32(base, obj + 164);
-    if (own_measured(base, obj) && std::isfinite(h) && std::isfinite(x)) lib.position(float(x), float(h));
-  }
-  if (forced) {
-    if (e.own_n == 0)   // (his measure's four probes off)
-      for (int i = 0; i < 4; i++) REX_STORE_U8(obj + 616 + i, 0);
-    if (e.own_n == 5) {   // (his flip's end: body shown, the second-list part hidden)
-      if (p0) {
-        REX_STORE_U32(p0 + 12, 0xFFFFFFFFu);
-        st_f32(base, p0 + 60, 0.0f);
-      }
-      if (p0) lib.visible(0, true);
-      if (list2_count(base, obj) >= 1) {
-        const uint32_t q = REX_LOAD_U32(obj + 712);
-        REX_STORE_U8(q + 41, 0);
-        REX_STORE_U8(q + 31, 0);
-      }
-    }
-    if (e.own_n == 7) REX_STORE_U32(obj + kOwnShots, 0);
-  }
-  if (!e.own_auto) {
-    lib.velocity(0.0, 0.0);   // (he has no gravity: a flight's speed would carry him on)
-    e.move = -1;
-    const double s = ld_f32(base, obj + kOwnSide);   // (his turn writes +-1.0)
-    if (s > 0) e.side = 1;
-    else if (s < 0) e.side = -1;
-    if (p0 && !forced) {   // (his choose's look without its drops: animation 5)
-      REX_STORE_U32(p0 + 0, 5);
-      st_f32(base, p0 + 84, 0.0f);
-      REX_STORE_U8(p0 + 43, 1);
-      REX_STORE_U8(p0 + 40, 0);
-      REX_STORE_U8(p0 + 28, 1);
-    }
-    e.hid = p0 && !REX_LOAD_U8(p0 + 41);
-    e.hid_mask = e.hid ? 1u : 0u;
-  }
-  // (his gravity back only where the game's gravity acts on him: a box the AI gave him ("walls on"); else 0. He has no
-  // collision of his own and never needs it, and +553 can read 1 from before his first own state: GTC 4 saw it 1 after
-  // every stop. Without a box it is inert, but it read as "gravity on" and stayed for a later box)
-  if (e.own_grav >= 0) lib.gravity(e.box && e.own_grav ? 1 : 0);
-  e.own_grav = -1;
-  e.own_n = -1;
-  e.own_auto = false;
-  e.own_frames = 0;
-  e.own_cap = 0;
-}
-bool own_stopped(uint8_t* base, uint32_t obj, const Enemy& e) {
-  const int32_t s = int32_t(REX_LOAD_U32(obj + kOwnState));
-  if (e.own_n == 0) return s != 0 || int32_t(REX_LOAD_U32(obj + kOwnStep)) >= 2;   // (before his partner search)
-  return s != e.own_n || REX_LOAD_U8(obj + kOwnFreeze);
-}
-inline int own_limit(const Enemy& e) { return e.own_auto ? kOwnAutoFrames : e.own_cap > 0 ? e.own_cap : own_cap(e.own_n); }
-inline int own_gate_begin(uint8_t*, uint32_t) { return 0; }   // (no decider gate: 3 / 9 run only on later calls)
-inline void own_gate_end(uint8_t*, uint32_t, int) {}
-void own_replace_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e) {   // (his room measure, pending since Init)
-  if (!own_measured(base, obj) && int32_t(REX_LOAD_U32(obj + kOwnState)) == 0 && !REX_LOAD_U8(obj + kOwnFreeze) &&
-      !REX_LOAD_U8(obj + 689))
-    own_start(lib, base, obj, e, 0, -1.0, 0.0, true);
-}
-
-#elif HODAI_OWN_STATE == 3
-// ---- R. Queen Medusa (DLL_FCmedusa; the read: docs/research/ai_copies/DLL_FCmedusa_OWN_STATE.md). +17600 is the
-// state, +17620 "entered" (0: the entry runs on the next call), +17604 the previous state (never read). No run flag,
-// no set-state function (a start is the three stores), no decider gate (her decision runs only from states 0 / 1).
-// One think runs one state, so it stopped when +17600 != N after a call (state 1, her whole loop 1 -> 4 -> 2 -> 1:
-// once it is back at 1 after 2). At every stop the engine parks her at 5, where her think only bobs (her death still
-// switches from there: it is tested before the states); the replace start parks her too. None needs gravity
-constexpr uint32_t kOwnState = 17600, kOwnPrev = 17604, kOwnSub = 17608, kOwnTimer = 17612, kOwnEntered = 17620,
-                   kOwnDead = 17621, kOwnDied = 17623, kOwnHome = 17624, kOwnStartX = 17628, kOwnStartY = 17632,
-                   kOwnPhase = 17636, kOwnDirX = 17640, kOwnDirY = 17644, kOwnFly = 17648, kOwnEaseX0 = 17704,
-                   kOwnEaseY0 = 17708, kOwnEaseX1 = 17712, kOwnEaseY1 = 17716, kOwnPhase0 = 17720, kOwnPhase1 = 17724,
-                   kOwnEase = 17728, kOwnNextHome = 17729;
-constexpr uint32_t kOwnPark = 5;
-inline int own_cap(int n) { return n == 1 ? 360 : n == 2 ? 240 : 120; }
-inline bool own_guest(uint32_t obj, uint8_t* base) { return REX_LOAD_U8(obj + 17418) && !REX_LOAD_U8(obj + 17416); }
-bool own_allowed(uint8_t* base, uint32_t obj, const Enemy& e, int n) {
-  if (n != 1 && n != 2 && n != 4) return false;
-  if (REX_LOAD_U8(obj + kOwnDead) || REX_LOAD_U8(obj + kOwnDied)) return false;
-  return !(n == 1 && own_guest(obj, base));   // (a guest's state 1 waits for the host's command forever)
-}
-bool own_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, int n, double arg, double r01, bool automatic) {
-  if (!automatic && !own_allowed(base, obj, e, n)) return false;
-  const bool given = std::isfinite(arg) && arg >= 0;
-  const double x = ld_f32(base, obj + 164), y = ld_f32(base, obj + 168);
-  const uint8_t room = REX_LOAD_U8(obj + 545);
-  const uint8_t home = e.home_room ? uint8_t(e.home_room) : room;
-  REX_STORE_U8(obj + 543, home);   // (her state 0's entry, which never ran: the home room, the start point)
-  st_f32(base, obj + kOwnStartX, float(e.home_x));
-  st_f32(base, obj + kOwnStartY, float(e.home_y));
-  // her decision's home flag: the player in her home room and she in it too
-  const bool home_flag = REX_LOAD_U8(obj + 544) == home && room == home;
-  if (n == 4) {   // her pause, ending where she is (it moves her to +17712 / +17716), the bob not jumping
-    st_f32(base, obj + kOwnEaseX0, float(x));
-    st_f32(base, obj + kOwnEaseY0, float(y));
-    st_f32(base, obj + kOwnEaseX1, float(x));
-    st_f32(base, obj + kOwnEaseY1, float(y));
-    const float ph = ld_f32(base, obj + kOwnPhase);
-    st_f32(base, obj + kOwnPhase0, ph);
-    st_f32(base, obj + kOwnPhase1, ph);
-    REX_STORE_U8(obj + kOwnEase, 0);
-    REX_STORE_U8(obj + kOwnNextHome, given ? (arg != 0 ? 1 : 0) : (home_flag ? 1 : 0));
-  } else if (n == 2) {   // her wind-up, snakes and flight: a direction in whole degrees, the flight time, the home flag
-    double a;
-    if (given) {
-      a = std::floor(arg);
-    } else {
-      const double px = ld_f32(base, obj + 156), py = ld_f32(base, obj + 160);
-      double dx, dy;
-      if (home_flag) {   // (her home flight: sideways toward the player, back toward her start height)
-        dx = px - x >= 0 ? 1.0 : -1.0;
-        dy = (e.home_y - y) / 64.0;
-        dy = dy < -1 ? -1 : dy > 1 ? 1 : dy;
-      } else {
-        dx = px - x;
-        dy = py - y;
-      }
-      a = (dx * dx + dy * dy < 1e-5 || !std::isfinite(dx) || !std::isfinite(dy))
-              ? 0.0 : std::floor(std::atan2(dy, dx) * 180.0 / 3.14159265358979323846);
-    }
-    const double rad = a * 3.14159265358979323846 / 180.0;
-    st_f32(base, obj + kOwnDirX, float(std::cos(rad)));
-    st_f32(base, obj + kOwnDirY, float(std::sin(rad)));
-    const bool hard = REX_LOAD_U8(obj + 560) != 0;   // (RandInt(100, 150) x 0.01 s, on Hard RandInt(30, 100))
-    const double t = hard ? 0.30 + std::floor(71 * r01) * 0.01 : 1.00 + std::floor(51 * r01) * 0.01;
-    st_f32(base, obj + kOwnFly, float(t));
-    // the flight's home flag: with the AI's angle, the one her pause keeps for the next flight (+17729: `own state 4,
-    // H` writes it, her constructor 1); else her decision's rule, kept for the next flight too
-    if (!given) REX_STORE_U8(obj + kOwnNextHome, home_flag ? 1 : 0);
-    REX_STORE_U8(obj + kOwnHome, REX_LOAD_U8(obj + kOwnNextHome) ? 1 : 0);
-  }
-  REX_STORE_U32(obj + kOwnPrev, REX_LOAD_U32(obj + kOwnState));
-  REX_STORE_U32(obj + kOwnState, uint32_t(n));
-  REX_STORE_U8(obj + kOwnEntered, 0);
-  REX_STORE_U32(obj + kOwnSub, 0);
-  st_f32(base, obj + kOwnTimer, 0.0f);
-  lib.velocity(0.0, 0.0);
-  e.own_grav = -1;
-  if (REX_LOAD_U8(obj + 553)) {   // (the AI's gravity off for the call: her pause would sink, her flight bend)
-    e.own_grav = 1;
-    lib.gravity(0);
-  }
-  e.own_n = n;
-  e.own_auto = automatic;
-  e.own_frames = 0;
-  e.own_seen = false;
-  if (!automatic) {
-    e.look_owned = true;
-    e.hidden_start = false;
-  }
-  return true;
-}
-void own_end(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, bool forced) {
-  (void)forced;
-  if (REX_LOAD_U32(obj + kOwnState) != 3 && !REX_LOAD_U8(obj + kOwnDead)) {   // (parked: her think only bobs)
-    REX_STORE_U32(obj + kOwnPrev, REX_LOAD_U32(obj + kOwnState));
-    REX_STORE_U32(obj + kOwnState, kOwnPark);
-    REX_STORE_U8(obj + kOwnEntered, 0);
-  }
-  lib.velocity(0.0, 0.0);   // (her flight leaves its speed; she has no gravity)
-  e.move = -1;
-  const uint32_t p0 = part_addr(base, obj, 0);   // (her states leave the body shown, the waiting picture hidden)
-  e.hid = p0 && !REX_LOAD_U8(p0 + 41);
-  e.hid_mask = e.hid ? 1u : 0u;
-  if (e.own_grav >= 0) lib.gravity(uint8_t(e.own_grav));
-  e.own_grav = -1;
-  e.own_n = -1;
-  e.own_auto = false;
-  e.own_frames = 0;
-  e.own_seen = false;
-}
-bool own_stopped(uint8_t* base, uint32_t obj, Enemy& e) {
-  const uint32_t s = REX_LOAD_U32(obj + kOwnState);
-  if (s == 3 || REX_LOAD_U8(obj + kOwnDead)) return true;
-  if (e.own_n == 1) {   // (her loop: over once it is back at 1 after her flight)
-    if (s == 2) e.own_seen = true;
-    return s == 1 && e.own_seen;
-  }
-  return int32_t(s) != e.own_n;
-}
-inline int own_limit(const Enemy& e) { return own_cap(e.own_n); }
-inline int own_gate_begin(uint8_t*, uint32_t) { return 0; }
-inline void own_gate_end(uint8_t*, uint32_t, int) {}
-void own_replace_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e) {
-  (void)lib;
-  (void)e;
-  // parked, so her think, which the engine calls while she dies, runs no wake test or decision before her death's
-  // switch (her state 0 would also move her to her pause's stale end point)
-  if (REX_LOAD_U32(obj + kOwnState) == 0 && !REX_LOAD_U8(obj + kOwnDead)) REX_STORE_U32(obj + kOwnState, kOwnPark);
-}
-#elif HODAI_OWN_STATE == 4
-// ---- Ryukotsuki (DLL_Ryukotsu; the read: docs/research/ai_copies/DLL_Ryukotsu_OWN_STATE.md). +17600 is the state
-// (2 form 1, 6 form 2, 10 form 3: each a loop of moves), +17604 the step (sub 0 picks a move, 1..4 run it, then a
-// pause step), +17612 the current move. No run flag, no decider gate: "only my AI" calls his think only while an own
-// state runs, so nothing he would pick next ever runs. N = 10 x state + move for a move (21 walk, 22 hop, 23 vanish,
-// 24 breath; 61 walk, 62 high breath, 63 low breath), the state itself for a burst (3 -> form 2, 7 -> form 3).
-// A move starts with the stores his sub 0 makes after its pick (form 1 0x8BF13638.., form 2 0x8BF13DE4..; copied, not
-// run: his sub 0 would pick at random or wait for an online host): facing the player (+17640 +1.0 / -1.0), his probe
-// requests +618 / +619 and offsets +584..+596, his turn 0x8BF12550 (enemyclone.TURN), +17604 = +17608 = +17612 = the
-// move, the repeat count +17616, the animation (s199 on part 0, start 0.0) and speed; the vanish also +484 = 0 (vt+156:
-// not hurtable) and the flicker +17700 = 1, and the spot n +17632 that his sub 0 draws only when it picks itself.
-// It stops when +17604 leaves the move's step (his pause next) or +17600 changes (his death's 11); a burst when
-// +17600 leaves {N, N + 1} (the normal end: the next form's 6 / 10, nothing of it run). His HP gates +17688 / +17692
-// (80 % / 60 % of his HP) are -3e38 from the replace start: his damage hook 0x8BF12FE0 holds his HP at the gate and
-// clears his dying flag +64 while his state is <= 3 (<= 7 for the second), and with his think not running his state
-// stays 0 (B-em-ai-ryukotsu-hp-gate); his think's header would also start a burst by HP during an own state. Only
-// those three places and his Init read them.
-constexpr uint32_t kOwnState = 17600, kOwnSub = 17604, kOwnLast = 17608, kOwnMove = 17612, kOwnRep = 17616,
-                   kOwnSpot = 17632, kOwnFace = 17640, kOwnT0 = 17644, kOwnT1 = 17648, kOwnWalk1 = 17664,
-                   kOwnHopVy = 17668, kOwnWalk2 = 17672, kOwnGate80 = 17688, kOwnGate60 = 17692, kOwnFlick = 17700,
-                   kOwnStartY = 17708, kOwnHurt = 484, kOwnAir = 67;
-constexpr float kRyuProbe = -16.0f, kRyuProbeB = 16.0f;   // (his probe offsets: the words 0x8BF01E84 / 0x8BF01E80)
-constexpr float kOwnHop = 3.0f;                           // (the hop's run: 3 x his walk speed, the word 0x8BF01D20)
-// his vanish spots: x = 3724 + n x 62.2857 (the words 0x8BF01CEC / 0x8BF01DA8), moved with his room by RoomXScope
-// (centre - 3976, the stock room 3664-4288); a spot needs this much room to each wall
-constexpr float kOwnSpot0 = 3724.0f, kOwnSpotStep = 62.2857132f, kOwnStockMid = 3976.0f, kOwnSpotMargin = 16.0f;
-constexpr double kOwnFloorTol = 8.0;   // (the hop and burst 1 snap him to his start height +17708 at the end)
-constexpr float kOwnNoGate = -3.0e38f;   // (his HP gates blanked: below any HP)
-struct OwnMove { int n; uint32_t state, move; uint32_t anim; uint8_t mode; int cap; };
-constexpr OwnMove kOwnMoves[7] = {
-    {21, 2, 1, 0, 1, 120}, {22, 2, 2, 1, 1, 300}, {23, 2, 3, 0, 1, 120}, {24, 2, 4, 1, 1, 120},
-    {61, 6, 1, 3, 1, 120}, {62, 6, 2, 12, 0, 120}, {63, 6, 3, 13, 0, 120},
-};
-inline const OwnMove* own_move(int n) {
-  for (const OwnMove& m : kOwnMoves)
-    if (m.n == n) return &m;
-  return nullptr;
-}
-inline bool own_burst(int n) { return n == 3 || n == 7; }
-inline int own_phase(uint8_t* base, uint32_t obj) {   // 1 / 2 / 3 his form by +17600 (1 / 5 / 9 his online waits), 0 dead
-  const uint32_t s = REX_LOAD_U32(obj + kOwnState);
-  return s <= 2 ? 1 : s <= 6 ? 2 : s <= 10 ? 3 : 0;
-}
-inline bool own_walls(uint8_t* base, uint32_t obj, const Enemy& e) {   // the game's collision on (as kind 1's jumps)
-  return has_collision() && e.walls != 0 && !REX_LOAD_U8(obj + 689);
-}
-inline bool own_at_start_height(uint8_t* base, uint32_t obj) {
-  const double y = ld_f32(base, obj + 168), sy = ld_f32(base, obj + kOwnStartY);
-  return std::isfinite(y) && std::isfinite(sy) && std::fabs(y - sy) <= kOwnFloorTol;
-}
-// the vanish spots inside his room now (bit n), from the row at his position as RoomXScope reads it; 0: no room found
-uint32_t own_spots(uint8_t* base, uint32_t obj) {
-  const float x = ld_f32(base, obj + 164), y = ld_f32(base, obj + 168);
-  float l = 0, r = 0;
-  if (!roomx_row(base, x, y - 8.0f, &l, &r) && !roomx_row(base, x, y - 32.0f, &l, &r) && !roomx_row(base, x, y, &l, &r))
-    return 0;
-  // (the words stay stock where RoomXScope can't move them)
-  const float dx = own_roomx_on(base) ? (l + r) * 0.5f - kOwnStockMid : 0.0f;
-  uint32_t m = 0;
-  for (int n = 0; n < 8; n++) {
-    const float sx = kOwnSpot0 + dx + float(n) * kOwnSpotStep;
-    if (sx >= l + kOwnSpotMargin && sx <= r - kOwnSpotMargin) m |= 1u << n;
-  }
-  return m;
-}
-bool own_allowed(uint8_t* base, uint32_t obj, const Enemy& e, int n) {
-  const int ph = own_phase(base, obj);
-  if (ph == 0) return false;
-  if (const OwnMove* m = own_move(n)) {
-    if ((m->state == 2 && ph != 1) || (m->state == 6 && ph != 2)) return false;
-    if (n == 22)   // (his hop rises and waits for the game's gravity and floor, then lands at his start height)
-      return own_walls(base, obj, e) && !REX_LOAD_U8(obj + kOwnAir) && own_at_start_height(base, obj);
-    if (n == 23) return own_spots(base, obj) != 0;
-    return true;
-  }
-  if (n == 3)   // (his pieces are parts 1..4; he ends at his start height with the game's gravity on)
-    return ph == 1 && part_count(base, obj) >= 5 && own_walls(base, obj, e) && own_at_start_height(base, obj);
-  if (n == 7) return (ph == 1 || ph == 2) && part_count(base, obj) >= 3;   // (2 pieces from part 1; reforms at +17704)
-  return false;
-}
-bool own_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, int n, double arg, double r01, bool automatic) {
-  if (!automatic && !own_allowed(base, obj, e, n)) return false;
-  const bool given = std::isfinite(arg) && arg >= 0;
-  int spot = -1;
-  if (n == 23) {   // the spot: the AI's COLUMN (refused when it is outside the room), else a random one inside it
-    const uint32_t ok = own_spots(base, obj);
-    if (given) {
-      spot = arg < 8 ? int(arg) : 8;
-      if (spot > 7 || !(ok >> spot & 1)) return false;
-    } else {
-      int count = 0;
-      for (int i = 0; i < 8; i++) count += int(ok >> i & 1);
-      int k = int(std::floor(count * r01));
-      if (k >= count) k = count - 1;
-      for (int i = 0; i < 8; i++)
-        if ((ok >> i & 1) && k-- == 0) {
-          spot = i;
-          break;
-        }
-      if (spot < 0) return false;
-    }
-  }
-  // what his set-state 0x8BF12360 always does (its N = 3 / 7 extras for the bursts), as the stores
-  const OwnMove* m = own_move(n);
-  REX_STORE_U32(obj + kOwnState, m ? m->state : uint32_t(n));
-  REX_STORE_U32(obj + kOwnSub, 0);
-  REX_STORE_U32(obj + kOwnMove, 0);
-  REX_STORE_U32(obj + kOwnSpot, 0);   // (the bytes +17632..+17635)
-  st_f32(base, obj + kOwnT0, 0.0f);   // (the word 0x8BF01D44, 0.0)
-  st_f32(base, obj + kOwnT1, 0.0f);
-  REX_STORE_U8(obj + kOwnFlick, 0);
-  REX_STORE_U8(obj + kOwnFlick + 1, 0);
-  REX_STORE_U8(obj + kOwnFlick + 2, 0);
-  if (own_burst(n)) {
-    REX_STORE_U32(obj + kOwnLast, 0);
-    REX_STORE_U32(obj + kOwnRep, 0);
-    REX_STORE_U32(obj + 17636, 0);   // (the bytes +17636..+17639)
-  }
-  for (int i = 0, c = part_count(base, obj); i < 5 && i < c; i++) lib.visible(i, i == 0);
-  REX_STORE_U8(obj + kOwnHurt, 1);
-  if (m) {   // his sub 0 after its pick
-    const double px = ld_f32(base, obj + 156), x = ld_f32(base, obj + 164);
-    const int dir = px - x > 0.0 ? 1 : -1;
-    const float face = dir > 0 ? 1.0f : -1.0f;
-    st_f32(base, obj + kOwnFace, face);
-    REX_STORE_U32(obj + kOwnSub, m->move);
-    if (spot >= 0) REX_STORE_U8(obj + kOwnSpot, uint8_t(spot));
-    REX_STORE_U8(obj + 618, 1);
-    REX_STORE_U8(obj + 619, 1);
-    st_f32(base, obj + 584, kRyuProbe);
-    st_f32(base, obj + 588, kRyuProbe);
-    st_f32(base, obj + 592, kRyuProbeB);
-    st_f32(base, obj + 596, kRyuProbe);
-    if (!lib.turn(dir)) turn_to(lib, e, dir);
-    e.side = dir;
-    REX_STORE_U32(obj + kOwnLast, m->move);
-    REX_STORE_U32(obj + kOwnMove, m->move);
-    const bool counts = m->state == 2 ? m->move == 2 : (m->move == 2 || m->move == 3);   // (his repeat rule's count)
-    REX_STORE_U32(obj + kOwnRep, counts ? REX_LOAD_U32(obj + kOwnRep) + 1 : 0);
-    lib.anim(0, m->anim, m->mode, 0.0f);
-    double vx = 0, vy = 0;
-    if (n == 21) vx = ld_f32(base, obj + kOwnWalk1) * face;
-    else if (n == 22) vx = kOwnHop * ld_f32(base, obj + kOwnWalk1) * face, vy = ld_f32(base, obj + kOwnHopVy);
-    else if (n == 61) vx = ld_f32(base, obj + kOwnWalk2) * face;
-    lib.velocity(vx, vy);
-    if (n == 23) {
-      REX_STORE_U8(obj + kOwnHurt, 0);
-      REX_STORE_U8(obj + kOwnFlick, 1);
-    }
-  } else {
-    lib.velocity(0.0, 0.0);
-  }
-  // the hop needs the game's gravity (it waits for vy >= 0 and the floor); burst 1 turns it off and on itself: both
-  // give back what the AI had
-  e.own_grav = -1;
-  if (n == 22 || n == 3) {
-    e.own_grav = REX_LOAD_U8(obj + 553);
-    if (n == 22) lib.gravity(1);
-  }
-  e.own_n = n;
-  e.own_auto = automatic;
-  e.own_frames = 0;
-  if (!automatic) {
-    e.look_owned = true;
-    e.hidden_start = false;
-  }
-  return true;
-}
-// After it stopped (or was stopped: its time ran out): forced, he is hurtable and unflickered with part 0 shown and his
-// pieces hidden (what his set-state leaves), and a burst cut short leaves him in the next form (6 / 10), not halfway
-void own_end(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, bool forced) {
-  if (forced && own_phase(base, obj) != 0) {
-    REX_STORE_U8(obj + kOwnHurt, 1);
-    REX_STORE_U8(obj + kOwnFlick, 0);
-    for (int i = 0, c = part_count(base, obj); i < 5 && i < c; i++) lib.visible(i, i == 0);
-    if (own_burst(e.own_n)) {
-      REX_STORE_U32(obj + kOwnState, e.own_n == 3 ? 6u : 10u);
-      REX_STORE_U32(obj + kOwnSub, 0);
-    }
-  }
-  // (forced or his hop: no speed at all, a hop cut short would carry on rising with the gravity given back; else (0, vy))
-  lib.velocity(0.0, forced || e.own_n == 22 ? 0.0 : ld_f32(base, obj + 176));
-  e.move = -1;
-  const double s = ld_f32(base, obj + kOwnFace);
-  if (s > 0) e.side = 1;
-  else if (s < 0) e.side = -1;
-  const uint32_t p0 = part_addr(base, obj, 0);
-  e.hid = p0 && !REX_LOAD_U8(p0 + 41);
-  e.hid_mask = e.hid ? 1u : 0u;
-  if (e.own_grav >= 0) lib.gravity(uint8_t(e.own_grav));
-  e.own_grav = -1;
-  e.own_n = -1;
-  e.own_auto = false;
-  e.own_frames = 0;
-}
-bool own_stopped(uint8_t* base, uint32_t obj, const Enemy& e) {
-  const uint32_t s = REX_LOAD_U32(obj + kOwnState);
-  if (const OwnMove* m = own_move(e.own_n)) return s != m->state || REX_LOAD_U32(obj + kOwnSub) != m->move;
-  return s != uint32_t(e.own_n) && s != uint32_t(e.own_n + 1);
-}
-inline int own_limit(const Enemy& e) {
-  const OwnMove* m = own_move(e.own_n);
-  return m ? m->cap : 600;
-}
-inline int own_gate_begin(uint8_t*, uint32_t) { return 0; }
-inline void own_gate_end(uint8_t*, uint32_t, int) {}
-void own_replace_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e) {
-  (void)lib;
-  (void)e;
-  // (B-em-ai-ryukotsu-hp-gate: his clamp is "HP < gate"; -3e38, not -1.0, so an overkill hit below -1 isn't clamped
-  // back and his dying flag isn't cleared)
-  st_f32(base, obj + kOwnGate80, kOwnNoGate);
-  st_f32(base, obj + kOwnGate60, kOwnNoGate);
-}
-#endif
-
-struct GameHost : hodai::Host, hodgame::Query {
-  PPCContext& ctx;
-  uint8_t* base;
-  uint32_t obj;
-  Enemy& e;
-  Lib lib;                                              // (the library's functions on this object)
-  int8_t wall_c[2] = {-1, -1}, floor_c[2] = {-1, -1};   // (this think's answers: left/right, ahead left/right)
-  uint32_t st_c = 1;                                    // (this think's stage pointer for the cell query; 1: not read)
-  int8_t stage_c = -1;                                  // (this think's stage_set(): read once)
-  GameHost(PPCContext& c, uint8_t* b, uint32_t o, Enemy& en) : ctx(c), base(b), obj(o), e(en), lib(c, b, o) {}
-
-  // room on the guest stack for the exe's queries and the library's functions (Lib::room)
-  bool room() { return lib.room(); }
-  void set_facing(int dir) { turn_to(lib, e, dir); }
-  // the exe's queries usable this think: their code as the tools know it (exe_queries) and room for the calls
-  int queries() { return room() ? exe_queries(base) : 0; }
-  // a stage loaded (the stage pointer *0x8291D918 non-null): without one the services answer "free" everywhere, so the
-  // engine asks nothing then (no wall, no ledge: it never turns at a stage that is not there)
-  bool stage_set() {
-    if (stage_c < 0) stage_c = int8_t(readable(base, kExeStageVar, 4) && REX_LOAD_U32(kExeStageVar) ? 1 : 0);
-    return stage_c != 0;
-  }
-
-  // hodgame::Query through the exe's queries (queries(): checked first). The call clobbers the volatile registers;
-  // only r1 is put back here (the next call's stack: the exe's code keeps it anyway), the rest of the context by
-  // HODAI_THINK's restore at the end of the think, the only place a GameHost asks (it reads nothing else of the context
-  // in between). (Copying the whole ~2.6 KB context twice a query cost more than the query)
-  bool ask(uint32_t fn, uint64_t a, uint64_t b, uint64_t c, int32_t* out) {
-    auto r1 = ctx.r1;
-    ctx.r3.u64 = a;
-    ctx.r4.u64 = b;
-    ctx.r5.u64 = c;
-    REX_CALL_INDIRECT_FUNC(fn);
-    *out = int32_t(ctx.r3.u32);
-    ctx.r1 = r1;
-    return true;
-  }
-  bool wall(int side, int32_t qx, int32_t qy, int32_t* r) override {
-    return queries() >= 1 && stage_set() &&
-           ask(side > 0 ? kExeWallR : kExeWallL, uint64_t(int64_t(qx)), uint64_t(int64_t(qy)), 0, r);
-  }
-  bool floor(int32_t qx, int32_t qy, int32_t* r) override {
-    return queries() >= 1 && stage_set() && ask(kExeFloor, uint64_t(int64_t(qx)), uint64_t(int64_t(qy)), 0, r);
-  }
-  int cell(int32_t qx, int32_t qy) override {   // (out of the map 3; -1 when not asked)
-    if (queries() < 2) return -1;
-    if (st_c == 1) {   // (the stage, its header +0x10 (u16 width +4, height +6) and both layers (+0x14 u16 a cell,
-      // +0x18 a byte a cell; each null or readable for the whole map), as sub_823C31D8 reads them; else no cell queries)
-      uint32_t st = readable(base, kExeStageVar, 4) ? REX_LOAD_U32(kExeStageVar) : 0;
-      st_c = st && readable(base, st, kCellRead) ? st : 0;
-      uint32_t hdr = st_c ? REX_LOAD_U32(st_c + 0x10) : 0, n = 0;
-      if (hdr && readable(base, hdr, 8))
-        n = uint32_t(REX_LOAD_U8(hdr + 4) << 8 | REX_LOAD_U8(hdr + 5)) * uint32_t(REX_LOAD_U8(hdr + 6) << 8 | REX_LOAD_U8(hdr + 7));
-      else
-        st_c = 0;
-      uint32_t l1 = st_c ? REX_LOAD_U32(st_c + 0x14) : 0, l2 = st_c ? REX_LOAD_U32(st_c + 0x18) : 0;
-      if (n > kCellsMax || (l1 && (!n || !readable(base, l1, 2 * n))) || (l2 && (!n || !readable(base, l2, n)))) st_c = 0;
-    }
-    int32_t r;
-    if (!st_c || !ask(kExeCell, st_c, uint64_t(int64_t(qx)), uint64_t(int64_t(qy)), &r)) return -1;
-    return r & 0xFF;
-  }
-  // The body the probes and shots come from, as the game's collision points (hodgame::box_points of a box): a base
-  // with a box of its own: 688 its rectangle as it last sent it (+668..+680: the data stays after the request; the
-  // Panther, the Higuruma, the Kyokotsu from their hitbox, Slogra its constant {-27, -25, 12, 32}), 687 (from its
-  // sprite: not readable here) or a rectangle not believable: the build's HODAI_WALK_* (enemyclone.WALK_BOX, from its
-  // art), else the old fixed walker probes (a wall point (8, -14), the floor line at the position); any other base the
-  // engine's body box HODAI_BOX_* (the one "walls on" gives it)
-  hodgame::Points body() {
-    if (base_box()) {
-      int32_t l = 0, t = 0, r = 0, b = 0;
-      if (HODAI_BASE_BOX == 688) {
-        l = int32_t(REX_LOAD_U32(obj + 668)); t = int32_t(REX_LOAD_U32(obj + 672));
-        r = int32_t(REX_LOAD_U32(obj + 676)); b = int32_t(REX_LOAD_U32(obj + 680));
-      }
-      if (HODAI_BASE_BOX == 688 && hodgame::box_ok(l, t, r, b)) return hodgame::box_points(l, t, r, b);
-#ifdef HODAI_WALK_L
-      return hodgame::box_points(HODAI_WALK_L, HODAI_WALK_T, HODAI_WALK_R, HODAI_WALK_B);
-#else
-      hodgame::Points p;
-      p.nw = 1; p.wx[0] = 8; p.wy[0] = -14;
-      p.nf = 1; p.fx[0] = 0; p.fy[0] = -1;
-      return p;
-#endif
-    }
-    return hodgame::box_points(HODAI_BOX_L, HODAI_BOX_T, HODAI_BOX_R, HODAI_BOX_B);
-  }
-  // A wall on the facing side: past the body's wall points through the exe's queries (hodgame::wall_ahead, at r25 as
-  // the game asks them; none without a stage); without them (or without room for the calls: queries()) the mailbox
-  // answer (+608 / +612) to the probe the engine wrote (probes()) or,
-  // beside its own AI while the AI does not move it, its own. Once a think a side
-  bool wall_ahead() {
-    int d = facing(base, obj, e), i = d > 0 ? 1 : 0;
-    if (wall_c[i] < 0) {
-      bool hit;
-      if (queries() >= 1) {
-        hodgame::Points p = body();
-        hit = hodgame::wall_ahead(*this, x(), y(), d, p, hodgame::push_up(*this, x(), y(), p));
-      } else {
-        hit = REX_LOAD_U32(obj + (d < 0 ? 608 : 612)) != 0;
-      }
-      wall_c[i] = int8_t(hit ? 1 : 0);
-    }
-    return wall_c[i] != 0;
-  }
-  // Standing (+67: the exe works it out with a floor query even without physics) with no floor ahead: from the body's
-  // floor line through the exe's queries (hodgame::ledge_ahead: the deeper probe, a step down of less than 16 px and
-  // the slopes as on base-game clones; none without a stage); without them (or without room for the calls) the
-  // mailbox's floor probe (+600). Once a think a side
-  bool ledge_ahead() {
-    int d = facing(base, obj, e), i = d > 0 ? 1 : 0;
-    if (floor_c[i] < 0) {
-      bool stand = !REX_LOAD_U8(obj + 67), ledge;
-      if (queries() >= 1) {
-        hodgame::Points p = body();
-        double line = 0;
-        bool has = hodgame::feet_line(p, &line);
-        ledge = hodgame::ledge_ahead(*this, x(), y(), d, p, has, line, stand, !stand && ld_f32(base, obj + 176) < 0);
-      } else {
-        ledge = stand && !REX_LOAD_U32(obj + 600);
-      }
-      floor_c[i] = int8_t(ledge ? 1 : 0);
-    }
-    return floor_c[i] != 0;
-  }
-
-  // (the exe writes (0, 0) for "no target" with push bit 0x2, which every base gets: the position is the test)
-  bool has_target() { return ld_f32(base, obj + 156) != 0 || ld_f32(base, obj + 160) != 0; }
-  double x() { return ld_f32(base, obj + 164); }
-  double y() { return ld_f32(base, obj + 168); }
-
-  double sensor(int id) override {
-    double tx = ld_f32(base, obj + 156), ty = ld_f32(base, obj + 160);
-    bool t = has_target();
-    switch (id) {   // (hodlib/enemyai.SENSOR_IDS order)
-      case 0: return t ? std::hypot(tx - x(), ty - y()) : 1e6;
-      case 1: return std::hypot(e.home_x - x(), e.home_y - y());
-      case 2: return t ? tx - x() : 0;
-      case 3: return e.home_x - x();
-      case 4: return t ? ty - y() : 0;
-      case 5: return e.home_y - y();
-      case 6: return t && (tx - x()) * facing(base, obj, e) > 0 ? 1 : 0;
-      // (the exe answers the probes in the think wrapper and works out +67 with a floor query even without physics)
-      case 7: return REX_LOAD_U8(obj + 67) ? 0 : 1;   // on_ground
-      case 8: return wall_ahead() ? 1 : 0;
-      case 9: return ledge_ahead() ? 1 : 0;   // (no floor ahead)
-      case 10: return ld_f32(base, obj + 488);
-      case 11: {
-        double m = ld_f32(base, obj + 492);
-        return m > 0 ? 100.0 * ld_f32(base, obj + 488) / m : 0;
-      }
-      case 12: return e.time_in_state;
-      case 13: {   // anim_done: its animation part's "finished" +40
-        uint32_t p = part_addr(base, obj, anim_part(base, obj));
-        return p && REX_LOAD_U8(p + 40) ? 1 : 0;
-      }
-      case 14: return t ? 1 : 0;   // players: the exe gives an enemy its nearest player only
-      default: return 0;
-    }
-  }
-  void move(int mode, double speed) override { e.move = mode; e.speed = speed; }
-  void gravity(bool on) override {
-    e.gravity = on;
-    // (the game's gravity acts only with collision; a flyer without a box would fall through floors: "walls on" applies
-    // it later)
-    if (base_box() || e.box) lib.gravity(on);
-  }
-  // the exe's box request, handled by this frame's pull (82243B90): 1 head point, 3 feet points and 1-11 wall points,
-  // replacing every point the enemy had, and physics on
-  void request_box() {
-    lib.collision_off(0);   // (an "off" still pending this frame would win: the pull handles +689 last)
-    if (base_box()) {             // as the base asks for it (its rectangle +668 / sprite frame +664 are still there)
-      REX_STORE_U8(obj + HODAI_BASE_BOX, 1);
-      return;
-    }
-    REX_STORE_U32(obj + 668, uint32_t(int32_t(HODAI_BOX_L)));
-    REX_STORE_U32(obj + 672, uint32_t(int32_t(HODAI_BOX_T)));
-    REX_STORE_U32(obj + 676, uint32_t(int32_t(HODAI_BOX_R)));
-    REX_STORE_U32(obj + 680, uint32_t(int32_t(HODAI_BOX_B)));
-    REX_STORE_U8(obj + 688, 1);
-  }
-  // the box on: the request, and the AI's gravity for a base that flies by default
-  void box_on() {
-    stop_lift();
-    request_box();
-    // (a flyer keeps flying until the AI says "gravity on"; said before the box, it applies now)
-    // (what the AI said; else, with only my AI, it flies; beside its own AI, the base's own setting stays: Dracula)
-    if (!base_box() && (e.gravity >= 0 || g_program.mode == MODE_REPLACE)) lib.gravity(e.gravity == 1);
-    e.box = e.physics = true;
-  }
-  // the box check (see kQuestions): the question q asked now. Through the exe's cell query itself (cell(), the same
-  // sub_823C31D8 the probe asks), answered at the start of the next think at the position then plus the offset, as the
-  // probe would answer it if its origin were the position (ask_cell: it is part 0's world position, or (0, 0)). Where
-  // the query can't be asked (its words differ, no stage, no room this think), the probe: its offset from the map's
-  // origin for a body with no parts (Legion: the stand-in's part 0 lookup fails, origin (0, 0)), else from the position
-  // as before (part 0 at the position: the bat, Gaibon)
-  void ask(int q) {
-    Question c = question(q, e.push);
-    e.lift_q = q;
-    if (!e.cell_mailbox && queries() >= 2 && stage_set()) {
-      e.cell_direct = true;
-      e.cell_dx = float(c.dx);
-      e.cell_dy = float(c.dy);
-      return;
-    }
-    e.cell_mailbox = e.cell_direct = false;
-    float dx = float(c.dx), dy = float(c.dy);
-    if (part_count(base, obj) == 0) {   // (as the exe adds them: float position + float offset)
-      dx = float(x()) + dx;
-      dy = float(y()) + dy;
-    }
-    ask_cell(base, obj, e, dx, dy);
-  }
-  void start_check() {   // a whole check from the first question (a "walls on", a retry, after an 8 px move)
-    e.head_solid = e.head_deep = false;
-    e.head_push = e.feet_push = e.push = 0;
-    ask(0);
-  }
-  void stop_lift() {   // no more waiting: the box came, "walls off", dying (a question still out goes back)
-    e.lift = e.lifts = e.lift_dir = e.lift_wait = 0;
-    e.lift_q = -1;
-    e.cell_direct = e.cell_mailbox = false;
-    give_back_cell(lib, e);
-  }
-  // no box now: the check again later (it flies on meanwhile)
-  void wait_retry() {
-    e.lift_q = -1;
-    e.lift_wait = kRetryFrames;
-    e.lift_dir = 0;
-  }
-  // 8 px out (dir +1 up from a floor, -1 down from a ceiling) and the whole check again, if a move is left and the
-  // check has not moved the other way (a space too small for the box); else no box now
-  void lift_move(int dir) {
-    if (e.lifts >= kMaxLifts || e.lift_dir == -dir) return wait_retry();
-    // (the position written here is copied to the exe by this frame's pull, block 0x4000; through s122)
-    lib.position(float(x()), float(y() - 8.0 * dir));
-    e.lifts++;
-    e.lift_dir = dir;
-    start_check();
-  }
-  // the test point's row in its cell (as the exe: position + offset, truncated)
-  int row(int dy) { return int(float(y()) + float(dy)) & 15; }
-  // each frame before the AI runs, while a "walls on" waits: the answer to the question asked last frame (taken
-  // before its own think), then the next question, an 8 px move, the box, or a retry later
-  void lift_step() {
-    e.boxed_now = false;
-    if (e.jump_h > 0 && ++e.jump_age > kJumpKeepFrames) e.jump_h = 0;   // (a kept jump too old: the AI has moved on)
-    if (!e.lift) {
-      if (e.jump_h > 0) {   // a jump said while it waited: now, the frame after the box came (if it is still on)
-        double h = e.jump_h;
-        e.jump_h = 0;
-        if (e.box) jump(h);
-      }
-      return;
-    }
-    if (e.cell_direct) {   // (the question asked last frame through the exe's cell query: answered now, before the AI,
-      e.cell_direct = false;   // as the probe answers before think; as the exe: float position + float offset, truncated)
-      e.cell = cell(int32_t(float(x()) + e.cell_dx), int32_t(float(y()) + e.cell_dy));
-      if (e.cell < 0) e.cell_mailbox = true;   // (not asked: the question again through the probe)
-    }
-    int code = e.cell;
-    e.cell = -1;
-    if (e.lift_q < 0) {   // (between two checks)
-      if (--e.lift_wait <= 0) start_check();
-      return;
-    }
-    if (code < 0) return ask(e.lift_q);   // (no answer: ask again)
-    int q = e.lift_q;
-    bool solid = (code & question(q, e.push).bit) != 0;
-    int next = q + 1;
-    switch (q) {
-      case 0:   // the head's test point: free -> the head is fine
-        e.head_solid = solid;
-        if (!solid) next = 2;
-        break;
-      case 1:   // the cell below it: both ceiling -> deep; else the game pushes it down out of that cell
-        if (solid) e.head_deep = true;
-        else e.head_push = 16 - row(HODAI_BOX_T);
-        break;
-      case 2:   // the centre feet's test point: free -> fine (solid: the cell above it next)
-        if (solid) break;
-        [[fallthrough]];
-      case 3:   // the cell above it: both floor -> deep; else the game pushes it up out of that cell
-        // (deep in a floor with the head free: up out of it; in a space too small for the box the moves end,
-        // kMaxLifts. The head solid too: the body is inside a wall or a block, up may not be the way out (a thick
-        // wall it flies through): no move, the check again later at the same height)
-        if (q == 3 && solid) return e.head_solid ? wait_retry() : lift_move(1);
-        if (q == 3) e.feet_push = -(row(HODAI_BOX_B) + 1);
-        if (e.head_deep) return lift_move(-1);    // (down out of the ceiling)
-        // the game's push: the feet's, else the head's; both: none (no vertical speed)
-        e.push = e.feet_push && e.head_push ? 0 : e.feet_push ? e.feet_push : e.head_push;
-        next = e.push ? 4 : 6;
-        break;
-      case 4:   // after the push, the other one of the two (head pushed up, feet pushed down) at its new y
-        if (!solid) next = 6;
-        break;
-      case 5:
-        if (solid) return wait_retry();
-        break;
-      case 6: case 8:   // a side foot: the cell 16 px above its test point free -> fine
-        if (!solid) next = q + 2;
-        break;
-      case 7: case 9:   // both floor: deep (a step or a wall beside it: moving up may not help)
-        if (solid) return wait_retry();
-        break;
-      default:
-        if ((q - 10) % 2 == 0) {   // a wall point's cell
-          if (!solid) {
-            next = q + 2;
-          } else {
-            // its column from the position (as the exe: truncated), 16 px in when it is the far one
-            int side = ((q - 10) / 2) % 2 ? -1 : 1;
-            int col = int(float(x()) + float(side * (kBoxHalf + 1))) & 15;
-            if (col == (side > 0 ? 15 : 0)) return wait_retry();
-          }
-        } else if (solid) {   // the cell beside it toward the body is a wall too: deep in a wall
-          return wait_retry();
-        }
-    }
-    if (next >= kQuestions) {   // every point clear: the box, this frame
-      box_on();
-      e.boxed_now = true;
-      return;
-    }
-    ask(next);
-  }
-  // whether the engine holds the enemy still (vx = vy = 0): while the box check runs, and in the frame it asked for the
-  // box (between two checks it flies on)
-  bool hold() const { return (e.lift && e.lift_q >= 0) || e.boxed_now; }
-  // beside its own AI (mode 1), the speed it would have had this frame, held at 0 for the exe: given back before its
-  // own think next frame (HODAI_THINK), so its own think goes on from it. (With only my AI nothing is kept: the AI
-  // sets its speed itself, as before)
-  void keep_own_speed(float vx, float vy) {
-    if (g_program.mode != MODE_EXTEND) return;
-    e.own_vx = vx;
-    e.own_vy = vy;
-    e.own_held = true;
-  }
-  void walls(bool on) override {
-    // a request only when it changes (each box request resets the points: a rule that holds every frame must not send
-    // it every frame); a walker starts with its box, a flyer without one
-    e.walls = on;
-    if (on && !e.box) {   // flyers, Dracula, the Merman / Fish Head in mode 2: the engine's box; walkers after "off"
-      if (base_box() || (kOwnProbe && g_program.mode == MODE_EXTEND)) {
-        // its own box, where it stood with it before; or Dracula beside his own think (kOwnProbe: the probe is his):
-        // the box at once, unchecked, as before the check (his own feet point keeps his feet out of floors, as read in
-        // the code; a ceiling lower than his box, or a wall point 16 px in a wall, can still freeze him there)
-        box_on();
-      } else if (!e.lift) {   // (after the check: lift_step asks for the box)
-        e.lift = 1;
-        e.lifts = e.lift_dir = 0;
-        start_check();
-      }
-    } else if (!on && e.lift) {   // (the box was not asked for yet: the check stops, the probe goes back, no jump kept)
-      stop_lift();
-      e.jump_h = 0;
-    } else if (!on && e.box) {   // (Dracula's own feet point stays, as before: only a box goes)
-      lib.collision_off();   // all collision off (the exe stops colliding it, and its gravity with it)
-      e.box = e.physics = false;
-      // (a flyer falling or jumping stops there: no fall speed kept)
-      if (!base_box()) lib.velocity(ld_f32(base, obj + 172), 0.0);
-    }
-  }
-  void leash(double r) override { e.leash = r > 0 ? r : 0; }
-  void face(int to) override {
-    if ((to == 0 || to == 3) && !has_target()) return;   // (no player: it keeps its facing)
-    int toward = ld_f32(base, obj + 156) > x() ? 1 : -1;
-    set_facing(to == 0 ? toward : to == 1 ? -1 : to == 2 ? 1 : -toward);
-  }
-  void turn() override { set_facing(-facing(base, obj, e)); }
-  void jump(double h) override {
-    // (walkers, and flyers with a box, on the ground only; NaN never jumps)
-    if (!(h > 0)) return;
-    // a flyer waiting for its box, or in the frame the box is asked for (its speed is held then): the jump is kept
-    // (the latest height, its age from now) and done the frame after the box came (lift_step), if not too old by then
-    if (!(base_box() || e.box)) {
-      if (e.lift) {
-        e.jump_h = h;
-        e.jump_age = 0;
-      }
-      return;
-    }
-    if (e.boxed_now) {
-      e.jump_h = h;
-      e.jump_age = 0;
-      return;
-    }
-    if (REX_LOAD_U8(obj + 67)) return;
-    if (e.gravity < 0 && !REX_LOAD_U8(obj + 553)) gravity(true);   // (a jump comes down again: gravity on, unless the AI said off)
-    // (the speed that rises h px under the game's own gravity and step cap, hodai_game.h, with the stand-in's gravity
-    // scale +232 as the game will apply it (standin_k: the base constructor's 1.0, no stand-in code writes it, and the
-    // mirror object has no copy of it; times the enemy's own gravity when it has one, apply_gravity). The cap
-    // is on the whole step: the horizontal speed now, again in apply with the one the move ended with. Our own maths:
-    // neither the library nor any base has a jump function (each base's jump is inline in its own states, with its own
-    // constants); the speed goes in through the library's setter s123)
-    e.jumped = h > hodgame::kJumpMax ? hodgame::kJumpMax : h;
-    float vx = ld_f32(base, obj + 172);
-    lib.velocity(vx, -jump_v(e.jumped, vx));
-  }
-  double jump_v(double h, double vx) { return e.jc.speed(h, standin_k(base, obj), std::isfinite(vx) ? std::fabs(vx) : 0.0); }
-  void anim(int n) override {
-    const int i = anim_part(base, obj);
-    uint32_t p = part_addr(base, obj, i);
-    if (!p || n < 0) return;
-    // the library's SetAnim s199 on its animation part (anim_part), with the part's own mode (+43) and speed (+84)
-    // passed back in
-    lib.anim(i, uint32_t(n), REX_LOAD_U8(p + 43), ld_f32(base, p + 84));
-  }
-  void attack(int n) override {
-    if (n < 0) return;   // (no such animation: no attack)
-    anim(n);
-    if (e.box_before < 0) e.box_before = REX_LOAD_U8(obj + 17480);   // (put back when the attack ends)
-    e.box_touched = true;
-    // box on (the enemy's own descriptor +17432..+17480, which the exe reads through s80's pointer): the library has no
-    // setter for it; every base's own code (and the base constructor) stores the byte itself, as here
-    REX_STORE_U8(obj + 17480, 0);
-    e.attack_left = 0.6;
-  }
-  void shoot(const char* key, double speed, double angle) override {
-    int type = 0, id = 0;
-    if (sscanf(key, "%d:%d", &type, &id) != 2) return;
-    int dir = facing(base, obj, e);
-    double a = angle * 3.14159265358979 / 180.0;
-    uint8_t req[60] = {};
-    auto put32 = [&](int o, uint32_t v) { req[o] = uint8_t(v >> 24); req[o + 1] = uint8_t(v >> 16); req[o + 2] = uint8_t(v >> 8); req[o + 3] = uint8_t(v); };
-    auto putf = [&](int o, float f) { uint32_t u; memcpy(&u, &f, 4); put32(o, u); };
-    // (from the front edge of its body at its middle height: the widest wall point's x ahead, halfway between the
-    // highest and the lowest wall point, as on base-game clones; `shoot ... from X, Y` (the key's "@X,Y"): X px
-    // ahead, Y px down of its position instead, as the base's own code puts its shot, e.g. the Fish Man's (6, -24))
-    double ox = 0, oy = 0;
-    const bool from = hodai::shot_from(key, ox, oy);
-    if (!from) {
-      hodgame::Points p = body();
-      double lo = p.wy[0], hi = p.wy[0];
-      for (uint32_t k = 0; k < p.nw; k++) {
-        ox = p.wx[k] > ox ? p.wx[k] : ox;
-        lo = p.wy[k] < lo ? p.wy[k] : lo;
-        hi = p.wy[k] > hi ? p.wy[k] : hi;
-      }
-      oy = (lo + hi) / 2;
-    }
-    // (a shot its base drops over the player, hodai::shot_at_target: X px from the player's x, Y down of its own y)
-    const bool at = hodai::shot_at_target(key) && has_target();
-    putf(0, float(at ? ld_f32(base, obj + 156) + (from ? ox : 0.0) : x() + dir * ox)); putf(4, float(y() + oy));
-    putf(8, float(clampv(dir * speed * 60 * std::cos(a)))); putf(12, float(clampv(-speed * 60 * std::sin(a))));
-    put32(16, uint32_t(type)); put32(20, uint32_t(id));
-    put32(24, dir < 0 ? 1 : 0);
-    // (its argument, as its own base passes it: the bone's 1; Ryukotsuki's fan its direction, by the Hard byte +560)
-    put32(32, hodai::shot_arg(type, id, key, hodai::shot_deg(dir, angle), REX_LOAD_U8(obj + 560) != 0));
-    uint32_t pow = REX_LOAD_U32(obj + 496), pow2 = REX_LOAD_U32(obj + 480);
-    put32(36, pow); put32(40, 0x4000002Au); put32(44, pow2);
-    push_shot(req);
-  }
-  // (the VM fires at most hodai::kShotsPerFrame a frame and kShotsPerSecond a second per enemy; kMaxQueuedShots only
-  // guards the vector should the exe ever not empty it after think)
-  // The request record is filled here, as each base's own code fills it (the library has no function that makes one);
-  // it goes into the vector through the base's own PushEffect where the base links it (Lib::push_effect: 22 bases),
-  // else through the engine's own push below (the same push_back: the zombie, the Warg and the others never link it)
-  void push_shot(const uint8_t* req) {   // std::vector<ShotReq> at +456: begin +460, end +464, capacity +468
-    uint32_t b = REX_LOAD_U32(obj + 460), en = REX_LOAD_U32(obj + 464);
-    if (b && en >= b && en - b >= kMaxQueuedShots * 60u) return;
-    if (lib.push_effect(req)) return;
-    vec_push(456, req, 60, kMaxQueuedShots);
-  }
-  // push_back of a size-byte record into its std::vector at obj + v (begin +4, end +8, capacity +12), at most max records
-  // in it; grows through the exe's allocator (as the library's vectors do, and the vectors' memory the destructor frees)
-  bool vec_push(uint32_t v, const uint8_t* rec, uint32_t size, uint32_t max) {
-    uint32_t b = REX_LOAD_U32(obj + v + 4), en = REX_LOAD_U32(obj + v + 8), cap = REX_LOAD_U32(obj + v + 12);
-    if (b && (en < b || cap < en)) return false;   // (not a vector as the library keeps it: left alone)
-    if (b && en - b >= max * size) return false;
-    if (!b || en + size > cap) {
-      if (!room()) return false;   // (no room on the guest stack for the allocator's calls: nothing this time)
-      uint32_t used = b ? en - b : 0, n = (b ? (cap - b) / size : 0) * 2;
-      if (n < 4) n = 4;
-      PPCContext saved = ctx;
-      ctx.r3.u64 = n * size;
-      REX_CALL_INDIRECT_FUNC(kExeAllocate);
-      uint32_t nb = ctx.r3.u32;
-      restore(ctx, saved);
-      if (!nb) return false;
-      if (used) memmove(base + nb, base + b, used);
-      if (b) {
-        ctx.r3.u64 = b;
-        REX_CALL_INDIRECT_FUNC(kExeFree);
-        restore(ctx, saved);
-      }
-      b = nb; en = nb + used; cap = nb + n * size;
-      REX_STORE_U32(obj + v + 4, b); REX_STORE_U32(obj + v + 12, cap);
-    }
-    memcpy(base + en, rec, size);
-    REX_STORE_U32(obj + v + 8, en + size);
-    return true;
-  }
-  // An attack rectangle for this frame (`hitbox`): the 36-byte record the DLC bases' own code pushes into the
-  // attack-shape vector +396 (Hellmont 0x88F11D74, Peepilliary 0x8909210C, the Fire Pillar 0x89311A98); the exe pops it
-  // after s5 (s104 PopRectShape, cursor +412), registers it as an attack box, then empties the vector (s107). Record:
-  // +0..+12 left, top, right, bottom (stage px), +16 / +20 a point (-1, -1: none; the Fire Pillar's 0, 0), +24 its flags
-  // (HODAI_HIT_FLAGS, enemyclone.HIT_RECORD; else +476, its attack flags, which the exe would take for 0 too), +28 / +32
-  // its attack stats +496 / +480 (the values vt+608 / vt+596 give)
-  void push_rect(double l, double t, double r, double b) {
-    if (e.rects_frame != e.vm.frame) { e.rects_frame = e.vm.frame; e.rects_n = 0; }
-    if (e.rects_n >= kRectsPerFrame) return;
-    if (!std::isfinite(l) || !std::isfinite(t) || !std::isfinite(r) || !std::isfinite(b)) return;
-    auto cl = [](double v) { return float(std::fmax(-32768.0, std::fmin(32768.0, v))); };
-    uint8_t rec[36] = {};
-    auto put32 = [&](int o, uint32_t v) { rec[o] = uint8_t(v >> 24); rec[o + 1] = uint8_t(v >> 16); rec[o + 2] = uint8_t(v >> 8); rec[o + 3] = uint8_t(v); };
-    auto putf = [&](int o, float f) { uint32_t u; memcpy(&u, &f, 4); put32(o, u); };
-    putf(0, cl(std::fmin(l, r))); putf(4, cl(std::fmin(t, b))); putf(8, cl(std::fmax(l, r))); putf(12, cl(std::fmax(t, b)));
-#ifdef HODAI_HIT_PT
-    putf(16, float(HODAI_HIT_PT)); putf(20, float(HODAI_HIT_PT));
-#else
-    putf(16, -1.0f); putf(20, -1.0f);
-#endif
-#ifdef HODAI_HIT_FLAGS
-    put32(24, uint32_t(HODAI_HIT_FLAGS));
-#else
-    put32(24, REX_LOAD_U32(obj + 476));
-#endif
-    put32(28, REX_LOAD_U32(obj + 496)); put32(32, REX_LOAD_U32(obj + 480));
-    if (vec_push(396, rec, 36, kMaxQueuedRects)) e.rects_n++;
-  }
-  void spawn(const char*, double, double) override {}   // (not yet: DLC enemy code cannot create enemies; see ENEMY_AI.md)
-  void say(const char*) override {}
-  // a call of an exe function with r3..r5 (and f1), on the caller's frame or `sp` (Lib::frame); r3 back
-  uint32_t exe_call(uint32_t fn, uint64_t a, uint64_t b, uint64_t c, double f1 = 0, uint32_t sp = 0) {
-    auto r1 = ctx.r1;
-    if (sp) ctx.r1.u64 = sp;
-    ctx.r3.u64 = a;
-    ctx.r4.u64 = b;
-    ctx.r5.u64 = c;
-    ctx.f1.f64 = f1;
-    REX_CALL_INDIRECT_FUNC(fn);
-    uint32_t r = ctx.r3.u32;
-    ctx.r1 = r1;
-    return r;
-  }
-  // Format 2 (hodlib/enemyai.EXT, the ids there) on the DLL mirror object: the fields the exe fills every frame (its
-  // room +545, its target's +544, its home room +543; the difficulty +560, copied at its Init), the library's own
-  // part setters' stores on its body parts (body_parts: colour +12, offset +64 / +68, rotation +80; visible s187, scale
-  // s192), the speed through s123, the position through s122; and the exe's functions (fmt2_calls) on the guest
-  // stack's room
-  double ext(int id, const double* a, int n) override {
-    double a0 = n > 0 ? a[0] : 0, a1 = n > 1 ? a[1] : 0, a2 = n > 2 ? a[2] : 0;
-    // (the picture actions: each body part, body_parts, that it has: f(index, part address))
-    auto for_body = [&](auto f) {
-      const uint32_t m = body_parts(base, obj);
-      for (int i = 0; i < 32 && (m >> i); i++)
-        if (m >> i & 1)
-          if (uint32_t p = part_addr(base, obj, i)) f(i, p);
-    };
-    switch (id) {
-      case 0: return ld_f32(base, obj + 172) / 60.0;
-      case 1: return ld_f32(base, obj + 176) / 60.0;
-      case 2: return e.dt;
-      case 3: return REX_LOAD_U8(obj + 560) ? 1 : 0;
-      case 4: return e.hit ? 1 : 0;
-      case 5: {
-        if (!room() || !stage_set() || !(fmt2_calls(base) & 2)) return 0;
-        return exe_call(kExeWater, uint64_t(int64_t(std::floor(x()))), uint64_t(int64_t(std::floor(y()))), 0) & 0xFF ? 1 : 0;
-      }
-      case 6:   // room / room(player) / room(home): +545 / +544 / +543; home in mode 2: the room at its start (Enemy)
-        if (a0 == 2 && g_program.mode == MODE_REPLACE) return double(e.home_room);
-        return double(REX_LOAD_U8(obj + (a0 == 1 ? 544 : a0 == 2 ? 543 : 545)));
-      case 7: {   // field(offset, kind) of its own object (placement reads), read only
-        if (!(a0 >= 0 && a0 < 0x10000) || a0 != std::floor(a0)) return 0;
-        uint32_t o = obj + uint32_t(a0);
-        int k = int(a1);
-        uint32_t sz = k == 0 ? 1 : k == 1 ? 2 : 4;
-        if (!readable(base, o, sz) || (o & (sz - 1))) return 0;
-        if (k == 0) return REX_LOAD_U8(o);
-        if (k == 1) return double(REX_LOAD_U8(o) << 8 | REX_LOAD_U8(o + 1));
-        if (k == 2) return double(REX_LOAD_U32(o));
-        double f = ld_f32(base, o);
-        return std::isfinite(f) ? f : 0;
-      }
-      case 8: {   // sees_player: the line test from its position to its target's (1 when it can't be asked)
-        if (!has_target()) return 0;
-        if (!room() || !(fmt2_calls(base) & 4)) return 1;
-        uint32_t sp = lib.frame(), t = sp + kArgs;
-        st_f32(base, t, float(x()));
-        st_f32(base, t + 4, float(y()));
-        st_f32(base, t + 8, ld_f32(base, obj + 156));
-        st_f32(base, t + 12, ld_f32(base, obj + 160));
-        auto r1 = ctx.r1;
-        ctx.r1.u64 = sp;
-        ctx.r3.u64 = t;
-        ctx.r4.u64 = t + 8;
-        REX_CALL_INDIRECT_FUNC(kExeSight);
-        double f = ctx.f1.f64;
-        ctx.r1 = r1;
-        return f == 0.0 ? 1 : 0;
-      }
-      case 10: {   // anim_frame: its animation part's frame +8 (u32), which the exe fills each frame with the sprite's
-                   // frame sub_823D4098(inner, anim) (82254840 -> s172 r8); R. The Count's hellfire compares part 1 +8
-                   // with 4 (0x8BF13348)
-        const uint32_t p = part_addr(base, obj, anim_part(base, obj));
-        return p ? double(REX_LOAD_U32(p + 8) & 0xFFFF) : 0;
-      }
-      case 11: case 12: {   // room_left / room_right: its room's edges along the cell row at its position, minus its x
-                            // (its feet may sit on the floor's row: 8 and 32 px above first, as RoomXScope)
-        float l = 0, r = 0;
-        const float fx = float(x()), fy = float(y());
-        if (!roomx_row(base, fx, fy - 8.0f, &l, &r) && !roomx_row(base, fx, fy - 32.0f, &l, &r) && !roomx_row(base, fx, fy, &l, &r))
-          return 0;
-        return id == 11 ? double(l) - x() : double(r) - x();
-      }
-      case 13:   // own_running: an `own state` it started still runs (the compiler's wait after the action reads it)
-        return e.own_n >= 0 ? 1 : 0;
-      case 48: {   // own state N, COLUMN (-1: none): its base's own state N (HODAI_OWN_STATE, see own_start); 1 started.
-                   // Refused (0, nothing happens) beside its own AI, while dying or another one runs, or where the
-                   // state is not allowed now (own_allowed)
-#if HODAI_OWN_STATE
-        if (g_program.mode != MODE_REPLACE || e.own_n >= 0 || REX_LOAD_U8(obj + 64) || !std::isfinite(a0) ||
-            a0 != std::floor(a0) || a0 < 0 || a0 > 127)
-          return 0;
-        const double r = random01();   // (drawn every start, as his own pick draws one: the same sequence either way)
-        return own_start(lib, base, obj, e, int(a0), a1, r, false) ? 1 : 0;
-#else
-        return 0;
-#endif
-      }
-      case 32:
-        e.move = 8;
-        e.vel_x = std::isfinite(a0) ? a0 : 0;
-        e.vel_y = std::isfinite(a1) ? a1 : 0;
-        return 0;
-      case 33:   // offset: each body part's drawn offset (+64 / +68, s191's pair); R. The Count's head (part 2 in
-                 // forms 0 / 1) keeps its 44 px rise on top (dracula_frame)
-        if (std::isfinite(a0) && std::isfinite(a1))
-          for_body([&](int i, uint32_t p) {
-            double hy = 0;
-#ifdef HODAI_TURN
-            if (HODAI_TURN_KIND == 2 && i == 2 && REX_LOAD_U32(obj + kDraculaForm) <= 1) hy = kDraculaHeadY;
-#endif
-            (void)i;
-            st_f32(base, p + 64, float(std::fmax(-4096.0, std::fmin(4096.0, a0))));
-            st_f32(base, p + 68, float(std::fmax(-4096.0, std::fmin(4096.0, a1 + hy))));
-          });
-        return 0;
-      case 34:   // opacity: each body part's colour's alpha byte (+12 RGBA, s189's store)
-        // (a start-hidden copy, HODAI_START_HIDDEN, still held back: a fade means it is to be seen, so its body is shown
-        // now; else `opacity` alone would take its look from the engine and leave it hidden for good)
-        if (e.hidden_start && !e.look_owned) {
-          const uint32_t lm = look_parts(base, obj);   // (its look, not an effect part: B-em-ai-show-hidden-parts)
-          for_body([&](int i, uint32_t) { if (lm >> i & 1) lib.visible(i, true); });
-        }
-        e.look_owned = true;
-        if (std::isfinite(a0))
-          for_body([&](int, uint32_t p) { REX_STORE_U8(p + 15, uint8_t(std::fmax(0.0, std::fmin(100.0, a0)) * 2.55 + 0.5)); });
-        return 0;
-      case 35:   // rotate: each body part's rotation +80 (radians, s195's store)
-        if (std::isfinite(a0)) for_body([&](int, uint32_t p) { st_f32(base, p + 80, float(std::fmod(a0, 360.0) * hodai::kDeg)); });
-        return 0;
-      case 36:
-        if (std::isfinite(a0)) for_body([&](int i, uint32_t) { lib.scale(i, float(std::fmax(0.0, std::fmin(16.0, a0)))); });
-        return 0;
-      case 37:   // show 1 / hide (show 0): hide hides the body parts that are shown and remembers them; show shows those
-                 // again (its look, look_parts, when no hide came before), so a part its own code keeps hidden stays
-                 // hidden
-        e.look_owned = true;
-        if (a0 == 0) {
-          uint32_t m = 0;
-          for_body([&](int i, uint32_t p) {
-            if (REX_LOAD_U8(p + 41)) m |= 1u << i;
-            lib.visible(i, false);
-          });
-          if (!e.hid) e.hid_mask = m;
-          else e.hid_mask |= m;
-          e.hid = true;
-        } else {
-          // (a hide that found nothing shown, e.g. a body hidden from its start, or no hide: its look, the body parts
-          // without the effects its own code shows only at one moment, B-em-ai-show-hidden-parts)
-          const uint32_t want = e.hid && e.hid_mask ? e.hid_mask : look_parts(base, obj);
-          for_body([&](int i, uint32_t) {
-            if (want >> i & 1) lib.visible(i, true);
-          });
-          e.hid = false;
-          e.hid_mask = 0;
-        }
-        return 0;
-      case 38:
-        if (room() && (fmt2_calls(base) & 1) && e.snd.allowed(e.vm.frame) && std::isfinite(a0) && a0 >= 0 && a0 < 0x10000)
-          exe_call(kExeSound, uint32_t(a0), uint64_t(int64_t(std::floor(x()))), uint64_t(int64_t(std::floor(y()))));
-        return 0;
-      case 43:   // own_sound N (`sound "NAME"`): its bank's cue N at its position, once its bank is ready (g_snd)
-        if (room() && g_snd.count && g_snd.code == 1 && g_snd.bank.ready && e.snd.allowed(e.vm.frame) &&
-            std::isfinite(a0) && a0 >= 0 && a0 < g_snd.count) {
-          char cue[48];
-          if (hodsnd::cue_name(cue, sizeof cue, g_snd.tag, int(a0))) {
-            uint32_t sp = lib.frame(), t = sp + kArgs;
-            memcpy(base + t, cue, strlen(cue) + 1);
-            auto r1 = ctx.r1;
-            ctx.r1.u64 = sp;
-            ctx.r3.u64 = t;
-            ctx.r4.u64 = uint64_t(int64_t(std::floor(x())));
-            ctx.r5.u64 = uint64_t(int64_t(std::floor(y())));
-            ctx.r6.u64 = 0;   // (force 0: only while the stage runs)
-            REX_CALL_INDIRECT_FUNC(hodsnd::kPlay);
-            ctx.r1 = r1;
-          }
-        }
-        return 0;
-      case 49:   // voice "VX_NAME": the game's sound table's entry a0 by name at its position (sub_82239218: the swap
-        // to the voice language copies the name, so the entry itself is passed; AI_ENGINE_SHARED_RULES.md §9)
-        if (room() && voice_code(base) && e.snd.allowed(e.vm.frame) && std::isfinite(a0) && a0 >= 0 &&
-            a0 < hodsnd::kSoundTableN) {
-          uint32_t nm = hodsnd::kSoundTable + uint32_t(a0) * hodsnd::kSoundTableRec;
-          uint8_t* b = base;
-          if (hodsnd::voice_entry_ok(b, nm, [b](uint32_t a, uint32_t n) { return readable(b, a, n); })) {
-            auto r1 = ctx.r1;
-            ctx.r1.u64 = lib.frame();
-            ctx.r3.u64 = nm;
-            ctx.r4.u64 = uint64_t(int64_t(std::floor(x())));
-            ctx.r5.u64 = uint64_t(int64_t(std::floor(y())));
-            ctx.r6.u64 = 0;   // (force 0: only while the stage runs, as the bases' own calls)
-            REX_CALL_INDIRECT_FUNC(hodsnd::kPlay);
-            ctx.r1 = r1;
-          }
-        }
-        return 0;
-      case 39: {   // effect N at DX, DY (DX ahead): the dust's particle with animation N
-        if (!room() || !(fmt2_calls(base) & 8) || !e.fx.allowed(e.vm.frame) || !std::isfinite(a0) || a0 < 0 || a0 >= 256 || !std::isfinite(a1) ||
-            !std::isfinite(a2))
-          return 0;
-        float ex = float(x() + a1 * facing(base, obj, e)), ey = float(y() + a2);
-        uint32_t sp = lib.frame(), t = sp + kArgs;
-        st_f32(base, t, ex);
-        st_f32(base, t + 4, ey);
-        st_f32(base, t + 8, 0.5f);
-        st_f32(base, t + 0xC, 0.25f);
-        st_f32(base, t + 0x10, 0.8f);
-        REX_STORE_U32(t + 0x14, 0xFFFFFFFFu);
-        st_f32(base, t + 0x18, 0.0f);
-        REX_STORE_U32(t + 0x1C, uint32_t(a0));
-        st_f32(base, t + 0x20, ex);
-        st_f32(base, t + 0x24, ey);
-        REX_STORE_U32(t + 0x28, 0xFFFFFFFFu);
-        uint32_t heap = REX_LOAD_U32(kExeHeap + 0x30);
-        uint32_t o = heap ? exe_call(kExeAlloc, heap, 0x90, 0, 0, sp) : 0;
-        if (!o || !readable(base, o, 0x90)) return 0;
-        exe_call(kExeFxMake, o, t, 0, 65535.0, sp);
-        exe_call(REX_LOAD_U32(kExeFxVt + 0x18), o, t + 0x20, 0, 0, sp);
-        exe_call(kExeFxReg, t + 0x28, o, 0, 0, sp);
-        if (REX_LOAD_U32(t + 0x28) == 0xFFFFFFFFu) exe_call(REX_LOAD_U32(kExeFxVt), o, 1, 0, 0, sp);
-        return 0;
-      }
-      case 40:   // teleport (s122)
-        if (std::isfinite(a0) && std::isfinite(a1) && std::fabs(a0) < 8192 && std::fabs(a1) < 8192)
-          lib.position(float(x() + a0), float(y() + a1));
-        return 0;
-      case 41:   // harmless: its touch / attack box off (+17480 1) while on; off puts back what it was
-        if (a0 != 0 && e.harmless_box < 0) {
-          e.harmless_box = REX_LOAD_U8(obj + 17480);
-          REX_STORE_U8(obj + 17480, 1);
-        } else if (a0 == 0 && e.harmless_box >= 0) {
-          REX_STORE_U8(obj + 17480, uint8_t(e.harmless_box));
-          e.harmless_box = -1;
-        }
-        return 0;
-      case 45: {   // form N (R. The Count only: the compiler refuses it elsewhere): his form +17624 (0 / 1 first form,
-                   // 2 true form), then that form's parts shown and the others hidden (his own transform 0x8BF135B8
-                   // hides part 1 and blinks part 0 in), his box part and animation part follow (dracula_frame,
-                   // anim_part). Only in "Only my AI" (beside his own AI his own think owns the form)
-#ifdef HODAI_TURN
-        if (HODAI_TURN_KIND == 2 && g_program.mode == MODE_REPLACE && (a0 == 0 || a0 == 1 || a0 == 2)) {
-          REX_STORE_U32(obj + kDraculaForm, uint32_t(a0));
-          const uint32_t m = dracula_parts(base, obj);
-          for (int i = 0; i < 3; i++)
-            if (part_addr(base, obj, i)) lib.visible(i, (m >> i & 1) != 0);
-          e.hid = false;
-          e.hid_mask = 0;
-          e.look_owned = true;
-          dracula_frame(base, obj);
-        }
-#endif
-        return 0;
-      }
-      case 46: {   // hitbox L, T, R, B: an attack rectangle for this frame, L..R px ahead (mirrored by its facing), T..B px
-                   // down of its position (Hellmont's swing on key frame 4: 8..48 ahead, -22..-16, 0x88F11D74)
-        const double a3 = n > 3 ? a[3] : 0;
-        if (!std::isfinite(a0) || !std::isfinite(a1) || !std::isfinite(a2) || !std::isfinite(a3)) return 0;
-        const int side = facing(base, obj, e);
-        push_rect(x() + side * a0, y() + a1, x() + side * a2, y() + a3);
-        return 0;
-      }
-      case 47: {   // hitbox frame N: box N (0 first) of its animation part's frame now as an attack rectangle for this
-                   // frame, at its position and turned with the part (+80), as the Fire Pillar (box 0, 0x89311A98) and
-                   // Peepilliary (box 1, 0x8909210C) push theirs. The boxes: part +108, a std::vector of 16-byte float
-                   // rectangles (l, t, r, b from its position, already flipped) the exe fills before each think while
-                   // part +102 is set (s179 GetPart1Hitboxes): set here, as those bases' own code sets it, so a frame
-                   // with no box yet gives one from the next frame on
-        const uint32_t p = part_addr(base, obj, anim_part(base, obj));
-        if (!p || !std::isfinite(a0) || a0 < 0 || a0 >= 64 || a0 != std::floor(a0)) return 0;
-        REX_STORE_U8(p + 102, 1);
-        const uint32_t vb = REX_LOAD_U32(p + 112), ve = REX_LOAD_U32(p + 116), k = uint32_t(a0);
-        if (!vb || ve < vb || (ve - vb) / 16 <= k || !readable(base, vb + k * 16, 16)) return 0;
-        const uint32_t q = vb + k * 16;
-        double bl = ld_f32(base, q), bt = ld_f32(base, q + 4), br = ld_f32(base, q + 8), bb = ld_f32(base, q + 12);
-        double th = ld_f32(base, p + 80);
-        if (!std::isfinite(th)) th = 0;
-        // (its turn: the Fire Pillar's own mapping, rotation +80 = -pi/2 -> (x, y) to (-y, x), +pi/2 -> (y, -x), pi ->
-        // (-x, -y): x' = x cos + y sin, y' = y cos - x sin; then the corners' bounds)
-        const double c = std::cos(th), s = std::sin(th);
-        double lo_x = 1e30, hi_x = -1e30, lo_y = 1e30, hi_y = -1e30;
-        for (int j = 0; j < 4; j++) {
-          const double px = j & 1 ? br : bl, py = j & 2 ? bb : bt;
-          const double rx = px * c + py * s, ry = py * c - px * s;
-          lo_x = std::fmin(lo_x, rx); hi_x = std::fmax(hi_x, rx);
-          lo_y = std::fmin(lo_y, ry); hi_y = std::fmax(hi_y, ry);
-        }
-        push_rect(x() + lo_x, y() + lo_y, x() + hi_x, y() + hi_y);
-        return 0;
-      }
-      case 42: {
-        double m = ld_f32(base, obj + 492);
-        if (std::isfinite(m) && m > 0) { st_f32(base, obj + 488, float(m)); e.hp_last = m; }
-        return 0;
-      }
-      default: return 0;
-    }
-  }
-  double random01() override {
-    e.rng = e.rng * 1103515245u + 12345u;
-    return (e.rng & 0x7FFFFFFF) / 2147483648.0;
-  }
-  void time_in_state(double t) override { e.time_in_state = t; }
-
-  // the movement setting, every frame after the AI ran (a move's speed at most the game's step cap, hodgame::kStepCap:
-  // about 8 px a frame, the game never moves an enemy faster)
-  void apply(double dt) {
-    if (e.attack_left > 0 && (e.attack_left -= dt) <= 0) end_attack(base, obj, e);   // the box as it was before
-    double jumped = e.jumped;   // (this think's jump, if any)
-    e.jumped = 0;
-    // gravity when collision is off (the exe's gravity is off with it), for a walker after "walls off": when the AI or
-    // the enemy has gravity on (a flyer without a box keeps flying: gravity needs "walls on" for it)
-    // (by the game's rule, hodgame::fall: the t^2 term too; not on the frame of a jump, as the game's jump frame)
-    bool fall = base_box() && e.walls == 0 && (e.gravity == 1 || (e.gravity < 0 && REX_LOAD_U8(obj + 553)));
-    if (!fall || jumped > 0) e.fall_t = 0;
-    // a base that flies by default with physics (Dracula's feet point, whose Init turns gravity on; or the engine's box
-    // while the AI has not said "gravity on"): its gravity goes off once the AI moves it, so it does not sink while the
-    // AI keeps it in the air
-    if (!base_box() && e.physics && (!e.box || e.gravity < 0) && e.move >= 0 && REX_LOAD_U8(obj + 553)) lib.gravity(false);
-    if (e.move < 0) {
-      // (the fall while walls are off is our own maths: the game's gravity runs only with collision, and neither the
-      // library nor a base has a gravity step of its own; the speed goes in through s123)
-      if (fall && !(jumped > 0))
-        lib.velocity(ld_f32(base, obj + 172), hodgame::fall(ld_f32(base, obj + 176), standin_k(base, obj), dt, &e.fall_t));
-      // (the box check holds it here too: its own think's speed, beside it in mode 1, would carry it into or out of a
-      // floor or a wall between two questions; that speed is given back before its think next frame. A base that
-      // writes its own position in its think is not held)
-      if (hold()) {
-        keep_own_speed(ld_f32(base, obj + 172), ld_f32(base, obj + 176));
-        lib.velocity(0.0, 0.0);
-      }
-      return;
-    }
-    double sp = std::isfinite(e.speed) ? std::fmin(std::fabs(e.speed), hodgame::kStepCap / 60) : 0.0, vx = ld_f32(base, obj + 172), vy = ld_f32(base, obj + 176), s = sp * 60;
-    double tx = ld_f32(base, obj + 156), ty = ld_f32(base, obj + 160);
-    // flying (it moves up and down too): a walker when the AI said "gravity off" (the enemy's own +553 does not tell:
-    // walkers such as the Mummy, the Creature, the Warg and Slogra never turn the game's gravity on either); a base that
-    // flies by default unless it has a box and the AI said "gravity on"
-    bool t = has_target(), fly = e.gravity == 0 || (!base_box() && (!e.box || e.gravity < 0));
-    int dir = facing(base, obj, e);
-    auto toward = [&](double gx, double gy, bool vertical) {
-      double dx = gx - x(), dy = gy - y(), d = vertical ? std::hypot(dx, dy) : std::fabs(dx);
-      if (d < sp + 1) { vx = 0; if (vertical) vy = 0; return; }
-      vx = s * dx / d;
-      if (vertical) vy = s * dy / d;
-      if (std::fabs(dx) > 1) set_facing(dx > 0 ? 1 : -1);
-    };
-    switch (e.move) {
-      case 0: vx = 0; if (fly) vy = 0; break;                                    // stop
-      case 1: if (t) toward(tx, ty, false); else vx = 0; break;                // toward player
-      case 2: if (t) { toward(2 * x() - tx, y(), false); } else vx = 0; break; // away
-      case 3: vx = dir * s; break;                                             // forward
-      case 4: toward(e.home_x, e.home_y, fly); break;                          // home
-      case 5:                                                                   // patrol: turns at walls and ledges
-        if (wall_ahead() || (!fly && ledge_ahead())) { set_facing(-dir); dir = -dir; }
-        vx = dir * s;
-        break;
-      case 6: if (t) toward(tx, ty, fly); else { vx = 0; if (fly) vy = 0; } break;   // fly toward player
-      case 7: vx = 0; vy = 0; break;                                           // hover
-      case 8: vx = e.vel_x * 60; vy = e.vel_y * 60; break;                     // velocity VX, VY (no turn)
-    }
-    if (e.leash > 0) {   // never farther than the leash from its start
-      double nx = x() + vx * dt;
-      if (std::fabs(nx - e.home_x) > e.leash && std::fabs(nx - e.home_x) > std::fabs(x() - e.home_x)) vx = 0;
-    }
-    if (jumped > 0) vy = -jump_v(jumped, vx);   // (the game caps the (vx, vy) step as a whole)
-    else if (fall) vy = hodgame::fall(vy, standin_k(base, obj), dt, &e.fall_t);
-    if (hold()) {   // (while the box check runs: it stays where it asks, so the answers stay true)
-      keep_own_speed(float(clampv(vx)), float(clampv(vy)));
-      vx = vy = 0;
-    }
-    lib.velocity(vx, vy);   // (s123; clamped there)
-  }
-};
-
-void end_attack(uint8_t* base, uint32_t obj, Enemy& e) {
-  e.attack_left = 0;
-  // (only if the box is still as the attack left it: the enemy's own code may have changed it meanwhile)
-  if (e.box_before >= 0 && REX_LOAD_U8(obj + 17480) == 0) REX_STORE_U8(obj + 17480, uint8_t(e.box_before));
-  e.box_before = -1;
-}
-
-// The mailbox probes, when the engine can't ask the exe's queries itself (exe_queries 0): wall left/right and the floor
-// ahead, answered by the exe next frame. A walker: from its body (GameHost::body): the wall kWallBeyond past its widest
-// wall point, 14 px above its floor line (a short box: its one wall point's height), the floor kFloorX ahead and kFloorY
-// under the floor line; a base that flies by default has its pivot anywhere in its body (often its middle): its probes
-// come from its body box (walls beside it at half height, the floor below its bottom), so a flyer that landed with
-// "walls on" does not see a ledge everywhere
-void probes(PPCContext& ctx, uint8_t* base, uint32_t obj, Enemy& e) {
-  int dir = facing(base, obj, e);
-  float wx = 10.0f, wy = -14.0f, fx = float(hodgame::kFloorX), fy = float(hodgame::kFloorY);
-  if (base_box()) {
-    hodgame::Points p = GameHost(ctx, base, obj, e).body();
-    double line = 0, hw = 0;
-    hodgame::feet_line(p, &line);
-    for (uint32_t k = 0; k < p.nw; k++) hw = p.wx[k] > hw ? p.wx[k] : hw;
-    wx = float(hw + hodgame::kWallBeyond);
-    wy = float(p.nw > 1 ? line - 14 : p.wy[0]);
-    fy = float(line + hodgame::kFloorY);
-  } else {
-    wx = fx = float(kBoxHalf + 2);
-    wy = float(HODAI_BOX_T + HODAI_BOX_B) / 2;
-    fy = float(HODAI_BOX_B + 6);
-  }
-  st_f32(base, obj + 584, -wx); st_f32(base, obj + 588, wy); REX_STORE_U8(obj + 618, 1);
-  st_f32(base, obj + 592, wx); st_f32(base, obj + 596, wy); REX_STORE_U8(obj + 619, 1);
-  st_f32(base, obj + 568, float(dir) * fx); st_f32(base, obj + 572, fy); REX_STORE_U8(obj + 616, 1);
-}
-
-// ---- The enemy's own gravity (the Enemy Maker's Gravity; docs/research/ENEMY_AI.md 4.9), through the game's own
-// gravity scale: the exe stand-in's +232, which sub_82243EA8 (the exe's collision of the stand-in, after this think)
-// multiplies both gravity terms by. The DLL object has no copy of it (its +553 is only the on/off), the stand-in's own
-// is the base constructor's 1.0 (no stand-in code writes it), so the engine writes the stand-in's +232 = its own value
-// x the enemy's (the record "HAIG", big-endian float, at the end of the AI area: enemyclone.write_gravity; read each
-// think, with or without an AI). The stand-in is found once per enemy (retried while none answers) through the game's
-// object handle table, read as sub_8225AE50 (one exe service) resolves a handle (0x8225AE5C..0x8225AE90): the entry
-// *(0x8291D9F0)+0xAC + (handle & 0xFFFF) x 16 is {u32 handle, object*}, taken when its handle is that one and the
-// object has the live bit 0x4 of +8 (that service's further test, the byte +0x1D2 is 0, is its own and left out on
-// purpose; whether the object is this enemy's stand-in is decided by our own checks below); the table is filled by every game object's base constructor sub_825BD588 (handle at
-// +4, the object in its entry: 0x825BD684..0x825BD698), the stand-in's among them (the DLL object's +17404 is the
-// stand-in's handle +4, given by the stand-in's constructor). (Owed item 168, in game: sub_82232BA0, used before, is
-// another registry (0x8291D8F0's, the objects of sub_8222FF60's kind such as pros's activation object): it never
-// answered for a stand-in, so nothing was written.) The code of both is checked first; the object is taken only when
-// it is a stand-in (vtable 0x821E1960, sub_82250B78's) whose handle is that one and whose DLL object pointer (+62424) is
-// this object. Each think, before a write, all of it is checked again (G168-1 review): the table entry still holds
-// that handle and that stand-in, its live bit is set, and its vtable, handle and DLL object pointer are as found;
-// anything else (a freed entry, stale memory that still looks like the stand-in) drops it and it is looked up again
-// (next think, then every kStandInRetry thinks). Fail closed: no record, a value
-// out of 0.25..3, the table's code not as known, an entry or object not readable, or an answer that is not this
-// enemy's live stand-in: nothing is written (the enemy falls as its base). Only reads: no call into the game. Like the HoD proxy on base-game clones: a value someone else wrote
-// in +232 (it differs from the engine's last write) becomes the stand-in's own value.
-// (G1 review) No answer yet (the stand-in not made or not linked on the enemy's first think): looked up again, at most
-// once every kStandInRetry thinks, for as long as the enemy lives. A per-enemy entry that starts again (the table past
-// 4096 entries, a stand-in that went) must never take the product as the stand-in's own (k x k): a full table drops
-// only entries whose enemy or stand-in is gone, and if that is not enough the live stand-ins get their own value back
-// before all are dropped (forget_grav); and as no stand-in code writes +232, a fresh entry that finds exactly 1.0 x k
-// there takes 1.0 as the stand-in's own.
-constexpr uint32_t kExeHandleTable = 0x8291D9F0, kHandleTableAt = 0xAC, kExeHandleResolve = 0x8225AE5C,
-                   kExeHandleFill = 0x825BD684, kHandleEntries = 0x1000, kStandInVt = 0x821E1960, kStandInDll = 62424,
-                   kStandInK = 232, kDllHandle = 17404;
-constexpr uint16_t kStandInRetry = 30;   // (half a second at 60 thinks a second)
-float area_gravity(uint8_t* base) {   // (the record's multiplier, 0 when there is none or it is out of range)
-  const uint8_t* g = base + HODAI_AI_AREA + kAiAreaSize - kGravSize;
-  if (memcmp(g, "HAIG", 4)) return 0;
-  uint32_t u = uint32_t(g[4]) << 24 | uint32_t(g[5]) << 16 | uint32_t(g[6]) << 8 | g[7];
-  float k;
-  memcpy(&k, &u, 4);
-  return std::isfinite(k) && k >= 0.25f && k <= 3.0f ? k : 0;
-}
-int g_handle_fn = -1;   // the handle table's code as the tools know it: -1 not checked yet
-bool handle_fn_ok(uint8_t* base) {
-  if (g_handle_fn < 0) {
-    auto code_is = [&](uint32_t pc, uint32_t w) { return readable(base, pc, 4) && REX_LOAD_U32(pc) == w; };
-    static const uint32_t kResolve[] = {   // sub_8225AE50's resolve: lis r11,0x8292; rlwinm r10,r4,4,12,27;
-        0x3D608292u, 0x548A2336u, 0x816BD9F0u, 0x816B00ACu, 0x7D6B5214u, 0x814B0000u, 0x7F0A2040u,
-        0x409A0048u, 0x816B0004u, 0x2B0B0000u, 0x419A003Cu, 0x814B0008u, 0x554AF7FFu};
-    // (lwz r11,-0x2610(r11); lwz r11,0xAC(r11); add; lwz r10,0(r11); cmplw r10,r4; bne; lwz r11,4(r11); cmplwi; beq;
-    // lwz r10,8(r11); rlwinm. r10,r10,30,31,31: the live bit 0x4)
-    static const uint32_t kFill[] = {   // sub_825BD588's entry: lhz r10,6(r31); ...; lwz r11,0xAC(r29); rotlwi r10,r10,4;
-        0xA15F0006u, 0x7FE3FB78u, 0x817D00ACu, 0x554A203Eu, 0x7D6A5A14u, 0x93EB0004u};   // (add; stw r31,4(r11))
-    bool ok = code_is(0x825BD598, 0x90830004u);   // (stw r4,4(r3): the handle at +4)
-    for (uint32_t k = 0; k < sizeof kResolve / 4; k++) ok = ok && code_is(kExeHandleResolve + 4 * k, kResolve[k]);
-    for (uint32_t k = 0; k < sizeof kFill / 4; k++) ok = ok && code_is(kExeHandleFill + 4 * k, kFill[k]);
-    // (G168-2) the table's size: sub_825BE978 resizes the vector +0xA8 (begin +0xAC, end +0xB0) to 0x1000 entries:
-    // lwz r4,0xB0(r31); lwz r10,0xAC(r31); ... cmplwi cr6,r11,0x1000; ... li r9,0x1000 (each entry initialised)
-    ok = ok && code_is(0x825BE9B4, 0x809F00B0u) && code_is(0x825BE9B8, 0x815F00ACu) && code_is(0x825BE9D0, 0x2B0B1000u) &&
-         code_is(0x825BEA4C, 0x39201000u);
-    g_handle_fn = ok && code_is(0x82250BA4, 0x396B1960u) && code_is(0x82250BAC, 0x917E0000u);   // (and the stand-in
-  }                                                                                // constructor's vtable store, 0x821E1960)
-  return g_handle_fn == 1;
-}
-bool standin_live(uint8_t* base, uint32_t st, uint32_t obj, uint32_t handle) {
-  return st && readable(base, st, 8) && readable(base, st + kStandInK, 4) && readable(base, st + kStandInDll, 4) &&
-         REX_LOAD_U32(st) == kStandInVt && REX_LOAD_U32(st + 4) == handle && REX_LOAD_U32(st + kStandInDll) == obj;
-}
-uint32_t table_obj(uint8_t* base, uint32_t handle) {   // (the handle table's live object for a handle, read only; 0: none)
-  if (!handle || handle == 0xFFFFFFFFu || !handle_fn_ok(base) || !readable(base, kExeHandleTable, 4)) return 0;
-  uint32_t mgr = REX_LOAD_U32(kExeHandleTable);
-  if (!mgr || !readable(base, mgr + kHandleTableAt, 8) || (handle & 0xFFFFu) >= kHandleEntries) return 0;
-  uint32_t tab = REX_LOAD_U32(mgr + kHandleTableAt), end = REX_LOAD_U32(mgr + kHandleTableAt + 4),
-           e = tab + (handle & 0xFFFFu) * 16;   // (inside the table: 0x1000 entries, and before its end +0xB0)
-  if (!tab || e < tab || end < tab || e + 16 > end || !readable(base, e, 8) || REX_LOAD_U32(e) != handle) return 0;
-  uint32_t o = REX_LOAD_U32(e + 4);
-  if (!o || !readable(base, o + 8, 4) || !(REX_LOAD_U32(o + 8) & 4u)) return 0;   // (the live bit, as sub_8225AE50)
-  return o;
-}
-// this enemy's stand-in as the game holds it now: the table's live object for the handle, a stand-in of that handle
-// whose DLL object pointer is this object
-bool standin_ok(uint8_t* base, uint32_t st, uint32_t obj, uint32_t handle) {
-  return st && table_obj(base, handle) == st && standin_live(base, st, obj, handle);
-}
-uint32_t find_standin(uint8_t* base, uint32_t obj, uint32_t handle) {
-  uint32_t st = table_obj(base, handle);
-  return standin_ok(base, st, obj, handle) ? st : 0;
-}
-#if defined(HODAI_FUMA) || defined(HODAI_PARTNER)
-// The 64 clone slots (enemyclone.SLOTS): 0-31 at 0x86000000-0x87F00000, 32-63 at 0x89F00000-0x8BE00000, 1 MB each
-inline bool clone_slot(uint32_t s) {
-  return !(s & 0xFFFFFu) && ((s >= 0x86000000u && s <= 0x87F00000u) || (s >= 0x89F00000u && s <= 0x8BE00000u));
-}
-#endif
-#ifdef HODAI_FUMA
-// The Fuma trio's partner link (HODAI_FUMA = enemyclone.FUMA_TRIO: 0 Oxocutioner DLL_FuKyokotsu, 1 Chimyriad
-// DLL_FuRyukibi, 2 Decapiclops DLL_FuDokugan; docs/research/ai_copies/FUMA_TRIO_LINK.md). Their own setup (state +17600
-// = 0, sub-state +17604) looks for its two partner bosses with the exe's findNamedAt (+17524) at fixed points of the
-// Fuma stage: sub-state 2 partner A, 4 partner B; found, it asks for the link (s293) and goes to 3 / 5, which take the
-// linked object into slot A / B (10 tries, then 0) and go on to 4 / 6; 6 ends the setup. Not found, it asks again the
-// next frame without end: anywhere else it never leaves its setup (game-tested 2026-12-03). After its own think the
-// engine looks for that partner itself, anywhere in the level, and goes on as its own code does when it finds one
-// (s293, then the next sub-state, read by its own code in the next think); with none after kFumaGiveUp thinks it goes
-// on as its own code does after its 10 tries (slot 0, the sub-state after): it fights alone (no heads to absorb).
-// Its own code does everything else (souls, pillars, heads, sweep, flip, its shots). A partner is a live stand-in of
-// the handle table whose DLL object's image (its name pointer +56 rounded down to 64 KB: the stock image or a clone
-// slot) holds that kind's two partner names where its kind's image holds them; the same room first, then the nearest.
-struct FumaKind {
-  uint32_t image;      // the stock image's base
-  uint16_t rva[2];     // where that image holds its two partners' names (the strings its setup passes findNamedAt)
-  const char* name[2];
-  uint8_t want[2];     // the kinds of partners A and B
-  uint16_t slot[2];    // the fields its sub-states 3 / 5 store them in
-};
-constexpr FumaKind kFuma[3] = {
-    {0x89200000u, {0x2080, 0x2090}, {"DLL_FuDokugan", "DLL_FuRyukibi"}, {2, 1}, {17720, 17724}},
-    {0x89280000u, {0x1EBC, 0x1ECC}, {"DLL_FuKyokotsu", "DLL_FuDokugan"}, {0, 2}, {17772, 17776}},
-    {0x89180000u, {0x1E44, 0x1E54}, {"DLL_FuKyokotsu", "DLL_FuRyukibi"}, {0, 1}, {17800, 17804}},
-};
-constexpr uint32_t kFumaState = 17600, kFumaSub = 17604, kFumaObj = 17808;   // (the fields read; +17804 the last slot)
-constexpr uint16_t kFumaEvery = 15, kFumaGiveUp = 180;   // (a search 4 times a second; alone after 3 s)
-int fuma_kind(uint8_t* base, uint32_t name_ptr) {   // the kind of the image a DLL name pointer is in, -1: none
-  uint32_t s = name_ptr & 0xFFFF0000u;
-  for (int k = 0; k < 3; k++) {
-    const FumaKind& f = kFuma[k];
-    if (s != f.image && !clone_slot(s)) continue;
-    bool ok = true;
-    for (int i = 0; i < 2 && ok; i++) {
-      size_t n = strlen(f.name[i]) + 1;
-      ok = readable(base, s + f.rva[i], uint32_t(n)) && !memcmp(base + s + f.rva[i], f.name[i], n);
-    }
-    if (ok) return k;
-  }
-  return -1;
-}
-// a live partner of kind want's handle, 0: none
-uint32_t fuma_find(uint8_t* base, uint32_t obj, int want) {
-  ReadScope rs;   // (the walk checks thousands of addresses: one VirtualQuery per region, not per check)
-  if (!handle_fn_ok(base) || !readable(base, kExeHandleTable, 4)) return 0;
-  uint32_t mgr = REX_LOAD_U32(kExeHandleTable);
-  if (!mgr || !readable(base, mgr + kHandleTableAt, 8)) return 0;
-  uint32_t tab = REX_LOAD_U32(mgr + kHandleTableAt), end = REX_LOAD_U32(mgr + kHandleTableAt + 4);
-  if (!tab || end <= tab) return 0;
-  uint32_t n = (end - tab) / 16;
-  if (n > kHandleEntries) n = kHandleEntries;
-  if (!readable(base, tab, n * 16)) return 0;
-  uint32_t me = REX_LOAD_U32(obj + kDllHandle), best = 0;
-  uint8_t room = REX_LOAD_U8(obj + 545);
-  float x = ld_f32(base, obj + 164), y = ld_f32(base, obj + 168);
-  double best_d = 0;
-  bool best_room = false;
-  for (uint32_t i = 0; i < n; i++) {
-    uint32_t h = REX_LOAD_U32(tab + i * 16);
-    if (!h || h == 0xFFFFFFFFu || h == me || (h & 0xFFFFu) != i) continue;
-    uint32_t st = table_obj(base, h);   // (live, as getObjectPos takes it)
-    if (!st || !readable(base, st, 8) || REX_LOAD_U32(st) != kStandInVt || REX_LOAD_U32(st + 4) != h ||
-        !readable(base, st + kStandInDll, 4))
-      continue;
-    uint32_t d = REX_LOAD_U32(st + kStandInDll);
-    if (!d || !readable(base, d, kFumaObj) || REX_LOAD_U32(d + kDllHandle) != h || REX_LOAD_U8(d + 64)) continue;
-    uint32_t np = REX_LOAD_U32(d + 56);
-    int kind = fuma_kind(base, np);
-    if (kind != want) continue;
-    float px = ld_f32(base, d + 164), py = ld_f32(base, d + 168);
-    double dd = std::isfinite(px) && std::isfinite(py) ? double(px - x) * (px - x) + double(py - y) * (py - y) : 1e30;
-    bool same = REX_LOAD_U8(d + 545) == room;
-    if (!best || (same && !best_room) || (same == best_room && dd < best_d)) {
-      best = h;
-      best_d = dd;
-      best_room = same;
-    }
-  }
-  return best;
-}
-struct FumaTry {
-  uint32_t handle = 0, sub = 0;
-  uint16_t thinks = 0;
-};
-std::unordered_map<uint32_t, FumaTry> g_fuma;
-// after its own think: its setup still looking for a partner at the Fuma stage's point
-void fuma_link(PPCContext& ctx, uint8_t* base, uint32_t obj) {
-  if (!readable(base, obj, kFumaObj)) return;
-  uint32_t sub = REX_LOAD_U32(obj + kFumaSub), handle = REX_LOAD_U32(obj + kDllHandle);
-  if (REX_LOAD_U32(obj + kFumaState) != 0 || (sub != 2 && sub != 4)) {
-    if (!g_fuma.empty()) g_fuma.erase(obj);
-    return;
-  }
-  if (g_fuma.size() > 64 && !g_fuma.count(obj)) g_fuma.clear();
-  FumaTry& t = g_fuma[obj];
-  if (t.handle != handle || t.sub != sub) {   // (a new lookup)
-    t = FumaTry();
-    t.handle = handle;
-    t.sub = sub;
-  }
-  if (t.thinks++ % kFumaEvery) return;
-  const FumaKind& f = kFuma[HODAI_FUMA];
-  int which = sub == 4 ? 1 : 0;
-  if (uint32_t h = fuma_find(base, obj, f.want[which])) {
-    Lib lib(ctx, base, obj);
-    lib.link(h);
-    REX_STORE_U32(obj + kFumaSub, sub + 1);
-    g_fuma.erase(obj);
-  } else if (t.thinks > kFumaGiveUp) {
-    REX_STORE_U32(obj + f.slot[which], 0);
-    REX_STORE_U32(obj + kFumaSub, sub + 2);
-    g_fuma.erase(obj);
-  }
-}
-#endif
-#ifdef HODAI_PARTNER
-// A partner its own code looks for by the partner's stock name (HODAI_PARTNER = enemyclone.PARTNER_LINK's kind). Kind
-// 0, R. Hunchback in Igor mode (flags 16): its state 7 (+17600; 0x88892C98 in the stock image) asks once, on its first
-// think there (then its latch byte +17616 is 1), for "DLL_FCfranc" (0x88881DE4) with the exe's findNamedAt (+17524)
-// at its own x, y + 24 (the word 0x88881D04), itself (+17404) left out, the handle into +17692; found, it asks for the
-// link (s293), and each think after it takes the linked object (s294) and goes on to state 8 (it rides The Creature).
-// Not found, it stays in state 7 for good. A clone of The Creature carries a name of its own (customenemies.clone_image
-// renames "DLL_FCfranc" in its image), which findNamedAt compares (strcmp with the stand-in's +48): only the stock
-// module answers. After its own think, while it is still in state 7 past its own lookup and that lookup found nothing,
-// the engine asks the same findNamedAt, at the same point and with the same exclusion, for each live Creature clone's
-// own name (the first from the next think on, then every kPartnerEvery thinks; every kPartnerSlow after kPartnerSlowAt
-// thinks without one). Found, it does what its own code does on a find (+17692 = the handle, s293); its own code takes
-// the linked object in the next think. A Creature clone: a live stand-in of the handle table, not dying, whose DLL
-// object's name pointer (+56) is in a clone slot where the stock image keeps its name (HODAI_PARTNER_NAME) and whose
-// image holds the stock think's words there (code_sig, the lis halves masked: the clone is the stock image moved). The
-// stock Creature is left to its own lookup (it asks once, as before). Only the calls its own code makes: findNamedAt
-// (the exe's 0x8225ABA0, only when +17524 holds it, in a frame on the guest stack) and s293.
-struct PartnerKind {
-  uint32_t state, latch, found;   // its lookup's state (+17600 value), the latch byte, the handle it writes
-  float dy;                       // the point: its own x, y + dy
-};
-constexpr PartnerKind kPartner[1] = {{7, 17616, 17692, 24.0f}};
-constexpr uint32_t kPartnerState = 17600, kPartnerObj = 17696, kExeFindNamed = 0x8225ABA0, kDllFindNamed = 17524;
-constexpr uint16_t kPartnerEvery = 15, kPartnerSlowAt = 600, kPartnerSlow = 120;   // (4 a second; after 10 s, every 2 s)
-constexpr int kPartnerNames = 8;   // (the names asked in one search, at most)
-// the image of a DLL name pointer is a clone of the partner: a clone slot, the name where the stock image has it, the
-// stock think's words
-bool partner_clone(uint8_t* base, uint32_t np) {
-  constexpr uint32_t name_rva = HODAI_PARTNER_NAME - HODAI_PARTNER_IMAGE, think_rva = HODAI_PARTNER_THINK - HODAI_PARTNER_IMAGE;
-  const uint32_t s = np - name_rva, a = s + think_rva;   // (another module's code: read, never called)
-  return clone_slot(s) && readable(base, a, 4u * HODAI_PARTNER_N) && code_sig(base, a, HODAI_PARTNER_N) == HODAI_PARTNER_SIG;
-}
-// the distinct names of the live partner clones (their name pointers), at most kPartnerNames; n back
-int partner_names(uint8_t* base, uint32_t obj, uint32_t* names) {
-  if (!handle_fn_ok(base) || !readable(base, kExeHandleTable, 4)) return 0;
-  uint32_t mgr = REX_LOAD_U32(kExeHandleTable);
-  if (!mgr || !readable(base, mgr + kHandleTableAt, 8)) return 0;
-  uint32_t tab = REX_LOAD_U32(mgr + kHandleTableAt), end = REX_LOAD_U32(mgr + kHandleTableAt + 4);
-  if (!tab || end <= tab) return 0;
-  uint32_t n = (end - tab) / 16;
-  if (n > kHandleEntries) n = kHandleEntries;
-  if (!readable(base, tab, n * 16)) return 0;
-  const uint32_t me = REX_LOAD_U32(obj + kDllHandle);
-  int got = 0;
-  for (uint32_t i = 0; i < n && got < kPartnerNames; i++) {
-    uint32_t h = REX_LOAD_U32(tab + i * 16);
-    if (!h || h == 0xFFFFFFFFu || h == me || (h & 0xFFFFu) != i) continue;
-    uint32_t st = table_obj(base, h);   // (live, as findNamedAt takes it)
-    if (!st || !readable(base, st, 8) || REX_LOAD_U32(st) != kStandInVt || REX_LOAD_U32(st + 4) != h ||
-        !readable(base, st + kStandInDll, 4))
-      continue;
-    uint32_t d = REX_LOAD_U32(st + kStandInDll);
-    if (!d || !readable(base, d, kDllHandle + 4) || REX_LOAD_U32(d + kDllHandle) != h || REX_LOAD_U8(d + 64)) continue;
-    uint32_t np = REX_LOAD_U32(d + 56);
-    bool seen = false;
-    for (int k = 0; k < got && !seen; k++) seen = names[k] == np;
-    if (!seen && partner_clone(base, np)) names[got++] = np;
-  }
-  return got;
-}
-struct PartnerTry {
-  uint32_t handle = 0, thinks = 0;
-  bool own = false;   // (its own lookup found one: left to it)
-};
-std::unordered_map<uint32_t, PartnerTry> g_partner;
-// after its own think: its lookup state, past its own lookup, which found nothing
-void partner_link(PPCContext& ctx, uint8_t* base, uint32_t obj) {
-  const PartnerKind& f = kPartner[HODAI_PARTNER];
-  if (!readable(base, obj, kPartnerObj)) return;
-  const uint32_t handle = REX_LOAD_U32(obj + kDllHandle);
-  if (REX_LOAD_U32(obj + kPartnerState) != f.state || !REX_LOAD_U8(obj + f.latch)) {
-    if (!g_partner.empty()) g_partner.erase(obj);
-    return;
-  }
-  if (g_partner.size() > 64 && !g_partner.count(obj)) g_partner.clear();
-  auto it = g_partner.find(obj);
-  if (it == g_partner.end() || it->second.handle != handle) {   // (a new lookup: the think its own one was made in)
-    PartnerTry t;
-    t.handle = handle;
-    const uint32_t h = REX_LOAD_U32(obj + f.found);
-    t.own = h != 0 && h != 0xFFFFFFFFu;
-    g_partner[obj] = t;
-    return;   // (its own link, if any, is answered before the next think)
-  }
-  PartnerTry& t = it->second;
-  if (t.own) return;
-  const uint32_t every = t.thinks >= kPartnerSlowAt ? kPartnerSlow : kPartnerEvery;
-  if (t.thinks++ % every) return;
-  if (REX_LOAD_U32(obj + kDllFindNamed) != kExeFindNamed) return;
-  Lib lib(ctx, base, obj);
-  if (!lib.room()) return;
-  uint32_t names[kPartnerNames];
-  int n;
-  {
-    ReadScope rs;   // (the walk checks thousands of addresses: one VirtualQuery per region, not per check)
-    n = partner_names(base, obj, names);
-  }
-  const float x = ld_f32(base, obj + 164), y = ld_f32(base, obj + 168) + f.dy;   // (fadds, as its own code)
-  for (int k = 0; k < n; k++) {
-    const uint32_t sp = lib.frame(), a = sp + kArgs;
-    st_f32(base, a, x);
-    st_f32(base, a + 4, y);
-    REX_STORE_U32(a + 8, 0);
-    auto r1 = ctx.r1;
-    ctx.r1.u64 = sp;
-    ctx.r3.u64 = names[k];
-    ctx.r4.u64 = a;
-    ctx.r5.u64 = handle;
-    ctx.r6.u64 = a + 8;
-    REX_CALL_INDIRECT_FUNC(kExeFindNamed);
-    const bool hit = (ctx.r3.u32 & 0xFF) != 0;
-    ctx.r1 = r1;
-    const uint32_t h = REX_LOAD_U32(a + 8);
-    if (!hit || h == 0 || h == 0xFFFFFFFFu) continue;
-    REX_STORE_U32(obj + f.found, h);
-    lib.link(h);   // (its own code takes it in the next think and leaves state 7; if not, asked again later)
-    return;
-  }
-}
-#endif
-#if defined(HODAI_FUMA) || defined(HODAI_PARTNER)
-#define HODAI_OWN_LINKS 1
-// after its own think: the partners its own lookup can't find (the Fuma trio's, a partner's clone)
-void own_links(PPCContext& ctx, uint8_t* base, uint32_t obj) {
-#ifdef HODAI_FUMA
-  fuma_link(ctx, base, obj);
-#endif
-#ifdef HODAI_PARTNER
-  partner_link(ctx, base, obj);
-#endif
-}
-#endif
-inline bool k_ok(float k) { return std::isfinite(k) && k > 0 && k <= float(hodgame::kGravityKMax); }
-// an entry's enemy and stand-in as the entry knows them (the DLL object still holds the handle; the stand-in, when one
-// was found, is still that enemy's)
-bool grav_live(uint8_t* base, uint32_t obj, const Grav& gv) {
-  return gv.standin && readable(base, obj + kDllHandle, 4) && REX_LOAD_U32(obj + kDllHandle) == gv.handle &&
-         standin_ok(base, gv.standin, obj, gv.handle);
-}
-// before an entry is dropped: the live stand-in's own value back when +232 still holds the engine's product
-void forget_grav(uint8_t* base, uint32_t obj, const Grav& gv) {
-  if (gv.set == 0 || !grav_live(base, obj, gv)) return;
-  float cur = ld_f32(base, gv.standin + kStandInK);
-  if (!memcmp(&cur, &gv.set, 4)) st_f32(base, gv.standin + kStandInK, gv.own);
-}
-void prune_grav(uint8_t* base) {   // (never grows without end: the dead entries first, all only if that is not enough)
-  ReadScope rs;   // (up to 4096 entries checked in one think: one VirtualQuery per region, not per check)
-  for (auto it = g_grav.begin(); it != g_grav.end();) it = grav_live(base, it->first, it->second) ? std::next(it) : g_grav.erase(it);
-  if (g_grav.size() > 4096) {
-    for (auto& kv : g_grav) forget_grav(base, kv.first, kv.second);
-    g_grav.clear();
-  }
-}
-void apply_gravity(PPCContext& ctx, uint8_t* base, uint32_t obj) {   // (ctx: kept for the think's call; unused)
-  (void)ctx;
-  ReadScope rs;   // (about 10 checks each think, all in a few regions; it reads and writes only, no game code runs)
-  float g = area_gravity(base);
-  if (g == 0 || !readable(base, obj + kDllHandle, 4)) return;
-  uint32_t handle = REX_LOAD_U32(obj + kDllHandle);
-  if (g_grav.size() > 4096 && !g_grav.count(obj)) prune_grav(base);
-  Grav& gv = g_grav[obj];
-  if (!gv.tried || gv.handle != handle) {   // (a new enemy at this address)
-    gv = Grav();
-    gv.handle = handle;
-    gv.tried = true;
-  }
-  if (!gv.standin) {   // (its stand-in: now, then again every kStandInRetry thinks until one answers)
-    if (gv.wait) {
-      gv.wait--;
-      return;
-    }
-    gv.standin = find_standin(base, obj, handle);
-    gv.set = 0;
-    if (!gv.standin) {
-      gv.wait = kStandInRetry - 1;
-      return;
-    }
-  }
-  if (!standin_ok(base, gv.standin, obj, handle)) {   // (all of it again each think: entry, live bit, stand-in)
-    gv.standin = 0;
-    gv.set = 0;
-    return;
-  }
-  float cur = ld_f32(base, gv.standin + kStandInK);
-  if (!k_ok(cur)) return;
-  if (gv.set == 0) {   // (a fresh entry: its own value is what +232 holds, unless that is exactly 1.0 x k)
-    gv.own = memcmp(&cur, &g, 4) ? cur : 1.0f;
-  } else if (memcmp(&cur, &gv.set, 4)) {
-    gv.own = cur;   // (another value written there by someone else: its own now)
-  }
-  float want = gv.own * g;
-  if (!k_ok(want)) return;
-  if (memcmp(&cur, &want, 4)) st_f32(base, gv.standin + kStandInK, want);
-  gv.set = want;
-}
-// the gravity scale the game applies to this enemy: its stand-in's +232 when the engine found it (believed as
-// hodgame::gravity_k), else the base constructor's 1 (no stand-in code writes it)
-double standin_k(uint8_t* base, uint32_t obj) {
-  auto it = g_grav.find(obj);
-  if (it == g_grav.end() || !it->second.standin || !it->second.set) return 1.0;
-  return hodgame::gravity_k(ld_f32(base, it->second.standin + kStandInK));
-}
-
-#ifdef HODAI_ROOM_X
-// Fixed stage x in the base's own AI, made relative to the clone's room (HODAI_ROOM_X = enemyclone.ROOM_X's kind,
-// HODAI_ROOM_X_IMAGE = the clone's image base; docs/research/BOSS_STAGE_DEPENDENCIES.md §6). Kind 0, Ryukotsuki
-// (DLL_Ryukotsu), stock room 11 of the Fuma stage (stage00_11, x 3664-4288) [code, 2026-12-06]: form 1 0x8BF13138 puts
-// him at x = 3724 + n x 62.29 when he vanishes (and 4160, the last spot, unread); form 3 0x8BF14140 picks its moves by
-// x < 4055; its steps 0x8BF14800 turn back outside 3880-4170; its sword rain 0x8BF15210 drops a sword only at x 3710-4180.
-// Nothing else reads these words. For the length of this clone's think they hold the value mapped to the room at its
-// position (hodgame::room_x_word, the table hodgame::kRoomX: the spots shifted by the rooms' centres' difference, the
-// bands and the pick scaled to the same share of the room; 2026-12-09, B-em-ryukotsu-room-x-rain-no-rocks), then the
-// stock value again: one image serves every placement of the clone, each in its own room, and a clone in his stock room
-// reads the stock values. No room, or a word that does not hold its stock value or can't be written: nothing changes.
-using hodgame::RoomXKind;
-using hodgame::kRoomX;
-int g_roomx_ok = -1;   // -1 not checked yet, 0 off, 1 the words hold their stock values and can be written
-bool roomx_ok(uint8_t* base) {
-  if (g_roomx_ok >= 0) return g_roomx_ok > 0;
-  g_roomx_ok = 0;
-  const RoomXKind& k = kRoomX[HODAI_ROOM_X];
-  for (int i = 0; i < k.n; i++) {
-    const uint32_t a = HODAI_ROOM_X_IMAGE + k.rva[i];
-    if (!readable(base, a, 4) || ld_f32(base, a) != k.stock[i]) return false;
-    HodaiMbi m;
-    if (!VirtualQuery(base + a, &m, sizeof m)) return false;
-    if (!(m.Protect & (0x04 | 0x08 | 0x40 | 0x80))) {   // (PAGE_READWRITE, _WRITECOPY, _EXECUTE_READWRITE, _WRITECOPY)
-      unsigned long old = 0;   // (its own image's page, made writable once and kept so: guest code never runs from it)
-      if (!VirtualProtect(base + (a & ~0xFFFu), 0x1000, 0x04, &old)) return false;
-    }
-  }
-  g_roomx_ok = 1;
-  return true;
-}
-struct RoomXScope {   // the mapped words for one think; the stock ones back when it ends
-  uint8_t* base = nullptr;
-  RoomXScope(uint8_t* b, uint32_t obj) {
-    ReadScope rs;   // (every think: one VirtualQuery per region, not per check)
-    if (!obj || !readable(b, obj + 164, 8) || !roomx_ok(b)) return;
-    const float x = ld_f32(b, obj + 164), y = ld_f32(b, obj + 168);
-    float l, r;   // (its feet may sit on the floor's row: the cell just above first)
-    if (!roomx_row(b, x, y - 8.0f, &l, &r) && !roomx_row(b, x, y - 32.0f, &l, &r) && !roomx_row(b, x, y, &l, &r)) return;
-    const RoomXKind& k = kRoomX[HODAI_ROOM_X];
-    if (l == k.room_l && r == k.room_r) return;   // (its stock room: the stock values are right)
-    for (int i = 0; i < k.n; i++) st_f32(b, HODAI_ROOM_X_IMAGE + k.rva[i], hodgame::room_x_kind_word(k, i, l, r));
-    base = b;
-  }
-  ~RoomXScope() {
-    if (!base) return;
-    const RoomXKind& k = kRoomX[HODAI_ROOM_X];
-    for (int i = 0; i < k.n; i++) st_f32(base, HODAI_ROOM_X_IMAGE + k.rva[i], k.stock[i]);
-  }
-  RoomXScope(const RoomXScope&) = delete;
-  RoomXScope& operator=(const RoomXScope&) = delete;
-};
-#endif
-
-}  // namespace
-
-#ifndef HODAI_START_HIDDEN
-#define HODAI_START_HIDDEN 0
-#endif
-// "Only my AI": its own think would have shown it (a zombie rises from the floor, showing part 0 and turning its touch
-// box on): part 0 only, since other parts are effects its own code shows when needed (the zombie's death burst).
-// Dracula: the parts of his form now, the ones his turn function flips (forms 0 / 1: parts 1 and 2, his body there; 2:
-// part 0; 4: all three), as his own think shows in the game (mode 1 read 2026-12-05: forms 0 and 1 show parts 1 and 2,
-// part 0 stays hidden). Part 0 alone showed another body, which his turns never flip. Then the touch box on.
-uint32_t start_parts(uint8_t* base, uint32_t obj) {   // (the parts show_start shows, a mask)
-  uint32_t show = 1u;
-#ifdef HODAI_TURN
-  if (HODAI_TURN_KIND == 2 && dracula_parts(base, obj)) show = dracula_parts(base, obj);   // (a form his turn knows;
-#endif                                                                                     // else part 0)
-  (void)base; (void)obj;
-  return show;
-}
-void show_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e) {
-  const uint32_t show = start_parts(base, obj);
-  for (int i = 0; i < 3; i++) {
-    if (!(show & (1u << i))) continue;
-    uint32_t p = part_addr(base, obj, i);
-    if (!p) continue;
-    lib.visible(i, true);   // s187
-    lib.scale(i, 1.0f);     // s192 (x and y)
-    st_f32(base, p + 16, 1.0f);   // (0 -> 1 at the end of rising: maybe alpha; no library setter, the zombie stores it)
-  }
-  REX_STORE_U8(obj + 17480, 0);   // (the touch box on: no library setter, see attack)
-  e.box_touched = true;
-}
-
-#if defined(HODAI_WIDE_SPOT) || defined(HODAI_WIDE_MOVE)
-// Wide stages (B-online-wide-map-host-points, enemyclone.WIDE_POINTS, ONLINE_SYNC_AND_DESYNC.md §1.7.1): the base's own
-// code unpacks the host's points (u16 tenths), so past 6553.6 px they come out wrapped; the clone's copy of that code
-// is overridden here (a strong definition of the generated weak sub_X, as HODAI_THINK) to unwrap each point to the
-// period nearest its own position (+164/+168 before the call). A stage no longer than 6553.6 px on either axis: nothing
-// changes (hodgame::wide_unwrap). The official DLC bosses keep the wrap (their module code is not ours to change).
-namespace {
-// The period counts of the stage's axes (the map header's cells * 16, as the cell query reads it); false: no stage
-// or nothing to unwrap
-bool wide_axes(uint8_t* base, int* kx, int* ky) {
-  const uint32_t st = readable(base, kExeStageVar, 4) ? REX_LOAD_U32(kExeStageVar) : 0;
-  if (!st || !readable(base, st + 0x10, 4)) return false;
-  const uint32_t hdr = REX_LOAD_U32(st + 0x10);
-  if (!hdr || !readable(base, hdr + 4, 4)) return false;
-  const int w = REX_LOAD_U8(hdr + 4) << 8 | REX_LOAD_U8(hdr + 5), h = REX_LOAD_U8(hdr + 6) << 8 | REX_LOAD_U8(hdr + 7);
-  *kx = hodgame::wide_max_k(w * 16.0), *ky = hodgame::wide_max_k(h * 16.0);
-  return *kx > 0 || *ky > 0;
-}
-}  // namespace
-#endif
-
-#ifdef HODAI_WIDE_SPOT
-// The Grim Reaper (DLL_FCdeath 0x88393018, its sickle's shot request): r3 the object, r4 the spot its sickle fire
-// (0x88392C98) unpacked from its queue (x the high word, y the low one, float bits). Every machine queues the packed
-// spot (the host its own draw too), so this mends the host's and an offline play's sickles as well as a guest's.
-extern "C" void HODAI_WIDE_SPOT_IMP(PPCContext& __restrict ctx, uint8_t* base);
-extern "C" void HODAI_WIDE_SPOT(PPCContext& __restrict ctx, uint8_t* base) {
-  int kx = 0, ky = 0;
-  const uint32_t obj = ctx.r3.u32;
-  if (obj && wide_axes(base, &kx, &ky))
-    ctx.r4.u64 = hodgame::wide_pair(ctx.r4.u64, ld_f32(base, obj + 164), ld_f32(base, obj + 168), kx, ky);
-  return HODAI_WIDE_SPOT_IMP(ctx, base);
-}
-#endif
-
-#ifdef HODAI_WIDE_MOVE
-// A function that writes an unpacked point to HODAI_WIDE_MOVE_AT (x) / + 4 (y): the Grim Reaper's decide state
-// (DLL_FCdeath 0x883923E8: a guest's received hop target, +17768, where his pause puts him) or Decapiclops's wait state
-// (DLL_FuDokugan 0x89192C68: a received move's target, +17896, and his host's own through its send 0x89193070). After
-// (the guest-only hops of the Phantom Bat, Queen Medusa, Mummy Man, Hunchback, The Creature and Ryukotsuki work the same:
-// enemyclone.WIDE_POINTS lists each function and its target field.)
-// the call each of the two it changed is unwrapped (left alone otherwise, so a point is unwrapped once, the call it
-// arrived in; a point the host drew itself is near the boss already and stays as it is). Nothing else in those calls
-// reads the point after it is unpacked, except the Reaper's ease flag +17782 (distance >= 8 px): a wrapped point sets
-// it to ease where a true one within 8 px would not, so the pause eases those few px instead (harmless).
-extern "C" void HODAI_WIDE_MOVE_IMP(PPCContext& __restrict ctx, uint8_t* base);
-extern "C" void HODAI_WIDE_MOVE(PPCContext& __restrict ctx, uint8_t* base) {
-  const uint32_t obj = ctx.r3.u32;
-  if (!obj) return HODAI_WIDE_MOVE_IMP(ctx, base);
-  const uint32_t at = obj + HODAI_WIDE_MOVE_AT;
-  const uint32_t bx = REX_LOAD_U32(at), by = REX_LOAD_U32(at + 4);
-  const double rx = ld_f32(base, obj + 164), ry = ld_f32(base, obj + 168);
-  HODAI_WIDE_MOVE_IMP(ctx, base);
-  const uint32_t ax = REX_LOAD_U32(at), ay = REX_LOAD_U32(at + 4);
-  int kx = 0, ky = 0;
-  if ((ax == bx && ay == by) || !wide_axes(base, &kx, &ky)) return;
-  float v;
-  if (hodgame::wide_written(bx, ax, rx, kx, &v)) st_f32(base, at, v);
-  if (hodgame::wide_written(by, ay, ry, ky, &v)) st_f32(base, at + 4, v);
-}
-#endif
-
-extern "C" void HODAI_THINK(PPCContext& __restrict ctx, uint8_t* base) {
-#ifdef HODAI_ROOM_X
-  RoomXScope room_x(base, ctx.r3.u32);   // (its stage x words follow its own room for this think, every mode)
-#endif
-  refresh_program(base, false);
-  apply_gravity(ctx, base, ctx.r3.u32);   // (its own gravity, with or without an AI; reads only, no call)
-  own_sounds_think(ctx, base, ctx.r3.u32);   // (its own sounds' bank, once a stage; its context put back)
-#ifdef HODAI_MADE_BOSS
-  {   // a clone made a boss (its s12 getter answers 1): the boss events its base's own code never sends. Boss start
-      // (+62: boss music; the stand-in latches it, so it may stay set) once a player is in its room, as Legion's
-      // pre-think does (+544 target room == +545 own room); on death (+64) the defeat bytes, as R. The Count's defeat
-      // does: +63 (the boss music fades) and +65 (-> exe +467 on the next pull: the stage clear when it is the boss)
-    uint32_t me = ctx.r3.u32;
-    if (REX_LOAD_U8(me + 64)) {
-      // (several bosses, e.g. the Fuma trio's boss form: the level's "Must be beaten" placements and the proxy's
-      // boss_rules hold the stage clear until all of them are beaten, MULTI_BOSS.md)
-      REX_STORE_U8(me + 63, 1);
-      REX_STORE_U8(me + 65, 1);
-    } else if (REX_LOAD_U8(me + 544) == REX_LOAD_U8(me + 545)) {
-      REX_STORE_U8(me + 62, 1);
-    }
-  }
-#endif
-  if (!g_program.ok) {   // (no AI of its own: the enemy's own think)
-#ifdef HODAI_OWN_LINKS
-    PPCContext own = ctx;
-    HODAI_THINK_IMP(ctx, base);
-    restore(ctx, own);
-    own_links(ctx, base, own.r3.u32);   // (its partners, where its own lookup fails)
-    restore(ctx, own);
-    return;
-#else
-    return HODAI_THINK_IMP(ctx, base);
-#endif
-  }
-  uint32_t obj = ctx.r3.u32;
-  double dt = ctx.f1.f64;
-  PPCContext saved = ctx;
-  bool own_ran = false;
-  {   // the answer to the engine's cell code question, and the enemy's own probe state back, before its own think; and
-      // (mode 1) the speed the box check held at 0 last frame
-    auto it = g_enemies.find(obj);
-    if (it != g_enemies.end()) {
-      Enemy& en = it->second;
-      bool same = en.handle == REX_LOAD_U32(obj + 17404);   // (else another enemy at this address now: its own)
-      if (en.cell_asked) {
-        if (same) {
-          Lib lib(ctx, base, obj);   // (the answer byte back through s44)
-          take_cell(lib, en);
-          restore(ctx, saved);
-        } else {
-          en.cell_asked = false;
-        }
-      }
-      if (en.own_held) {
-        if (same) {
-          Lib lib(ctx, base, obj);
-          lib.velocity(en.own_vx, en.own_vy);
-          restore(ctx, saved);   // (its own think below reads r3 and f1)
-        }
-        en.own_held = false;
-      }
-    }
-  }
-  if (g_program.mode == MODE_EXTEND) {
-    HODAI_THINK_IMP(ctx, base);
-    restore(ctx, saved);
-#ifdef HODAI_OWN_LINKS
-    own_links(ctx, base, obj);   // (its partners, where its own lookup fails)
-    restore(ctx, saved);
-#endif
-    own_ran = true;
-  }
-  if (REX_LOAD_U8(obj + 64)) {   // dying: the AI rests
-    auto it = g_enemies.find(obj);
-    if (it != g_enemies.end()) {   // (no box for a corpse: the box check stops; its question's answer was taken and
-      Enemy& en = it->second;      // the probe given back above)
-      en.lift = en.lifts = en.lift_dir = en.lift_wait = 0;
-      en.lift_q = -1;
-      en.cell_direct = en.cell_mailbox = false;
-      en.jump_h = 0;
-    }
-    Lib lib(ctx, base, obj);   // (the speeds through s123; the context is put back before its own think reads it)
-    if (g_program.mode == MODE_EXTEND && it != g_enemies.end() && it->second.move >= 0) {   // (the AI moved it: stop)
-      // (vy too when there is no collision, or a flyer the game doesn't pull down: nothing would stop it falling or
-      // rising)
-      bool vy0 = !it->second.physics || (!base_box() && !REX_LOAD_U8(obj + 553));
-      lib.velocity(0.0, vy0 ? 0.0 : ld_f32(base, obj + 176));
-      it->second.move = -1;
-    }
-    if (g_program.mode == MODE_REPLACE) {
-      // its own think plays the death (animation, hiding); the body must not keep sliding on the AI's last speed
-      bool vy0 = false;
-      if (it != g_enemies.end() && it->second.move >= 0) {   // (the AI's last up/down speed, once: a fall its own
-        vy0 = !it->second.physics || (!base_box() && !REX_LOAD_U8(obj + 553));   // death plays afterwards is its own)
-        it->second.move = -1;
-      }
-      lib.velocity(0.0, vy0 ? 0.0 : ld_f32(base, obj + 176));
-      restore(ctx, saved);
-      HODAI_THINK_IMP(ctx, base);
-      restore(ctx, saved);
-    }
-    // no box the engine turned on stays on a corpse: in mode 2 (the engine owns the box) every dying frame; in mode 1
-    // once, when an attack was going on (afterwards the enemy's own death code decides)
-    if (it != g_enemies.end() && ((g_program.mode == MODE_REPLACE && it->second.box_touched) || it->second.attack_left > 0)) {
-      it->second.attack_left = 0;
-      it->second.box_before = -1;
-      REX_STORE_U8(obj + 17480, 1);
-    }
-    if (it != g_enemies.end()) {
-      it->second.started = false;   // (if it is revived in place, it starts again)
-      it->second.own_n = -1;        // (an own state ends with it: his death's state 11 runs above, by his own think)
-      it->second.own_grav = -1;     // (the gravity stays as his death leaves it; a revive gives back start_gravity)
-    }
-    restore(ctx, saved);
-    return;
-  }
-  uint32_t handle = REX_LOAD_U32(obj + 17404);
-  auto found = g_enemies.find(obj);
-  if (found == g_enemies.end() || !found->second.started || found->second.handle != handle) {
-    refresh_program(base, true);   // (a new enemy: the level may have brought another AI)
-    if (!g_program.ok) {
-      if (!own_ran) {   // (extend mode ran it above already)
-        HODAI_THINK_IMP(ctx, base);
-        restore(ctx, saved);
-#ifdef HODAI_OWN_LINKS
-        own_links(ctx, base, obj);
-#endif
-      }
-      restore(ctx, saved);
-      return;
-    }
-  }
-  Enemy& e = g_enemies[obj];
-  if (!e.started || e.handle != handle) {   // a new enemy at this address (or one revived in place: same handle)
-    bool revived = e.started == false && e.handle == handle && e.start_gravity >= 0;
-    bool old_physics = e.physics, old_box = e.box;
-    int start_gravity = e.start_gravity;
-    e = Enemy();
-    e.physics = has_collision();
-    e.box = base_box();
-    Lib lib(ctx, base, obj);   // (s75 / s163 / s187 / s192; the context is put back at the end of the think)
-    if (revived && old_physics != e.physics) {   // (its collision back as its base has it: the AI had changed it)
-      if (old_physics) lib.collision_off();          // a flyer the AI had given walls
-      else REX_STORE_U8(obj + HODAI_BASE_BOX, 1);    // a walker the AI had taken them from (Dracula: his feet point;
-                                                     // a request byte: the library has no setter, bases store it)
-    } else if (revived && old_box && !e.box) {
-      e.box = true;   // (Dracula with the engine's box keeps it: "off" and his own point cannot both be sent in a frame)
-    }
-    if (revived) lib.gravity(uint8_t(start_gravity));   // (and its gravity: its death or the AI turned it off)
-    e.start_gravity = revived ? start_gravity : REX_LOAD_U8(obj + 553);
-    e.started = true;
-    e.handle = handle;
-    {   // (its seed: its handle and this play's numbers, or HOD_AI_SEED's; online the same on every machine, its handle
-        // and the host's stage seed, or its handle's alone while that seed is not here. Online: +17418, the exe's online
-        // test 8243F6D0 the stand-in gives the module at init and again through s86, the byte the module's own host/guest
-        // split reads (own_guest); AI_ENGINE_SHARED_RULES.md §1)
-      const hodai::SeedSwitch& sw = seed_switch();
-      int net = hodai::SEED_OFFLINE;
-      uint32_t stage = 0;
-      if (REX_LOAD_U8(obj + 17418)) {
-        net = hodai::SEED_ONLINE_WAIT;
-        const uint32_t lobby = REX_LOAD_U32(hodai::kGameState + hodai::kGameLobby);
-        if (lobby && readable(base, lobby, hodai::kLobbySeed + 4) && REX_LOAD_U8(lobby + hodai::kLobbySeeded)) {
-          net = hodai::SEED_ONLINE;
-          stage = REX_LOAD_U32(lobby + hodai::kLobbySeed);
-        }
-      }
-      e.rng = sw.seed(handle, !sw.fixed() && net == hodai::SEED_OFFLINE && lib.room() ? game_rand(ctx, base, obj, lib.frame()) : 0,
-                      net, stage);
-    }
-    e.home_x = ld_f32(base, obj + 164);
-    e.home_y = ld_f32(base, obj + 168);
-    e.side = facing(base, obj, e);   // (the AI's side from its body at the start: Enemy::side)
-    hodai::start(g_program.prg, e.vm);
-    // (HP +488/+492 and the target handle +17596 arrive before think: the think phase's push mask +17576 stays -1,
-    // "everything", from the base constructor in the bases seen; the masks also choose what is pulled back, so the
-    // engine leaves them alone)
-    if (g_program.mode == MODE_REPLACE) {
-      // shown with its touch box on (show_start), or, for a base its own code keeps hidden until the fight starts
-      // (HODAI_START_HIDDEN), left hidden: shown the first frame a player is in its room, unless the AI has shown,
-      // hidden or faded it by then (its intro)
-      if (HODAI_START_HIDDEN) {
-        // (as show_start but its parts left hidden: scale 1, +16 1.0 and the touch box on, which counts only on a shown
-        // part; so a later `show` needs nothing more, and `harmless on / off` keeps "on" as the value to go back to)
-        show_start(lib, base, obj, e);
-        for (int i = 0; i < 3; i++)
-          if (part_addr(base, obj, i)) lib.visible(i, false);
-        e.hidden_start = true;
-      }
-      else show_start(lib, base, obj, e);
-#ifdef HODAI_TURN
-      if (HODAI_TURN_KIND == 2) {   // (his head in its fight pose: dracula_frame)
-        if (uint32_t p2 = part_addr(base, obj, 2)) {
-          st_f32(base, p2 + 64, 0.0f);
-          st_f32(base, p2 + 68, kDraculaHeadY);
-        }
-      }
-#endif
-      // it falls like a walker unless the AI says "gravity off" (its own think would have turned gravity on, or keeps
-      // it walking on the floor: the Mummy, the Creature, the Warg and Slogra never turn the game's gravity on)
-      if (has_collision()) lib.gravity(base_box() ? 1 : 0);   // (Dracula: his Init turns it on, he would sink)
-#if HODAI_OWN_STATE
-      // per kind (AI_ENGINE_SHARED_RULES.md §8): R. The Count's and Chimyriad's room measures, which their skipped
-      // thinks never ran, run now by the engine with the AI waiting; R. Queen Medusa parked
-      own_replace_start(lib, base, obj, e);
-#endif
-    }
-  }
-#ifdef HODAI_PART_BREAK
-  // only my AI: its own think, which breaks off the parts the game marked broken (the falling bodies, the core
-  // opening), does not run, so the engine calls that part of it, as its think does, before the AI
-  if (g_program.mode == MODE_REPLACE && break_ok(base)) {
-    Lib lib(ctx, base, obj);
-    if (lib.room()) {
-      for (int i = 0; i < HODAI_PARTS; i++) {
-        lib.call(HODAI_PART_BREAK, uint64_t(i));
-        restore(ctx, saved);
-      }
-    }
-  }
-#endif
-  // (its home room: +545 at its first think in a room; 0 is outside any room. +545 arrives before think, push mask 2)
-  if (!e.home_room) e.home_room = REX_LOAD_U8(obj + 545);
-  GameHost h(ctx, base, obj, e);
-  if (e.own_n < 0) h.lift_step();   // (a "walls on" waiting for its box; paused while an own state runs)
-  {   // (format 2: `hit`, its HP fell since its last think; `frame_time`)
-    double hp = ld_f32(base, obj + 488);
-    e.hit = e.hp_last >= 0 && std::isfinite(hp) && hp < e.hp_last;
-    if (std::isfinite(hp)) e.hp_last = hp;
-    e.dt = dt > 0 && dt < 1 ? dt : 1.0 / 60;
-  }
-  if (!(e.own_n >= 0 && e.own_auto)) hodai::step(g_program.prg, e.vm, h);   // (the engine's own room measure: it waits)
-#if HODAI_OWN_STATE
-  if (g_program.mode == MODE_REPLACE && e.own_n >= 0) {   // an own state: its own think runs it (see own_start)
-    const int limit = own_limit(e);   // (own_stopped, own_limit, the gate: per kind, above)
-    bool done = own_stopped(base, obj, e);
-    if (!done && e.own_frames < limit) {
-      const int gate = own_gate_begin(base, obj);
-      restore(ctx, saved);
-      HODAI_THINK_IMP(ctx, base);
-      restore(ctx, saved);
-      own_gate_end(base, obj, gate);
-      e.own_frames++;
-      done = own_stopped(base, obj, e);
-    }
-    if (done || e.own_frames >= limit) {
-      Lib lib(ctx, base, obj);
-      own_end(lib, base, obj, e, !done);
-    }
-    restore(ctx, saved);
-    return;
-  }
-#endif
-  if (g_program.mode == MODE_REPLACE && e.hidden_start) {   // (HODAI_START_HIDDEN: see the replace start)
-    if (e.look_owned) {
-      e.hidden_start = false;
-    } else if (REX_LOAD_U8(obj + 544) && REX_LOAD_U8(obj + 544) == REX_LOAD_U8(obj + 545)) {
-      // (only its parts shown: the replace start already set their scale, +16 and the touch box, and the AI may have
-      // changed them since, `harmless on` or `scale`, which a second show_start would undo)
-      Lib lib(ctx, base, obj);
-      const uint32_t show = start_parts(base, obj);
-      for (int i = 0; i < 3; i++)
-        if ((show & (1u << i)) && part_addr(base, obj, i)) lib.visible(i, true);
-      e.hidden_start = false;
-    }
-  }
-#ifdef HODAI_TURN
-  if (g_program.mode == MODE_REPLACE) dracula_frame(base, obj);
-#endif
-  h.apply(dt > 0 && dt < 1 ? dt : 1.0 / 60);
-  // the wall and floor probes: the exe's queries asked by the engine itself (GameHost::wall_ahead / ledge_ahead);
-  // without them (or without room on the guest stack for the calls this think) the mailbox, the engine's when it runs
-  // alone or once the AI has taken over the movement (with its own AI moving it, its own probes stay, and wall_ahead /
-  // ledge_ahead read what its own code asked). Written after the AI ran, for the next frame: a turn this frame through
-  // the base's own turn function (which places its own floor probe) is followed by the engine's probes for the new side
-  if ((g_program.mode == MODE_REPLACE || e.move >= 0) && !h.queries()) probes(ctx, base, obj, e);
-  restore(ctx, saved);
-}
+//@game-copies e4ca69dd1b9b2d13876e24e5378e3b0a5b2c833caa0cb4b5fc4455d6f8ab38f6
+//@game-file default sub_823F82A0
+// (3867 lines that follow the game's function closely: packed, your own game opens them)
+//@game-like pO71UIWy6rpMz4yTayR9HvqZV2j6KmiR0cAddVIEivq4PrfbuZ+TQbBWToPfbpxKskcOd+P+hAMg2KshTH/pEDIfIXH/bPCd5+29/WVmvAfPNdgP4gD7sH2F
+//@game-like 4DuDwUhkXCuMt+TbDO3sYf+JBESfMx49uxwAE/1jE4S2LZmsV+lChFewLjs2/zHvdY5m5lGj2Ws5A5Vxzga1PghLpU1RVjjUMdcsN/93kDuFB2Outq66NRdL
+//@game-like CJUcl8tiEfJxffteoU2/7bTMC/0/2a+z8TYhTaXGyWuCjGArVPV6wQyl93sbwljYC8krfEwcgcJ78oKv7uwtsroFl0MGsl4TBaggOwlpjKxB3AEQXmkh+ARg
+//@game-like aeDB0XvQ9hgeeWbKZpv8CF8Ur4mjUU8kMaxDMgvDudmgxRaUzwxSXjhOMtwM5PYGYNi2DMBqjTCO3fa7z6sg1V0v83Nt+Beios7YeaFdbZQgNVu3r07xqrcb
+//@game-like uMB+I0r8FauMcBnPfPljDuUTgbAWiarna8M8IIi4VOMDxfvzNnjZeZpO4srG9acyRT181CoWiqk6PqaYsqJ3Jif7gzwO2feopcTX5SEH7wVSe0Tg2S7xhiTW
+//@game-like gctFRuzCBOjZatvrZ5iH5kBsA6Yam273IzKGxkKO9oNmbxPo295mGbQouMNek1mAmemybLDvxiCcGPYF59skMyAXCvTcOYHO45Wro7dldbBDLBOVG+jw0FBG
+//@game-like gUfSQMEM35mfd07FyhmMD7oObxjczKg6VFVmR1UohnKRvr/yC59YXEMjB4RqnQJ5MKfTKfcLnIhPuXzM7PY3Hw1JG3xyHrKh1bNJxRD4yR/FTowdcgR75iJ8
+//@game-like 2HMSxM8FzfDbZPatxUlrTkPfzkdwCCyJ2REhe+GRRp1Ingo3fiAFmC0HAhF6cUSb3IehlTwakntHQlJqsCo+57sTwOiR8+i5VLQHCRMhSE/R/sD7FcL+vmPw
+//@game-like HN+ooa/Ln4mgLql3iB74OFxrzgRjxQsMhBFlUU2NxD7rHkhsiP5UL2eMmbl5afq6ijH8lVhugAGuiB0cTXLM7y9YvCx5MLBBtSBVgVIA5WpX21Ucv7f9MIjI
+//@game-like Y9/wrWWLgY930LtJCUHrzEkwaDPGYdKiJn7LXaQOh6IFk5pq374LZxU+LVdox6z+x+CLuLhEXx3LVLhmoOoaKWLstdWAHlXb2ysU1RVfNBjplv3cfol2up5W
+//@game-like MdzhtA+oZ3ZMr0+bJPSJvhtwGIOE77MJw/wE8Zc68j+aBZIaCzWLxr0C+JMsIDhF+vD/2voNB+5RRhgGxbwiBL4ukYjfereI022Fm1bOtaB99yQwugttyD6E
+//@game-like l6chsrjzzMZ3+A3OkNilbqEhirOailZrwI5zvxGkxYRANUF7Qr4dr/JKHbjrPIV1pDjg4YJu2Kg5h8EDXph6L9B6wc1qQxHguaL8Ag6NKkpce6c5fbx9WN0m
+//@game-like dZs5w79CZPzqCfiCQJWjY6qFeHuOULHWzCWAvRYRqHLfMCDV4LvtKvez60X5D+ihkUnDZE3rqPdnKozpXV+zRWCMy+amQNaa0mIJSLbebD2ByYuLOBgqz2OF
+//@game-like YltYk1SVw0RpGlKpvzkmeO01GqEilCSjDTXANT7bzhqS1znAkn0bG3C5QEPDWZ6+tMxRKdSktils8tZq/rF6fXFFV90qO1cOfakxqueQds7u8qapEJM3r5Yd
+//@game-like BbXVzHHEXXlerJ7Mdx3C3ire2b3fAfS1g6W6FQ2a4lQWCgIP0C6npET5M3dIQcGcmYVQ0OTmDL7jHaRlG/PO/HwEIihm/WRx5FMlnKEx3O6NWHFovvY3kDn8
+//@game-like l45Pku+J0MmtBnplxf+8hwAQAcXOXxUKey7OocQ04WqOo9Bs+Z8GRhC67Ujegkr7S6uP6kgg+3lz9k2qzZUCOYbMSSB95KrP/okmywfrLlA9B4C5lEV6Dv6G
+//@game-like n66X3ATmhp9g0EUc2pjBoaKlH6T5LOVsRRENhcR0DiUsvLWtlfNMtbdoaCh7aRLCX1DwHFa4GPQVufvZlbwwOxubPE3C10WBlcXVnG+wHSpM0tZeOS533ThY
+//@game-like 2ZZ8P/WpFKb9xXX1LeQ7f739Wyx1W/ZYVT17jKeJcEH+FMW4kr7ggjqEaL7TJjRPF0mBlg3MxZfjmr2X/xi9m8M3WlCh0pSbgKVNWxJTLpxR5JZ6nWDAIH+s
+//@game-like OFGVh0E4sKD+OvzLMlC1dNQbvI/otyRULtXWj770HLR5cJ7p6KeVSJP/wn173DEudRNQ3chr8WupqylnYwQyIcf7oEhBwttPKgQXp5Sc8h8ipQ98gTQrBR1y
+//@game-like e4fEy7fClicD+4reZ8FFCDgf+uhFSHj0lgJaRAVmSl5rBBPXtYtKJaAQL2uleIH6cNxFjVHvLUVKY8hze9O+p6WdpcrKaoczAb6wlqChByj7erxt3s8aPot4
+//@game-like j7HxdS4FpnlKlAwHmYpw3tBRBd/3EI04ymcugw8fcFsTv/0KxjcGwR48kMlGouK+j1VBDikVhtsujUrcISqKe6xZhygfS/6zT078WgIAJkGLBkHINIUaf6Z5
+//@game-like 4wOM/2YA1bLd0gjrmmwHdu8ZFP5QJJKQcIQ8ALD5CMItgrmTuOQZbHyqNkUFCRQNhoGPtapu/ecFgbAoRu13J/x4LdAQ34Efi46EqT4gDETlhA3JHCUL6xGK
+//@game-like Cw8Dp3L61l4H17/bse1jlCczfIG6XJdRvT2/HWvPTvOGg1myX3NJUsRjgY5aUWGvRfN00WOotNmnfrUnrAM9twHH/oNsravpzEsFW4nOa2h+ZgnH8JH/cdky
+//@game-like XHfUX58m6AlJgtMGuWACFR/F5vnFISqOp9xa0hklfxKCWMJpP564eKbdqTY42AioYNwx7czv8KcijSwGfKxvMbM1/ECV5EGt78D4zrh2hnbVML9QDITSK3u6
+//@game-like CLw4/LfXzV0KNoG0W676u1ymEHyHY0z+Fe3Sd9HdOe/rkEeZ2zsJZvBcwV020jyrb/kPDEQGEf4eP9D21Jg7OwEBJyvSezDEDmEiUoKrFccjuW3qxlC/ds8c
+//@game-like RAc5+wALsVZ6LHBc4SMhsVV25tVBkyXABjytDATOr0cQqrOvlzsB8+0NLlxy4HzkjEliYLscj50ZLDXTsSElp4b8HXMCaQmF2R/S9+g9NtgdjcHqu5oxoRI9
+//@game-like l/2KA/kRY3qeTuL1BkAvUbdzz+kEH+I9JffrLYJs9DPtqEK+YocPAYWp0BvxQeQNh7b62C5bgsWe71oxo1wzJRHGPZxKUauLFaQ3q7CmLITghGIze5Mghasm
+//@game-like IbJ0IeHlcxS2N30Dnt/tlr0K8NX+VS9GTW0I/u7eaA9UiUvj4IkJPPsmSUj6CD3UJJWhqhgMKK50PwyEBM3GMIWs7GnFwskFp16pxVeitkAtkMDDoFLE137y
+//@game-like k47HjAhYVUhIf4PWfri1wYbcVQJcDxyrE3GLdEtLHB+/7L6U62uyBMiIrhWf6BSbQfkvxm1nQGXW6VXfNuhaqGEBRA0Jbto9RHwFVsrWG5H+jZDcsTxMI/QS
+//@game-like tEG748AfvenBn3PaS97iz7+Fxbcc/WSvCrgfy4ROCfwe3LWMkIjm74uTHUD4lRg2BWDuK4lbSct6t63kTXnzIqny8ZCoU5xVpSy5kMf4cDtCKMyE06HSjU4I
+//@game-like E2Rg+Qq3jdZqSwEYdkNWTresawslcgbPVWmQEfxwCyNePR5dzMICatB9ue3kx5+KTO4aAiMh49MPtXgFEcbEsoUVUA/1z5zonhgYEjPmAXaqQP6dQx0nIzfG
+//@game-like zh9nM3bVryC2ZsZnoFHCqpMSJosjsuDAMVwJnXZ2uLWBOsDJbvv1dvd9+/1SBA+uA/SjGPADfYqAUBm35IOwaIM6RRFGmCu7I3lA4pAWoAgg/BH1nftfTI9k
+//@game-like IT/1c0UoLonAprITWB/7QwN6f2z6yiBPGb7jO5Zmtq002phyiqLSxpMPoLar5sG6orK/FFpQFD6yO/yOg2F4NnHMo5wg3TyGOPuWNNDXqX9xpixhWv7Ko8BB
+//@game-like tNsVMvaVMlNUGzmjkjAsUM9bXbpCSNJJJa13/QIMfJtqAMpKvXeGNF8PpD8EB6IExD3uMWNaDxHVZ06nJf8AyKsERKJJpkz8yOUyU2CRXkCyBoqcUh05TT5F
+//@game-like ZCxOMXzRvKZRGLXOCb64td3E4m2FfKKwt0XG9hCmTXTzyWhwPFVg9/Qv7pMTmPW31f5aW/XxKKg5bJ/s9AHUl4hmG+CfRGn4614uMx+QzlPcd9uhXHerCEg2
+//@game-like UqT+1XmkGY3nHe4N3bCbJl6wXQ5TiwRG8M1xuYVpXYqP/8kreStTdAk2BsfcFmGkvKNrE/n4yXFvm9hAFzLIvIOCAfAi4fahcIAZu3J9Eb5AUjQAB2/+aKDS
+//@game-like EyUuEcjxJyTpyrFXWhDqBYhWTPjqsxLpamh2DXHXodOpJtGzA3khsB0l4pMTd6I7Gw1E1oJBIalCE8u6FAREFJmqPSN2VB67eUPgEKDZUBIIZviaSxj/fJW9
+//@game-like 9fnilY/oGU74LKXbizTvtCO2kWzxcxhSK3kJvKDKBmLlt3FF4CuuHE0UZQVCZOQ9Knwpr+brQRbU+IpQADDQSktFfnGboj2BiihM3V2vVhJfzR/zDHwY0Laf
+//@game-like CBUYPDmHXjNkasxoj4Kwjh+4xcoHV+GjGHnQ0mjv6NXkWQUY05mhAnFIvWrzzl9/GyvA7d8O2WX5mymck5Epmtr6WvT45ONLI1CvEGqv7uIincfrJrfrwnTS
+//@game-like que66mxzM+O4V82M1wESIRjGE/QwfgUlkp7AiJQPXScGG1wSuqAvj4aBrtiEWGtqmUgzDkjWjmfWochMixonY15isCC+fD2G1pdqQJ3RY6Sappnmbw8Qrw5v
+//@game-like Nu6at6ZeaIsyCGvvf0rcxMZ0UthoQ3foLRECk5S96+aXShBjAyXhFdquwhnJpAZN1z+LycpZO0gazf3z8+lecjaX9EKr1yJZcKK5CV9y2Hu0iu+KEEKRVrgY
+//@game-like rTzaPgv6irzPj7gbLQZR2+NNAvgfMQBCQKr/bx53MvyiVIdoQVMwRs2zyZi5g7ZVWRPt/DXfziZWFVmpziyQTULgHxIYvbZtA6NNLy+soDSkWH5nu0EPrjKM
+//@game-like IM/CLtajFpS0DZDgFXpBoEjr91D/YvwhCTXq48gbf85J6WGpdUoatwm6l1n43Tp1f4lf/ZsdEaPTsmksv6MluZ/cJeSbwmPRHbT08YHBBfelIFZZjYBanWd5
+//@game-like hTuaaFVIG4ZpM/sUoOlZLd0IficzcTI13GM9T3eL+MDT15zWK+5PnxRsDWSxFIX7so3XtGOloeZR1ngli4xMm2/GzuHHzs8kWo0UT3tJ2KYEe4orqYA8oVTu
+//@game-like hinLyFAliJ4xmykE1V8FnSZJIT3dUwUOJ686M6jOaPxb/nkgjebv+AEjSJQsgwhyirBcIp4pV1706l05KgnWizMc82tpS37yqvASB25x597mog+sCT2Wxm+q
+//@game-like 07B6LaHcuQl6QGZN22YiTGvZCGneTKSyeaMNUTRqvwFhXwIyEmZmPBTtiKE5XtFxFcFbl7fu/62dasJRS7rptmDMN+oefQBMXrcv5Ga2J0LbjzlmZB6R10jJ
+//@game-like wzKky876lmBccXjjA9CaET2cpToUPKuxsb7J+Qk/1Bf0AXULr8FNQQvsHQUchRIDWR2EWMrFAJG1njGtfa9Y0rRFznXfkAOURe4dkFN8Jkt7rGHhJHikGybb
+//@game-like EunGhp4WUmycIDI0BFaNN/L8wYHz9crgDP9FDxlq5UevE810etcFbyIupY0P8h1r6FvU6qvTA1M0zoFcBqxY27B0EnO5iC1tupRooZ1/cni4hG4BGOiIcsVi
+//@game-like Q0sBkxmTWGg0pnygbA4l+hGG7FDb03XgGmyCHT6DZFct2Hx5fwkx3kwV2QTy11XLz/bvvTWcYFGGBaz8+rCZA/CZ6WfPMOputdic0mV4qMaKabjudmCQ5o+J
+//@game-like lysAwSHsvTlycJ8yR3WyFfN7d7tDGYmafabp/32pdz+b6C+lF7MgRSRR4seAZdoRkFSIMxfSO2i89tD45M9p0Zb3oEZDxFBV8iC0P93ni+encGUsWXUoLRKr
+//@game-like UTy6Lm8z5gOOtAg69J9y9eRm9pAjchuTiQ9iL9QRnPpZu93ylU/FzGINnDHymf/1oGycszk29bOzeUmdmeGKnKKfZByMMMztcC/f2pCBb+bKVfHbQ9HSFUO3
+//@game-like j31YCJxpcgxH9p8+ry19VXhBjrOqF6SIgW6QhNrYaMNboV/TKGZBzfQcOq6UYQ1qXAVI5lV0Mz51LmyXmUdJg1QFM2j4S9NB1kQqMo3YdkQTyaZcwFnyB5I+
+//@game-like DFfd/9uPMxwyHr5b5G40ENEYwAVHWTOHU6AZ5XezJps0do+Z7PEdOVnUMI0HxLptEJvIDQBrPMCVzPouhn3PsQZGhJIDE6gaxpnRaNfun3YJMpJ2nrG7Xwx7
+//@game-like V9lIxXS0LaH3cW09ek0CwCC3FRm1yMUNkfmLJfkuU8ay7nOZ9qAYygVrqQBr0is6ng9A+fiBKg/hZurfTAqz0Td4l7+R76EaY15PHFDXHrxkM6F1i49mLy/+
+//@game-like hBJdxOcCq0xWE4ltuq0Av5PNsEfCdgI+wVXoVCu6tV4eFlTtQNsNO62opAUkZ4pdt2HD1Vgy4m7I+1/q7yng85kshN9oJEi42eN5hk6c6WLkxB0pwtd1D2dT
+//@game-like JecE9u2QCT5F62W8Fd2tEaKZSwprM6ytr8uUS2Z80XUB2ieEWH6R0QEJ5RcpKQQEw2kEC7+80k0S9BJQssqu8fwI68SqjujWPa/fhDwq8wEsZIDd0ubbd9m3
+//@game-like x3MjYWrVM5Pdy1rrCdAbiNh/mjAIlLmby1sfovivAIesbv40Ac25YX31/xkODr1PXKqgKu80d1ldDuJTSwvcDtVL/+ew0+rbqyTS0X5QTbkHTO8HRY8QfkBo
+//@game-like m5Q07TD3cLyRlb+pvW6jF3VjHQZsjxEK+OgNvKQl4ZDHQSa52FWUW0ucf/lkpJ8UmJPT3hIzBUqthaHnO25ME1P20jWiXZiuWp3HLRCN9MeuhlKIsAeqzG5a
+//@game-like HvmZiSIC12bqViTr962portDzIEdDx33MtHk3ltjEcJCon/+UPxIHbwqH/hq1EYIBsyTzoVzY5taTL6UpzU3kRkEl3+wRZ1TAvF0h81D/T3Z4gxLHKRgjsAJ
+//@game-like 8VmubYsfS9D+bVFhPx2Jh842De2ffir1vtAPONCgs3DG5BlGoPe4dQP2t8FEURzhPUSUCH70nJxVx1BSwlE+IRmEGgBlDEXSAtIBVS/fKcglhdimfIka3SQE
+//@game-like FSmsXgAJ4sI4ZrJ0cFVRsYzu4j2ToQvis6JBeU4VNa0zLHnmKAd8Ch/wix7I8MUbij1xWXxX7RXEIkcWhgB4NoA/qMneAOfkh3QzuR9CKU0DkxwLW5/pakca
+//@game-like oUvq70r2ZFRIj5XygB0RIPpuqWjHAeEOmHpSiKWS4McF9RMYCwpjYLXOVB3FF+0W4s4+df6NV78mER+PPd+1EXnFsSXhH0CqXnhw6RmNQxYLUfKfVJTnJni8
+//@game-like xM6c1F4UkciSvcsY9hsCbyE1Anh0Ee3qDdbyVithyv+1Sq0w1P+603fo9luu440tRG1GUWCtdOm+pv7q2jmAH8FIFCFFiPkQlERI4lL2grxOrUwz/ZglUZ3r
+//@game-like 8txOj9Mk+E/v5Q8NRt/wvQdQznzvXsnM3Tls/5c/BChrl+VsRl8yag2+FVkDX9nQdaYoEYzQpW3YfkzA3V51aYP108QQUfrHb8ZPHhZobmCik3BYQLZY3LEt
+//@game-like En6dp/w4rKqGB5qU0GAegmkJLvC1uUZZNsOZTMIQ1Gy7EMADj90zYAJb42/BnXd9xbzx6UJ8uGnAmPL3rh2MnM2xgpO1eLm62BXKsUKybr+Is5esXZ59Ut8N
+//@game-like dEZzhUz2ds0MZrwd1JI+0PwEjpSruGjA0aJE5enZhgWeeAE2B6FcGFFJchvWH/mnZac7vsvZp231t5d6ffvj8gWi3BRHQexg6UXeW7SUzOCIaq1irRbtRxIe
+//@game-like ExyF3MpOBfQgFJKS/whMRUnRw4cucPw/wQ7urWeY5H3bPh/IM3TQvNMeIG9mGBsDAI568jCyq+adAscqpHA67MJpVmAkUxByOOoXB9HJN+diWixFxYCb6rQg
+//@game-like oaYc/jrOr8tba81pixYWPK9DX1q901dV/pRH+9errVXBm43wyikVnB7OpNhlGUMaW7fiXR3lxHxKtU+XJtQ85gfBZdjQ3jkGF2K6TV+riMGzxQ3nln7HV8wR
+//@game-like CQRjoBXkjsparvehQ6OyGWN4lIOnbjTf9C5z8EciyNpbVji/SsrbCXrVZRS87OPYFhpgSH8/x/6sLqKJArnCBjmPA/wuLDD66E5h5e44mEY5PlJDiY6xCi/o
+//@game-like AWUVpfQabsxXiUV9U75CvtICTOr5M7wPH+UPN/n56mr9cugL9DO+XWWfL+hF7aMliG4uvxgm1EWO7dxGcz4qmgCozSQlbXMs5KGoPNt45xKUg3qVU5j/SMwy
+//@game-like 3ZtFSsW4uhNDvZwAeBABuoW8N3X2RYp+Dqt49O9ebLQcF62qDYaF0/zJsqU/XHkPMTOHTQf3GZQRjijRoho3sQOECA1WaNCPjXsrwLnTeeIt11boTDrH8aIb
+//@game-like Z5aAlVLA/wgQiZolxemByh6nal85XqA/6Ez81rst2kMn5sS6BM+IGJod/scJuwzbYBWL/BAaMZK7mwD5TfwIfgwXo7XDWPNHL/D47W5nt/P5Mm1EOUFdKaTO
+//@game-like lwKIFa57KRHHotP6XlGE2tjOSO45o+JxvKKG1CjwKdsOuIO+sitt94XzJoscdEwbTq987jV5bn4dD7UvEqDEYncwfiNFKYTlV/Y2B/VWhmJRZNXJmrDdKqQW
+//@game-like Rja97hdQunUR/4Oc/yciC/oz4o9gIQyLcitSO+DusRD2nvTF6YmZqzKkSqv8e+AUvnO7QJFGTXRmqCCcHjdYr1duKXQugH9xS0QzwODQ6dDAZeGozGoF4r4a
+//@game-like IjfXrMnFkm2tvET71+ieF52t7rKkB/KnJFT2e4h8vnqpKJK6MAbyLCiKfbs6rLLblNAH7eZQPOMuEs5QStNUpABNRd7c8DPtbj+p02vLfOduYiTjgWUx8pn0
+//@game-like zeKLbvdN0W+Q40bkBED3Yl7E2PJxNKwulk0JB4z4m73Uv8q1vq0YYvIdZo00L2FMjTT+iU4Ak1Ox6fjuoKlT2+087B5oFxy3ZLRzomrqVhAMmlRwZX4NrI7y
+//@game-like kGdlZ4LxTL7xA8fTH19ww7QuaQjfy7SxQ1IxMeuvSd3WOHO2xxRdGZhw1IMTAGPsegQYKYuCsbT7JlG7FMMWlSxDe34MQqeDzygPrAdJUt1eU5DlRWaAgvNN
+//@game-like LZpb3ZhSPI33fY/37lJM9L8XXQ/sUaXzxx8F85Q/gi2iZbQ4n4052X8OE2c3LlRN6Mn0kQVP0e+72YzWzcgiA3y15RROwDQ2G7uBjgyMtkqRFGQ+h0QVfUZR
+//@game-like j40crfJiiUfURLtoXeB7FGXIOkcAbaqfScFTK9BxVdL0tGjfeiH7pvi2wC5pTn3fNYp4urrY64UaXaehLxrZobOZtikvedftBEpk9u5Vm0ViNnyjDkcweGro
+//@game-like ZN7VLQEsnWR/tAaj6tr3Ki0Yym1s7EWDET6VzrGP/1/rdoSc8STh2kzi65/G6ydP6VmSPdxoEH1uuJ1GXdBK5Zc9BUkBNvBg/qw5xzLyGb2mwqZaMMgXo0cK
+//@game-like PQv0R07dizSdcrBoUAldpy3sMta8LTsO/66r8dZ4W3CF9H/kOV8pe33BKhQ/HVugK/NfAvBU57xltaomBo7HPwKMNRNOgySJuAEYE0h9M9Sj/CbZaB1iIBTQ
+//@game-like Q53q33QFmwcPZ9FHFrY218pyW2HdKku9i88ONl7WMZG9vXdCj7EkF5dpwBFt6dkGyrxxJSKbwgdMQVSo4XuzE+B6jSzWDxKAvWJKM6bm0PjKw7neMWsNk2nm
+//@game-like yOUwnhQmwJF8pEHpdDd27s5HgcQSPWOk9z2PMEYyddviTeCUoHzHxO1gxx+YmpJxT50urZ3AGheLP+Hg1sTixLs2eEuBfTpQDpqhV4OlNnL188MopoPAQkuu
+//@game-like 6EREc35kHymRSZBHi+0Y/GaXJ4SD7r1AGLsAu0VUTb7KEyycXzBzC1DCBqdh/pmfXIsvYS86TW9ifKBD/JiQLWa1mpLX4aCAL7V/PTbkxe0gZL7UYWzf8Y9r
+//@game-like 7fyJYTBNqwoS9w/ZvK9xgF4F+uIjUukZ5rlbWSx5icG6ooe1MOzZU8/6sJeIkzLgfDhYKxzH5FrLFLRZVI/88PMjuVpkCMrvr+LknWiWhVJDa4uBskEOqP6I
+//@game-like cahOCCi5Wbs0R21f3KlkgimX3YyQ7FdXXXbkAECNpZ7brm5sY6K1owiNGPxX8Rrw+nPuc3h3t54Di2oBaEdPpbjREEVAB7l7JM7ORkqT6xJSywE7tZeVvfZp
+//@game-like UAiEolJHZZKvLuy5eX2S0Mhn2Smk1h/bbs1TDlxXEswnxdp6+Py6C7efseHTP482USkf10rd8YGk5/MLqg+sXHz37+HUXm2EXOcDkADYZADEu/T+4qVnTL3f
+//@game-like NubLp1BUPDQoBQUl7b5kI8OXMRw904pLKWnaBksmUkLKdki6SG2leMpk8/b8x+lbeDZqe+dd2jkedHFI8CEz7hKs6TmyudiHCuWHFRaz6fxWCi+AHnK/PflY
+//@game-like jJuhk7pNynGOFXpXVrEQLgMREVvVEBOtA0qDMvxLgq4ZN5YD/wSNlZYmb+AjXXb5nxLIXnlBDmwplWDk9RBLvBlPxrw3B+5JNRMPRgE+kG1AVQX/cY5dDNJj
+//@game-like krZp26gqGlshHNro1HJdbr2YcMvly+fl9Ih5RWdv3LteIc7YOz+0IMX8g8lkqZdP+GRNwSVLKMytn60HFYuKPLp07pCK2CJ5JIHV5xSV55L4vfQGozx5EnFn
+//@game-like 3Yz0wdPaHwHGJiUBM47WMyYSuZkLi7hLq8MQzsESPuq5/jP0U4HZpX5FdQHdvMVBgmnqHNH7iRC4Sgf88J6NMRBUGdPWit1UFXOvJQStHJPK4YyTuW9Tu6Bi
+//@game-like wF+PoUBbvnaK1YiG153498iCLgp22Pr6wf4pqV+PWVe2nYmHB4q43ljQQsZefJr3LvO0mos72fv8wLd/FCIU5XlU7y9m/UqLKiyLJYov7UXXzePDwzaJVWag
+//@game-like z2IUBe2PaSfAbup7Kt5HQibqzJqXWNUFZ1v/zdLy9InmWMphQQVAFi98q3DAhBX+t8IQUVrv16TOdpBVyLzb9dTKNOC31Ncv5LXuOJlWo2ucD8cZpWhoo+vW
+//@game-like HMGeR1Wc3UUIONEyzklAC6pyGmt5XABNbjJ/Ah5jPxgJRgFXQUh7wQfRacz9QzKIi+0c0k7nhFXBq+upbcctIvyisU6Z8xge85QY5aGUsCxKIMqjf9KlLLkV
+//@game-like rsz0E2zEm4yowuhfgGmCFKNHenRXrCsaA1+US8cNuQfrpZgAcRE4T3CIaj3AqXX4OEnXjHQ/IvST/gN3gqo5AmiLRvgKpZ/MYEjr7DszshDcd5mDP9gpdTXy
+//@game-like UO/agLGu9NPWHNZzBuvXzGi8XciNsS8Ga5FmUlIeNv68JSQpoar0gXz7P4/rsaIv5zOntHR/2Im9dYI5095rQk1mOGP843dkVgfmjQIYh7FjS22IpBqb2Nh3
+//@game-like 9CkmUytSvHVutmv6CxvjnkAOtjwxWQKTMuMW4Y9nuiDEnrRztyLE8p2td1l2+PrnVJuUB4HdQEUhY6YKJMH/PVbVqQQ29cQrZPpVf+k50dU/veoWnoILF+o2
+//@game-like xJlhdKvxmLZ0rH292v7B7OLwpR47ZoZ3pSjjnmI8zM1WB6aA7AyQCtyopMLfZe3IVcv6OMnHrHty3BlYnFxC9k0bFJqMhDYemYb4kXx30ItU8sHuCQIeDBnA
+//@game-like YvcsRhZDGdYNErJoP292+pwNyDi8HNni8cF5HmAN/Ku0jOF0VdwK18WeTA7IOydbGAEL7SRlKRc0YV2rNyfS44WhhCZyj7r3DZg0j53R9Trj2Gm+dVvhiSjs
+//@game-like OL8AikDH7fRND0BNVwhR7dEY8hu14sM0q/AvRZKYkQiOt2z+ig742uR+8xOtA5V+VCZlH3oezmSAWxrnegooLOHIvTelnrwlT2o+APyZbvxkW0CtaSuHbhff
+//@game-like K7ae2tTJ20PbDbX3fIySzZ1QQ8Aexsv0Qi/rHqreILodU7ZDAQwuMTZd30j7fkMDCXSs5/pY+TffAivWVzgAq8lt4wZUmwbTcLhXxTAqw3g8+nwzQ5KlOwti
+//@game-like /xnNzFoP9oVMl3qSPgYe8DBAPJwoQ7z5j529PKCZ4Op6ouDzURceIQ6PRewm4OeNR4xKdYtEvkZ4lPr0PTtH4YRKG3MRpNA01KoOgyLMSRZ9G6bRUBooKgGl
+//@game-like i6DSj3ys/eg32TY47cFN4vep25ZtBanoVmWNu3cjp0w1wjN+M/Bum94ZNiorwCkj6+8L0lmK3tDvZwqcuYfGutxTJzMRLJQpx41WQwWzMo87k8SO4h4nWR6d
+//@game-like l1YVmcBV7JDxC8XYQrUShG3md93eSSgYHL7OTzLkdYpCr7lxozzT+zGDmFlZdEsWLDG3gz+ttY9T7Q4k1IPFzWr9/CLCVa6WvC+B+FMhu72bqSYU2IoXWzqq
+//@game-like QnR1c+dmN4gOunTgEGyQ3Z5hrgf4QCzxv5iyLhPEw7DqYdoMGzEYTLX7jwOA+o0j6bLuYGmn6vloIvYZe+RfoP7IEAo+pDA/YTzO6hWSm+QOCCRxkgW3VLLS
+//@game-like x4kCM9Xq3tA085A0JoxD5WDtP8tN9Uhn5np/1Uj0TKo2KaByKeWkg75XkRxPNLGuKJrmL/UoWgUrJNuwzi8D1IHx6+RlFOO10pKdTHNss+07fKWa7DqjOQ2s
+//@game-like H7J66vEnKSYCHvJ6NrOp9s0wPgyX+w7WaB6yFGAJmdQ2UwaSbLESud2p2rj2i4o14RtGyaWEH6Y9FHKgIWUSMWD7/P9linMEaTbYe1Wq7blg2LtngT+dfOXK
+//@game-like aQs+RTcQmVErX7S07IINmKyQjmt7ylKmHMBvgxx/eL/sXd/fULhzqJeeFqH8zi2A7hsAZTjdqbgiJuly9Szxv0q+7EBmASYOQy8Dj/stK8WLXkgCiy5fPdTs
+//@game-like IhsDVo70NGtzDKS28f9MTmoMVekDRZnEZf1QRUszRSqFrAwHph7vj4mDDsFw4E2niMPn9VBgdXZ8+RcUI1CTtGO9+XF0+z1yKn7Busln9lLotlUXPvnGSqOr
+//@game-like nr4LLrjAJ56RZ0On+o5eADWJj49/qkZ1liIBE89AOD7QIY2xhRqwSFjQ+G0rZsSjvCQBET8cn2TRkc7kXdFQoZD/M7qtvE52CDS1xAb13Z+TrI1ICIiOUK1v
+//@game-like 3G0LRETRf2Chn1VwZheHTF3Gm+DFW1OVVtyQp0Y3/gJsBIFy/j5HY0mwcXF3gU+hAbUdLjUYef26AxBINYUdcaweFv2o0IAnI3BSRDuCoqDcWJo6MjuwypPr
+//@game-like Uqp+fUR6pvlJ0dQKQcMvuKvVm2LAak0hvBp9N3eUFhxZN87EY3UFI0HuoOySQME7tQCIbyrk4RLsujJj7PbDHW/2/KQcXln1vxAe2QNOtp1LfxxYpm9I66z4
+//@game-like mm4YNaf47KOF4XjMaMuLegERHz4hNmVMUGVnPGGFgA+sueUoCjAxYn1w2oZpKQVVcH9dVJE6tkdF8YBZwoueIrJc+CwTxByUbv9nkJjT3ey8ZkzHtSS1lleh
+//@game-like dw221jTybD4nGbAC+kiwXnHQCDk9uKXekaf8W40RuA/s3c7pEBaBDQOXsc0G5LDSDeAvoQfvTyl5swdzXr3pDIiiVPu/RBb48fTa3BTs1t3k79iEjwKjA44m
+//@game-like QdFRYLlzgjNGFYy3QCMGk5J69eunU6N52bCPYzhufYwWR5suFyY9/K10bxNDLjh3za10upDk4H4bo4p0GfD/muVfwnzu8pcWUbI38d1SrdWlgSdbxN6PLNJS
+//@game-like x75TBFpocaUva4vLH9QHPbkbRM0u2WKu+OOe725ISxDQqVo0+a+m0J4m5S74f0tcBFcny8BAqgr3kgpGKdSIjfyN6UFWq+3wxXosKmIU6WcXfqybJtSAQ05i
+//@game-like IpXa0QGA6Z+T3V0/rULE25FTZQ2n+h6TKD0ApFbnnrceuODGJmbTJNuoT43Y+i4jc7aWwiWRSCijDgog7jxbDgyiWo3gkiFfFSn+Z90khPo07gGh3FYEGUEP
+//@game-like zvZ5agkCK6suvol54lTl6pWyclOYVikmXgCfopszunRs9CHWtkX3DWJg7wZ6XM77nNO2ed3NF8qq+EuNeYSA7OM6YvteBZCvwqGbhJ8gOkWL2fkLmEAr7zEd
+//@game-like 2oIlRAru5FcmWOQMrwCyKTDbXOwJ0zuD0wRJDNNnC7VdRf7QUSaG7zdnw+VVcdZ8bACyTQVmZDq6Pfekal0oI3UjqZasQoUTtgxvBhLh3KtMwE/r451WZ2rS
+//@game-like XueRrufDqAadBau6WZIG5o2tsMxWarjLoA/+0qbbpZ3Nk1olwG6vYd+MB8lOGqXz/jsoVPX+wq+RnydT1NTruJbT9cPdQq2Mqry/wOZ3Cu7MLhzv3d7TL5HP
+//@game-like WThG+bW0JTmuHmOWl1doNY4qWxNWxth3vs03At+WumD0cX6UiUCrDvJ7cE7PPPrPl1HPsmoyDCAsR+hjZjmozsbFu1MA8bNLe3vpJkNS8bCKmEcHoWLSxzSh
+//@game-like BCAegOxlN8wJvw44QHhyZFjFM/8X+oMVQ2le0NcCMg/fvRGmrN6e5u6zGPSa40XpQiNbxDEm41dJVblcFntawSdlqvVXoz3ZEBAZtU+WJrvZ/BcpMR/23uY6
+//@game-like 94okraqaNL/knslb4Egs+FZQEirguqPdIPkfAenXm66LfjbcJ23SIfH3L1k/KIc2ra9eDduDi0WiC7ghxYvC9K+xP+VgDV8SrkBQgKPjtatfJGQcwf53dLbQ
+//@game-like c83JDSabENRKtqNg9ac6M1E2M1cq1BZjtqFj+DpXEiTkOZ9S3KwIPUIbbyMO/BjKniwvmfjwmm4SNkL7Or5Sb87vRPNgloMaqfaoWIGyf4K5NCdiN3QQizDA
+//@game-like C4e6+EREKINZKs7tT9gNw0vpIXu/c7CmNZW4iCmqobk2ggK7Q9Rby8/scTaZexhEhiuJlarlN3wAmWNrovmeYCO+Srqq9sycehrGQS5J6APkOgP8XT182ldM
+//@game-like KXJ2wD5Frhf8agFFsvENhn6efqnqsjUBQxZ6ZUSHrEj9MihjgbEj4lktWYCdSNWwpBy01TNyL9NjvG2Y0EmA49JVWas3OLhHOwQ/f+xKg/02ZY/oGEjpsR8z
+//@game-like zCZbzZZbeQQu+1jHWn8O63488Hx+OkSmGUIAD/ktSgQGoU8cMoDaS7AxWgF++9Rn1Dn9+m+qHA5vvuQDH4e1vVVTtqeAjx2EeDqk991JApwHSrEexyShxhQh
+//@game-like kEKy0j120Wojzp4rTJcQXiKrlq+TKxYRyElZI2lMuZYDgbKuFIk0dkznFhGie1uvvr1r6MNKkcrd3qZi2FkRqXJ/jjzyDn4VynDf9tFEFRLKLFPV8eNKNooQ
+//@game-like xY1hSIUDoe4a8jEa+WnBIS/O+XKuIw9w3SJ2xhAmF/WvY4Wpbn7K6XKjQ93syxgC7/F5WnwdNZ2k1WrmS4UkoF5Y+3CfqDyhXKGnoIpVv63sPNL6YGevedxj
+//@game-like sAnx/yyLjkPMO4S5Xlsexi/QEGLELySlLcSWQ7rvanLYz6whTpbC7GocRORkEWpp7yZyoAedkwY7LFYhr7QI/w8GfnFwKTL9vDNGKhBhlIKZzpCVi0sN5lvm
+//@game-like CsTL7cpzJWl4fZVNzMamNaYMi567R3TYpkHVOF5bGcZjJir79+7aPCm0Qedu3ARCMk7DX3DNSolIWQQOOnL+h85vMmhGPMw6VbBMAoZvpeU01w5evbIvWD2w
+//@game-like AacnN69/18pt5t6g+mzfwn9mGQtKOfknqbWjzKd8zjAuRBmGhYzhlOw+c7WKepPOr10sPNsHnMi8QsXP49nwLPtYg6U2nrDTFNrxbfRqhvDeAhE9IxS+ySuX
+//@game-like 81R8R1Ip6n5Mu7Tn0lQphTTovPHfk5cyFxWEvz5sPtE8X5binJw/1efGj4DhEsaS4s6otjPVdkWic2WYYbfIzQ6y5OVELYvhNAPjE4s0s9a6mKY1tc0YrMlr
+//@game-like SC3BsCUD0nXqXHxfWDGSE9//FDeqv9UCzmjy6R8f+n+Z8UDSRGjcGpSn0aOYk8WgLpzkWw/4G5cCOrK//Hwic93TCAwiqbsW8qRU+NIt3do9WLRpxdu/Ac0o
+//@game-like G1uJ4zPYHWUWWuHcv3VrIwvioqQ360Az2kFr7qnfgyjpIW2+ylflHK/kdd/zYUKg7gLR6EMlOkNFgvRpvLhPXdvZsguDp8UddJXz4qPh2kMbJcRWjEYFMrjm
+//@game-like iLo140Ifj7fpiLxaxxbAq0uFWNAd27Q0aPlsE9whjMOq5LT12HO7FTqDcKQk9AT+AOwhKGYwdV4vnIKZPa3KWWN/h3ZqtGNawQNpKAFW8dVZc4/YyoPQQfmj
+//@game-like teBU1LoW3z6QGpBU7mnHdVJYLHcrEmG1PqgRd84+S8YcI86ECGU8e65gZOm3m2I3xtwa9z5RDujFjMAEPHJBl8QQGBVSmabHlXjxUehBzqz1on/YD0QzejGr
+//@game-like v5P4uBnAvp4rGgYodcx71rJBFDXlSH8scbF0Tdj84ruyouRL1cHz4casejpyBMKDBJXpX29QI4/KTaa2yRcMemb6fBuRTx+zGFFljvQnpJjWjth68p43CUvl
+//@game-like D8gtXVxR1UL2KR4Udlum0DS4iBGkZSg6hOhHj3OfD97QtB/2oe/0JowzxL5Onh5Kwv6oRp17z30lW2GNghMUU7yrIWsGGH6py4kg1SPYVY7vRrn4yEctWRcX
+//@game-like azlyWreFS8VV64NcHZwuzIdL+JmVRaiQthJlZqC/Cv8jEYy6ixucYjKaqd0FwxIVu/ASIhyoXOKIbg7r98RKEoumfSGvWepxSjk8gQeyqf4wZZaWSgWIV018
+//@game-like d7cUJIAFKMo/r1SR8Ah+RTtHpGOlTW/8gOlj2FLmPAG03kre2FJm/0cwVdX2nzj3NoFzNIzuaEgZ38t3seiEwfZaUeN4dL1yeBtU/Y8DJ/ZeXU4U9V2TCY9U
+//@game-like 1l7iLSOcuHFn1rOrwkno4TDoh8IkhvZbbP+G8fciycQvwBT7tEmDQsrkc0xs1iB6UzRbQm2ELCyUNZoGE9v2ocYTRDl/GxXHPcbLFMTyuGauMROlZtA8WZ+d
+//@game-like uoGnyOrXkVcBRh+8hL3/F5ZWDYU63J8z7HwpHjbC7pOMuW8V5KRu7QQPemq2I4UYMMI/bTZXrVbVa1zPprbo5/NJcq0H0Yi4ra4JiLP1wZ3Th0h7kIuDwjAC
+//@game-like +4/Sn3zOfdYrAEUNmnlkq8PnwvYjoGyYS5yCQPqTLyqTWvSHEhcdLML1q+4h/p5+LrKbleB9y6XfDsVT+rElRzxu6L2hNQ/ej0+CO9F8BfXyxNygH+EJj5ub
+//@game-like kfMbYOCH4ekz1U2Zdgk2ImJEUbjbM7wREmo7Kb9mTpQLnXZZos1TeZBjVl1cqgpa7m7JF46z8SyMKyJtNh30V7/vahI4Rp2mmjw2hW6d+F/Czl14dDhgYyT0
+//@game-like QwRAwIWQbJMIL8sO+9oAbKOpk9DIEQ1MflAz4BQHU48rL8WR5nSrcWflHI04xpeg2Hzi/TsrMTc+42n0+4+60tx9wNvSkhc2RccUcGeJbH1cJHYWh1iCBzyd
+//@game-like ArvGbqfvYdbQIngTA3xWztD/KsjQX2uOOZq0IMwzp+YMWR0rQAuDwvbSOrMnMeAPxX/hXwWG52/VHbumj40ozo7kwyZ6GubUV/Bn98/MTa2J03Yn+Etoptsm
+//@game-like /6iSttS4aoehgo/e4V/O0wq6t2DMrlypknvjXh1vtSMUFMP9+zIahRtPahhzVSTPNvJBZx5oYwcXwVpWzdF0BTaldjHmqf8H3/+NWw2lnITj2et6cTYG4OV8
+//@game-like Kpbt29aexenZTPN/eSzmX1O3vd0gRUYxvr+6v1Xrsw0OO4Zb3gRrqYh+F2ZCtFB98oXAVYRf0ihprgg0wql6a5zElkIaEx+5m4j+4NlMWvAv0NSbWT//N6aU
+//@game-like +0dvEM2rpPpI6o8DUoLRKQtovs3mH2rZThF///kuDdLJEb3VPwHwgKvT+ha/v4Fd3QMCOowL6WNl83lR32HGXpu5YHYx5u3l4XTwPgPTu2GXnjpB1009x8lW
+//@game-like dCkb8SI50gV6Xv10aKK+EoJ8qmpZ7L9wS/TU2trHXgE3MQCP3zsfMWPkz2kqK7q7c8BF0tq1mA4fyqlQB/Uk+VMoML1yKX14bcvp52Q1nUxnnnwKTf3oWvy4
+//@game-like O/HQRBGlQNxzGpnuT9cgeu8vz69LsBMwjW73Me04WkUvJH2lvnMjFCTcdnykBjSX8HcxJ/keqBgoxcOxPEH3Y3RsD20YSvoqVNB8lOGj9Cm5L14d33SlETQj
+//@game-like 3h6q7KKk2Z+bAbZ02GixSqX2O/PCXblfMDi0HQ6IcW6Lt7FvFcHMgdSEq3DzIZDRAUAsRmJSjVnpMcqK3oADithgn8Jovzw8ID0W0wGebSJ1bw+UiXgvaSVj
+//@game-like x6s1qKNaq0prOlBFdC0bySs2XFl4HVrLjXBCZR5V95MagD/RQ9CLburw9CWCWr3T1wJE+93bxg2faBBLYiBn/Wu22t38CMbOaSBJP9z7rR7iTIeuS3/pJapF
+//@game-like Y9ZUfKT1b35pyXEQ8T1YV3yLGHBxBJn0jN6U8+35+fdEx+nAvGYMEgzxMF2iq+GYgPg0WzZjSApJ4yEGnGDnnfuUE6h1XGqU9JIkwwqWnKkivFB8eFnNLHBy
+//@game-like b1uiEXpWFtFaGfUiILmW61qLrcmZuE0Fm2W/F6VYWcMODKtNm3r8YUL8zoMWes5gMcD9rnYwRkZ3RPsoxL/WYoN3NVldcB1nbJvlAYoV/Kom2xUZxC8xKFeI
+//@game-like vy3IwNUfQoyQEIeFMhaYLHXKgeOGQPg8gkfCQ4GRdJ8RkSoVeKzs5h04nCjxmeDZOMeq2WdmvdD678b3tFJo4beqbMOGKvi/+PzmQmY/HOMe+XFCJ87WX4Z6
+//@game-like TPOYmPn3fDWuTFYVE2XshqJKABwKvJj5G69Mt6BXHq/+0ok45IPuK5tqgHxckOEbwqfCSj+ZSS/u6o5VGreLEWIDAzwQxmmVNV28m5YpTUT37VjEngwDxb00
+//@game-like nC82GYzrXUjAhYeTdRkJCOMMheUHZK2lq4M9wSn90UZyXAZ42WaXp7nsBW8m0ZX73Il5KTPgKNiHC/eTVhMguHnzV7g1Ei5EgtZz242CiqsjSX2KfT3CApW9
+//@game-like L3ry95WYxAJKqGapNR19lQmzxFXCW/t4msQHESVojZdQocvDDBE+aayGyS6bpmzB0FU+Ob8b2gQNmWyR7ud5UCzw7g61M8q9K/NISh+e1r4YCrIA/KOgJUwz
+//@game-like ho2M0SkmbF5hlD6NRUwJ/+ePGvEysuyo/ibI285R2FwshTJ9PJMJXmQQeIXNjyZqatMqr8Syg5V0lIYJWTvQcb/ergx6hsasKo/V4HUylmL87cv+GVoAs2zV
+//@game-like 2VvaXdjCYuFQJyOeYJ731jk10eXkJRZWpzzhWBt165iBYclOxOTtVQh2XBL4Q0MD1EwnmPNQKsXPsnSVAueha7pjcOZ4gtvo/e5tw6eFV+N9EOxwIVkrRjEL
+//@game-like 80/CNFuGvrmjxtTy5oas4M9cHvVmH0LPdOTVimwfBKDFR1j3gTdbTHwYLdtipQej5+Qpp4LCgTs2B92Pod3Gi3V/HlM+pJvapGzhWzuLu6w6ItRHrGgzTQYy
+//@game-like Ff6gj3UABOUISN2d0uNsi6VVVhluyGZjXzQHMl5OZClcwL4m1WIG+VuKh4q93ttt+YZpMfNZ5zgIbvAoXoRChpktFvYikaNqLRCSHpHmSY5EF5BovvVNnkdI
+//@game-like Na644jbMZ4clhT3PohK4jPyDDzVfuGb6mA6Y2zjUUyNscwHFZskkG/Dj09H/i3PI2Bnbkgkx4c5ni5CGKe98Vor9/wrsSug2Bcd1lcoJqSGmzYIK6CZ/0qDL
+//@game-like KjNiYEA+gnAYcZeoBPl1OJePxQnByuD/7DD2DJp9CJsh9h48g/BKH5mfybhSJv9whJoGQmph/eDz1NCrre6h4a0hFYvJjTlU5sbbEJgXCoLUbeH4NMlPwkum
+//@game-like ISBiqnqF6K8vbVnvLCS1S0EcKsfrva7ykbZNmYxqAdy1JhSXrPzo/UMRIZCEu4ftiG80tfxzldL2ZTcsOM3rTM9L1nARjH0xuBwMdjMqmWnzo8V7Jv37PQa/
+//@game-like l9Rghgt6bXehSKK7KFqDvnJahE2Bp07dUoC921EzwTCE0ueS47ulANm7hXG7fe0Oum1cimdo47fRv/s403RBGZMvFDZvcrbm8B+sPo52dzxC4J2VhiaYYuLc
+//@game-like mi3ex64iN59cObWsKUtZ5p2ba5RfNO5Awv2yjgVZ4WXUpMh5Ft9TsiInNHVtNnM5XoxFdxM5j8tjE4QRL2ZxEIJ5M2eeLX05QvKZrHkqmT+TN2SNCs6dhZSj
+//@game-like gG2ol7KfJ+mRvZ55CY/PGMpYy07K6DuvoqmF5JSIKvuf3NtZKfXnNpMHTYBA3L2k3M8WhjVTTHa+1SKVBpySPy9OA5R/2q6uJTwuDk+bL2DVNh01BAGpGtNs
+//@game-like 3Aj14xXpT0T94HtJlkvr2Tc33eS39uZ0fWVkdCQmVABbWFebnnKvMoAZjKlijzGpgzvfMH4IHsDlPzhv8m/LuU+oUSYAd0DgzMZeFbS6HETMEAG+bE4fsL5d
+//@game-like zMj1aD2eJ8gnnFrfh0H4qiiSsz05L/xhKwrpDI1kFUabph5Qngxz0tbHrFB2bqBGsigjp17LXP4y2Gro8DqYG4lGrj3fdRPh2z2jQMp7duN2Nwfbz5l4nwPe
+//@game-like 1NxYd8i7ePWta6vuuE8N5kL9g/th9JChVhtqLsoCCmRL63lECqqbzDzq+kvWaN08FVmytmRBWJ2Slxd83wbCY1cF38QLd26urbjx3iRjm8z7jVQa7wrb2CdE
+//@game-like v+O9yBR6OQAOw+8wqEXlSAVfvZyXYXEMsXF/EK9InL+xF2WP5mRfuEiQOFP4g8as4eBqGVj2GyVwBEmcc+zik8ixF+YmZl48Rfya1ptl5pqlhpddCEq5K5iL
+//@game-like c6fii2Q1VvmbrVSgKO+/4NrL5mqvDuwkf7VdrQ/W0eUAO/G83MmSPaT2WbJ/gOP8KaAK/ge+PBTqidATzgayVRrfK5mtm/RQ4A4SpWqkpyd5UHHP8iv4aeiU
+//@game-like DpJyFIiH6lDsxo0ZEmTwunhoiZMqdv9LMeH9TvB+jRGOHLfTzSiM66qNSP3FzklAjicd2A+xPreUXCKXEqwqT6S05z8BQFujRqPAPI7gTdaTIYxVj1O+LqAQ
+//@game-like zDD2xqZRuRztOSPZNy+GjU8WcBKIbpiCIY8yUtP57tQe65FEAVyBm4BlnsmaZsuq9/e09mIdpXSJv/PRTFN1V+EtnVsuA5VHf4YcOlz4a/OXcmicfqHv1bVW
+//@game-like GXatxvFKyigM+WjO2Jl10b6Z9QfWHQawWzxgLdD9ZJ2Yp25TehxNUfd2qWo4/qR6bA7p5HFxnK2dVwMqQgmgAZw7xYb/bbnAxIOrSWdDa27FD4Z2TRLJRFr8
+//@game-like ACGqayfQi4jaaBJYrohQ6Gmi4yKo7nf8G319Zx1HZI0ySOQPgVDMYGMPmIvK4LkBXurmuupcMHQeD7aHUA2e++dbdP2jN0lZ84gBtq2RdU78B8z9Dlh5SDqQ
+//@game-like 7THH0JI0sGKwHNECtyZkP6XseWZPzBWZhARE463VbCceF+jDLUPuaF5mBzPZ93m94Uz4HzluS6HJGA3l16etSelhaminMQDgjNkWw5IYEDmWVr6XgZ1DE5xj
+//@game-like FLRESLQTLPs/96vO3ioCu0Qhz5ql3h3Cwb/y2FnbjzfMbX5xRfO41nkOKoK5ee0iS9dppKF/VZvvbRmspLOjuD38z4du6vajolrCFfQZCDOCi9ANtLw5i2oy
+//@game-like AHgJ9Q/qVsZCylFJl2ZwyrrT8aqAQxf2PmMykx725SwYknnPzhTiuMUI5B0pGmR9Vf7WnIXKPH+Mbkm37mtWxl2RMasd/5++tOQ6c3BliwKAcK5K5jg7DZQB
+//@game-like 9lVbQWunSf/T+Pf4ZfS8i8SlVvQUfaIJfNlGXKU+J26ebbl0e5fl20u9L6AZzVBIUCvXj2InZ6cy4iQsQO8x8FoT2VkUyxA49guNXvfSGsPOj6VT4+vvKvXk
+//@game-like LuRD5eZv6mHQr0DwvR1XHvBAUY+yWrIFCriWey/1GlhLJtbMKjEbKJr/5z0ex4xqzd9UA7rK/88ns4d1uoSrc3A578G3qj+ajxRnKi478y2mqm9Xs8WS1E8D
+//@game-like OdfQx+Dh8UUU+g/9Do65T6c0L0HRnJPSagAaU/UkEShfF2gw2io2ZFbPvS0xpMTgIz6Qel2lByVfi9FZ/fraInp//0ymYEDyvYy1wki3GgqET/9Ap7c8KXXe
+//@game-like g8QZttugEma4O3tmcuBb+4GRxLJR77Vp4joCuucX6LveanZljiVx9ui583HZtqXPzYMOWQckeBOAfZB/JHwSSgDS3Q1HpBQOiUm8iVaBZdqFS/k925FIgIYi
+//@game-like Bg2e4REiX/Z/JPGqNrLfmapLRSWMH63K7Zyepj8ttw2QX3bsxSGrWOVVn1EsAJd6aqcpG8e+P6KI0bfn5iGjYIY5XGMRFBzHXj3slW1evXYBggiclMYAjXYc
+//@game-like S+YWwAnC87bb15DlvbF6hRDCRTjFRgVWKb15uHcNpxoXTXQ5+0F+pOHaMKDN1LarUlH9ZuIUZedCRLcvrPJ4ahWkBoXqwCoINLYP+smTfj5peKYndyxcrsbS
+//@game-like 9JyqCGOoamE6Pi1oL/3vtgcf6ntF6+WwcpOhwjN3xNEisaGf8w5nPsrj0tvneIW4euFL3Kv8mGacCXGUZumFYl8vXglYDO8tsyefqg5/iZxZiFuxBqgKsDRJ
+//@game-like tdYFe0baCmi78p9t21FCuppeLQFpx/yKW4T3xJzdFh4ORYMh7Vv6HiiXUnR/9xu2oKIeAeVujpLn3K28COw2s/axTMyXUTf/gFBrJyO/cz9LZM5kAx7nFxh3
+//@game-like 2qEFiqGXD8L/yPWALxb65g4DgGQWY715HAfJzO2L+jdTxAsTUkjtkxd9lN+L31GcNCWBl4fpcwHY1h9PO+ATJA503nlHVO7oldANgbfbczJ3a0sm4fqrVuSP
+//@game-like L+jHWHbx0KfD8VNqkgfRSqAj5M/CQLSuhEdI/G4zut5Il9TQaIA3Yh4U9llTk69eow9BcB90X/lzK6aaWMxgsos+rICHfEKMcEKf2y2rExbsxzyL6luzfGbx
+//@game-like 1sCJHGv/tKC2qsJO7MjBIZx0JljCiFo11v+RwqiInDpZomgoF0DqrRrF8iqXquxA6EgGA1nFzaEycWIJTtotyxiBrb/OBig6K5XG6n7XoPKVrIfLwxkvXc/0
+//@game-like /TF7TjQOd2CV7NOiskMT8vicJAnwKFdanmnOwOn6aAZkXqTL8rO8XLgiGecm9iwh8WGCfUekwWCZ/UB7TU2UyQz4JqXJWjS/ebFj5pE3I9j56NZ7yJhwHN2Q
+//@game-like 3bDGuvUBbGqNY1LWISoFKKm7HxX1sNQr5D5Mrtt/Pnq5CrCK3BYgDfD+k/pAyQCzqnfS6lGeb9Gw55iOVMfXXlF3UK8RjFGPIxZPABVI8Odby4hUPa45HR/w
+//@game-like nV5hg/9GXHNbt/lw5wbKMf0mOShVSneHJ5p5ctcycGTvU90rUPNq/Wao04b3EDgbM0eFw8VbadUgF4/HginGFMlRyZMnUMCm0qUOnnr3q6EMb+tO0FjGWy+M
+//@game-like zTY3cfaoMyMV6pH2Cddg7cKmvQ0Hm5wd7iVo+JhzhlAEA/AAlODgc+aAKT2JG0m4SdrPMHKEHYYznpqxo+AvLD5byu2JpteWQoCNmk6asr6W4NIjqL+H/P2q
+//@game-like UrWF9c7hr/6sThGKWSgr8DjGzzgcaisH/Lj8bKu9DOt+qhE6Z4eLQK3FG/AS4YAIghaf5ezY8tcvwI2Se7v305hkqg/772chXJPQ89nSBhnPrTBXkGNqRxvM
+//@game-like wRP8/5Kp3YZ1uBaDJdmAHhtLzF0c2/bZIzLsSh20ctsD1kZSO+sa4qiMf+c7r6RQac7wGfss19cPMpq0EyRrjilblg6jRac80NCls74lL1mkrD4M2edv6Lh/
+//@game-like Zkgg1G3GeAOc1C7MT4hUIj2/Q2zWLPuOPzhIWLUSlUNwbqHYFsYUJelj2zUEz3prN89QeYq4YMaK7J6Uhx9vUw/AkwMRM2it2uODNuGlJhlBt4jrZrtAVscG
+//@game-like wMD/26eMAcxU/p6fyuNmRVJcmOKuHrYbbA2cEWPGQYasVpZw/3Q0dqnNXbrhPGkqUjOulrUweTKX0jz4VUcSBR1+uFi3SmYfMId5zo4ZvYfNFSWx7ry1sK2i
+//@game-like nCNKw/EfKGVIu8qXWQDBkcHYz+E2i/jXRmEtzC7ARNrClfMRIEXf5uV78pPmjrtQXWOTEnh55KAGcsiJTrhFVTZNJlhmr3phocgUUBHt4VtUSGdOF7b9fEY0
+//@game-like u8OH3rXJVUJrdomLlaADlWS6xdqlnpyxwt2rBna3b1JOgZofOw3RLm6McqdshP16aBq9rYmvmbVzkP/DE68BfB+VoNgV4iQ0Z0QIZDkyfJ4Q+/MdmvzIDDn3
+//@game-like vEJsOGtztiiAnL0Yt+5tyjiM5IaYIChrGEmQgvVuX1PFS2JicPUQhi4OyFjlnhqAF39ISXIwjZKpEDeXLf2z+Ey84Wnc2zIIeqZOV0nSMzSARfhez30ulvZs
+//@game-like HwK/qit3Zex1JovJgyEFHHBkLIx9P44wBmlviewJy/MOQJ0MSr1gPntIysLOdlR4LzapM193YwhMtiELFAKk1TK7/MGz0f7ExGi3zJFt0RrZDppGxIlXyDKR
+//@game-like hGnH5xjydoveFduQyJ0/uATm0/5wQmL47mM2NQhlvuiCatrEdFmFajOoUD5lyj91PXpOCVo0TFGUJX9J/t9S51BKHrNXFzU28B8OXTFhtn03xrmz9ZFuMXar
+//@game-like FX+oUz+LT2POk+4vSlzZdjYRLUbbTNc1GcELOcIWS0aoEOz7hpAwtU1ni2Q5FTdyNiUS7i9HxbpAPT2WGnELHB4bxzo1HsfpK/6COlfVAPDC9LSA37+vqcOj
+//@game-like KJtUQqjevtNzTtEjank8iwOUBF5Sib080P2Gzb/GRS/Oi4vkK2Mifu9L0tv4eifbjTuy8GSxqXJyfgHRCx+Uw7JvW/h1YAL8M8IBMZ5TEOojINvTHaqXCxTX
+//@game-like v6OV3isajA0GXMyQtgIJlfRs4tvdG8QvAZQYlwGIuO54ovtpLcHS9xzwYrPfNQ7Zh4pr+RMdXBZXYtdBbr9wzriTIeOIgFKoPGT8Tkte4ubTEgBRnI+yI8pI
+//@game-like vEcSEpz2sMhhdMk7YYfeygo9/gu4fpGhpgAgWGcmEHTqw4a4Sc6NS3cZx1lN5ztANAfuWFjbe9RldF95kSQwiewbtFlyO9M5jOFH7gpEQxkM/VCuW2N8lY4e
+//@game-like NKxe/WJyjJPIVo3UmHMOu9OgSwYEt5U3/v2f77wWStcZEd3q1ugAje3WWt/0V6az44rEBBvBIB1pkQKBX221pW2sH8F0QJt7x29B7HhT8UKIrMD8HKkeoZbT
+//@game-like fZ9fG3yyoJyr+v5QUXMU9V5iJVJsTM2lXsWfXY1TOMqeRBOfnHIg4ki5Mk61WaltPDQUhibtW9H69bpCo7TSz/dFTTM/mE3n5kssn1OurVF4td+mMj2O4GvS
+//@game-like 4IK1sSgqPKkCjI6wvuXEREedAK/KQ4mvzMDt7NVDRfIrntDL0KAbWE5f6uY+eoWO2sqkiqNubcEbDXuoXD7pZPuUJlZfuGPtSbef/aJ6bwyULSflrxODdYlZ
+//@game-like 2sxDO6eI7FKNBkNrwj415KzTN7ha05F0MZ62vGa2TG95NyNGNZNTpXFvpr6Ek4wIPXZfcYpESF4THgg3P5/A2LNKEthUYBNPjmC7fcYfALaIgCC4ssLEThvv
+//@game-like 5aAw30Ls1fD1jJRC7IOECGx/b6l/kO9W4epyAAaWOlKnMMv7m+n4xQ/dnIr+9Z0kK4RAM/clZX1sWriUubdLydwm1EWOTetnJVnIjswHm+rVTMpqFh1Jqm7d
+//@game-like V1BX+KtrEGTblKHJ2BXQ1smtz1uwwn5R/kmZ0Eet4bA7yOw7dUyFHORaRWkaEvN+fBln9GjyJHsOyoi0I6n2o+k0oZoGaLBWmyUMPTaFNpId5Y8OZH1fi/rF
+//@game-like iCteiKuPZTcsZ1tdM7WdJEWz8lSrmS6+lksOYTLBMWH4E6Q67GehlBZl/6KvnFbz414nITruyI32mkjLEycjpliAo73E94wJwvtMdjuuJ8ylCYf6osKIgJUh
+//@game-like U+qROaB3zjjUYILlzPChcbSuDoG/roIGKwtO2fXCM3FzNKYk5Z+NsNbidhGl4aoUfF7MgVRJsvZToUVQm3t7wg7iynEWnCa3nG2SOZ+Tiq3wBk3CfNPeIkkY
+//@game-like png2w5y9/KyUMuShDJaSltCAmZaYgwa7nky1q9RWI/MJ38PIjpW+ZHd/bqf5Px2FR+zHjzv4+Q1PFP0qkR66Ti0Z91DfrQc30p4dy+36Z2Inssu8tNfwwHKE
+//@game-like YpoE39Nd/HoFhl2o4sPMQiUNOtc2yXrl7TfqwomSrqYZL6YWd50zMa/5P8bnvGdFE7xXhvasTsxDp+4eF6lp8fMv6bzr7Yl42mGesm+nIVg8O+IgRblr/8/O
+//@game-like Mw5BXl6+XXXRqoj2S0WTflOHg+nUG5VwMlLG+0iLBrPmmhVtm1S2jT7mDOGBq4u5rv5SIE8At/hrw/lgsTA0XzqIt9lP/evW87jGFBMUrssRDzz5dcPzJRop
+//@game-like hPeGWcLuYiXcVejhPT+s3MZhd3mH7cR/XN13IsS1v13JQXU4gUnKUzWcQ52sUomPEqpNt14O36F9izKW6fdnzT5dZXS3Q2UMvQ5iMtZNWmwjRk9CEcKc4IFq
+//@game-like Y+069urHjpvDcGPvdFgE5akAdDwOPSGnFSrVj9nTmXmTE62soMbh5h+GE5nnprETBMFYYhz9RfoAVZzWO69KCoWHUw2x+QkWZs5ztqcg7LoDHtjSI8Gf5hqr
+//@game-like WxnSmg/oIrM6rZqK07d0Up4RWZ6oW4e02MnsuzrQRG0v7ZQBsqAJt2XFGXdl1iqJHk37EtYBDar3vFImGI3WyQiA2Kt9Id8skGrNF3RFQgr9SqRkPZnPbrGa
+//@game-like X4lytSqYIszuWn1wb/juJ4/pDC4YNhClokzJoSrVqIJRd2Bgaprihc37PK4gvM92TATAf3zY/WfEr8k+jSn4C49KEMvbk/VGGJoPR4d/TJy5fVvGnVnA77yQ
+//@game-like ZW+eMvhqatjvor7eMdhDn9ugVAqTVAxiYh9dNIx56OHVK4QfHYZudp6eODbWWJtSdzi2khMAQ07KuaR+vp52Hh/7xH8FckJ/6IdDosPKgBnjsUJzNApBM1Dl
+//@game-like xJLtTU4Ty2IUiZ15of1Bo1I4HIdhx6NhsbfioPqxyS590CHqFKBNbRfvleFhnzlPFRXtt8L1X5ILVQpGAcEC4hCDIaJetfap1NN6dDPIs5Ka3xyyPFVhX4Wh
+//@game-like /TuWHzKuUD5j+QhfDdjPsWzYrgCvfUExYKL1+wrE2ZDDFUKt0npj51d/rcnb0ftEaThfj6CDLwL6DxnL5XhUUAsQKb2mpnpp7bBrHKRha5OdIUTzkv/8JlCh
+//@game-like pQEthMuBSpYSbv168bd3YUOsadG9493qT1aGs22LYCfaMUA64tjm+yrYAf5RvLs7U/76LnTkBYIPlwW5//qygRjGyrb89TRLFabPLVv65qEn0W2DbC+IJs19
+//@game-like M8CqUJP0fDW5MsMT57LlZJsEL5lzAyii8smqIy41y+uCpqKjKXDR4ZOc8AY2EHqTyHOThC9C4PA8GZWUhJm5X39lAJ5Mg5vSCX7+Ox5DUP+4y3X/bWWvPdRd
+//@game-like 6u3N5Tqwr0Igi7ly3/w4BfrFHAw5gMihPPGdSKkcT5+ZMMux3Vqye7pBtlEoxUj9kLDwtnDRRI6PvVavxGo4dnPv0M0Aaylkz1pXIFLcGGIr/c6QTP42QNSD
+//@game-like jk4DHmyy+EOwrpijEKHUhh+iBXe6UqXht7dsY+dUmbm3aWMPmEkYSeI7SbfyiyjfOxrwjMQD2hBuR0lQ/RBJrOtlLx6n6wf13eZR4UaqKT/zb63dQ7aum+zM
+//@game-like V3XrSnNdLwedgRyKVSXpAQfxFEs0UihF0E7FBip1Ch5LxRAbOufhuahoLAxAYWlz8iSTf9zc9fTYLbIlJdukqjnNwE79N3AO/3mGZOL+MJ1Z9G0JGmgj0ZOC
+//@game-like F2RYypL+R7yO6lCUMzNo7JHbeA1dvEhOK8G8iU8jrACnn6s7JzzRsp0MCXtOEJyA3IE158OpiZK5rtYgqeHXnPzrK3hBfg4gRBLw5SVQ3z6XhB/kTmyrRmM1
+//@game-like x8DO1ZETp4zLPpQQrYXreKD0Xl4p3/JuFb6nmxTEEg1iJ0lGMHKUUomRnjNXeeV1ycxfCjuDo4I5xhKLi4uFIed72Tl3fcassU5ErpnMHQERhnf6PreiHzOV
+//@game-like dgFuiewJ3CIBtvnL8oKgDpwIROyXrkU45togWhIk8/nC//b8FsxiNZyrYB5uMsNiNofGcKR2lwnmjIltC65gB6IHuM1pcgYwSJiU/1MJV3OpvqSpVr4HSbw1
+//@game-like gBGGQV4IcYuK7J6A36HY17bFZPjClXbvKFWcPtf4ipDhUo7gFEFygY5UObzqClBjqu1Puaog3+V4iO7O2QJbQi50H9wr8IrUDT3iDwwpizKdvCk8mr6xYPu5
+//@game-like 2CtzVntd8YHXuYZXW3rYNRzdFMf7rW/x35rkiNmTMqlU4VuoBa/AU5Z060dzQni9uTfrEwyPQ4RZTG2rzo8bQgJKL0an6PDtKJrC3NWEdUnjmzq0cemmCHdd
+//@game-like rN+hRP+lMAHhVvBAW9sCdwuNyATNsXeO8TmsGGXCix2ZV7P1h78qWm9LHX6tf5gkZ4Op1bMexRagUsp0FIMDLk7LC5j5cPXcGm5SDo+KaYbWpItR2xh0PIDL
+//@game-like g3CL0hA4hn8wzzIkVGWjOEXzpQ6pts25sU5+Dac/4CtAUNgtVZ3Y+0VuK0R8N6UBIfyaBFriQo0WKb8U8/z9kVlYDJZk7eOmctDDcQpYP43dmDVNqg7vlgIq
+//@game-like gVikFgPdY9FNA8Q2zVsmr/QXSVuCUfmNp35bTWHLtJK75qYaRT2WODwbqAzec/AyREOxEAyQqQerBmiF62BKpZY2D66XLt2AbdA8yapoKrqryh7H9jqaNVU4
+//@game-like bo/uqNR3t7DGcvEYnLPfkKGithUS7pnCV2F1riH7uwvubIBH+PfQvl/LJBADkRRmocVRINpgZBsNRLMB41QL9slYqsidJvGyE+tewzGp/T3+rcMvcU6MnkZU
+//@game-like Q/cbek8rfqijQtVhSXOLDpodoIJfX1joDCDhIuyuxtF69m6szsg35nfoQ0BXJWcQDvtMejW0vyUJRr0Oh9rtnF8sJwJPNgMVx12KFcZc8Di7GCz3lTLlysDm
+//@game-like AYW6v+bfMdWlvTp/OHpU/cSr7hX5h/az1zt8A6EO7fREQGrnzSaZ4Nk/fndWoQHQ8GPbgD7M1g95l58/VDnN5F0Y9ZeDZr8CycQTNfTKd2vg42dguaU+630N
+//@game-like RMbFwI9G35+6B3gL/dfZ0/IXYiczOu1j+wPbAl2bJzcCA3B3zZE/1Rf7YF4F3ZyOrM88sPJafP2nN07BY/cpbQEtMkHSW2HxyaHBBuSBitAid7qlpBbgnr6S
+//@game-like MODYcmtjRZrUnFBP/2A0KS2PTxLcLEqLZdtSA4Ct/wEAZFuOTN1VcavmjnBRFF9Zj0EuZFuU8DD7Z6kJ/ZpbtqHt4Mru3adTbpZX8uMdiAeKFCJLpizGZr/u
+//@game-like DIeSwJSdJWRiqIvKCA1Hv4wEnspSCB0AQb4QEjckeySvbJix/IDr1UUUJjNcK7oZwytdvNvADHP2VQvwCv4HJYAQjbD9oHy3DsIH1eQuFQ5pTT7Ns59ieGbP
+//@game-like QuBawxCpS720HM62Tr9/KAnlFyHoBXCrXZpL3uf6oGQQytsoxwNzm4V/tCwf73Hhjpn8jez47/mDSMn8HUkh5HZWFFVeSilbeJBoDlILf40Juxk735H862UB
+//@game-like y1orHrgI3TyqKrMWSoia/x0emxPGBTo1n74IZrkHzzbIJhpvLutqzUj7LSPTx/MijDrUj9IE2k60giwWOauuDjsvmRhuNdSKm+l+pIP52RK1ASHSRJ6dqIL9
+//@game-like I4U2Aw6xql2/uIG21zCpW7MiqXM4IfLw+NZtO1S3b/HaG4X5Eqo07UEqq5z+RnDW53/zzhtMWH5Dpnq5FuNMmTFuwsdDt3rZzWTaHm4vz1g2aeY8BS6//c0p
+//@game-like aN3G7vx1AgrimD9MICJ1zU7NcS1GWwTDeBbHNmx6EI6I9CpLtOfO2avUB2j7/AYWBOOIOlKSidrxCb5EYQmnjAzWebUxKM/psx3fjA9GtbgGe/bOjIFvR64V
+//@game-like xUG86uTpWeCQWjZAgkhD17hLJ4VeIMnCgPM1qyYfFtE9nStC1m/qbMFLqkL2RV7id8yJQ+UqIy9QcibJp4JTCsb+40qMKygN5+mW7xe/3dbPkYmiG8ETvUQO
+//@game-like +Fn9JVSkm+zgK+osynBHoPhL5Vu0Sb+BgaQ+aFWZE4LkiQVwKIAUv2IxlvKTrLSe2pvQ0NLrruDfkCCXC3SPwyO2OIBr0v6R72pDBtrVoVxxAjH9xdaW8hoN
+//@game-like hRf6rdHn+DbDXOIeYxYBZnJsqs9+FhOl/LnZuIAQcUaM7GFo5aTyCC+CPqJvLOKsb+WeX/8D89dLMxjDGN0gjNH+CHWvyum9uW2DsH3v1GzMus1rd85c4fxc
+//@game-like 5tQ9RrGcR7O3ybRJgjOYQfAR40tLOT9lo8M+otPygYK2mBNezCsB+uzV0fNKXaZUEIhvhKTb99k2L3xu5kPgQpWb598CAiTzKqqOgCzjRNrqOD3J+R7lkDPJ
+//@game-like UIvaVZ2X1fS6E1MMvMoHZ80dVp7lYVjo9CJauir5i2CQto3YkMy9jhtBv90WVcrs04kfG8D2igLOntnv5j8cSab4j/R0aZNWS4RX23+sTIq4nYc96z//lxN7
+//@game-like tR51PbpYbMXhsrfrUiIOwLtMGeEDnzPajeRU+vtIbmhje7lUnrdx8N52PqmxWcw8vLFWE4mA9AjnP65vf03hn6yRfTn8JsInINPbxhXV0zDisvoPo4bAnYME
+//@game-like 6M0PZW3CniaaTloIyGm+7Rp1LxTHapDj8eBLB6TFFWGT+fNLLWaK8lqjHSBk3Ft7DjRAbPMNzP5IJ9CgpsAdisFDvFAxiT7o1htbEtOiu9dBVDdfrFfaQl1P
+//@game-like Wl1uFVC6TdfG1b1tyxWhJJMwDu/Eqr8VSPZhajD5AfphiKRCO7Oush0uc4XVfpZt/W15FB0ZmE2GvhCakYk/OXwprXDEhM0UPOAMietno+tgdZNcru15FbuM
+//@game-like +xH7VetrY7mQwB2uJsi9rCcxzvy6RQdP/oWDxAYlmk9JuAmfzvh21CTiw2peFhW43xauQCrqr0eJU2jkIWhkUyXJ/3Uk2lx6l6lDJpbe85nck2UArGJeV/32
+//@game-like 1w9r6EnFh5B9cxsXEC0W/dyM3V2+l9SOwkFs1RxH2CCQiLzJ+sX3EqQZmbPRFVvYpDMmYD8oorJFuorMrZH3T2Op3liRTEEe1vSyS8/dLtp8ptkzVsuOXNVp
+//@game-like Qn8P1uEJf/g98M7GUvfX8jtqCA/RGnjD0PrjsqI60eKxgLVIYTgN6qFFrpp0xJed1wD0VGmz6CsGhF7u//tYAevtr5PxqcMxGr0o4xZ08KMPRWU+kbWOl/eQ
+//@game-like wCDwrx9eguW/LbU8g8EaF9dQ+IXa5FAiFVCUYPZ17DzWVU5rVdszcUxBkwXAF+YWCM+ZTIn2CqlQ8rJ3f5JcWnAbx0sKvUeWq8XsS/TMJSMIkZGvDnXi023N
+//@game-like VnkebfNTjD+BC3H4wqG3JtLiqjIML4N/Sn48T1Mz8wBaqWYwAtyT24FGEuCTYWit5jaTilXqbrrYXeRNcKcKSOKCZ+nIgUg4vbIIznK0Gu/9fJ3CTG9t+y3E
+//@game-like v33ty2C/syQ0HAO/EoJQnftI5h/zYws5P/kG64eeUuevVglr8bHW7A2uCDxID0KFubPXQqPxFfspR4rBgAyJ/uYB67YM8x4t+w6+U1v0ClJbYK/n75Ni8yPZ
+//@game-like MphHPmTUizzI000OD9jXDQL2GMoYdKK2FyK8iERWFyihMUPqRKGFkI3MXckrhEyez1R9GCWl3y5huX7TSkCeGl6ycEax5GkzihuG83BvAX0CHnhvUOkppYZc
+//@game-like q942sdbhfgy0nhdjV3MoRVu0esVJ/orlFcfVqru7GGHbsEmq9BNDBKLdfhigQARg8pGfJ0BUHYzjpzJaLDy1uMpUeMapKs8+xHXWnzAF2KA8JXE1H/II9cut
+//@game-like DU3YIwKo2zI50ig+4Jr8OZn4hsCQWZfKOtE7Fkxf4tb8pNJFh1SVnatIn//3Wyk2B2fpiQIb3/J/3OTMmYsUKLSVYdQROL5GrvNPky1Uj6rze93w/gVqpJds
+//@game-like VzuD48Cs4Z2ICNhVZIev64UDB6uui0Sc2YS+q7tvireS+gH2rwbjLHhE9glnQp6H96aRZB3tUm9REq6zJX7c8sFbFhR9qM+0HEmStR2XDlaEfLDvk+dJ6suS
+//@game-like RRkmKTAiV0E3IRYR66yxvo0P0Rpnn5RhjfKwxv8GI3JfixLowerUpUqNIOxHviwWxnPcxAWSZ5Sikenc/dACd2KYTkHV+4ANqle12ZYosrVGT/5DgNkk6KA0
+//@game-like B6TSFQEigODx3kM7nP8YIKrYSUZZ1B8A6OYCd657Ewyx9MbHj/HNByOxLJIMpb+Yq9YatAU0qyS3A+ywSCYC1/EJJrNO3MQUVosVOBnwc/E9xrLpBxGS6zz+
+//@game-like KxBhqhf9s3pCKZ7ZBliq3m675EF5YDNa+AfBmOui5IVYNQBfJBfpm5E9tMM1UxdG3yX3k2Rd+sVoictuc3Z3btCejV/yEUjkmemMgEM2Tdm5lt6gKA6F7COm
+//@game-like NqL3axpaemU776ytVjBT3hnjs862cvWMe7RO/ic4vMfw2DB0IUKKW8p61/Fn7VErwP091E/N5hyjGQRxJxzPknAko60A47iJuupkZ9/WuWxEb26jxRBxom8N
+//@game-like uQOO62ggb1acXnKvJpgsk8ywdefCfcPZiJr0qVCURLOrVT8NiRFfl9TnRCDOAfGLbI3/Cerc+BgNohtLPFPI09XG/7sgyjzFkkkmF1xDLcJgINUGlvgx6yfb
+//@game-like Qzxtya8Xc0zBL76KWDGMAOgG6E/f5pcA0gTPj1zU575JOJLAfCa6s0vCo7tZb+rQeofScHhWyc8HuatmqBfgigv+iqCMDRRqdOyFvUEHzO3yFUnrOxnnl6qq
+//@game-like YAq1kNwaD/pVQ48xQmrnOuJsG/HBM6EoII4gDwNXDWcB1WEOQ/p0ssyFya1qZjrm21HjqDt/FuN6Rz8PVNz6v3t4/PNFVQSDH2TswXCO5ZAw+AcZ9QIpWpdk
+//@game-like 1MuFBpVtS/eSznEui8eC0Ylx+RHpnn8nXBjgfUaPXBs29bfMoHYTuEc5uBoAmybPt0XWBVd8qV/419269RtHfklsbziTkXE3RZ0RK00RZz3GHS5zvikIrdEA
+//@game-like OLIxEWHiIYq8L3hd51Bi7lK77H/GhfbfY2OpCHGncA2jmxzm25E/Ty3Z6fPvaQuz8KxPMdOvgcv2f/gZ7Ay7cdwB7lZ6sXoefXKEdbkvD/UitxhS57WDg/Z1
+//@game-like 7a2c4ASUckEEF2/+fr/mnZXx02qwJoyyvv0updeqIKbJ/wj7mzwrJz4KHBXyLYOVW2uEizJ8IBgWzoVS1Am3b1Co23WBACxNo6bn4VRNCdmnA86qvzf7ApHa
+//@game-like pZipOTQ31AIV0AJifFJJxh3QIqx2SHRlZCXOga2G9PkLBrjDA72Z/xlIIjO8WuE1PVU/kupbxHQJHZX5/2Jl/cRaI1bqpIya61e/a0qJuHLPqtxbbESmoY/t
+//@game-like 9JIgDAfN6lVLVWg/dDsr3dHYZpsTFXKmfv/uAEsbfsmaCpEJ59aDe379DNnrIwGOBPuyy0ZKM3N3QdqBwu6DzReqQsJJ7q268fslCeiLqH3X/tKEQTVGKDB8
+//@game-like GcKFRGsxaK3gquDu/NMO2YCrGvIcdBWl/Yi+jZ657tPJPFbWPuY1oih2U4BAeYZ+7qUrLidFCpBIyQB3Wpyw4u4dqHN4TQFX994bh3qdgM4xjs/KjEIUVsyk
+//@game-like j4az2Gdg5TT8vV0C1kwwXIYbmhvIDxO2KHJN2RAh2Uou2hu3ttXvKrlLR+NoyV9gikUjtSxHPewzIYldKWng4dgI+4yejjfBpZK9gtv0vXlc8zz8FPoh4/58
+//@game-like lOcxqMNGhPmIWo5uhsv3expp6H+f4M78mqpAlQ9iJwFyocnbcbkX+7AC99Ol2WGlydVUPboRybdXUm3BpVBFwZgxNrI5yDrcpYFWpYRbAvTMr8GB+i0SUdnP
+//@game-like AHcX8lPZfeqnNJobavXbzYU4GEFnowbmuPO0lbfYKlfukTkldMA+MW3znYNKYqRGrRqJcULCjJ36ox7Q13fJhF43YiMQFbDobdJauScX3hF/fAY5SS6tjVYY
+//@game-like 4hB0Wtasdi2cC82rD15ZA4pwKY+ToMe4eCSPYPNcww3VRXPliig4bw7PqtlxkLdG4i4DdZbD0n4QQ9JCNQ5DicalhY2NfGOCUJbd82JISopbK/iZCaSSOccI
+//@game-like Dn6+P0RcehCXlWL63qD6j8pkm9HzSoytUT1M0YNchUc9foOzZjOC1oDlGtg7pErCe3mKYmSYbFEjI6inISnND+Bl5xIkxfJi6Mz4YS0H9JcpIeUEgOQiBDSN
+//@game-like eG9+XJT5jnvQCXxhIspQOq+ecBeNhCv6bT6Td6CM/JeijH1CDg0YI6xtu4NYTtnHweATUkfD0U0XsS1hu6aYR5dSMqRxftwGla4TtmQUEVKaBrpScjsNf8g2
+//@game-like 5wyXjFM7kDQC2lMpt2sktCgWjsCxeCZRnfL9Cq4fNHrccxAegzXrZgNORFIrVsFbHxFGqsuA96JJf6KarVXHlVD3kJNkaz4qN/MDwEVEiaAft1ti9jf0B1SN
+//@game-like d8YLltHi9d6IcNu/WG80W7TB1yTd2yvsKgxJqvCxhf0DkQW4jKcfSPdZXbKXkUsbwfyYhtycp7KGy8sVlQdbXj/SjlHCaV+RORjplXC2Z8GBziJPcqXaz2t+
+//@game-like 1/4t/NZM3liozUMuSwcjNTqp4w4mJuO4dZNPrbfx+Aefq0sXVBWq1CsIQGqkNgNmFtMP/Z6I013rfvIx8/z/KtrqtEz1O8yI2TRtSxobjiyV0o2lHjLx74KX
+//@game-like hkhXtYs6bqu5AR+pH7RfbzoF4xXRFlv8iqZtzzMLGXDvpFnaIO8bfofAmeXyWpJJxPUbXpHyMjO1m7fQkJ/NPWI7bCUw5eXZfkuYjT31/2o+wvZDyxvRJWWP
+//@game-like Uuk44nNYvkZP4/pfqW6ao+2LEZSCND0OIyZmsbM7p4BiM69leC18ZCnXD5dD9kctYKDWTE+tkeeMCPmVVE6twX69j1pNj1KsEw+ZMN91mD57dH8ah3Qlfa8s
+//@game-like PWQOllT42aKJKl3LcVa0noCsD5VpNlz2c8x8QWNfBD9gi5MFOvmcQLy2zdC9Gc//k+EEy6xTegZbqcEt43V/CaNVYupQXN2BT5yR74NY6vj2BCqwndwEguxM
+//@game-like ahPmbmICh6SrlOZ1hwSIVp/cxPH3HQiTyb/RqEIq3IFIclGULlti3ZkHlKIkPqdL4etU9CZrBA8weS/9xTHW41j5JG3x59o0iNaa5QftmMGc2enhLAAFtXAK
+//@game-like 96xCaE7onumVL7KnxrlYXfxYPbpZfXGyuYvMHBm9lLiZACSaVnMBrJCIaRPKmlgWaka593zpLjke/ek/Tjk2/ChVCAxgC0rInFISffcaIu53uUHdyQxx+6de
+//@game-like 5f+n0s8grn7x4I81ff73ci6fk4X/XEsGBwTAih9+ZKPlyrxRKtokdBoE2gaTop0CkhplRAGV1g+k+ElsDBB3cFumq1t2V/ke23q2lp4G8CIRzCh3YDE2EjlJ
+//@game-like +lE3z8D3Qarhb5vGPKwc4IrT34L2XucypN9jcDUD+gQ7KjyZms7e/r3PUKoip8cN8A4zbzoG6QQbM+LdwFliKuobUd78jQYGg/b7MamzVG2jtAxARaakpvu2
+//@game-like pKvOqHtJAmjaTYF4refY4rq2IhI+aklssKajCmu28492I/utCs5BH38XWfq8Yv4C3eHt699FDYThZeZD2O70b6Dz8HLM4+R9GvMDV7UcVB1PDyaK0AqGEiEV
+//@game-like lcNWdNTRi3ghNfyQXlCy4dvsM5/Rdjt23LNP+fw1P/JK4chAaMhVLwOX/JVWMgb1VqdgHzWHhAXhgOZyi/B5dPBHs44jef6sxISPiRM4tlGRKcGivM4UERq0
+//@game-like 7hIBCnLwXqZ48UylPsiRSLQty5OmCZHhkJmGyxTu/Ek/NAFB29Cw+mVt+/aMa35bKL3EVgtFx+C2n1+emuGfVktnb0Y9/ulrHpazySHS3u3cg28ITqe5P5cF
+//@game-like kFdjPQX6QuQSWO1SID1Y6ooR89XsTalZDxN2AyiXgFEKH8bIKkM6mUTqXFC968Y8rsOS503ssKi7NblCiYjaajYxaFeSzbL/FwfcOU+4M4+4aNgpqYuX8QhD
+//@game-like bKmwf2f98xsi5NyCpH/3HgworrecQB6gzInhtLMd3cc0dLCig9JFVtaQ8j+U2Qrg1CX9rPfCyJlk/EE+xIGMZEdGE6nQXXNl4vj6xsh53bi4pvH+zSFu0AKV
+//@game-like Yl1YeJKuoo4G0G5uE5E9Ut9l7ON7zq9hlVUABZGLOvndRM9LTACCaDcMXDnlYJAabVoYCH2GkMAexx66Bc2KNYU0kKaERw7adJVh9P1MGGKdptV5QGqHmmbX
+//@game-like Yl1Pzu/hPj3sxkRUVUSWD4TcsDuNVwVc4HsEXVKcqN8biHDgAmVx9+oeQhPS1+FKAgvXuIGTMmiwJC1yjlfN/VDsMCY12dlfUlEuMfFEHBvMz/p1V+ShJPv6
+//@game-like pfGovD+hYzoFKXACNuOqiOKMoXNotVZjez5ml+EsWGsRQLEX0GKo4y98dncY/0YIRm3H4F/MQt86Fo5k85He+x/vXKkxF2JKpniQMCvAUNMQyxvaB0VdvUVK
+//@game-like UvxFwnDl5KF4FwDyP4PW7woWGBaTZ6rijrqChJBQ1GMZodKa4X1RGq6ZFK0BiSTqi1EsvBk+vODf/osPK8O/WNHXE9LJVF+88SaKXb9inrf7so2oU25pfewe
+//@game-like VNwitJGIioCtZb2vaXk+kxlBOFKBrG99FvJ9Ff7fPa0CgPVgJaBgEUxmYgAEhQ72AkR39YuKPwtt6Q/Mjqti8pr26BveJANwThLKn/jjT+XnsZWVwLqwPDtW
+//@game-like svxml9TpOkflV2Qf28tK9Z347p96YvP0AQHvrby9Gavt9JN7MBMCijzSmq996vLexu02Z6nywEoGR6I4M3cNO0kw1+yQ/sdrahiYV+uQ/DE8iDkOyuz+Y3Zq
+//@game-like zjzzWWVe7k3pH0gxUCriAFslMMUkQt47N/8EVl46RV36OGMXxiwC+T6G+t986jaLc/auZiP5fcdBbAMwjYQoyexjgIj25fjLi0v14HIqr8W0ShYeKTz9iOiN
+//@game-like tWTJzu36xbRByC0Vk6mF6WJpo7I+j5Tc4IPBuq/0Dh3LIknQp6lt3cvBGaEuW8j37YgCfJCqt5YgagNWO+avzy5QJeK5xVmNQCB2jke2RE4x3O85+btgkdaZ
+//@game-like vGokJb52vawGjmWApOBo0ScomXoIjBnzgVF6UcbY+gg9MJ6JzGAKq02nmxtIn5+8ctMRrhk6UVRPEY0UobLIwLMfK9lzY24EzSiryglYu39Ecqz1xs8s4Bbv
+//@game-like xxKljnOqcVfnShDqnhEU885gIccaNKxfzFuvhTIzOLdmBbY8A/jNoB/a11zEfX/Vwc8B+0enp3bI/shWNkTUH5NDs7Z+/TG8HIvOJX6c4C3rvpfT/r9K3c5b
+//@game-like zd2kUr6WI4z1U88hpRcOFsdUEfLToKXzsR7UZmbozVhRSB28DzU7zXa261hKT7w8vPG5EAoD4cqu5DnWIUtWurs3mSTEMYjjAGsYxB2x2+tXNrQKcot/xOHR
+//@game-like uch7H1YCa/ZQ/xLj6RDziNs4aJT+hWbf8q0sWsWKjS6bnw9htz+57LhMEoptuz5Wb3NjvnceTwqyKctXm95xXJxpP/VmD8x9VfW3hY48S8FYY/lXrECR9kfy
+//@game-like u+mO1AR4w7HTI9e/YlXhg+ZFapp74RU9qyqs6r0V2lShWsJFpKHU3lqGru3LEDDX1iqQuQbC+eLbKdDEvM15CdYr1XdScY2wmDhe+/s7PfvsMHe/5ffgqoX/
+//@game-like xYt4MXIfhsbffBIl84sPztFjjyVEuilgclmG5xXKGa2547mO6sP4T0+ARYlFaFjW5AVco/cxii5VwByjDt1zwyQo0mcjnYHIrUP/jB+5KRIk2UNR4E79vzYo
+//@game-like GB0/ooEtVp9V08njtzIFQJwlilV1/eWx8+AFcRSXLjLx3H0SWsdmLhb+NqZlN9vEu7hoskZIeGpk7cL/zbyiLxN25Rakq1pYmOylOrI9F3N7G+HiFGgwLivW
+//@game-like iIp/+BSS8aWyda3fTVc4Yw5wl1ktAhrtIE4nwaSIZXzAJ+GH1PXE8P0sdb1U/AEDtjZWw8uhTqbg04fhgHt9sufIV82UYDjy5VyCcT22brMjy9IVP0gFylZa
+//@game-like Iscyps6ajS8ziyB0C3D/KAgW9KQAk6rb7wbfWmLS6Ubvkl9u0/KE/Ulo0NhM7QzwOqtXsjJ7e1e4MBCTlTE5jjIszWOb3BSOdD5h6R2Ov0jeCVhP9dw3lJhd
+//@game-like 27HTUcmDnWP6nd5hvxdaXUUWEdwqoGAeuxurM1gMLrSDVKp5lYy0nwZV9nf/WIUwQeqikkyjnloyYMjznEsNQAa4Ik/pbTUH7LT6wwekOwHkwriElwYuoSVP
+//@game-like u+UhlJ2Mq2s/4/UoSGcWXWPBf3tx6G9y7bgeWn0agIjktei7Vf+s2AbZS6Bivl1q45QXr/cAMUHlzkumxSHr1W+xG39EHTkTOmUv1cN78Lve2S1BCIr5Pgpp
+//@game-like CMuSi1zW6e0xPJWkQLlMhKDLcydObK3e+gcv5+YnLE8dxs2vy57jo/UWLOAkUUZU6W2qcwJURYnFUt4qYKw3B36Vo5h23mF8ayVyPAnE1nKhiovaG9O7hZSX
+//@game-like 7kDQ9Ceh5A0SWqj2KxyhjjKJ+bmIUitMgrg+fx8EZQsT0O8F1x3/JYCz5k07YbKjwxAUbdZHqxgSiKwnZ5Xw2b7LCTKhDpAnfzOJ7Wdvkh3JknbAVD9zt/rW
+//@game-like ootY3T90+2kCgg3iPQFri2mFa9QOMGETddZOwwPDR1ynxil9bZh1QT4uhbvphk5ZDzozpTBsc0s6pQdwA/gb/YVLCCDGLVI00mXDT8nknJ2TkCDjSr9rCC8c
+//@game-like Tu02O6MHhs8kFa7XUOQcg3ofvkw45m6DVqTW8bwQ9dkDVgNseSQksoL510ohbcFu1WJGnIaANS5m+cLhcnIChoJ9VlRR/2F+jSXHm37mdtxYwmqDuhB+Wb9l
+//@game-like hQE2jtzspejb6U4kfzaWV4g17QNfmWsJ/0+UxrXqdR273QsubrcW6CbOKj6v16j5lJ4EUjUn3Rap9wPB3V3H5AhiAkhYsLn266fV56J4ZgVxz9ywMSw2MANF
+//@game-like jjWkLYCcXOC7dhrkcjeZRBkdPPnGgfgW2iwiJkITPqPG4B5p1SweftijU+CuvNtVXPs1sMY/Y/f7Zv7Y8rUfeUJCzpgjth6si55BAp7c6V/bPnCa7nqs1al3
+//@game-like pWx25bPLlr3LteaaezWFLcHwobUhF5mf7YILwb+AFqGnta/1WxRTCJGW1SXf9mCwQnCHJCfkIXNupwebtA+SrblRqGB5heWf8MK31b0uA2RBGX86SQ56ReK7
+//@game-like uwWJgVMjU8jgIZknjnO+ifjI1rTAQ7u3aAto3X78Ey9WezfRv+chZCCeJErOQTYFbawnER9ptj6QWhXTA+rjxg5xEaFgL/69tih9bjqBVHBGMAaoKvpGrwLU
+//@game-like yf1BPi1r68Z6GsxLCl5XzPdrEy7v/rzblLekqv5IbkTGJrdDU7zfwxu6xzoYjv0X86VJ7avYnO6oiKerbKYXlBkLpwhRMsdDOX1S5pIbw9wOKbEWN3n0QXiH
+//@game-like F9ng57ii9EGryf137rlc2e20B9DCO7sGUoluEJGpYNFZTW7f7AFp+XWhDdLv+9eS5U4T7oTgTkT+si80C/yTJXDTatFayUeMXBmRW+xIOspxrBVGnBxcNkBD
+//@game-like FgcDC7QhyGy5JGRZyWP5wsEztvmllB053bGmzaElBs1HhZ5NO6RteqhuSlSeE29198/BXQt72Uo6ihlZaAM3SzCWlr022qQFqFYh4pRjtDbeMowpnLqYQ3iZ
+//@game-like B6iS1ts/rPrfjONCFVb1j1TQw7ljik9LZGlUvA9Td4AbOgczRAUFxgroJrIBDT/2OxuVak/iu4mcEioase4uzgWGLgkXDaCMho97eIu25tevw/CXw0WW9u94
+//@game-like qwhqJvNMwCe7bD/sNJatjzbueygSkKRJcbXoWs/0inEk+KzwgsPI9MOS2IV9LRq0wcMcyAKoAVDbZ3F+NJGCwYxiAdCKz3aMRDMgY6tSMhAxtjoLo9j5e+f9
+//@game-like n2qaohR2xMwjabD/no+yqOh7I9uH0t6RmcchE5UJOQ/ejTvggj92Nmgb5A+o4HNL1y+2gk8wpfHX43fq5VsTfbu6eAprOLM7DtgsC/ndN519FCbB+dbnRyL8
+//@game-like BILwc5zTdXa3fMAo4/RySKzzN70kc7to8xq5VE4Y4u7eZLV4DZiGZxu/AifRPNsdT6GJpg5QpOYjNIogzgqAjqhUppHEwBH7m6OWG19FCNQUzgCfWGxou0HK
+//@game-like hDDLEskFmZjTE80ighU0uRR4R5MbKav7x//3GUIeQxof5CLfa8DYpPizX2ZlSfQMBN+xgN9sUQr3EE+ngfR/w8A/LYxgxdLqwoBt4zJyJNfuEZQkgIjrq4sP
+//@game-like 8VIXoeSGRsLKlkE1TjB6VPiEr5h2rk1umGQ9Bv4ESPzBSQo/iZgcPaGmv+GioW65GAH1eQTWBnBnW0jsmeK/Fhg/8kFzRwb/+f3sU0WjZ4wrIK6Ke5POs9nW
+//@game-like ZnK98Ru42kcCQSZMkIT4lZi7Hga3rFr4YpPdLaJ4qz38XJR5GRUvn1DDzY3ssVYwSbjf6ZwSxbVMWFBCII9SsHO06hplmigvzUIBdWSNJEihqy/0wDH+OQD4
+//@game-like V4zLbQMyKIgnGunzeDEE4fmtrbliuTaaUwCp8NPaX1qu9eGQQzFDBe+TX2JmHBzJUXA/ouZmQ3Kkp9KDf+XLcsE6TCqGlo06Yu29B1sPm5bznHmgO1wzBDBD
+//@game-like 95Yur0gnzsocJrToOVJbOXovi4fjBjnMrxiB7Xwib68fIX0hpNQQ5MQ5Cm9ee2VP9up4xuc1nWoV5glGzT7L5Wa3WSDavnh1ATHPymDCrU1db7INSaehcYLK
+//@game-like 2GeNlVwV33AXpdmC6zSvI7C6WQBKmW7ij4CZXc11AtxSWKDU65KezvFcrl0nCdI9Rztr4ZK4JZV2IjLir3rrewh9j382zUtWxi3k1rVVAbUEGgJYfrceGW2Y
+//@game-like bqmeLnah2vEWoXZ3+D/UqbwgaYQ3JdXqMydfmga06os0ZpWwppBVnwRmLarrWn7ErfXp0npx20vYj1eON1RKNhhN3xuWOtBXxBgPxSX8epzN3F2L/Qzz9uBO
+//@game-like 1oeRtsryDR42xfrKWCLF9C1JPX0GpzkcNm3olCgydOMwhNqsyFnFnEcBy294KcE93E19aDOaKJTem8Eu1hiOvJoaECVBP8+NqIP4m/oUA4F5GWSLTJqsdzfV
+//@game-like lXiu8s1Mb8JA/hJbLDo35QjMYC4v7NJHwmCJt2rrZtQNtZiEqEm5e91wai4JGCyrqcLtnkMfjApXfcqYjXrd6arj7wlM13+yhudb8kb4xnUo5fI1bi4lrBP8
+//@game-like k0HSm4nLh+XhpMIopGoNhgtp/ebzurTdw1dbKUx6jRlzF7u6FtTwCV4WMbNM6oohOy0MV8ASMebl1IcEDZeXR4VyfwzufAwgevvOsXxmFG98QyNgXQH0h9bi
+//@game-like 6JA0JEZtGiKYKeXFk+dskyaE8puYUBHW6fceX1m1HxlwA/hEZun7U6BcxchO++Rcq0zTRvULlZGONEnZYs/U5wOjg1kGJ3tXr6hXk17FI+Z8doCDLZcs91oe
+//@game-like ofeCHlWTPvNXvuWwUvuWPWr24/U3HRlv4weEeD8eZZUKcTe+gF+A3tcxPdoq7AP4ky00bDgKEvHwRpD4nKpx7tMUZe5DWxRAPFxTOpgNx2PJi36btdhzLnsv
+//@game-like MSAGFKQYHyGHk+zFbuq+nrkb9YI/pBlwXMa8mVURglcHUxB36gquZYZz1AxQKHOa+tew35g/1b1vw7xsObJplDGfuoX8n7V8OjoK56HguDai85GQPs9n8u9K
+//@game-like B4FKLFnRZVM1Hf/G8n8rs6MCgAwCjueFb6K27pKChXTBH3ciEugqP8tLI493HUgc/zcr8XSJMMP75KcJ7fEb5+05c9S890jCTSVlA9NaBbbDa+KRVZY5pFGi
+//@game-like +oZgD/jPJhA8CEx0ThkVfajkEUxuHWuZzBmoI/zLVwn/wMNx9A08lTrVjbPs0vMOyDdp76zK63l3UXaIHRmQE0cjpFkmcnRtAFd3cO3SVikk3AS4i9PfRNae
+//@game-like pnfUJQnJ4r5kHU3ghe+PPi/q+z7ioialJDM4b119RpyrCrkS5UHg2o7VDQwlX1uh9k5qa4WuUmqCJyMUo/UlnnALpEMHDmQtg02o1T9+v/IH3pVNWJwZG9SP
+//@game-like Y40NeG8Ab9wurvWM0/w0M1UMguLUAnNouLdtofW0sthFmW4cI/Cbdng8KEgi/V8CUYr6l5S+Watik6Dy8NYbYdJPP3xePztKtNqZ4ktGXepRxQ3YGLlsqsuS
+//@game-like WylEmbFLWdDKEpvihNGF78M4j0gYh/JxQBgf7zcIhqmHtcqxHYpRxhtpiDzALY4/EtnY/knj9gi63qgvybzncPiX2aAAzcfOqbM1FgKCJnruIEQy9hCWwyN2
+//@game-like ZiPcaDBOEqUKwygHBsNcgRQf3axynL5HcZ/aXUfz+usOkh4v8uudkRIrVQP5HMVAuEDjnFLdw7OTKBSs7v8UhBErbRgU1byJS/DQRK8+clxX8q2hZc2hzvp1
+//@game-like ckxQWGtXN1TpAAUOXJA+HZlD/4nc2GXZcPjJLyQ6uCMTswl2fOVRSPTshcQeytu0K76jjIymylTjRntoKc28brtliEeT5lXD7UWiY6P0hs7LHMc9/SbHZhDm
+//@game-like jqyKVL9RXxnTtCKgMhA1gvUS3HROG9jqG/lDwI3aZUzuexIIo47AwPTYvGq3vNLyVKuSiCyX8+mvTKgOnsm6D+9vcfNNQSZUsDi/tPOHcUtVoVUbYhEF4DxG
+//@game-like nBAm0ioh5Wd005dKDUVkGKjYFZTmndMTuWuRXmmyQ70v9trMp/mrrsAF4wNJUJc7au3btt20ImBUfhk/K/0J2JoWI5wCO43oZbagSVeB5Jy1AL+YdsK+0Tuq
+//@game-like 8DY6tv6QEYIqJ2vIMx5c3rptyNgCLhBDXubPvnzHeZosM9Y05dIs9anAcwzf9aCaZZzdpeImGQIKj2WZTG9FVwNoLVi51THxzBU5xBvH0pYDIQ574oPOCl2m
+//@game-like 7g4rGFVaHjS1a/a+bjCPNUUvMh+fGCnyHfG2hT4D6XE5uuHLP0P5mtJkeaowDmd090DzO3arxuxZdRI0RKqyBd12xUChG9DDLD1iFjs9DF4M/PJbv596jW8h
+//@game-like aQLSpJAolfWxBuBug4+4BUfCXtPMFM93eAD/kuQBJNKjyEUEs23GHbq0hEM+K5ObP3TRt0f2vI6jAq1JKK4YQ3L7Pt9MlUCbErhteBE/Mo/NoRczNwNej4UU
+//@game-like FvMyZEWSgCEuXz5THjcMmPQlEnjWiMer7cHARnshp4ysa/jNrV7dMVUEQk0nWAIwD6SNudXE2pcDm1apXHRqmZm5Rd1MRZnOnAwfNdEZm+mQNgM/uP9ZnwnG
+//@game-like 8hCaRGNZb/76JQOkRiRoBNKU4CVj2EiIVaGihYEzZhG8rHY+dadsexwFdrPpu1r6wDndRknfgAaWW/4yF87fbPLrL6E6vwilueFcUELRoDiGwK1/88oiRtUq
+//@game-like MddbApY4q9OAZuIMdvtkY2ndVGlFpnoxAHtyYHJOLXpWTeVOWoBr1i9HZswLV5wAbhZnHUBJaFYok51p5qq4+P6wf5l4FR60j/jvjUCtn0d190iTY4qXxTrs
+//@game-like NRL1n8Ez7dlCfgfH5sJbAveoyZvo+3oCosC70DivSOj/MFyDBWRyTqtEIDJuZ8QXarqDf2twDvmwY/6L9MniqTGLrWSjZBrnlzZ5Kq25fSq9FzHihuSVIeKM
+//@game-like Myu3qFhT1V0DU2DipdEzMzeBjeHuHCJVMqTJLTmb/8Yw2tV5dQ72ryKquBlH2F++AXuY2cqcSeAnbRcWQHr//BBMAJAn3PsuIAMNCccrR1xY9Mz0O+a6nnTu
+//@game-like MsdyYvLpygucol3fMdS1ipdI3/Z7g0yzbsvzuHPtxt5Bh8kIxjqNYexw3h3XDfOlyZyjJfi6CzMMFCvEsHFKuTibNmvB9w2CGPFVjtQHmdFOCt/AdSagCaKk
+//@game-like 5jhlGCnlujoOfgwUOvuWC6e9GfO54mtE+BN2wrh1tkJNwEQEYoiKxCSbxgfw5rcdvqbtHo2+wvK33/PIncmsNsGAQZvWcDLiFDxWbPclqvfek0fzmkFcyChq
+//@game-like iCiUyXI5VkrjP3F0cJuCh81tgnK4iECcTLUPqvXG19hVGVU4ykMK/gkW5wEV0/YwP7FAEwBMRYBEJ2zfgOLVgnZiEO2WlRm0v4+RtmEy62I1szhvdDIrGs9X
+//@game-like m8IHQWvOXX6GROzQ8FrPyxFYuDoZ1wSryfuxG0uRf17bV4ayvUbkif09Nc7WQ4EsIQx4EAi8NUp7QanZBoIdX24mjHFjcGauQ0rIwdPxx3ebi+i6VXRsgGcs
+//@game-like Z5oH8sTTFWmTbZBOuaZsCTcA8O6Xj5fkVD9scTPLsTyn7fryzpLzODIPidip9Ls2YwbgW0Uwm33BJfLGPbdg/xJoqKf95qg8nTZSvhjgNBlJwH/gScWfz83P
+//@game-like J+T8Oai1UD4Uir0PncC5oR6M/BtuIcV8LLkc7LN06xnfEaEcWzY3O/8U4LpHAvDDCy8UjXbK5YFGVeXPyukPiCqYJBuihhesL59WLqTd/u5/n//2C63rP1aX
+//@game-like BZpCZ87Azn+fWHshxn8MQ8dZD1/Sgk8E7NBE26ZW7eKR0fipqOpjAMJRexPhPdbp2phLpiROrt6UUMhD+4tFgxGAcXmRK21Sfwx7qETklxAZulBpBX6APbmd
+//@game-like d5/hH6U623HWGE7jHy+jRVCzs/eeQSBOdB+aji9hsJ0oWq28CE9F1Pgak8iBO35yLEq4lpTuzFH1zfo91lig3E+QIl0AXE/EDh48iyIqcHIVPXBr6XhVMgrB
+//@game-like jEXf0VKQ4xL9Vm+olM+x5mLzt/1voTZaXCb1EGKYu967q9ux4CYTNUIjaHrzbJDcgBMQBzq7Ti8xhDhoZqM4a/ugfCIPQoiAfzcDc2OUlgy9UPYQSeOFy8Fs
+//@game-like TtQb8JU9EBu7RU9IL2NYBEQBhk3DicB6V1+rxYUOLAbdhmS5xdEK4wmZqRcNaiiWbR6cTdTF7mA9aNjexYu/teqd51b+MS9fjTly5Wqh3pHDkMATdvXvksO8
+//@game-like dpk0UfPITD2BaklG6I52ByAlemEMVD1EiKvUJqJKTqFumWIhsaFj4zdj/xZhnWUp1QxepmuTCQNTCcj0+tSIllmGtA5IxHZmJaNTyPJADxwdhtIl7CI3SH/R
+//@game-like fthCNt30im4QkmJsO1ZR5snXwwdNJNs3dN99cBzXfjkyeqeoPOECna79oZoxHZqeNLoArInRTiqtO0yTadYTse1F6b34JRNK8qOsya1oe+ZD+R3X8o2CC5V4
+//@game-like Enpf7DRIolCTZx4fCcUux7df/y28sgiFv4O0fsz5aH5AOd2Xw7s1Hnxw95+7MOEd/TvX+TsOLwZ6c5YwI9phpBf79gR1BN4iripp/lVlgCQEZczV6vs1sTdq
+//@game-like WN3dgZ+S3PlndkvmLgaa5wcdJu2GZjycMx0+wIk4Mq/pRYw0U68ayOKwyC20ZQAH5J87bpl3fZwQYfVVo7g3YPSJCTagTEOwzdJ7n8vY+dlAvme62mUe62dx
+//@game-like WAHoTuwq3nTk2QZqtbBpyhMIN42Mq3bUp/T37beTQiLBvECspxyzamZIp7dw3vH8pblwZBx+gShW/D6JhUp4Jeh0iBzEPskQwOZZLvBw/OU89gYU/0NC0895
+//@game-like WFREyQPxTdzc36ZyNzyqkzaVBB3Ob195CuH9mwtE4keSLTBAlFv8rZXtjA1TMYKw5TnZgKdAHNdDHNuZ4EhlhywP5FfkJ7FS6HX8VKy9PdcgP9gevAlpSLDH
+//@game-like sLKLSOUXzDiJOfPRBGZS+jR+749gLXcjgc2DJTFzMExc5qJvUOyXG7WEiQgeU9Uuggp9cNuStnUrB3/YsW5ti2z6CPLtyD16p5vuE8jtJmzWWXn8zhtYtyTr
+//@game-like 6QHers762yYkI6mNLXQvupFKYjpVaBfM0+GGAQdIRrE4T3KUq35vXt6iCqSIp5jz6EZ44gReKUUd4Kb4ih342k/3R/Vi8TCCSTmPaLkG1Yvq/XQjAcdt/eSs
+//@game-like 0atSQGNT3ymkilAw+nFP5WnvwZvitiPEbziL50XDmud2dWd37r6J2WVwXbNgxoRzNm/wYqzvm8WTiUiilpja1KDgaf/ISrCy01eJ6cxdsHBJd1OM/gOBlwKA
+//@game-like D+Ko+HZO2OZM90++/M71HFSyHXSp5cWwGmxjl1g3FgRiz7n1g5f7DfLiemg+ChTb+9k3lJQwNPTT3s9qcq2+FDs6foLcdQJIVe60ziZi/S1wOYCRR6sYZZQi
+//@game-like RLNCNKVB1Y3nVWHi4ZwUsQegvPzL67IlnEPlbCfz3CDWBidbzCIL9j8xhZsjbGgEsxYnpPa9L+VNiXIlJYcI6fKsg3xDgSyRJVXiEZXxdXKM74cq6Ra/xjLk
+//@game-like danQR7IHs8fUfHcD4487pxlqiW3nkvUOeinH3E544PWaAvNN5xt97+J5njOCTLSBwH80oPiq/+U+g5Ty/W2KhWEWYDJ9KK6U6otrpAkZX8M5VBe6UEG6EAEf
+//@game-like YZTVa5Q21StjN4N+Pldj/Kzgq26JfBSUPAYWkOX9O0wajopmVmjcGZpEa7pXuiJhTkPVlv2pEgDFC/4kicPWNIzK1ot3TVRfS/JkSOlfO4lJ7K1ub+/Yd1gq
+//@game-like InCIQL4IqXoNDGQk4FnYMbyasz12qFljwVpuWa2h9HRbPSCj4UzxhBLzfIyV75sIC2/D0GXUoA8ttDmPIib0+Hz15FyG1Nuv/UMPBZFgrEUSvd/YfICDVVua
+//@game-like HrFXGwTOHA75jFIR2aYwopFUzWbkbK7eCtnG5h4ZDN0hf7O2/Mb/gTfITbo74zMnHnkY+vUvmt13L3aqbexu5xpsbiqHgfO27srBnOZSdwcSJRRnKN/EqqIo
+//@game-like 0cH9wqHqRYF5DCLUuFO26ybf0p7iryj8bT7XpX/YDTxjurdVJ7TVjvvyQoY84QxaKS3plvfQiqL/fbFj0uRgm6RXNZsMM5cXjeQdKuRY/LKsjRJygeYpKu15
+//@game-like +3+bIfyJobBF6a1OGBjxDLvS4TmDUoumpxhoOz7yDlETEXWd8SHFmIKb+ezxe3zreHcz+hL48Zar5bYRpTbjsWCf6BnU5Wh0Y1/tvUtM4f1HUX5MJjrOyMeP
+//@game-like n2mezaQK1XMk2DYQIrAgbqYl39LxtQc8zVcXPGTgM/1ZRQOL3XCW/VyJg9VR8BAO50W6L6hSjBqQ+5QUYzuVJamnp4SoXA/og6TJxeplJVOz7/bNdJQGxq4Y
+//@game-like 81C/6SFCi2WMtJtIAyPj7QPBNk7hJcJ0wRRG3gMjqiAKB+Ch2bzIYC6CNlCqfp4woNVKMCyh2CjkTBzTW8WzZI5XzbjaP43ksZF50eetRsnw4Gh9uS+G+mYL
+//@game-like RKpJIp0SDHwRIbhyJPqVxKKRmnDyBgqbZFfV/Twha4ImNZRnSSWZVXhoF1XSuAS7An8I6FgQU8XrPF7zXKVsrUyrNuxWH/Q1o9rTPey3i6Cyq3sXfa+Du9CS
+//@game-like j6jm1x/f1oqORknsY4MuDR0LhH8R9414oAR4+wLmy6gdHcNwA6OxPZOsRRxyuKTgTo7VV2FxTS6c5aZxWSFNtooS+Hi175PKL9BOhHgXtorHKEpScUgOsb3+
+//@game-like jQ0ez/p0ciWINehOBpDvS/D+T17WeXi38mOIpKJOGdle2nzVMbf84jjaB/fpC4XWDQVoX0oU41tn72/xoI6McCCIemaUDAv0JoptPApsKILrsVqkqUGcogb5
+//@game-like OpediMptxBf3chG84/NhBVG6D92gyt4dcSFf1NMYigOUzkkZp8k1wCM04YQf5hox/ml9xdimWYzfOh1T5bdiqPm7WNj4+WnAQA999aZbjfsontCM2/xWBisL
+//@game-like m+E4agp9nHkxRLCfpbBZOPpOLIMKdXgfENoerXsmlswro+Q1q9sfnpIZEkt6SRGDCtlbcqdGtY4KgficEeW3g0+NHpng52bh1mn77CnsdZQFjovYCp0NUtDx
+//@game-like kNykFtHUVj04MeJTO4eDZXUqFQnRf8oIFnwbwzP7B0t3ZBNvvYAsDcq7pYYLtqgi/5C4TXe9Sm+Fsnz9FcaUG2ztr/npub66Vx5aRcDea0OQSG7gQTv9eRXN
+//@game-like WoWGz8mQAfipCnttEzH5Hld5FHDHO9LVJnnfuDwKvcOkvOp83+0LDlIHm1dHPJD+EM3eoYNXf/wIsjX8mcXYG6U6whcd3vwCYDMWJ9j+0memidDoEu7D9dAE
+//@game-like +ey7vo1EjMLW9ENm4TVWQhHCvcnb3TmeRyQSlRLmte+tkGEy7aPD65MPExpg/Dec+UMqODJ+Ky9ld19Isjs4r01TMEup2IzaMqeD4WGY7c/g1QtRhy40MUHT
+//@game-like ZtvnvDAYJe6JWgXhxU1DcMoodoqFXiy8Gew11KxTabP5S5p9ArXwqRX7nMVZMHj37ZK2qEbNb5OgRaSC1AS9mNaCOYqnVlPPNPA4llodu8JNaD3SeE4EiumA
+//@game-like hRQQdoz53QCHmlNt/O2EluZCu1aKpOTL02tj5nZgaI1j/V1FqwFLvxILVJFrUPJmUBXdHiLbCKuJazvoSoqhqxNakVQN5CakOc0hMwtfPUK0kBVZuGF7R28i
+//@game-like 6JquRh13t1iSciTqtutIrULT6hwCqWGqxT7LUOGGHj4tt2xRfevp1K9M8c998bwBMX6Eji/f6iEtoE8AqFw73189BiP+YhzBLjURqUuYHWZvu6zLg3eAqBbo
+//@game-like BJkddgd8HLcfE20R1XSk/0dZ2I0A0k+SF6GyHKxhAghx8ETHmBQOMN0JHyhbw5U4KAxWtJscRvwd0BiQU9eGtmGXYxJMMGG13FhgYeMhG9F5/mAEmfTKAOJu
+//@game-like GD4Xg+hS+X6JLd78Td0J9M9f8gNuG0Ec02T8gA84qAUhQJz75LyN1WMME8vnn94WQN0jZi7KAEo0QHEqC3Wj/eG4K4q+b8U3Gy1jwu4PcRvSH239cbml0v+U
+//@game-like mXJcyVg0ey3X+1E7IGtnmfHuWKX/s69TFVFzVQ5X1r3iPU/J8mNbBMcBxPnYY9rVRx8/+dSLK41yamquDrUdISRDZsWWfFJBXEPJqD883Qn6+hqowJk5yciH
+//@game-like RelhZ93GlsmGbH7kPEuv6Zq+ig7OdRxNfilWYax8F25jJbBjyQEfV/bTmHhIg3KYJzRcPupX6bWT55027LH3BsthnhkN/lv8uCa687sALLL1mhramXLH2Jg1
+//@game-like Dr67cbcF0eerGNE5pZLMTCK1bu6MBDidIJTJYI50hFBxz2kginKloCny4L9a8S7odC13ZQLRe8scVZ1qYDCiovUFVf324LsF0sn1lHEaMfvB5+A8DYiL7mU8
+//@game-like Tkso4T4+l6AsS6Q8VAZpJ5pqz+2QK5FX6zmJ9FVBhAxQ+xBffEl7rKhGRD0O3hcHJtYMD6kodHDL/LdXfzw264YhOmfpVukXvow7TQiK0K/RnRfQe4TU/PiL
+//@game-like 0vVeUgit/ilO7EO2l2fWTyQTlnwWO6DfIs+hMjj25wob2dicpGPNTbZSOKztdwPyj7hQ+4ca6245iNGPJXR9yJcJbANHQ7M59oA2gC5bveVhHIGjfmWcpCQ2
+//@game-like R0dqGl5ueQ+/GYRQ9pgAs3HZBf6WtSWy0lx7Razjs9wp1fD4avaZjrkGWNgA/HtiYpHGN7TQ9pPr7V4yBKU1VaHDHHSzI3cB9dbPoLr5hGe9pyk/4M7bb2EQ
+//@game-like UoQ76dPti65L29ivYyZ5GhChatgLmhuguocK/6DC6xjRAeuAKjFedxluuluYmBNqdHx7UBFeZVQ/rnRsiYrpC9ijVxG09vqEg4qUNV05LsiOZ+mngz/v7nRW
+//@game-like 4i4tUTX8DvO/t5q73aoba73CME/+VrrDXmWvNDWp4bd4WcSHliJ1dNqvvluT3EDciHGZKGyzdO3Lb/zmd+lYjX8iOF1D74g+Za8JJdM7o2XsAWboZO1Iqmpn
+//@game-like H/xSQWjuw6sxUlKW7y2YcGl9FROKjebdgaIBEVHSinswSge+uO5ssmuUkzs98iiYLWaqPZpOs2FWIEnPMkqSDU74ZZtfzWaj/MeIs1wroTRuW4b0l8eigDAx
+//@game-like Y+ctA7iSgj5M48HOwOjclN/7HDqWSVY1+OMbawjhZRb2CMzNI5f0NY3QNv8n4+qRNwKnBaZun3JLXOt3iC+BCjmPdK8I++XiQXVHEqzi5flrS8CoM1Dkgbuk
+//@game-like VvbT61WKcNSNGd0PD0NwOs6vYxYDwQcHyVOmr/E3cuB1x4afrd/uMpbkTkOwCNdAJxBBXhUneEqDut5Qr0Xuf/IuFvrtV7wonnN657RVTjDkK/rJPtYFsdAo
+//@game-like McVK+xcSrk9JTY29wYu3Q8dJjP8y+ankDHeDjDHP5DQ8dxGdXUXb7EKLo0KkXri8ou7w015uv4Z+60Le7NXh1tdpHdcpLAiyT/afVPMqbTXklLbSqPL3sims
+//@game-like D4AkcHHDn0ObQmY4cKwdX38+pxjjkMVqWcfIFPKvGaRVtMkJITl5WCbFeHEktFV3uu05dZ9tMzgOuj6nps3i2QcGejgs28eIm39S8+DsfBKFHbw3IB/JJOUw
+//@game-like 3AsjzphIWjOLDz9UQCMKefr19uEdO+WvfBU2uPMAd8Sv6r39s9roPiscN7TnnA++oXz3o3Uf9zKZxO4xZ/PwQQrIryco/Moft7Ml8kSgT16bmig0jwlKjwbJ
+//@game-like UnFH1zLjuWYEbTFWsHU1aUWaCK3MJTubBu71G2KNuWp9IJxMzFx8KjBOurWyK3haaj/cqfjSCnqbfMbaAojJF6DT1k3MRANUK+pTH3hIROPlWEbo2FXdeGAD
+//@game-like D10DPfuwksyMt52IW9DE/yPhV8tPbHYFztu14JB7pC16p5cLoaEIETx93rya5sUjhDiyU1AMqUFo48d+3v9gqNSKQxZ+Ee2vT3N8rJ6zhCVwiDtgW7lEZSN6
+//@game-like loDNH+Ac+s5xsZ/cq4wZy0XxriwUwBtJVful9MIhi/w5hBYrOlAbTqmaNZRIZ44yBCcYT0iXcE3yL519fWUiu3RS7JZ/8tZdfsZgli2L/cWd7B5TW/wp14/m
+//@game-like ZJkx2oEAQa6yrp3oq4qafWQyysQUxLOfn73kUfUcNoMHw1t6b7jEdXX2r9QGRt5On4WAtugtvC2pjvsTRR824POC31hl+FqgSTH2KjsXkaxGt64Pp1Ne9ciP
+//@game-like Hp7GvRojUW/OEJV0iFE+Nb3txET20pcS5AIB6xKMj76sB0W4Mkr2GUU49W+epqZWDcBSkEwJbjVbYhNnmoGqE7btCs5CMQf/YHoVoc4a9cL8QtPBxrmlc6wq
+//@game-like 6EOSXSzbm/XVvleeQSGp2tT6V8jDMyQZcNr6kT5G/ZsrsIcZsQ7Uf05LzfnKocVvoV9wGq9sMhoAqF/+2GZaUnBdVEN+Zwwlff2Xly85i0LpESYJNBg84gCe
+//@game-like kF6u2u2a/NTmzjGyw1yHMqUzDO9nhi6S++KyYLvl9LxOHaYQWfGIwVDBr9K5rTzHAmGP2fsCBcYw3iJk9hilofyVyaZwjeUqG2dLoBOvndSRx9f0wyCz276B
+//@game-like +jkqgcmahm26zKeEgOr6g5yv8kLUwx0KQbJ5rWeJe7IPNtb9XTRQ6c65J5SLM4tXQDvFdAfc6jaloGBGhckfc8isCzdXw+uOFRmPioB3RNaRPm2EZwR6PEQ0
+//@game-like DbpHuyiK3Bo1122gaDigBzWBlreQXN9xzzNDP1+ETIH0Tk68wR4PTIRQh6vPk3gj4qvmKczODwHMavxgJ1fHSdVQqNsguRXoyK7Kq0C6nrs4iJ/HTpNsnYbP
+//@game-like NqinsNpirqS0glRhLvntc4GXPDfpnDHxJsC+yuLnhTAtlJK526MoTDt0Ab3DKOXJyuwpv2Q/Td4UrrVKHC23jwcnMXVoP2cXMdoBRfTepCYRKNatO7YKUVcT
+//@game-like /746YKBKhLD1WYCvdv3OPRbe24eIgvcu5sF7xSgrGVA4Ga3XNjQoKUkjSQ+W55xK5n+Y8KCDeG3Dp/DnetESl/3/EMLNVdTicQA5TNJQKvyON1dQSrZYDq+y
+//@game-like yQ4nzbYdC8WAdJBX78EHVDcz4Ew2bZrVS5oLKo/TUJ6sPDlrIINesvGASvl9dzJ93eDwscV/ad3RIJ0/mUTBZa37xFia3xlp4xXe5fgKYqwrHzTQOpawk7Fd
+//@game-like jOlMFO50G8y+lTLCc6u+Zk6ih48VxztWLrmshcJsC4yPk6ncUgzkfFUj6dJmKse1nOvPHZmGgNNTySkbb077tsyR+goJ9orKgTHUV1twjEuas7zYt+ZCf76u
+//@game-like yrpbsm+gDC+/35eS1NoBStEKTGTgPkQU/9tzRKcJwKkkFZYZcXU8zwP8FxDzdkMvNvs5SyghqpwgyTlBv7spIHYv9+sI+F98vFIVB5BsOXN4rPek0q7ayd+6
+//@game-like 9X3XrkJsL5q0qs8+uE5X8xewAroSYc0PUW/7LBxw4Ntifprnts9lM/4UtK1miD9JhGElEWwf72k3Kst3HXDogXGfLxEzFSFhWsKUpwxXyYs+b1R14zl2ljTF
+//@game-like 63BlUC/o14sVhEO+L0DxXUONfSFC/LYXMx6GB3kgveSBOFY9xum4IOPaHjYycVNiE7csIyM3udgCJz35Ldv+9QGYldZN045X48rWJWL122jyZEgFft73nJ2z
+//@game-like CxTrR2lMI5U2aOs80prOgnS73HLVVnPom5FYlQT5vyZblqID/+7RSaYj2haJ8kq0xRVKeYzqpqFr4u6R6V7wCpItwtGKpzv6wQzPd8liB6zHZPVJlWEQdQJs
+//@game-like 4aTdN9uNZ65VGr4M3TTYe8rQ22mW+vIUIxt3Kk2/wQ59Hl6EnsscVAzF/zb+ieJ/Z22d6nGp0KbLRC4SKyoI6b1IZ7KX8R6xrEqy3Q7RcSWI3uLNMKRAdB3P
+//@game-like AFyBYemYDqOScPcg4cmJFfwXvNVwluZtQUUpLBEB2tHXP0LXq9lWEMLIFkH7qDUc/scvuhmIHQj8ySsZPxl4LPZ24wSzEur1qwb809DlSVlpAWbL8375vaTN
+//@game-like /LbQETEjyjZ8liT34Y3NYS8QBE8PntQ9ilIrU7+FAp85udeB84/MTQNqDdp65x/KNQN9vHfFg6WxERPFYOJJx6Cpdazwq6tqRu3pVa5SkixQfYe58pSShPlx
+//@game-like aDRz5XXjNIjf6/VTMehLZziiI+HVHhmDOYtfBgH6Z//IZ6kEMT8PPjnrKNJRjJYEfXzrCtQT8IUAS0kRGT7n3hZWi03akprlM7b3lEfxbwLrzZ7a/xcH1K+k
+//@game-like k/MOS6BBaKgVCLCQaozr6Bey8pexaw4oQVqxXisXyyg02Ue1EmwHbGnuh4g/rvZkuZh9O/Exgs4YtzHqsUw9FM7MRdhlnHKVrxURtXNRFbhK3v1DPTptBdlY
+//@game-like ivHZLE/sT/VOOBZjuPGZPaERFL88PFs8w8TvvQPQC0L/Rf7zTqXUNV6KGrkM5IHPAvwWL6HX77hZqfB0UQWKdWDPAw9hHA5MiAkyRKWFXyPUqC5qn8DLnIno
+//@game-like CIqECUm2Smr07/UYquDn9qD4hXNiYrsNXjV/PVJAK33Bsbr2nRV58fwwNWFqaBkyNJOuI/jP+SCwKfiDzxbv0IyJ/nHCJGdTS8PgwHvoPW/f5pPXo0xU5DwG
+//@game-like 1pVACgkZ9ncVc7r8vNw4lAXOVKWw9xkSibbXQ9yISJziks0iTECv8ocsWBOb/BBI252MXdwRUPslYvScktpF6dCLKEgDFN479pmmOc+i+wgKTdvLJu0hYtYp
+//@game-like d1ih/cpbPdFs2Jv+P1AZfHs7wSeHq5+W3aknO6ZmXRSEMbDiuK/P/VajKmqAE2/kgb3UIplfpG+zcC0OGMYpD5a2yJWeCc3JDbBZMHJQ2XEycaxnweohaybP
+//@game-like J3+Se62jKy3Pq3ez+0pBPgMJ6IkRyVj55S6UEOgw6sI4HgZn5+znb1JT/iMUQiPXIuMHJznwsWIlECL3+xbLa1tusZWVPMh6PTCKXdbt+gk3ecnDvySHe4ue
+//@game-like wX+W/zVAnsEDr67/1/+vNWdia4IjSC/I+Z3yPnx8K7EruzK6AUeX1UTmJ8USyiUTZYhkRny2yrkGBc3ga8hJgVqPeBeVSILBDDBM5gulxkjAl3SYduR53QHv
+//@game-like AbpGwoshk+yXA4LNIOgGm7oj5MsWbujO+N8d9f3VdAF1LLj1OPWr4vRiqhdZKGfBrV0N2HQc7x4TKupSGbhQKuCFhbQyGNIHFU2ekaxxp+po6KB0vbbNVUTU
+//@game-like af+3HKZDANP4gxNH7YV8TGA2bK1duC1Lgkqo0hvD62bgE6Xwwqm4mFilaTgIvFAFbM6bNxUN3SBWQRpWO38cyswAcuLaaJoYZ25hU+hGDX1gLN2Pzgprg31K
+//@game-like tXVq8Rgaln40wpqR4Lf3bdBbVvg0rxGDN82rg1e6Y5DSs0yMWK8M7qCAfynZ4wdUlOmXV0NQM0aDgY1A90lnaQ7ixFk9l9EZ6Mq0MEMUYEfbhnhOPu8m23To
+//@game-like y9nxi4pTgpajIHbQuONGhmJCP8aectdO7nz3qqu43v3unU0RMAhi45pax76NR6u3J+rLDse6ZD6XOn35vOgnW8lZfOyE+qVwtxSPvjWjdCyDLzipljTucE8W
+//@game-like FuAv5erRoGXXDJegOs9FuRoeO9ZnjBlAt4P5k8j23UNofQ25RF1TQz+s74cRH1HVJ964gyUZjuL8ltF7u00fxHurfVCcvn0A+LOSfTtuPxJqu/qwegvBLkLT
+//@game-like AYVRTz507bGvYJ5dWy/zPj3VxUj+YHnGQRYig6xBx+ulid9ypIfxfVI8BngfcqtSvwSreWcoVxhj/VW5knLMCHYC6amA3PRKpxYIi8ORX9wEUbyNK+07e/a4
+//@game-like t6YS3Cc5lhL9gOPmApwmaeCHCn9lTT+qazxvnTBgHl3iIiPN1fDYvd5bFcB9eOJMoVauBmtrcrpG7hptz767E0GCKSVV2QxGDquBm9DACcBsTLMrcISyA7xz
+//@game-like JvulDmu+Ec3smg9uy8KZpTDttkXaLtW5hvPqTX7pom3SR3nDC4YQBlz30qPKbwhvtx/GSJFFD43yDGibt0MDAL3WsKfrSxBEMlNNqLV50HjQw4LVm3HLQdh8
+//@game-like kvCKoKSeTAHtcOdXlNT7MMjQwYZLmLjYpT+hm5LfqsP9xeDyRbbIyPF+7aXjldaGdHA8AzgX5fI4VeP2mHN73wJtbrrWLYw3KbDzPPRKacrois9pQ/ShtsAH
+//@game-like N28S1dv5kFQAa/iFyD1jqmNDEszNx1HxuwaFIGBF6O1DBnILfVdpG4Ry3coOARMBsovbKAF9tyLIz/AMrDQ/oVTTNj/guGDrIoJIXdlE7KeAjXW7i3KQCOeJ
+//@game-like /u0Wu8aSAWkGZPiQxo3RjutXS5s/dWGMmIUsCEL9c1Qx+Xu8kBzgujwRYIzEaG0Dj6nOkqEqf/RylaPIKlShVlBYP4dmLEuiWK1Qk2TVWloFxjMEmC3r5SZ2
+//@game-like PpNfNhUywY74cQ79FSq0HarcFqWZo3Cgf/qm/rA8+V02+OijHj1RlEET2T/lVGvt4YxUa2hyavEqkay7zDftgUnwBNay6OQmF6QfIl6aiH+HAYUPpmy4ekMQ
+//@game-like NaZv5/ySrYFxaHlxIeT7zVvIROAAKIxG0vJuLQmdbqPUklF1fVnYJy57q1JuIlG3x+Fxs5H/j1eNMM5HkxSqLaW+PuojXPj1ZoOFpO0dxi6qiP8mktjy9DfV
+//@game-like 8Ig/A0y8lEm5hU4syUC+8eTQZFqu6zB8zMcEvN3tHQlvRg/m7djbXTdRbkbQs/vJ8vSHkaMYRUEhzVgoQowG5TROO6xVBaz67HkQQdO6uK5AKYIw1uMoO6qM
+//@game-like kaYVAMKJgy8fJoroQJKkH5WuoqK/UmuSw/Mfz8+jS336aecf2FggFaxg+P6xEAjfqh7S3Ox6mOTEA57QYYYl1Ww7MhZxgDxQ6x4qCt4j492uuBNKSkZDQTAT
+//@game-like MJwlhlQkzwa1g7xAapW/M7K8pdzyw/7tPg9vY6ueYS8I4dFkFN5BNc/62Z+xWQkMyj7sayB02Z8X+3SR2wrfhBYZng2mALJ8ekAYHRL/HE6GW1CRiyY3AA6E
+//@game-like 6vABnxurpVzDBVITChFzmyZr5YNjPxrTGNOgxBGMbeMuOimzqdeb2KXdmcsYCipHT6/J6p6wQaSv6gyGGlFaZqz+PHg52/lQoffq0r3JrEjNYbpuNfs9PdYI
+//@game-like anGVxpVYfD4bBP64y3YaQgNMbHY9D631DGApOX1s9nQyDuPDC66ZbtJqKzNak59Zf1OSRlA7vAIs2rfrrqoNwpKJReK3ZTRrvnApgDDJygtLG5wLn4jDdmRJ
+//@game-like dgzvwpfYVS+Idn3l5QOIDWkxQP8W9cqDo0g2wwSq2JVZXllAersTBFkpvjzzXEAlUYBk40KTo6noPXCAXNUVZZGRiXndYw9dweH29M/vn3A6DITIB2VaNDnE
+//@game-like 477yRSSwutwUMUKsjr0VgBXfbGnuQ5dl7FEc7YcKTs5h+Inb64dKOp7FPj15Am8EQFFk2B3f4+f4nyUzlThNieOXGapolrCQgGzfFo15NSFyoyOGgiEVUrwt
+//@game-like M6H2z89QCWcx7RNQGvQAKx+zdPi3dKksLriO5Qv8cvL13lvcwHEZbJM+98VrKVnyyf/YbpLI27AMGuggXAZGIWbrQ48gvRWFsDDkQmxqQP4vkWinGirx3+h/
+//@game-like 72r4yrCSye/ncaYVU5897RAHx8FZ2Pj+5RQ7rqBvFpqQiyQk7GS11sKqJdw2/SNITKGe1CU3pjPEycOQGHqx0VmJYuWzJ5OYyWRBTShKGSSSJ0hjLiJr2gwP
+//@game-like xesMA7IA8Lv3VjL0OjFT6IpitkqjH76oxia5o7t587oNM//tYLX4HMmXAGL370Aa2tuz9f79foeZ+FO9+oxsk1PvOzN6aTkqQg2bMWxq9juvAdhGLVA26Mmp
+//@game-like qSXTeVa1kcSRwUUjwtMjg7CHR+EZgtS4Bhtnr0u0YVTmidQVp8t+Z9GbUBiQtm2ZHvy1DS90Jy5lCR/CJH1H0Oq3KXkYlhgqeYK0mjjAdZOEfTlkr03eEcno
+//@game-like ia5EQlrp3d7CjajsFThQsj26ql5k/SK76KLlBy4MwU2w3zIshNjNcLn4N8GAfaJgC0HOJheh5M8JliwFkcnjIsofyOjFL4ceWss/Lac551bSCbz3aYI3JDkv
+//@game-like dadQ1Fw6mZ9kQFxmfDnl7ZLCLSAJ+VP46SFn/CTbcCL8r8Hc+BjMyu5GofKR2dvu7lICt5qbHADK+e3FPJh4MX1XABYvu0r4Epcst3Pqtj95X3RMt6O8v2Xn
+//@game-like KZdEd8Hp8jfFPv/SrtyEbC8C+J+oPqBQylsLzgl4HQ4DQCOXtammn+J56kYE7izdZ0mipNaSxQa0TNhdhd777Gr/iQiJ/tBs282Fb/ed0osk6R9SVHZt6dEE
+//@game-like eMq/5Gt+65aPkusWdi1OeejwSkLew7xx8fsHhzT0fkdhZr8ZxiinbhbV4ZpeRmF3llruqFqdPDXAQBWMQ8TP74164tJGTPggmI5aeYHGCa1T8Vzije23E6gX
+//@game-like PnzlmB2q5BvDl6TM13dJV/XKNanyZsBZrL/FZWQcUtEMJCX7hH9gOcwBCLHzaFlgbDztyV1aSGhYbHYy600TdSDWy7jkFc38g8ofGeLmEvGEBlV5wLypmYR9
+//@game-like putzwdLp0wBzBAy+NyI+MIXx6A2TIHAB64Gw2VzsPsF3rMFqo37+TFiGTAi0yeRgkDKpSQU4rkiMHxgjTbpNNCBu0j9bpuccGaKd+CYvd94gA3Vo+iU+t897
+//@game-like 9Rh5IQQTmaK1X7PlN+ZiOcdc/S7WStcfg1D0NoF2KbvZ8orkJar3TQFSX2a7rhjCZtn9TwKOz2/S9BV+wNdPZdfSH9aiBXtYaebsUtkgTQHiq9ej8IX+2E7t
+//@game-like FthNZJAM1uwiW+f/PvDYjOzEnsDtmYxvG3QXvxy2j1pYK5fUgS07mFK9tW7LIG5u6/+26la6E4jswWi4LdIvVuWm7bMVMg07h9xfwQOCMMvKO59ni5rRLosx
+//@game-like qjvzgfPk13//Q0ntd8rphz8Z4F3vhHVgMJbyaCSipauOLVL3wt2du5BBu1NlAZl3j0HCJNRPpQngbZNJJ+9c0BK9JYR1ZdVo4o5E/GK7ntfms+1PKkFELtLU
+//@game-like 7aXsyOWSLQGs1BgZFUHUzwNRTw2X8EC5gAyLDKQE8VsNrxEpImKe2KfopBORh7feNE4eNp/jf/tEXjZeSFJFbmX9MvHF0CColvOwfyUJFwmGrbx3nYicGf45
+//@game-like ZV/uKSt9XQKfKpq5g2C8NusWTDfQxgvjERvJoeRtg8XPHxjjwbziqggCHIVUcjqQtftH1+5Rvo5eS0ZDJ0Eh0oDd9K/YfU2pgeV8jvN5Un6zEwj4uCPn77wt
+//@game-like Iht6sYKt0kuRAbjhzeC1aJd3zvHcpkI1QnKLNwcYOSX8WrEpvH3PcRPdwHHeoGRvmH/d1zlT7d5G07J365KHYvG5607aUJJBPDXrwMLM5NqeW1ILerfWOAt7
+//@game-like koSHSu7YtdSMSx0eXLiUTZNLVxBBCHqOJWrVTdwySfWQmYRn7D0oMTHF1qYIq/R+2OQ+wR58K+N4veeOVqnsRdEIPRlzqeyCUE0v4oL+/7ygBZ4fVEFAMxhB
+//@game-like 9Oe94weH2AnL507HpXsB/PxNATi8PCRwFGgPpQ0GeQ+XABPNwdTg2hd/sgTFD1WTcUQQrI7iK+7jVSuMjaWZJyqmMCnRB3CQDf5BH9Hq3LmMAwwHnJtSmNuE
+//@game-like Psy2F5Y2UaApQvLMNl9G+oHBWT6HX+858b6dJivL1MwjzTJ2OQX6kuFalAUukhe1G35Zq7xIa8XDMFE/9cN6mgKTqsJUmcvcyZVme0r4IQqWc1wygUGvN+jW
+//@game-like DRpp4ksy1JUDay1Ax5QMBWrfwEtwcSZQz6uOhVPEk7wNrS4qXvQj+9Q6JYeO2V8mgfeuVNO/gdRRzakWcf4W+WeK+g9f66E7e7vSgvSu6fSqUyzgmTcNaRh0
+//@game-like HDFXvAoVmM0p93D/oYkA2ig/BEgC5yBra7iHThjIQ5BXAQYnuf0+v94/Mr80ZhNhW6hiiOIoF5co06Pp8Q5oohAhtJI1KsqEiYKstxQQpxayqcxCtA2fgAFJ
+//@game-like x+vfNdDBPgiVGXzaozedIW5j3aLMmv+Hx0nE/RGyuVaziJA27GlqxgpTNvxFrssRis/UnFNNIE2m88IGDWy3wJ788hmybTeHICrMqauiNGbOYkX13mIiczP3
+//@game-like pm1fXxFNZg6yblf59TxdqVNwxwb6eZhjppCGIUjbRAuCU6cNUR/IjsIQ82hSXajHE6csFPmKt2joifXWm8U569mS3BOV/bJaRNxrMXErJOJdbkIC/Ektm3u4
+//@game-like +T+aH+Uyi2pRAFbw/AMFsU7+32QkjGPvoDaK4Y0bLjMRvVoDjnIK7HuG/qXu4gCXNxmp4qOaWrn6/iCwtfyhlmESNPvemZ0C66j1POb16gqmfVseiU6b91p2
+//@game-like g5irrQLaRbg+epYrwfc8AB58fYWBSmHnR7iVsSbmWN6+0Ha84PFuUzK8NuW+n6uD+2l/i0CNTS21gcifQFyVZmS9VjHCETwThodky8en2kaIM7FE+G1TkUaT
+//@game-like frA3WKffjeUsaViYY32aaUTPs/UDcz/BPPCSnIfUNxORFJ2nOyiqMceuQtGefNm9VUOevpQf/RYcnZnY+tYYwSVPdrrDDE2BAAPARTCoXlQUC3ScJjNMInrR
+//@game-like I5XgIP2qh7oAUMhwjnWCKkjp4TzXPZPBa3C4R41ClkcxZN+cuyAoKO26AticKirK0P1Ps2qVCoBvFaaDJhj06Y7zlqLeK3c1DVBrtGdCZtykHEr4MzYN3geK
+//@game-like WA6LQltvT9uFbgCp7CFP+Peo9EcsBgZhyqJ62X/SOESNig8ZUEjiNgVzRgHO1Ta2Jdu0Uc/RN1Hvp4Mqs0PSh448MwyQFKKEYamUaVdSMtrjVaKaZecxWW8A
+//@game-like cDus5VoqJh7MacQPrmUTWNBjS9ZKRqzJ6XWboDDko7fftH6sPjq500KO3Wcp9TPXq96O/KAh1mlUGnBZp/UOYSlQLPKXN9GaLIZ0ITlgbRhMAhBVjcnzkg5q
+//@game-like MQg9ifZjtiKS0eqA1pSE+8vF81gWvU82apUmq12LijjosYD7bOZKJJDkh5tE842Vdun3v13GVL5TLRYwAba4rZFxkcMhFDe0wwpJO9vcMD1Nt7fRFFrV+RNm
+//@game-like ONfK/cjOD/0I3TRPJnAUid07Gsd/FjVDVg3eM4ZsKPSHhYqLhAoIpDafUpmvYjE97bU4p2jsPboxzM5m9zB7at5o8Odl/l/imbD10CjNFa8FA9r38iwdXfSW
+//@game-like mnDe7KjrJ2wnlucmx1uv31n86jyvDsOqSGPI5ImEurHthJrwEjC14wJGXT8ODnvWEYKRJZQqUGQ2W7JXZiddIJkZagv5ecEiyMYB/zDwUQYkGdBKaePx84Ya
+//@game-like Ff2HEI9HlWMFu0YHVqsQNnR7zrcXQFZLoAe2TZ06V2E2r+2gg2mClwvuVMC8uJ2ghNSj7+ah4iPba9f4k7QzfO9PQhrpunYaWzAijckBfeU31mmdXzyBJzOy
+//@game-like FarNTCdYK+aIWyTZDJb+yR1pcYXYW0UkB2I18NTUYxEmFinCg4VRR2PN/5qvOzeA13eb4dWrMFTVpbhhA3iK0djbLFDCbL/cqQgKbLMVxZlyZI7vGSmShB2L
+//@game-like dqMd8/lbSxUdS30OSvj9FBUz7jKtHLYwYx6gSAX9FO8hpVtiN1I6ms4bu3rK0OwrNCjZIotBn7/i8C4i7IyvT//TXHK12anJFdcWys7PiAgQKcDG+fVKPRDg
+//@game-like DBiERJMhcrFP41OPuOVc5jRqiUg5VHvK2H2cZM8Finim7ofyfNV4Ygbet/g6Bv49UZoX900md6GT4cF2Dun8ADFCcbzCyptobGExanKw5QdcShYNolOY7fDW
+//@game-like ypw5F43jNvVs12fc1KU4g3bE1jmDs+7B+SY7i3KJO+owNYx1WYBLHQ+YN0nuQnHibTPL8uYRBxk3oZYCLgANPiqaIAWou2M5MD0VAwpNbHdOUe/ExPN+zeXH
+//@game-like 1D2xgthW5wPmmc5m0YwpdFRj4EgN2wEgB3GxBO/q5Ak+UjTMFNXa70VGVY25u2YD6l6RGcNH3aOgB7Q5df1CoyvwI6M45s2XwHMgoHSZrZ+DhFsG/gAG00H7
+//@game-like 65AwYQb0myYZHJF7m/vweEJpKx6TFExbXdUCNn2kaPPpaNiwGW4VwWQEaceyKx34mGC4ZGMsaL5RZH6iX9VfRhvVkTVtClQ4OoKLmO5WooDOFiU6X3LH/730
+//@game-like OlEM94zJTydDDLECxEMfTLBAZpRLwvDKryGko8T3Xj4M9HulIzs4EQIbO0SRg+7/U7ozVCPlE6DLIen3BXJdyEG9ebg4CiQGMMIdLqpdKAT0tXxfI8Dlht7V
+//@game-like yXgp1eQMHH+uWosySZLZKXXhH9y1e948kVTtSEhmB05d9q8L5nlZK1cqBr/SIaI1kfAp5aU6428bxKP/kMgVEaaJ0UyoIO6cBJMWP+fcBV4akG56Fk1kQX49
+//@game-like 5O5oVSyA3IjZF6VSvTvSsLdEoHFGPIauf+rhGcl30Tm6f4RP1yHYk+q2U48ynL5XQc2dscHjdMY3gVJ+NYUWLYdR720jn3Hj42od7QxfVCPgGyA/KPFaRZmu
+//@game-like BNnZOTmnJ9cEHatE4aA2R88ze/n2Y20f8rd5HLStIDBDlNRo+hHM+MNrBw6Qj5RCFwaz2+eRuPRMu/gXYMqOkhL2YDwhcru0IBAaglJu4R3YjxuoEsMQeGA3
+//@game-like whRV/DzExS5FyctLwLswXOQbbm41II1Ehy/ijoDd+rlOFCx1Y+wJkcnfVuYoVhy7lvyELWp8Fed6kog2zqlYspVE+OfJKGp0lEqxi7NuWswXqVgBwPl/WmcA
+//@game-like oP7fGaBn96F89lGAZfhHAW0cN3r6jvxGibOmX5IMLw8k7S3uq/CHLjBoWTbso5G7cyXri1gP5UtTcg8mx4dHPeInNrMQ7i208c6MPDye7Aekq+XKxze7Vs+/
+//@game-like qIJchU+3rLLT7VtzljwJnOMLGyCZ2y9b0Fvl11KPK48szAGgtRDMv27Dp9GojL5if8I3LxSLlNG+jdsmKdZYAIaiuc4tZyA4PSznep0JqJZf9ONzfOkca6aQ
+//@game-like /QV1zb1k0CB9TQnNoA0+mVYmOAA0LnVf0GPgMxycYg3C/P/YEeIPQb9PXcl1tjzLZ4lopbI/tJxJyT1L0Qv5i/P3R3vzLO2arP04y0cietKnKIjTXb0ADL2E
+//@game-like I0Ga/DNheozsKfJRwhOFpQ8RfMShFZmfjWplxeYdRze4OBe8huN2XovSGjZnvIiFyFDQq4/aNqdVLqxvbT3G6Wi5+B9dtLZatnA7Rrxh/b/8xZ/zZMOZ/V+S
+//@game-like 2GJZyN8H8h8tKGpynResQ7bidInjd3kFgjjI7JNI1Jgn0BpQrIvf0evTQbLDXcxwGReabU5jTGJjOUPOjI95YCfwjw2R6l0udaFNVnS4M+o9VI/N5PuHOJi3
+//@game-like 0pXpjwgwLsabHwEGxhwmFwtGNNqQ3fN2ZXrPG8rBU3VOMWnLn6hGujvjHDTnewVLuEjt+czbSltdmLvSz/TswZv7mEHFgKhj2sLdhlG1pyUxPbcO6rD30OKu
+//@game-like 6XU47thlEYkH7jhLomuK8kvUO3+TacZd3KmVDy4IA+JRNgguXTWMOOo6pLOWtSKet8EvXVsgcKQ+bdcNg0Yr+eTS4zglZ0+2ZZi6OhrgeTcF7X/ur4CrReUH
+//@game-like 6rynKQCph63xLzTlW2ox/884QZu/zTV4FrbEmiMW3eBCi4P5PDbNVlBTURxVwfrPrO6vVMTz0ikMIJtRv7Ljq4BXXlN++oHDV0bQARuXZWaPNl/WaK7NEXJu
+//@game-like C6PqSVN0cwzZ2UJwvWfHDR+57E72Z/+Ne12Y5reEu2ZolxRaNCWD4KzDM1rzcV5qkgWk34AuyfetL6NUhxxl5LZID+5Tj13zIJg6tZ/Wk0Rb1wsfYIFgTKsh
+//@game-like klVb1zpSrtjVqc87VtXqQg7xAIlad/zhuxYDc3mv7QjZEYsufynHAsjyt/SU/NAVEe8GOm04sEfcXIoYAUIwWFPn7ujQdA+MZpHw3kmF7aYMWyKzZFR1aqlL
+//@game-like zalr9+n1nk4oa78Ut+nPDx7k/Kr19SR2ow3eT+mMZHPouQ9OVHOXOdzJ32bCqyJGV/kM2y41zgE11r5IR155F4Qkg2LEellEvaJKFtLtScZBFOKp8gNPTp7V
+//@game-like s9D5G8n6q86AMz0EjBGaQut/Vo7ZRP4yxa5599+tuFpylF/xPB1rmGTZ1V7W/ABDzBwq6v22XpHz/igy8Ef5sDqoPGjQAGKTIuz7C8eMv128H+Esb0D4MvYW
+//@game-like EVHGF+oV/DGMr+dgQMv4laL/SWHVmtXZrk0DWni4XMwo5XWQ8kkIr6xzpLi05QxtpwpXmQkuCnbyxqdReX8AGxxmVUzC9BeCjz3z7+5dzjkYO4ROGeSffchB
+//@game-like Ralg2k+6HhqAUkAN2+YdJsnS8gwRe+JcNv4k3vyn5B9TWz8KHvCJ++SKLzEKX7xpavCu7Gh1DAHYIdQUiQpyuFveJEoEBsY5ZvsCcWZDFD/yHCzw171Gr3Ov
+//@game-like pT35X2B18Q3iM5IOyHgBwqbMgQVOSE2253BzmjnjSyVjEi+nKBNtin+OWmWG9sbPVcrOuBe+EJpE/zgqe71w/oH8SYQdjuDjrd/CtYmqAASHXSqSdMeYySzb
+//@game-like Lcbpgtff8+bN8UJrbgG64VbTsJKHpC4KZN5Ket0izPn03/7SXLuVyPssF8BtRs/iTAoTQ9s7q/WlbDWZNkLogGDstuY7Pm9YtDEf/pJ9Op42pmhiPuSir/v2
+//@game-like dr2Dm1bogT5G9U1387yrXutq/mRCtitlvFlYaafCm3Ctt6CaLZBQrKDwQYu1REz4SWyRbfr5tB8nGeFUKal4GxWaa+wuw4ktZlmMQTM9E+Fb2H1a1Z/9nvgp
+//@game-like iqJlDlYp9MjTirEZeTMrTSVubmONj+7KXHFvDeqZe0Y8q+iCS1xewebNf03Trf2QntvBGMK396InvzK7bS/M410flvW5kB+7W/atTWN1dz+rGnWXYtceVqtk
+//@game-like dQUP8tVOYraxnyRUvJpctkLZKV0nzSRSrYxWGlXbFXi31WrD8BUSgXfbfvcrEDaWHRAJuzfjblP0GG9XnEOpUSFZvKKFK6WjM3rxvRWbXU1yJVt0Wu53hw37
+//@game-like wVFgpAgEfBHPHg/7iMKjgg0zW0dsDexecn9FFJ4TfVP0uL3zKgzezBMIamqgeGOCnA7DRNJNp1qzdjkpa5z9hJ6Q11Ll1Lg4b8Ec5uoAuwApS90bgC+Nqmzx
+//@game-like eoWNHEwpXlRiDp2DCBiSGSqoECL6F0/GrO/FGLiw5kicB+ZFY9inVQMeeimhFjAijUrgaB04V6wf0So6+UR84+59qtDbIgY81eaeJrEHfTFn1OTTZY0gQqK8
+//@game-like 109x62occj0zhqqiu7Pf8/DhQ89MH1+AwDuw5HRDvqdS2VwHQaPppU65Ef4jwL/U3ogouDf+dvNBqMwyPI1HVdtJKeyQcdemzLC65oYUsRItAMuOOXNgV8Cp
+//@game-like jc2sNHhI/iAS//JVX07C06qO9IR2+SNGZrQ1Z6MeX54v4C/wkdIItTkeLCzC1bMHfBQtpupta4TdBvcTYUszdlg4lqaWJLiBfiig5a1tohDHMn8b/XL0dEQ/
+//@game-like YguWnKMCiu+lmZwGYRSa76fLpQxRoB0AbSlHgLBu4poFnd9HjjmgVuFPDehhATGId9T3nH46zbAaOYZHMde56Oh9PTPOIwu+wtKC9QcYkneeUurhEoIIG8Wf
+//@game-like eSaNwKZQ4BPQM6IsDA7v1vriyVpACbskXzp5WOgpOPh5x246x/yiRfbTe6GfxD6wpn/27wKE+FbwoVeoDwIpMrjL1Zrns35anpHKb4B5y7BEEbHidRIpO+bA
+//@game-like 5QZhh6D8E81fMS+M2gdUiBy3/ZAvUqPG/uBGN9cjCjDYLTf4lWHEnO54SyJi8mNoCYUaRhv8RSOsxmkYaYSy0/8Pj59vybM3knWhaeMs4JnfUfAZsdmn1kA/
+//@game-like VaTZIVMqAFTsvqI7dvaPBSLnyxqTTL5BlJc09Zau7JvaG5B4XfOaCO1uWJS5aPEIpQYQ+GLQNYtA8GY0m4zjyED+rplb7BfZBjLKhDlkc3CvhzqjGblV1RjR
+//@game-like aiqUwAYUN9HgVlQlqWmgcxd42r9m3pFpALnp7u/yAUIphRSgK4ffZpSuRhv1WZFozGeM+cPf9oUUo1dPYC6jrzOXBykGx9D6/cMTCq7i5QXzf0R0wtmJgrf4
+//@game-like 3KJw2hKTBWAvm9nVtyd0lrnjLILfkjLIteBvThXQafwUvThxR2ri/uLgGzD2hiS0z/arYY141ry6f13dMPUHdG43XwU5So24A1LaXts8FY/bukEbUSh/c+E8
+//@game-like i05xs1MZznMWp0ZwF6Joxu+SrWsNEEQbv9qOKo4BRDU3xcp82guleYkJuMz8HUrIujNnMsG9baeDEdw4efQH+blQKPJ11iTzOxkmSIZW96CVpVT23ADDYmZJ
+//@game-like I8Vfpm6IkH83EpDe6gk9cpI77sGFhY6lOPGd8qjScRI1wv6/DPWZrSbGGMKHLrqUSBOB/nZSMfpm+jOLLgp9ASHOOxZqZXmTVtFa0vC2yf/GE6TB3E+MufTV
+//@game-like 64LwcmRicCtCkz0anyfRYR7IK0sC+Oj+s71NZmZrAUchf+fa9l1uD+p5wUmVQJIaqp+uA44EKMknMIdk66bLBUYj0eXqcvoaEr7D7+U8uq9CMRgSqZYFa3jg
+//@game-like KvExlhr318i21HRTeDcm3GT8DXgFIrVqM1m4797c1nZcZqmm3Ir9yYD9gL26x/Ch42spJrUnwT/pR33dfmgNU4uNTalJsQA4VtIGY9nFW3FbQ7rWk+8s0P8x
+//@game-like 0p06L9w63nKjePzparNtZDzIP+5ELBUGy3ewsyJfzpkSMBXkpx+vKJjAop2dlRadD+J3krnx62SerNgp24Z/x14PBOKGWVjiYMWw8HyqT2mJsO6oiedw04Gh
+//@game-like Wqb6ylM7hNi3GwdJ2MOllhmNIH4ha7R3KEv0LifC2dbRzieWMj9vGAWCZHdgwb8Bz6VltRl0kHNe7i7H3lvIihFeZV5FO4K3ZM+MAqNzaPFY7602LZKY7vld
+//@game-like E6M/CUjUr2q7DP6eyAiRG5OYY4CiDT5wn19u01OBYLqDd/V30CLkEOLIMRg+NZXPTJrAWZtSFyQ8QLc7D1pE2YFl+RiPzeOHZsh4WjaRSSFb95N20Kizpgas
+//@game-like zmPj81+P+FC2VfXesD17A85Dl5XTF5Mk4WB0QZ+9J642XARbRuEzd+46PrGsgCpLk/zAr8M+5dH3wVQF0CE2vWjYtWxJsYHt7TuuKcP4rlpSmtZBBVMhiiTX
+//@game-like AjE7wmKugIUSub2ojA533yf0d9UKzyqErpaZ3FllrnljJCuD64URLfQOjD0WsIB2BNNm9L36aOSduUoQ1bXEGvmmfaR/a/xzZPBcCjqdxsZsLD/4s3czvxPT
+//@game-like MDP2F4eId6z5QoakRkeMOInXzvaUQzEw9j+Bk7BvMSs0lXcx+Q53MVGhyphXxOlJMXSPJgrbciUsgOogg52H+Y58PakulzDon7qKljYi+R2u36GzdpCYdUlx
+//@game-like ec2xJW5xYgUGGid2kLQEcGoztGrXCJpFp5Xo3bPTXiK5WhwRES8ggMtHYQXlncqQ4fZsFfBOqQ3KjTJsz49DYxSbd6w7wD16pwTRCuTE7S6gLVNeukJQ9q7J
+//@game-like 019C7iVKg19gucLWpI9HaqfsLdMsVy0K6Jr1WMk942DLCGz1luZEY7cM7S9IPhjtsUTfYx4RbxsVPwaxNwMFsSpD1zfP9CWR/AzFFpYKKB1cAmTd4NS14IWC
+//@game-like TvyTfj6LGeeeHhrcN3DrB9n8Un6AbdHUD9O7zfLGJR8kCql7IS9C0UoDLAaCuJkduxSt5TCzZFgUxVA2KUwL8vonNBZgT38+8DYmpanHoFKOs1eW4W7OGx9o
+//@game-like qQ1399/zcdkIjETMz9nToDPDv2gZEyFsCiEGYQvXJqa2IxE+TtBZns9cGOhSDMHzmNyA3wCgTXYDRP5GE7Lc2v7o5ff9fV/KhHlsqYckhmnxtaYUo4njGS9+
+//@game-like E9dHl+9xPOMYfDXz7bvLTQF2/9ao+jHepfo20+aWgN9XQLf9UWipLHdoyPaqHYbUdDxp3DF2yugU4nK4pG92cLzJqvffEUuG0G/k3QdAMgnd+DKM03gcnXmY
+//@game-like InyctSoKellEkntKo24RjcA9V+t+yodb1CTy/Iw0yld09xQBnoW24CKTgspkcxmKi+8uKRF4lpZMXZF6eBeP/oApLXxzSKoiMVT5q9Y+rTA7c86vXdHEDPMx
+//@game-like oh+f68vHBMdzM7oSS8RGvBqIcb0paiu6NYAp/8ho1dBpB3BBv/MkflKsR9qRN0hHGpG0AlaWcmvSs8yqAYWCDBQPdt0V2A0Tu/RQn0PRJpQWTye1kJ1bC+EA
+//@game-like 7R06qHfi69Xzc38qcpJ/uYCZbS3YvbKnug5cKeLk4IMIlgiPlN6QM7WKGBnqmImhxjS3uCfK8UIY7XwACYHZMc72ilprCPzuJGvKAJof9XkdjJhKNUzMNbo6
+//@game-like dJFB+MnVa9mMlHzmBL1LwBjWt25E9UPG5U0g1qYzzIAddC9HEClLQehRF7EI4QiRjDvKuIUJzX5NzCpSJSFs4fhVq9OKn3GdQbklz3nE6MqfYezCRscc/IZ4
+//@game-like iLi1FCt0/64B75a5oRkYFAaD36bqisfjpJ78u9OKZAJlkGe2eXRxuC4Yhokt8x+xM6vOom7+mljf04TW0PG045UgR/iKt1h9Xi7ZrtK/QRiIAAV/JZcK3dSI
+//@game-like hxkLL4iltr9uMdu7iD+yECH2nDLBXz5hW0BopN6aJof9lQkyJktSA7Hhx6KzKB/ik8cUg6/3nwtPGpDywGaxnrqyneiXCQXA1pSOvw+RjmuEjUuwM71X5Ulb
+//@game-like DRriDCTNm7EffUm3j0SbwgYgJF+IZsCoks2Cf7vQFCtBLoBugIcnUJDuqhl+Q8Fy6SSiVfX3F52/6q2yT+2rzAYE3EW6Ybduud34mDSIGkkRI9FqbmiLHxtI
+//@game-like gMdYksLEN+HFLdoMBjbokaWc2mbro3HueTGmtAvGJ9HvsFO70krUMO28csYirR4gblyjPS8KyEtcJiQdFJ4nTn099EvqUgPtfoWEFrYZepnbOYUNR9p5RZnu
+//@game-like 0XXU8rWfV1bGeJ8jS5Fsw1MNLHPlPs+AqSTnC3f7J5b7nO1YVVUMhyXgCqqT4MvkV4sMwNMtXCokjXCAWvujz+850Js/7xsLmJ9A4N7oHd/33Z2xIB8dlHNY
+//@game-like yP5pUgLE7gUZ23s/CaA7CHDX4MCOFoiGR1vLeTvTNOPi1r0jLjmcHcx0AidHABQ5z7gcloxk1QZVbhvny58yPPPcDtA4DlrZNWKgSGZbmDdWo0Q9B49EmK/3
+//@game-like MX882Kid0nyV0ur6Tof6SpZPkNXrhVq0HncvTHBcrmsktgaeRgw4A3e8mjskUhsRhBnVODlwx8gAGFDy1mG1x1ixe4D7lim4xxKJ5ata/M+rPEluxVLbsC/h
+//@game-like QYinhy1HvIod5qScH2lXI8uqND2+WDHcE+XLLHVvLx7e5SIErUkU8DdgQ2ImA/jbxzzO4D9jzXNbGRpJuWuFNtD7PaWIzjzfchm+MQJJsdndZoTT1v48YuZQ
+//@game-like 4AUG/I1nYp5hkDfckd5mAm9lldMbj59LVMH5IY8CJQxvKimKYq4rtIHpGRELielqQLLOi0sRcKdQ4/9tZ1ddM9SiIKSp8kQpVWuai4JyKIMY0uaLv2tH3Aix
+//@game-like WTQYuQkEFn8bnv/idavYOlcO8m+H4y/X6Z4rL/uJ5+0BD5rRPAwjtUErnA3VymM1pD7L9hb4hU3qJoZ6h0Fg8cquESl/FZ6k3C3HF4yAT5+Yd3ZLYjb0u6NJ
+//@game-like 9VEb7ezjZFm8I5o4j+vgyNjDoUfXpxfuupvHPGSkvD4hv9r+1uSXLBN7SInR0QA25HiSzAw9DGjkrlwQcSdm5igiCKZk2C0pNBpSJg79Ce/xYCCNtqfFCZza
+//@game-like ZpCpUBUXWu8H5M0Bw7UEiL3lWzaUAo2qskDd641/i4UcvJA2W+CKfmnvbir+jx2nswQnEY3PbRjCNrzTdy2h7OIf972NL+Y6YOahE+pub6/YSJjmPwXuY3PT
+//@game-like waipxGlTWDIIxr/Ll7RaSx9yWpDCI1WxpZzA3VWHRE+p/Gc398b9JQLISm9UXhOo2Sr4wIBAHq7UsgH6fTWVanzLxDnBklREA0Vppz2Xq9qfrcLBEaetnK/n
+//@game-like zq6TJLI/DPOhXUP0Mq7DmKr6SNl0Uv6fQLKF0SVEAsJQpbGgsaJQ3vY5DOPDVAGTQ4XPosvtLLHJcBjh0TZFHL1Hxr8wZT4U5cZT3oYTQ6bDVPRk3gfFHE10
+//@game-like AT+dqU2Z8MSx+spvGI1oY+5o3l/bPIhzcCt3f96g+qCRUO6tXUAKjVFZzbLEKRJo2zwtbpDxo/ddCFE4X9pVePAyjQKc4r6gGFO7Ti82wv9PkzR9lcEOZpvU
+//@game-like ViXOU/+8LjCqhYeBpHXBETSYboKMxOsUHncdtwDjNc91dWJCB1SisZtBVqktdTJSzwquhO9c2gLZwjte3+b/BpCzjhNoMUsY6umeTk/Uk4dUiAfB2QKW3ERE
+//@game-like YALM0bVliJ9FgZD0iVtia5xv7Whq9K/mB+dZwjhAliPwH1zK6Z21ARRpgTRxAOaN6UhqrhdZ1/+LvFlnFBLS8jqv3dtnyo5A0so9NT8A7RH/mdmHyMbHOAt8
+//@game-like uYTTeUbwlI4+EXYNINXDBc5pL2MArmOZX8ySNGMsT27vzctVmVFyL+1O6ihOdyWsL/FvNTi8UeTnVmx/AJybVXmnxErxvfWTvSYxE+pBKoP5QBcYteNiAJU6
+//@game-like 4Bg0+3OuO/S5Rko34YEX61HdDi6AvMmYfMScaBbGhPpJpCO+dOjp5rotDXAIJScKv2XDKurkQjUjpakDnM9DLg4yRW741H1f+Jg3XxzXeyWWhuqe4qMxlGDm
+//@game-like p1PqRX3fbwg6qmFQtBPlNnyn7sX/lhNfPEX+7YNDcrUp6BZ8ICIN+iovvWZDGO/BoVyk4LW654eh8/9U5e5EGQcOdjIcQwuyMIFBo2Z2E1l6qkxzMZjAtEOp
+//@game-like zYPzo7PkZ/+HrfxB/PzePoO0qWhHS38ilfITAJWmH3I0nC4fHtFcM2jXZA5CUtY/rKt2RkeWfNx/g9mpDGG7fGyvsLdTQBSz+IrKZ7Xr0sF/Fv9rAfByzH5I
+//@game-like nkkg6IENJtQ3Fp67qPIhD2551LKueoXYQNIL3SOaYUROAPUjNS9k3OZBtk8b0v1FtT7axkNwS/EZCy83CK+oha9yc2GGPdOJrvK0WAcIWRwqYlpjK4RD036B
+//@game-like /cZhXV5x2fvwYV3l2e2f/EvdcOIVh6Zs5phwUyvtHi6mpY9daZ4oufTPnoM3AJWCY+0Gmsh2FQkcqSY/2uZuwAAUrayiYldqyL6N75bswmk/LxkDtDcpUlRf
+//@game-like 77NO0Hj8/Blu0ENPKh0ZTGS3UQ5kk/xptJLLn5zcUtFssmzm0aXM/b4CqDcpverYoFl0f3FBktVZ+aJmYVr17bIGof73galmJ6mKGh9Ub2uWrseOdzrfcGcT
+//@game-like 6Xq5u5viasdkEyl9yU9iP1hZ9cqrxKUXu5U8SRVr1LgrL7OI70hOu/l1C4wzkfVlFgvjABrRpxhS3ayj4sG/16RY71TIonatvjVU6ThnehKFpteiW5fRR7Rv
+//@game-like qHRJljdBMfKJW1XIKSADIpwiUEPI4dwRC5WgqyEgNwNNL1/uzaDTGCgSVs1XHAu9ypGKZkP9vSyOY/O6B5B6DBoF+APhkCa7AOE9mzyuq9RC2YOU66eeHVx6
+//@game-like wcmxq1XxCMVR+PfCjNc0bcXiqlNxtsp8f6KGk9UQ1Ae9Ttgql+b+0DVJWAIrla9YICS3gzFvyaII56tJKnLErxDJnE16AnZCUeQ43StoFwCvYFCnZ0/QbAAe
+//@game-like 2uLxcKlmKsP+iPXMksPTGqQ6j1HnRp0yRiyL9TI4rub+k0MmXpfDDFQgTSbAPjD3pGOsroV5MsvlnylY3b2cljf3w2Zi1mioeBV7uJoQfaPZGg1ruWB+K4fj
+//@game-like LpV0hDR3r6W4MO5xLTjh2MOtusaT1zHIUoWuw5fdIt9UM00+G6rcsKSLJqDOv5N80Gp2Wi/WfJLs/JRGG0X4PB2Ka/RmQgS5ItV9wiCKIS18K9d5UI1LVCo1
+//@game-like qtHweHA8yr2oD3NbY8PS6RX4lPMAuTms2AoBPe5kwFfjQkkkTkzAtcflukpB+3+pl6a3rKPspLTS1Hdrs00O4741/K+nSV+mJq92JDXuBzVaKa+RjHHZlKJd
+//@game-like ePjgxVZ3HH4Bajws/+l1wMOhYnMJl4smq2f7Hj1J7x0+Jhk5V9Ws6Q5UWD9ixAqlZPrb/B2QOsFkDbodmEywDTwn6M0Fb+c6M3MO7jH6hOdXSiTmPGpSz9Gv
+//@game-like 1jYCiXjcGYCgBqWZoAVroxhmgTLaB9E815M4PnvNTAfvthyztkFGEOv0Gx6QN5kHBOUuPrnpKe1vhtouNhueHjAuxU7y8A6Kc2ZPs9ejcPaXHNYf0IFOwT7/
+//@game-like 60gd2+UT2vN9LMe9h65zNH2IlYq5bmT1FY7el4YjoCGbToSEr9zgN2zm0+63cB6xIFzlGCB/Us/QSoQmTbzfpCj/A2N7X1sl/mTgumoMBP/bvih/lhPPsh8R
+//@game-like Nr4fC2449cNYN+ImzkA6cLFxYahLfyk3G4EyKCkEr2xXr2QSJMFdn0ZUW5esKN5fxA74B9NU2qUGxTu8D1+2zsTgoEB2w5voRVfA8pS0cvbllOwiMfXdOdok
+//@game-like rCXWcgq91MHfIH3LxoH3cZty8YCUPU4dRBr0QLAabFk4W/nvQMxp3Q7QHLgmqFqhr9PxQP0Llw0liLv8fZj6NSP1GhFTOiO8qxxQH0aJ13IpjIsVyY2lvB3b
+//@game-like /OHPDh+f4V82pzSMd9nbQb1Yc6v4Dpe38O9yRjwTRvB+XqP3cUFAuuBPaPROo5ycJZ00heFANUTzWY2cTzD21MHbT605BJXMlakg4V1jmA+kVNxjKlJFtSDL
+//@game-like zc3TyjwY6eC/lx38yhga6CRrKdMZaVpLrkRNpByiLyqG4HwoxaMkV3Yju7+92ITnSf9nqhenDkFmpiC2ys6t2WHM6SBpUtuO/bkM/e+biEyFD+EORNREAH0f
+//@game-like FbpH1fjCq3IF5919N8kECWT2ei7sxCrcrb40RLoQuZl6x9PdDRd1a5CBUr8LgDkKMebago2aeQeNEKUhlU49hy3cFPe244+imrA76V2DxF5Jcid1INIq4npO
+//@game-like xzjbNSiycfuXKY+5r9WBlzQ1Z3S96SbLK5rdAk07seGT7M8oZJjQ5ZHXhASrpIm1pqsvZw98IkscaJiOaNFIVVv/JbCq11oZ21lTW+I5PX5+h9MOH2B8cvUk
+//@game-like 5lW6PA+d290cTjtNBEUuDms/RZWfY7y78WPXEgprmUxJroN1CmYwHxChfDFNiKadWKTJXG8/vpUAQD4hLEBT/DUNtFBZAvJkgEm0YD4eXTgqbrZCJG1wH0zQ
+//@game-like wUeZ/Qr3UERS/+kr0yrolNC8nNDPGCQya72bkwardHPhxQPgHnfAXPQtoQwcV0bCdV+uy0QIV+BfBMXKBdvVi8RCpIaVoEDlxn1fwJnPaue8sfd6HQpLJafX
+//@game-like DU3RtNNAyaSOkGLXVVAaHMZNHqNBPDt0M04pxQZE/Y+JQ+idtlBvp5yuB0EemW8AoQs1PgvWpKvw2Q/Lx9bco9CUJzdXdbV+VM+25XvyVK8RCJGXKIDiSWEu
+//@game-like pEJOcDLpTbqMv2qbcggeHvZHOrWY7LlrcIPuYAu9vcutZCuZWQajXZfFeu3ugmVos7Y4S+CRYb/qrgmt9CZawEC+Kx44IC/VS+fHblFMjmYShkBpxSeTVo6J
+//@game-like 5t6cCtUEwGAoaucll7NOGT+MJvUUIuiv6QYY1QkHRGczXoQPlsScqIk9ywrDdi07tFuEa3R/uyH2WorvfslJlyad0dNFCVe7y2LtlZEhE7P3ja5LUDQ4xQPu
+//@game-like Q0oXMkMP+v2iuXNu6QUQH/fnooUTAs4V36XO2LGh2ayPss7PkbPB06WaqzLF3JdhHdOO2v0UvCBf0abwNdMeVkKuoV2Pd1HUgK9ONcP2YVGxUO38+R5mCE7s
+//@game-like lUKQMH71ByQTxn67BbpoXc1jk1u4jJAED03HLSntEgP/CmA/mags4Gtu3wWhfmB9fCCPnsAC2JJ1dIRDrrCz7XplcDPmaI1/yxUoIJLU46D/KEq9HWehJNkH
+//@game-like oMoBjHO+wRliqMI8Dwt0sd87ZhEIk036jKK7smua7qRg6lXXqTTyT6gQnfyR+zGd2AyR2OdpyEfraz6DBexlrgX2Rn75L8KwOnPiln74OIajVgOWmGMk3iLQ
+//@game-like aguBcwpc+FqYRShwDBr1v/9P1vszJlsXYyGNaozGXXRXA3t31L5O/WpzRA4ETmp/OU6WcFXc0RdTOFxU+DfBf8jUyVJ9ALnq1M8Pzq10sSwh7pLnrbql131S
+//@game-like KltQtPr7d/ZJWGHbkiqyfS/eQVsS6RYeds+WABSwdGyKohymmfHP55GBwQw3Vrv8F18SH/A88Fn9y8mxOgGHokn52zoW/MkTsUG/kzVSJS8RrqMMLVY2FKRj
+//@game-like dWi0/POsY+3Od+xosvE8Os6G5sRTwCdF5Fs7omY2OUSYghJYYp4eFXPOLNIN9+g6kZdLbz4yyfWwrjhwwIzUsI31bKVa/LjKn5zwVkNJW+oFvD4yTPnNGjPB
+//@game-like iI4WQV5HGMrg1+TpxaXdMg/MFItiNcm/g/W84nlGkWL/RZsO+KlR+/t5BWQ90APSsmaXNrfp5l2Q5g7zLwk4ifFj7NxtgqGF4GKPInd0/B0jRZfTutCghF3a
+//@game-like owENEs6ow1K11qU9qw5auWWUN0FclR5+k6OJBHIY8zDUk8xVDGR1N0JcbH0NP0C0ll2v9hPpQsfd5wg5fUFTm4LXomHY++vnSPn8L1zbB1H4K6CY0jJcRox5
+//@game-like rQXRjKTEx7zPHPeyhRIqlQFC+IpkF+wR4eNx9ansYcVH39zLL6mnAyad5HG15le0ioaL6KqDtW7JauBO5zFOOChf7OvVTJj0HIVf9LWBDOhHWemrpL7Yb3I/
+//@game-like YI/YAfNhHutYssiyDXDxo9knHY33BSA2Z+IdhVITEUIA07t8jL3P4Iv68ayLd8QsXlwPVKVZK3eKHx6P7SRKj2hb2wxGoH6av0KgSIZCXgOscMlrv4/k2Y4O
+//@game-like cyTF1b31w3Akg5oo8TXrAtgyKAVmGD3KyQGimEG0BpUtGjh2LWOMMllvwITEEeyHhMo7iqExMyDHrhSALXqzyzO+fHERPwHvKzsdE22HwrUudp5Rx6qUmb/j
+//@game-like MBsVew0b5IS6nFBovDv6VsY4RRINPWmCa5UarJtYloPvVOq6JdX1IrCXSXk1Hvyo5gl1AeN4ygHZz3pi2oL6rvguEHVJZMZF5xibiqqnJk3j70Eh/lev/uzT
+//@game-like bFtIiqTC0bT/B+MD2pjz/wWJrGuf3KiTZ4y0Hlcd0dhtCUsP58vapGOt/n7/hdOHp65A81wSa9LJ2FKQvkDFmjGyFqAxzVJ4VmjY2Zx3aNdwSACR+se62tf5
+//@game-like Hl0o77BmmjHzc8oicoX9bjJSHPuQQkLj1uV4LLAEDSUgvFVKRXDIUDahFkWV8ofFIWxTyWsjzwoEyIFilzI50M3di4bI8jMWP/q1+QSf1LyrdKh3GMjpGcL1
+//@game-like 6dYIyQQ4wwmus5eCkZUyvkVBp5Av+zHmDkEN8MQWOtrS4cfrTndkIUf5K4jtw7FoUXZ52SWkpOdlg8VAdgEd4Jc9oeYElVLq6LjG3MpbdGzkdXfpBdtrXt9T
+//@game-like ri3ZVqIQc0Vz/xk53VXe8OBTsfMNQ+Fswa2B5F9gR+I3FUoNhI+/yTFJmievbJ0Oq6+pf0tqLBKHw4YI6At6HrbPPQhUlrdlLfwqb7DnWttyE3jaI1hn2nru
+//@game-like eeQ5FrCvsDzJgjhfr5Z2CP1YFJnGXtfAQRxnxZvkaBoqhzjP4WRCkRrvWXjWAo7N2C4BbEBka9KHrvKvJA2piN569cMQhN7RUeILlaUq819uXobEy5XXxs7U
+//@game-like WdirOzpomODpHYsNYTiimF6Zwgdoto557jlduMhisJL6CT7j80Yt1WDDit2ZzybYXgpE8qICDLyXbTYMMYmVhj9P95aBYhFWJIWkkwNnqLiSASUkLdCaNQgh
+//@game-like gHoDyoBVIhnxnu7dll2jjWhc9n21CU+w4U+UekzuMVKRg6SYEalLQtL+QkU3T+jn4t9lXOOxuUfBmCq+uUhRvpXS2JVrDMCIyYfqgalTQDVL2y1BVb42A25Q
+//@game-like /lT6lw4pUXX6j7sFmRD/PksXQmvPu4lTBdCiJwafv/zhmd2XKnHlmjvuLtF9WSxVgTi2PHT8b4C6jh+EA7eiyo5IRgKp3GlpnH3Ju85zbCjZnCpVqwvhP3Xc
+//@game-like q+ExQFwlgPstYPZz1nomJzfIkdnRTd1rB4oSzUBfg0HVArofnp+0gyaGRRQUMcKYZR9+SzNtJfcaB5Akwls7t9F/6HIX5m5S8Wk+jq9vpE2eTrP+31+/RX2H
+//@game-like AHLtnvEuAgqulNbdIhupZcBxLJhVePHzpzsaqC84zdUTCSoKKd7h9/L+yr5nbXIcQ0WfIlBx8IbUCwBhlmdh5KRqNLLbAVHDCxCG4mB+G0SQu4rJ++CxSasH
+//@game-like rParZ8CIuajI/5CzN6k8xDsc9n2o6OnIFV5TA74jLBgLpyIa8X+P+voKlvAcOTTJTAyofgx/7vjgYDBUjYP/Z8q+pR66w2+gIOUe5WIh5bXL6YlkmXXPvJ0p
+//@game-like XX58C8DuKlp9cD/ltN7OthEr+Wrcfh/Vb+SEKp0QAHXvlRkKrIQ3Kc0dyiJdwUath3lmxuoRQsgYk7iUSySM/E4QBZMH8Z4shwlHlzoRQsR3u781rxlXpV3Z
+//@game-like 3EhMAqQNyGeTM8kUPWAz12diqTH/CeqCUBpQBC+kUmA2Hkc6oDskMWXav+48lWU4T2sgZnBbOGAbs4xSZkmxeu6mjfJQXUqHgwmR+92N1ehVxfnqn8uv5p3e
+//@game-like 4nRODHl7ZvQblyr6Q94S6venHPa8v17YbiNTlHn7boUkiG+t1gJ+RpIFl8ZLHG4LkARmbMBDfkQgDReDHU3junYga1y36fwJi9PjKSYv0MgfNZJgqGgmbcbF
+//@game-like UAuXu7vou6W0+eBu6tpOdd2HIZ6HiU3+O+BlrNuDnN9E9LjgklJIqL2ygFF9bej4AuP680uqoK6mxvf5Zyw9aeZ31SMfTPztqv6qaN262lscyXQwKHjttALU
+//@game-like AfsHHePqoLkXiexOYBgqCjHZl9fdbyxm+Zb18Kk53Iqp6YcPhsz2WXwU0VOhcMCaOYsNdJDj5RZdjQ+geNJB9rftzn+pQVJlPTWMMWO7QNxLbr/hrV3a/EH9
+//@game-like jwGKK064nOFgMnIlf4fYEccragAANnt2DAqENEdp6tyXkFcXrkeIt+4y+H8c7lvKaG4M2tN24Toc3yK37XEUxvOdLBv9n9bS7f9JZoLVCMNhK9dVHVSwrOVt
+//@game-like eaTX6lAMCJaRbDdwoo9sW/dLAPTwHm5DOh0IHORegIYz02qzSV1ByeF4osFb0FPWu6TLGPCDKD0/rzaWqPAcQTIIszCT0gg39oXbtdFuIyBKHRCoeWbykVZM
+//@game-like hKwAfgJi58sxTQAyLq00RnugC8az2OAxz1vtdaXiXCPNSiHuRCY0lN5UG3qF1CWZzSlt1gGt4YP5mZ+lNgENASiCUFCwAj7+CpCV2IbxRMR/7Eh0kk7FPSHM
+//@game-like IP/eXZlO0X6UoFIyhzZiGF4KjV1yv2s3NqjbtTyM8hyZKGSHeRXLGFugf6PCbxgklOvPyL+ewAU98H7tAAr3LDcOE9d5lGXF67j1yZLtSoydsESYPslM/UHi
+//@game-like 4TjX24XiIZzem+SIjm0fps2D2MjDzmGb6I3J7VhzvMmpZKd90rf61jN2b5C9n4hl73rfflggw0DJiyuKf+rZ+3bHJdJzJMeYJ9thmYjpM9ZKhuctTav8qxbd
+//@game-like vxQV3EF22NIJtesyTgCHyM3oLF0Umk/PhY5oYcvQMzmjN0QGVpB9XR7xbI+7yPO5rg/tz502tqi3dSohTMxdFOyPeyucCqkWPKzwR2pebrFXT+GepakcMS/F
+//@game-like RBX3ZDyWSV5DCjFhEAWO3Ih3zHYS/3pNCq7J0Lm1xva9ZrlvSmIO5uN6iz7JHiRjuLlOb9cHUotQOsklwxUJHHtqOWDvxCx18qIV0JnYXsJuu57BjtVjFvuj
+//@game-like T+69ICHda659g/7rOzL2iM6/JOD7yVoE9yG5n4jwKL3FWiwHJkfqtYjVP2ZxYXSMIDmUsp9h7zX1WT5JimaiZPz6saDd9ZJ5TcPB0TJgAQNDuy3ZSoxK9o/a
+//@game-like 2ZRU5mWWPcf+BcorPwjiU05Rp9Ks+n5hKbhwi5yps/5shaMMAF6icoed1ntwjW4O/7RK6eHHdJUvyq8gp8WDX020H5b4s1Hcp+RzKqnRCYRZYeX8mVEJ6Ml0
+//@game-like 0OrWNuTR3nwzMGc4x8i1wuTvsS5+puSWU+ZZMErjyETcYdDf/Nby9ZE8dAjL796PN7ORm1XJ4GHsaZJEi8f58Lf+fPQBI4THuM8r7bdOPiAoWBE4okescC3b
+//@game-like 9BU204HHyQE+IkU9cKbR8Vg4iKDgdyckavbDnDoUeCt9g2TBpUafVStJe4XlYU0pd2x7MkJk/hBErR9Ar4mP6Bh7hN8/HZMgw5Y9o67DU06+S3L9WpifGY3E
+//@game-like ELASA180P1WGuRci8Wxx3Af3WfHB7TkTA5kkE49Vpn1LJ2t6NtvsTTMwraM6f7ZwzzvwtMoNVGjq8KCJrr65nUC1trQNRyUap1ktdYgzITE236buiG5WbkBN
+//@game-like OvfwAF3kY7uI//IDuLR5OjfsWvRVSQQoCOeyhfD7cZieojFqILDFhjanMiUihvOzC2XcL8D5QYOX+dYYHlSUvHbVESjn9+jxqsNTAwLacbVWEUc8Ckc8+Bv0
+//@game-like NkDiOZZtqZn1h2bENaZlFKWfomSLAW3XIfyt7RnCKv5yU8DYz86nJycjNovebUnPaH/5KgTnEyh1Glf+tSRIgVmJvu1FQ+RTctab2rrualbe0M6BQtGNBzPd
+//@game-like WzUn592bYFIfLWME9zt3/WGLIILM+nfl0AOsp8UbKoPk050zUyirzUNogVNRBodKWy0kdXb+H9OJ86T/BoHt7NpXBHx311yo40N0YIe3YtCXm79Ru+r9VXvS
+//@game-like zDw9BlbzxPXycTIwnF0bPSXiAWNSugFNVXt80DNYRisvZWfygfFZjElEt8lJhlYRSdklEB1OaCotPL+TzonwhuK81qlLTES0/gdGaeSnh1i0XVqBvxOPgJ6n
+//@game-like zPfwKs/SljjzQ4FlqUh6D+XzYf5QZUWAKP57JMIJyHMAoM18XYwAJ3vEdz+NRCVHGE4ej6G8jfUuhi8cgiQuRt/f7ahuPVvuOzq5pRPC1XQ1U3zKEC9p0ytd
+//@game-like ymw+2Qrf764e7IXY+qxAQ12XNGexBydYLk5nRR5StGFjYp+ScclDRNpSCq2aUlLCsze6vu75N5Rl/6TbIDnhJYHbYeY9Tx/tH8iSjKtpb+c9bXI8P6UEKfHY
+//@game-like YBw5ANoqETagx65/Bva4wCW/FHjopkXl+VNAkhMb91awyb3kNmwkX0lFH0fAXLjEjYcY0yQBCH8ncnfKnUddFdR2crO72ZyplnuEOPE67d3DefbTrlRqk9sj
+//@game-like /oBwNKy/nqx3L9pQn3Tn2/q0zkWOULQuBjIMLk24gwedQ/e3cefhdhWnmAYSXrCfpT0lrg2jwZBatfOwARzhNYtmo3/l95DMfjXMrhpPhH1TW17dqKFGgfVf
+//@game-like p+WHvODpT8PerZuPSqIMoM6LAUvQ+hAVxuTCand5hPaEJ237w1Yef5+oUHzfZO+9z+cC4pR6M94zjMOlDEB5x6R6hjyYc3oDXZiPIINnspzAQ17Odv/LdcW8
+//@game-like uqBR6+eJDZxlmiUxnFq9FzhQ2Z0t+na09GsrROfgkjI/q/hJ3anyWgqEjfzaIzg2sI1zyY5KybsDzZUHVBXHchRNofcuEOOe3Ew27sZlpQ1VdIN5PZtY8YB4
+//@game-like jDy9wuH7TUbJglHqDXCoF2+MZsdczX1X7APmGFMtF064ODwOmY+5v0w2C71ZjWZfINtQC5F0c/pcd4Y/Q6pyepzQybTfVqRtRPJq9DTl9UlJ79vy7zFh6Ji0
+//@game-like pj41it+Yu9opyiVflHMWcQaFYZrsXUBok0Bvn9SVEHWMMFsaqs9QBfDbnPPhj+T0hmikVt8bMGdeJbr0ZXzVhB7Rcq6pOlfLNYC+y8kDWscOp4zJ0+pNFI8+
+//@game-like 4wmAx8O/XTWjWjAlB04zcUBjtpS2e80ImWSN/RO8FV9bxePnhZVSPiNUTttUatEe+BbWIJQ+uBimKeETCA6T7flNN8TP/bwBNsnUiBZbiCtYGJXuelzhdQ4N
+//@game-like 5tXyuab4yrLn9IKFZ9RafRNRL4eI4SggnGziIae6j2RUR+7ZCc3PhmyGfxbEiXuFQxZ82EI2hTnLrUmyThCKwQISq0vMFNzIVLDmo1WOHnodzzknwvt+B1gb
+//@game-like YPSkNzpF+3uEOvdyBtjRohkJ4Rmx62RRo19L6r2lP14uExoMqCeqnv/yqcw8XrDZjb1lGCfP416MMpiXbBBHNgMXiOlAjXFqa6CKSWwMFK1peHPLNRHDMmag
+//@game-like rBiXwwrYGI/d5cMcknjsc+4Fdi3+wP7yIrSIjRID88Pux3Z4VbDjiGDAzDHnjGkxoz9icY1B56BiS4fbRjCe7fJ5ps0Rrpnc9IxNBgwbDB27TQaqvI3OuN8e
+//@game-like x0UdJaVHO9WLv+PpqdxxN0sHu0zj3Z5GMk1csa6mHgeZKh3TzTX3F0sWdyE3JrkGbQg8Dl3u1BYnPLzkY23/bEabb78jBTwVDhl/Yz//OxbnKj9/+tHTK2tf
+//@game-like WgGJCx5FvSCOHg+lCkdTAhfjxV68pR32F55P9RG0rFrm+DX1RTN/ju2Esq5wlgWOlJPJXFg3Vgr6weDLvXZkOfM2Hpp7f6cKWXi59/AR4dpAYfY4VrD8sK7d
+//@game-like AV7lD4+az4X/PD37k8DEpA1tgX5pwoArHG5IJibjk46vy6ai2yQeo+q3/5xxXh5ZL7hyDL4MSjghCmZ3mYZbDZwI2HFjVctOKKzdR9diC61OFvKp8Vz0owvw
+//@game-like VA3a18VMR7jejJe0LEkDXa75Ca/9VkBEK5Jt5eUY7hXlePZsucXXf8zjxbjtlOQbuNx32mCixB0O+rrK0r0+rMJfmJAVUsiVIqPz2RS92B7EtmZHXS3QFWcz
+//@game-like Rhiiy0Vzab4pFCsuwNisRyG+FdgmMufxdIZQUwx7p6uX8G2GUkcwKV0qNWtpugYH7T9c/r/WiKnXJPBj/3nZ0LeYwYiUUBIXmqeZWCtZjCj5h2wWmuDEoblh
+//@game-like r+/7yr/lfgZ6qe6Pg4c7Grzugof4Wdp+C4VgRPSJWAaKXuKeJDl5ZXVbUvolF+ncpesYwplXCZztS3G8phGrkc6nA3s5BqzjKshBNmFXAjP3HvCqenr0EOGn
+//@game-like Rv937RGT5DJLTaX6AnnhCiLZvFncFipRXm4F6A3PpgBXUJma1ym4otn5Lv0yaUhn9Rq9xzBNCb+PIKTkXZneU0JPEIF41XtWIIpJ4Ja3a4BvLm5ZXmC7iiyq
+//@game-like 9la3Ac+rpHjm+bI0ZfXv+SXEHh9TBaFRtT5X/e/At7CsWrOkKHzxZX2tCk3oM3PEAQGCGwATmnrhz0q6S9LFaO/Z59BZMmgZoH+KLCiE4GQiJS9VLLfN69/P
+//@game-like S491sxYS/TW0m6cQ+zB0te9x/E+k5kRmwWn57G+zJYAuirOy0493k9Pmtp3CK3wScgcQNuxWuE2Bh1OPODlMisq1SyWU71IhVf/VjNdz1pBNTLj7rJPhxWxw
+//@game-like IdUIv4yCez6VyFKBCB7lMZY/nht8OrzfUq+/xCCZZL8M1VDe8EsZ3/LvaRr58vI4nv9HQK9LVUxA4t00EHPGY5XpGDACSa6ZFrMycglrDWHlCrMLKvUsTzxl
+//@game-like 5j5b4ocnIOkzq+d8rKMuRY5UAguG3wYMLZ8yIi7q2npGGnDpFwd6HKlkTNmw/2YD7tJuE/1CXcuB6Hf0iLAOhRxvXSAM6Srdq3QgktxVTckMc9r91uVyY1V7
+//@game-like Q0br/qroLI809DUfPYSbNXErWkjWZGrFyWqEnnQ3vC2rtDwRWPaAcoz84JDK864fON5N05UOCfpV+XBD9OyGascGtNHSWOv/8hXtB/xUAmdPV2DRG7+dYyBR
+//@game-like tD3ssb7X0U9BvRVLuHl6x/fVPrfhw9QolVLsO7nStfuP3BKg/gXWnLo3MvkseX8DInrXd5nxwI/hYPLf2Ks200MgvDodxmkk6JY453hK7DLGfpMZk1ry09OZ
+//@game-like 6IjqNEKEl8RfeIKVgg0caFZariEcfuoPedU4b/Np0tRxt5tUWk+fazM4vAbwgqsOIHuG5JXujE39bnFwGaSDyxbKWRgsnH3TWk48WWX+5hsV0/QfZYj6yJEU
+//@game-like HHtYXDYnVQNkDiHn+U82xiFcBhQDNLUAdtaKFc3vcZd+R5GYvzpiD4ORMmtjzRSq5XQ8a/r1+UmoHERTpDfDwF40W21opJRCE46o80lYUttTg/Tmj+9VNqcy
+//@game-like HOmuM0wOSD/2c+f6pCYvBnoNgoO7J7fAR9gqZVO1QebCzWfNGCdDiuA2pcrpJvosXMfRsOBD4gtdCb3BmsQeQZU2RuOZUC6bckx6R0rLk2pFbXgYUGZRawlI
+//@game-like AH708X7ZOhIBD45CUtG2NywCtcrL1GhaVwWQttsLN6N+dDqM86iY6lGuuXrfilNZijUoMPAQh9mUC6bDkyFbcY3TLZQuOTCne7hzas36k0fvKA09cn39XdAq
+//@game-like GyaPzLdokaN/NfhnNHiJaidoUCBo8Zh0tpRB4vY/skCfrZ2ecif9VIUwqesQvCTCnD2wU61DLA1FhTivnZbMTI97yrUXd9OiAs8DLL/jIjoQRtYGp4uP+tdR
+//@game-like Lep8qW/M0TgmqeRCnnGGeNKJXMmdra0ofrRxtbDcc6y/+zXTvJNFOfyBHUD1jA/R2k4c8aNbQcGCoT9oHrGkpcYZnQgtY+X9CE4U9ONZRH7oHtuemUO6t5sl
+//@game-like 5UGbJff5pe85VhzPE/ICHAC9b9deEao6u87hBI1DWhuPXiDmGoVNfoXzelJjKR8arptXd8VGKim7DYNGYJoehC4B2DlblDaw5qk32YA+z4TYdy84oSa2ug8f
+//@game-like sq67qNKH6oSUK3mbcYCy+saW1KijLpn8D0b8e1OVLsHOfY2SXgA6TcKhh4nC+fMT3inYsAPXuSJpKUOUhENveKfhZd8XInmDFAlNIAG/nlIJ7WXD92CHlw53
+//@game-like hyVI4zenAFnTM9VwKuPHNmEFfLtEKaUhyPaFFsrXnztIYBh4mCkoklSOxSk7Ztbi8xg7inGL5kl1vNA4TaYOlJKaVdtK9h6pPj2l83xKjNNbdr173ENZMUem
+//@game-like I7T3a3TUBAeVgv3nB5Z6D4THiwhLqoRUY44yBwt2yvId0at20964PQ7BatEACvrFGDxZUjnML6DDEH/yClo0NVcry/y36Sf2uUI1AJtloErSMlqdWBFkpbwt
+//@game-like 5+JynyTfCT8n87hW1v68TRfk0uL2uaK7U8+Kty0LR++rkL9jypp4e/NvGrtizK3dsEJm+5jn1z3dOPFESQPvNDDEMbImNv7BtxDBq0w6wkjT244ExaxBy6wc
+//@game-like sCvq4DlrnuEoDN77FLVpe0fCpPTloekNgcbKGck7BQdBBf5QlI3oFk2JmEaMrO/gc02NgQhiCLWL/3W3Tz7NaOAxcJc/RAUpDpAHKlUq/ZUIRtfHhNgqxQPd
+//@game-like Se62n0gClwATe5S1p2TQcPhDRJM6uW6Il0eeabmqWbsBBmpXE9y9ozNLkgifpXlTXhZrskW53+lyP/NPUFBoyDbLrqcmOYposckQzcnImhJ7sDe26R5w09Sz
+//@game-like Lt/wv+1hDXuHp82gwyrzGevoL4/usXOjS0ruUBeRETaZMqK4T/bWtDtjrytGMxOS34smOiVIDjYDu1PSDBU3mCKvP0JUodvjG2Xnejh4qwmYcmFvqkuyd51W
+//@game-like 4KEoX/uAyIpPdySAzkw/iepjOmKnNx5d3x7lWrJzsslvZ8qXzdWaDqZm7QQXzk0FueWL9cl9OqPe5qfdtPO+lHv4k546klgb0ltrDmrj/9XofqMRvUh93Nqf
+//@game-like A8kSNHbSN1Hhg8maC0DuCW3skQT2Dl6A9MrSAZyni5jZbTKiWI/ZYEdUvPVbeRrWFpKgn8I58pvciw/lU4T7/HgtHXA/OaGfSmBvqgDMOPd0aSxKmkIHpE94
+//@game-like asy8gX2MfwUZ9MaxnOqILQr3NiCxinuxQkgICVq7FWoafIwDYPZMLgXlW4oasEojzUefHv80Zr4LkGKIStCqfdijuCaF7icPXOz6+QYyU83xrfeIkNSDD0oL
+//@game-like ITWKh2dr1NAG2D2Hxe1pwjIkNsDbbhd2Z4hwJ13nSVFAI93L1BLkxOOemk3y7/CqdK3E9SIjp4qN89G4d/rPA5RZ8AEn+I+U9nzKaZhS41UNriFZN/nYfkPd
+//@game-like nj6nLjbxuTJZmBbGjsreaIM0to7P6s/HPhdaRRmDB412hSniR/UmHpaSRt8BTSatXOMOx+MitRS8CM7wf4dQuNiQwXJgZmYJVMp2FZL2Q92QHgXF3fFRbe4H
+//@game-like o7i6EY1Gmgk9FwJqEJ3tz59ZGCrj0bY2e0zJ9uL/+s2keCK3b420FRvqqpU0N5LNjhHNw9LtK+2PXZLDb36RQhLvOd+D53UUcn1HtvKB4seqsB5+CZ+lv1E6
+//@game-like VxEu0gLLB/JTjWW50fhkSwp17Lj/9PswsVowoDg9Htd9qWFYVcm2xGJHSLhnsJtL7ziaj0Yti+b7pFWCQ9fXx0ZtRnwWajMwOfqU1JYKM9jfRVIwYUntKA3p
+//@game-like uG+HreFm/GmcqeyPJg6+aoyyEtJk/MWp2gGSYPCQmnWx53WCcfgAtV/wP36Rw4nlGGpg92Ancb75eYseNwuYSAD9+db0KM917HTlSofuTple7ubA8JiozU+w
+//@game-like vjyAKKtEX9GCovmztxnviDwbuCKX4E7+A/3rNp8pxABT6veoT/5r6Ewc73d7s+wuLN58cnZ4mVTJqjh3CdUzv+2+6XmFplydhhLYDMxqhXtHkRQYUMxjx3Zp
+//@game-like uB0w8HpXqb4r8T4xAV2dtcQ+K9PTKX47Dvz8ToY8nPkYAoC1fIUBqUpYwSSQKXEWSfAwqFAEFfwyjJ48MP7NfdLPzPt4A04zlnkurDhVsgkX558eQ4Hu2WCv
+//@game-like F8niRFBMuTDpAjwfQkAE2LVHHGGchqJ5FaF0HpAuAuxagle7PYIlLG31PBSZuDXAzurDA0n8dU84+QmZhhBCzSJ3NigTTPk4PqEuMg31iNlIRWZlq80pK6n+
+//@game-like 3VRjTM8Fhfujk7mgNrPLtfgSk+GW18RDYTU83Ju8XeUtyPe/SgPOmHxSPcVhI5TvCjmMH4HAZhNGQEfsFjZoJ5C4MjbXUs/myz5pTXCAoW07HWGZTFkoaCZZ
+//@game-like rQnO5x+ZybWlZiDzPFO81bUmcvihda65LXRBapOrAC47e3A7fBnIigrQcRbs7XeG4pGiijwqkn/s1jZaEN9bk/IPurD6+Mijr8rVrbze5+TFWldQEincK5W6
+//@game-like 7c21sxm3k+fiVFgUyEHFtZbcQ+6rSdd7L/Oy5KYyG0jVVmmCKmTdB3kXNhhlXUBW+SImj6KKDmQ9K7HK+LkxEuMb801QEZmmHBeciXPjtFw9oRRMVW6db4oi
+//@game-like rl1AxVQ7MrZV/U0H4oNF1dgElhv+SO4nfadEyhA61p5Aa0AOSY0SyRraSChwy/FIpcSE5UhNzwZkeXoZGKV5nEQ+keFCCNDIlY4RnPGMA2QpC915UMEWUlYM
+//@game-like ugrOBk6UmCw5CviTAz3Ya0TC4Cq63bQt9z2HdUpCoFhPnAP84kyWV4HKuSXu4dJjGNe9e02/+HYREy7uFMpwRovCyCYHkiiizfzT/jkohRll8kZ3PBKHvgR6
+//@game-like XjyuwyaySfUcr23wGaZZ9MpG3W4g1x5W6sL56cwGHMmj3xqs+ru4nQDeYv2gvn32hwg29G/8e/eIpMjxXd33M6+Gd3S0a0+O0oX7TplLy9X2RaINI51jN2tt
+//@game-like LsDT33HjVlPSOAUecuKYTD1Up0LqCvSCecB3o3d1tqlxLlKT0tta6h/NFReO+zENy1Cmg1wdP4x7ha8PhNM9AXClDgei00LEJ760gk7Ht0BYW97UL/n+JkUk
+//@game-like hcY5saIiyihGDcIN3v+350UkrdHGE14KyB89aDpOC8RjKNHCUk9JwPTVpw5hOmy2ayf0J2fuHF/x/8Nz/p5UVACr7WTN4Z6+61C8SYqJ9PktWkotZBmVRN08
+//@game-like 1yuR7H5wv1W2SV/X5rXb1yWmHuTiqAM/kqs1J8rjN3G7XX94JiABsFUlx9aqGk/seIjfYW0n7NCHM2DEMFi6ub2KUxeVF4rcYA8VceW0ueOfznCJsZ1zwH+x
+//@game-like Vqspz5+izijGl3DcATE51y9I+qrVVOwVwfs+AWhDr/GQZNc90S5ZPoIMQPEZJU1joFmF9llT9D1Vnro7zFrnR0GJQzU1nNLyFNwQzUqaEwuOGRFJ3a4/Czeq
+//@game-like IJDutX9eRKd+ApN4BNygZFClCVDyTq9B6erpfbLDu3Dzxu69sN+5rUmr25kmUXw2ZRRLFsWt5/kf86hyOvYy8MSb54xSKOYJ2GzSPBU09I4a5yqr6CbMM5ER
+//@game-like mUvU6TFA7kOTvkL6FYIj+vKPfWIp9tAptp2UorASYMMS82NfgbVa2Juk7vujqxI7lnJYGWVIL858t3JjP063HjEfXaaCetrHBsgrJ6S4m0xnvJION4DKucd6
+//@game-like fVyjDnJ46PxUNKeikeYUpc8k4yzHqs0wcdG+FS4zLZbBeF25dgxU48HHn8w/NcRCXKqaFhs7bx2ot7tIQMazWs0N+JXSIIk3rsaWLvCuj3E+shczkHB9+wZy
+//@game-like qU3A8GQR9SumM8UKX0mbtwLIdsZh6Y1qzadQPlc4NRO7MutVF4BVLNQ/axXnOpusNQhMJ55LPqu1gJjysBzIuLOtNt5PGVJkzjk/90Bmmw8ksKzatiiKDfoN
+//@game-like 5NwCbr8BZm0aVuAYNht0nw0gItKLS5OQqnuCUioNLS20wNBzMOTb03VSA6/V0y7jQ8IQ/pq1i28bJetyLQjq7I9NblMlv+x55xZo902S/wcVXLqHmrkwVx1i
+//@game-like UkknOCEG0iCSMOOrwxSG40dhW43ec+9YPJZQdXabysKWz/m/L9qJuFS/zJrCaN3vlDbGLZCJGWiivkaHvm8tj7I5pQ2I40IyLdyZGloMloRVPN6X+4lDos6R
+//@game-like DXZY3reogQJO9qfV+1tNYud2uXHxVl8xLG6Th7tOxyI9Rl21jij7py9QiZDrjVqlH0Q0aXBfacQyOVw0NVGlpG6PeXEenktq5aRWnqEHwxqlZ5LBQ2jN1PM8
+//@game-like RDGecAN7jTK3QkhTfVdlBWcG3/GbhJlQnunq1J9hI7jYXNO+H8Vzb72YFMO1iqRnTPBFfbs4z3MGtBKpnPspVasfZ/ffKa5NaR0v0lJOXktqv/bzu+3FuPbO
+//@game-like dUipXbw+rFW3Z4ot8pFK63Lt5X0dCWWG8VtlomWO5Gzt2lSUdtivgQ7T820BruDAhUUlwutnFl5t3KDzdW52ncYktgb3ku9Fg34YtGbH6vhI2lGn6nv0zsVD
+//@game-like hiOnOMtndCVkLa/MhJHTacu4eT8md1d6fK8qLMFDqDaYBMkZkMDdPlH9+KPmuLi3JDGEHEX3C8RKKnMTd2f9s6IUiS7rOdtFPBwF2pEOysWZkS1Uqod1axxx
+//@game-like CUsflCaULuUNiqBfEqK1xx0w7SFXgrnQGhlWTnqLrJ887hG8uWXp2W3GKynU0RXxDw+jQ6w3tMF6BK2ocdlDkVnOTSrpe1sG1wNzB0XQl64urGGNh1CY1/8H
+//@game-like bMgYoKriovEUf0Q/rezKgJe0UBkER1aYfblcpLKuFCZj+t9fXryFk/FSiKB0Fv/0RI0nK+sX3zrli8ptq9JPXGeHwlRbxyi6pk7KVdWYaYU4VoGmb9VAx9kY
+//@game-like lca/5lgC43t0b+T9eifC8PdpHGjx7MyEexUy4a3n9W24E1OWwq5wx9NOyflXHlrompFl4aPyN+QuV/OAKIINpZPiF6QrmYPEdZ2h5EOASouYDu2uHSY5zv3E
+//@game-like wWgTJk+T+IGmqwFT4Qw+Rj3kiaigwxY4WMwjTwCwZpXxHNVZBjkm+agSENq57zEseVULK/gc2GfZux6IkW4xwuwhhoTQMRsOIR2bPy94ZFStC8VnGEvVrEZ6
+//@game-like lvYUQHrirgUrTNWp2O2oJv3lOns9hajdsXLyc7ieiJUywyhefZW47TqMljp1lXol8nkh3uStg3c7ez5cfylI/ebqVVONab6xoEbcXs7QdP1ANiFKMLVTvzPR
+//@game-like 55u01KBmrRXegakto2D6at+z5u+63ms2DAjqwWeWdow8ScsganGqR1Ey8Crwfr2Rp7xcTgAMrJliYoX8Fgh6KXsNT2NHMfrdwMZ+g5bam8QfPs1Xsuf7kyrN
+//@game-like cydjg8UEya0QRrSpMaSJ5+Ppcc69Hf7xc4u/Httkin7zxEhm167XIejADmrvs8U4+l0Vp7X1qDdb8jHMBWRkLp13jz/1B/A6DzA1wfwrcstef06ta8LfT8mh
+//@game-like KBWsDB7AsvRxvaQtw1hRpRXskuYrGhXagCKrnG4EI3TLg5Vr+zSOulCHdrkLIrCTG6d4AbXLvevXLT4m3uL9CNktRAXRHNHnkuD1FhmTPxR0w913fBJmaQSN
+//@game-like LgKMxEWewj+x61X8RA0sLY7+NA1WkVFx2XAuQ4gJMAQ5T6fX4gKt/akgBmxefXVD2dZ0TdWQ3xXIrKnl5GOvO8lCcbV2bfAa7aSH04ttHNs2hTEdyQVYNPjV
+//@game-like 25wqndlLMNYzsKQ5a+Zt8OE52EepjZYlxt4YnG2YJzWkaGVGjAMkmV0g6DF1m7lgW5l9zYaKBX3w0tsQkSV7CC8+k/OFWxgZTwGMXO06LlHBBjadsTEYXE13
+//@game-like XK0l9opWcHWu+1z1DnLjV+ZiRT0ikDrYwFvLcbwx7qcnFULK2bnjJD5HlBHXlv7He0P51QJdupMz6d4BUvr58IBSo+KJ3Z9h28kd2dgN/8zg7A7YaXVU68je
+//@game-like PIoMX/VbwPfOD8R9TqzEdQnMqoBxypA9nv9oe4Tu2cHncLJcXZwfcRC/tf1tdOx+3JOgRHOD2IA6uvcgPWFXgIBs9eDHUmLF2txK5x1FmFmDM6sMGfosvj1S
+//@game-like 6F2snCj5iMfUN/3Zmgnsvf+egkHQNhhGhC1Xacf6ZmP+93Xt5M+vm8mLsHE9GweSDdsbpkTTOsCGqKCD/TPDAyhTkKaWo5BtL+2lf4ow15t+YJE8Am02frDh
+//@game-like Q3ShyCfiaOTveQi4CMhuV/4KU4lkqzDq9RBBDopsrr1EwvaoAOnFLhXfsmneXtmDYB+FI9x+TVk2rNmgFAtTqv5fhhZp97Y3sjQs3whBCN1p1Akq+skvakdO
+//@game-like A1CYZWg//VBwYjH0PftitXDbyEUhr0M1WUwTS9r2FVVeNY9kdiJ+O9aA3GYqQIjocGyeVwnFrQc/LsCOzvJ6XvrTnXIrPYyNMY+rOQ5OwtaqN/ZMTgGABFrm
+//@game-like dSZZN1n7JoD7ZaarYQG+LGPrpXlrN+sevqByXOUR1YHRuJN6z+uDdVRkvQSHK0802JWi7eV3wHImSAIPRB9h0+wolTlozy1/sfq21k1nZGsgHIhlWpSI0/j6
+//@game-like /8YVD0gkx4q7smJUvmyiyPjXDF+iuJl3brgVo6C1KyWaEPA+DtC0A6gj4e/WA8ErTXLoF5UMbn5D7xhxZkXFQVVBeXV1cxwTT3QJluDIabOodPtTJR/jnWoP
+//@game-like qoLg7V+VeHCjR/Vc1fZSfgpv99q5afp0Pf1Qn8UwWQpGZ8xi56yg3oh+/BuNpfvrTXXjPxa6YQXh1AwsEzVt0i5UyPYwyA+eDvADw1UqloC8UTx/ZvQeJ2fc
+//@game-like swO0wN6yOg0OCBNi6Od4Jl9XxFOnkI8R9fowVN02K1dSdog4g4RL0qeKgxgLlOSKV5yS7QwSkDozO/30XVqqa4/6jtLRtV3S9YMPrlYokGNImIR5Ge83zJye
+//@game-like yvcjLD6s4ky2f9WmkVTyg6KuNBFxhcLYs9TTkyWt3mZhNNDo4IeqaHpuOG4TrwgWIUXI782q+65pzqenIWYcwXmZ5stilQ0uBCsXj50oRJMwIS+rfS1CDpFD
+//@game-like TaN64kExOUTH8Q0GJSn0LAqhXBubTKZf4vd7BoiYqxtPC2xVkv0R8YOts+56+fj1E3bMo94dOrgFagk36PMSTx0IQVk+DTs+2TwzMiMyMQGFjgUJs/oTh4es
+//@game-like rpsK2ScAQyhsiWrBhKhccXa+HxmCfwUc//I760R8gvXbCKjwEhBwyvCSojLY9dW4J5hIXLPqU5Dkl9v4ReJBG71dhxKrlR9QDLQZjeFFlHKpWaShAA/CHntY
+//@game-like +/pndy5v6cc+gw1YcjYf6psUFSEeRVhrHht0pgtWPod7WteriMHO7zE2t1OPzGw92kcfJUx9BgyxvjIP7ly7C/7LykrgKCP9HRF3uWlaeQOAJohIaZx5dfmw
+//@game-like FbaMqBe0oNLwQl4wtSgRdj+ytU/bXkyGEewfiE0owaoDYdREUQFM+hFD+QSk8FIPesxAfZXYoQf6yLNHCdcBoIHZB+m7uyCFj8S1eOHnNQ+ag5Gqjh/JX+Zj
+//@game-like d/OyIThSwfRjBtenNPSg75+YDUs1Pb3saJ5Xo1y976nOimsiJ3/pP6xzUAr8UpU8MiFbZTQoYkylaDRr0qnRmnPP3UnyyT9iLlYSYaIVyG5DnLp49o0h4lFV
+//@game-like pKwjagnT0+ktJHMRy8gKukXKsE6ebpl//wQpmTjOqTO2cGDZgpgBZ+zA6Ul4hJbbuZJ+LzztPgRiBzjr8MRT2Av7e6ESroU/Ac98FV5uAHdBKsqBQpSc9jS2
+//@game-like tp6EoVUgxq5Bcl0e6mSec4S/8XhE1amEiXgA8vhZrKGOqAmhWULZBjU+DR/IDaGplr6OjrbDx653JWVLgcyjh8WO+C4vuFnuA5YmlchlBnD/EZIROBELYmoB
+//@game-like 97YfsPBuu6n0f/Zn7G8MgsrFUWwhA5HZtwChdUqAyhKF+0jODjUDdNopGKLZE/Tp1LqjFG5pTkbEpyyg11KCgwvck0ShEoTekhQEzLgnPndVJTni0SvC73Hj
+//@game-like BG3roacUjY1VPve7o0fWfdRl634Y/yklLjj9yODCrpm6XedGrFxmvVHw1AYtW15JjhV1tPwLVntY0j7phMFA+vAgrSH+6fYNtZizt/RlU1vQoAShyv8Yjg0z
+//@game-like 5tcv+zH6IkyDI3wfFuVoop6gkK6zpZNreDI4qiYCbhx00wOwQIkYtNy8HWSOjBt6oUBSsJgsBd2vbaiFcSdlkS2bd/bXrOEmU9I3FJ/0mL/X7Ir0TU62oG4h
+//@game-like 9dEaWUUjD+qTHW4BxaXPwgZ/ozY3lMSmXag32wBPrevFHmG27QksBbq72AGoI2baMGYHjSXCOoz0ites0t05dI3yIk2TW6aBwGi3xpIZf6fL0rjba/O7WyG/
+//@game-like 9d7402Frs3J5rZ/vNRTT1o1LnRPAdAoS4WREFtyq076GVn57yKQffxJVFa7VjzFmisluEc94OCGvmTsMOCRGQ37xFpSTppqQTe4bOaUBP2i7mXWKLN93qe4k
+//@game-like qjkHhTcyLugEYxelkNBg31/CrbkA/gNRb5hoKRpn4hX6AYG6P/lYhD/WIX/dhT1GHNoUM7xJFM//k8IuL5TmKLCsp/SxUQ8cgYjVwNfRYs0Ji7jlyMqtHI0k
+//@game-like NMNTiVvdsk3l2aenvgNb8yiDzwA4CvP4jUqzgt6iSM0xVw1J267/9TPcjWB+/MT+DbLwGUR9wF9VlD2s0krlQ2MX6cMTWtFQeac3fxfje/ubbNLsfqY7/Z0E
+//@game-like aLHODTjRK63MOks+A/FU0kC+V9ejOnXw0XKybldQCvazwB8HbGEjZ5AzfpwV3ChHe52ugEqEvNIOamlkb54OL72vX6pePln+xxfnPm7Tyzu+46dOTIy7u9+T
+//@game-like bKLxY9tegKWm1V1W3seKt5T91d+bZ/z7bHyGopqKMO+Y+VXj+TJebZbtzWDd56WkSDkHRLMry0KBsDcxxtl5t+ijtn7XjnUXVCN5wEDsyv1fccJ1zCL6kaPQ
+//@game-like pBid2zUbfyCDqPXMK7eeijU0FoSe/6i1FpAuAdcnjc0uRLK/Hr0uh6eXXFugNNrgsh/Ut1Bbk5q3/DXSs6SlVQfYT4yr3dNVfHOSql4UmSQfF87I7/rNoisL
+//@game-like DkT40qUYhtOe3qYg6kk0+eiVTn4EDoZkbABTWPPuL16JRAkybPe00ANieEYzIxHft8OE5SzDh4uMZwhYH25G+THRS3wgj7yFhYZbO2T2cfM5IcNUIwqHAZfg
+//@game-like +BqV7wmUtbh9kzWZ2/cvEwmUMzplywWZxcjp5GV0EcVBa+lsRD4+mrQJ77Yf+G+pkDHw9E6t8IIDRY2es/v4+k2N7hIuKRhgJ/fLu0l1VnMij55/CnlKnlny
+//@game-like P+dUQMeL9gGIj6lLtyyiwCN725xYfeSvwtWmSWbF3IYKUIeGrPl5KNdDZNzi4uX2YjX3D5weW2CT666Fs37lntftQMQOSXUW2r4/TCRdGrQKCfGpN70N6fuk
+//@game-like PxSWg5Azar48QG9OEvrGzTrHDinUt0bprLjgnfImTKB8ucwuZ3MCEIqa4Cqe/r2PHvLGRTBRixxdSUmdp9Nepa/snwlAgdr3h2ZQSTn0It4qY48m3zhRf5z7
+//@game-like /48szi+gtzqjHrUKH59f8rkDuGIX/v43m46om59q/KwamhdQVKR4i+M/Nlb6PcNxsjJuyMv1RX9QS7Mj1LrZ7tk1//V47DslVDygFFP0gdGJPAHqW71bUrKR
+//@game-like 23y7VBfdTX9Upux8whUyGSDzpkA0G+Rmf5nF+H58dBtCnpyC0XzpIciutZZzmj810YzjxhIj0uyML6RJqZ/vUlzkKy9FTgGCh2S2g7GDjHPAXo3gehg1Devm
+//@game-like aj/w5BQFASH/TwhA8LGAOrMWq8UsBp6jsY/gxaPCJ8UEbeHQQ0qqjhC1UxpHuPcvHW5rZ+q1WXu1O7HfjwUnTlgFxje4cdnQcu7DtgD3NUnwGVCTZXzS/nrP
+//@game-like 9aqBXgYBFJ3HfXvYBpAGakAQURzyc9mwx/Yszk7GCqendSDnVJRV00qLJJ2RmezRQuog+zJn6YHbnXjJi5dYMtNNKytK+Nud4XYCt31Ad+j6mUBEHTXKo36p
+//@game-like FgGHTJdP5S0CqtOKt6hVzfkCg+MFmktGq/aM7hoh628kYVLXFTfh9LVy9bq0eXBEheb16hNVQevdPhnsxujoZQdc0wV/DS/Oo6mniv8F/4fsmO0BERxVBjId
+//@game-like G032PhUQFt+7Wd3p4cPvaLWuJHK/BER68B347g47uUkJtsQuQCYm93KaHzylAWW7PljockJGOiF737JZj0ttgSIcT8KxU4Cs4m/dvECNVbO8X2RQJEjYnYoo
+//@game-like aqBQpWyBOepmDr6x0uDmI2RgWOSOz/WiqH44npqBBtYh4nG75Dwe+JB+h+Ej93bxexqT37zoT01vNzXZQglLtgGgRIOu/4xbV5xOlhPbjye0/N6qSAJ8NaaI
+//@game-like xWx6x2cTlDBPmQGFwxgK0mcv2hStN9x/FLJKs+sdzcCnbvPjLsYNAgcsesGsb5vwpYzOh/31eCDaehYEy6GrlDJSxxzSGensrrtNSZfSIK9OQU3Ca0s+QFyx
+//@game-like L2sCauTIAvNSe6pY9pdHn/zZlkz14OZo4PlzLJnQ/DA5H/s9oAIB1tfDtS73zvdzrjl3InShejaHzt81SAQiuv+t302OXR1IIfFdQls6wsDdxuAVyYq5U9xA
+//@game-like mZFewc4F6KTeGsnwGbGhMOF0xKa7DgJQe3ZMf9AO4zc1iPoavq+fkP2nHeC3RQKJKL1EcSX5+VB4wkeQbEp6THv7BBXrvrMrHRn646lPZcWAiTyiMAqIDSdZ
+//@game-like imYo9GC2u/L2d2GFyJfdFBrSyphz9kcjb4cOhhDt+U/EQz8tpk3wAv349QiRedhciFJcXc3sxLmedKSz3iU9C8FI8JyDEGTZfVtCPJpWQcT+8E/9n5LGDDfY
+//@game-like /lfqmwXbdMJbIMuJVAYyFeDZ1iIhgV7hnstmPnuidbIEHk0s0Y/cgDr4AroncA9Isbm6AHGreG4zGmmQPuYSbkWSvMzpX6gHudusEIqD611P0uo=

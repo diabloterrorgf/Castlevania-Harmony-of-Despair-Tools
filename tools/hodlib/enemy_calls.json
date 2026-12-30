@@ -1,0 +1,572 @@
+{
+ "calls": {
+  "stop": {
+   "args": [],
+   "returns": "none"
+  },
+  "walk_toward": {
+   "args": [
+    "to:t",
+    "speed:n"
+   ],
+   "returns": "none"
+  },
+  "walk_away": {
+   "args": [
+    "from:p",
+    "speed:n"
+   ],
+   "returns": "none"
+  },
+  "walk_forward": {
+   "args": [
+    "speed:n"
+   ],
+   "returns": "none"
+  },
+  "go_home": {
+   "args": [
+    "speed:n"
+   ],
+   "returns": "none"
+  },
+  "patrol": {
+   "args": [
+    "speed:n"
+   ],
+   "returns": "none"
+  },
+  "fly_toward": {
+   "args": [
+    "to:p",
+    "speed:n"
+   ],
+   "returns": "none"
+  },
+  "hover": {
+   "args": [],
+   "returns": "none"
+  },
+  "follow_path": {
+   "args": [
+    "speed:n?"
+   ],
+   "returns": "none"
+  },
+  "velocity": {
+   "args": [
+    "x:n",
+    "y:n"
+   ],
+   "returns": "none"
+  },
+  "leash": {
+   "args": [
+    "pixels:n"
+   ],
+   "returns": "none"
+  },
+  "face": {
+   "args": [
+    "side:f"
+   ],
+   "returns": "none"
+  },
+  "turn": {
+   "args": [],
+   "returns": "none"
+  },
+  "jump": {
+   "args": [
+    "height:n"
+   ],
+   "returns": "none"
+  },
+  "gravity": {
+   "args": [
+    "on:b"
+   ],
+   "returns": "none"
+  },
+  "walls": {
+   "args": [
+    "on:b"
+   ],
+   "returns": "none"
+  },
+  "teleport": {
+   "args": [
+    "x:n",
+    "y:n"
+   ],
+   "returns": "none"
+  },
+  "teleport_home": {
+   "args": [],
+   "returns": "none"
+  },
+  "play": {
+   "args": [
+    "animation:A"
+   ],
+   "returns": "none"
+  },
+  "show": {
+   "args": [],
+   "returns": "none"
+  },
+  "hide": {
+   "args": [],
+   "returns": "none"
+  },
+  "opacity": {
+   "args": [
+    "percent:n"
+   ],
+   "returns": "none"
+  },
+  "rotate": {
+   "args": [
+    "degrees:n"
+   ],
+   "returns": "none"
+  },
+  "scale": {
+   "args": [
+    "size:n"
+   ],
+   "returns": "none"
+  },
+  "offset": {
+   "args": [
+    "x:n",
+    "y:n"
+   ],
+   "returns": "none"
+  },
+  "say": {
+   "args": [
+    "text:s"
+   ],
+   "returns": "none"
+  },
+  "attack": {
+   "args": [
+    "animation:A"
+   ],
+   "returns": "none"
+  },
+  "attack_box": {
+   "args": [
+    "left:n",
+    "top:n",
+    "right:n",
+    "bottom:n"
+   ],
+   "returns": "none"
+  },
+  "attack_box_of_frame": {
+   "args": [
+    "box:n"
+   ],
+   "returns": "none"
+  },
+  "shoot": {
+   "args": [
+    "shot:H"
+   ],
+   "returns": "yesno",
+   "options": [
+    "speed:n?",
+    "angle:n?",
+    "x:n?",
+    "y:n?"
+   ]
+  },
+  "shoot_later": {
+   "args": [
+    "shot:H",
+    "seconds:n"
+   ],
+   "returns": "yesno",
+   "options": [
+    "speed:n?",
+    "angle:n?",
+    "x:n?",
+    "y:n?"
+   ]
+  },
+  "sound": {
+   "args": [
+    "sound:S"
+   ],
+   "returns": "yesno"
+  },
+  "voice": {
+   "args": [
+    "voice:V"
+   ],
+   "returns": "yesno"
+  },
+  "effect": {
+   "args": [
+    "effect:n"
+   ],
+   "returns": "yesno",
+   "options": [
+    "x:n?",
+    "y:n?"
+   ]
+  },
+  "harmless": {
+   "args": [
+    "on:b"
+   ],
+   "returns": "none"
+  },
+  "heal": {
+   "args": [],
+   "returns": "none"
+  },
+  "let_go": {
+   "args": [
+    "enemy:L"
+   ],
+   "returns": "yesno",
+   "options": [
+    "x:n?",
+    "y:n?"
+   ]
+  },
+  "let_go_alive": {
+   "args": [
+    "enemy:L"
+   ],
+   "returns": "number"
+  },
+  "part_move": {
+   "args": [
+    "part:P",
+    "number:n",
+    "x:n",
+    "y:n",
+    "degrees:n?"
+   ],
+   "returns": "none"
+  },
+  "part_show": {
+   "args": [
+    "part:P",
+    "number:n",
+    "on:b"
+   ],
+   "returns": "none"
+  },
+  "part_opacity": {
+   "args": [
+    "part:P",
+    "number:n",
+    "percent:n"
+   ],
+   "returns": "none"
+  },
+  "part_harmless": {
+   "args": [
+    "part:P",
+    "number:n",
+    "on:b"
+   ],
+   "returns": "none"
+  },
+  "part_mend": {
+   "args": [
+    "part:P",
+    "number:n"
+   ],
+   "returns": "none"
+  },
+  "part_play": {
+   "args": [
+    "part:P",
+    "number:n",
+    "animation:A"
+   ],
+   "returns": "none"
+  },
+  "part_hp": {
+   "args": [
+    "part:P",
+    "number:n"
+   ],
+   "returns": "number"
+  },
+  "part_x": {
+   "args": [
+    "part:P",
+    "number:n"
+   ],
+   "returns": "number"
+  },
+  "part_y": {
+   "args": [
+    "part:P",
+    "number:n"
+   ],
+   "returns": "number"
+  },
+  "part_turn": {
+   "args": [
+    "part:P",
+    "number:n"
+   ],
+   "returns": "number"
+  },
+  "part_was_hit": {
+   "args": [
+    "part:P",
+    "number:n"
+   ],
+   "returns": "yesno"
+  },
+  "part_was_broken": {
+   "args": [
+    "part:P",
+    "number:n"
+   ],
+   "returns": "yesno"
+  },
+  "parts_left": {
+   "args": [
+    "part:P"
+   ],
+   "returns": "number"
+  },
+  "own_attack": {
+   "args": [
+    "number:n"
+   ],
+   "returns": "yesno"
+  },
+  "own_state": {
+   "args": [
+    "number:n",
+    "choice:n?"
+   ],
+   "returns": "none"
+  },
+  "form": {
+   "args": [
+    "number:n"
+   ],
+   "returns": "none"
+  },
+  "chance": {
+   "args": [
+    "percent:n"
+   ],
+   "returns": "yesno"
+  },
+  "random": {
+   "args": [
+    "from:n",
+    "to:n"
+   ],
+   "returns": "number"
+  },
+  "random_int": {
+   "args": [
+    "from:n",
+    "to:n"
+   ],
+   "returns": "number"
+  },
+  "distance": {
+   "args": [
+    "to:t"
+   ],
+   "returns": "number"
+  },
+  "dx": {
+   "args": [
+    "to:t"
+   ],
+   "returns": "number"
+  },
+  "dy": {
+   "args": [
+    "to:t"
+   ],
+   "returns": "number"
+  },
+  "facing_player": {
+   "args": [],
+   "returns": "yesno"
+  },
+  "on_ground": {
+   "args": [],
+   "returns": "yesno"
+  },
+  "wall_ahead": {
+   "args": [],
+   "returns": "yesno"
+  },
+  "ledge_ahead": {
+   "args": [],
+   "returns": "yesno"
+  },
+  "hp": {
+   "args": [],
+   "returns": "number"
+  },
+  "hp_percent": {
+   "args": [],
+   "returns": "number"
+  },
+  "time_in_state": {
+   "args": [],
+   "returns": "number"
+  },
+  "animation_done": {
+   "args": [],
+   "returns": "yesno"
+  },
+  "animation_frame": {
+   "args": [],
+   "returns": "number"
+  },
+  "has_player": {
+   "args": [],
+   "returns": "yesno"
+  },
+  "players": {
+   "args": [],
+   "returns": "number"
+  },
+  "sees_player": {
+   "args": [],
+   "returns": "yesno"
+  },
+  "was_hit": {
+   "args": [],
+   "returns": "yesno"
+  },
+  "vx": {
+   "args": [],
+   "returns": "number"
+  },
+  "vy": {
+   "args": [],
+   "returns": "number"
+  },
+  "frame_time": {
+   "args": [],
+   "returns": "number"
+  },
+  "hard_mode": {
+   "args": [],
+   "returns": "yesno"
+  },
+  "in_water": {
+   "args": [],
+   "returns": "yesno"
+  },
+  "has_path": {
+   "args": [],
+   "returns": "yesno"
+  },
+  "room": {
+   "args": [
+    "of:t?"
+   ],
+   "returns": "number"
+  },
+  "room_left": {
+   "args": [],
+   "returns": "number"
+  },
+  "room_right": {
+   "args": [],
+   "returns": "number"
+  },
+  "setting": {
+   "args": [
+    "name:X"
+   ],
+   "returns": "number"
+  },
+  "own_state_running": {
+   "args": [],
+   "returns": "yesno"
+  },
+  "wait": {
+   "args": [
+    "seconds:n"
+   ],
+   "returns": "none",
+   "lua_only": true
+  },
+  "every": {
+   "args": [
+    "seconds:n"
+   ],
+   "returns": "yesno",
+   "lua_only": true
+  },
+  "state": {
+   "args": [],
+   "returns": "text",
+   "lua_only": true
+  }
+ },
+ "shots": [
+  "axe",
+  "fireball",
+  "bone",
+  "dracula fire",
+  "dracula wave",
+  "legion fire",
+  "legion body",
+  "legion laser",
+  "fly swarm",
+  "medusa snake",
+  "mummy bandage",
+  "sickle",
+  "fish head spit",
+  "ukoback fire",
+  "slogra spear",
+  "gaibon fire",
+  "fugu shot",
+  "dokugan eye",
+  "oxocutioner soul",
+  "oxocutioner pillar",
+  "chimyriad shot",
+  "ryukotsuki fire",
+  "ryukotsuki rock",
+  "dokugan bomb",
+  "ryukotsuki fan",
+  "ryukotsuki fan lead"
+ ],
+ "hod": [
+  "enemy",
+  "log",
+  "lerp",
+  "clamp",
+  "dist",
+  "wall",
+  "cell",
+  "ray_cell",
+  "stage_size",
+  "is_host",
+  "api"
+ ],
+ "limits": [
+  "shots_a_frame",
+  "shots_a_second",
+  "sounds_a_frame",
+  "sounds_a_second",
+  "effects_a_frame",
+  "effects_a_second",
+  "attack_boxes_a_frame",
+  "attack_boxes_a_second"
+ ]
+}

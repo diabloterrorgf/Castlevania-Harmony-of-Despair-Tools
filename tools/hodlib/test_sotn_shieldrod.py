@@ -6,7 +6,7 @@ Synthetic tests always run: packing and every check of the proxy's parse_data() 
 settings text, the spell-row lookup, and the whole table builder on a synthetic disc and synthetic traces. If the
 player's own "Castlevania - Symphony of the Night (USA).chd" is in the repository root, the disc tests trace the spell
 code, build the file twice (deterministic), with the built-in TU2 numbers and (when the dev game's data folder exists:
-recomps/wrexxial/game/assets/data or HOD_GAME_DATA) from the HoD files, check the frame numbers against the sprite
+recomps/gamefiles/assets/data or HOD_GAME_DATA) from the HoD files, check the frame numbers against the sprite
 outputs hodlib/sotn_sprites.py makes, and time it. HOD_SHIELD_ROD_DANA (Dana's installer resources
 SOURCE_AND_LICENSES.zip, or a folder holding shield_rod_sotn_trace.h and shield_rod_balance.h) additionally compares
 every table value by value with Dana's generated headers. Nothing is written anywhere.
@@ -23,10 +23,11 @@ TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import sotn_shieldrod as sr  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from hodlib import sotn_sprites as ss  # noqa: E402
 
 DISC = os.path.join(REPO, "Castlevania - Symphony of the Night (USA).chd")
-GAME_DATA = os.environ.get("HOD_GAME_DATA") or os.path.join(REPO, "recomps", "wrexxial", "game", "assets", "data")
+GAME_DATA = os.environ.get("HOD_GAME_DATA") or gamefiles.DATA
 DANA = os.environ.get("HOD_SHIELD_ROD_DANA")
 FAILS = []
 

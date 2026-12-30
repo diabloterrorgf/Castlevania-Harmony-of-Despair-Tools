@@ -4,7 +4,7 @@ a ready recipe snippet (copied, or added to a mod being edited on the HoD Mods p
 section 20.
 
 Nothing from a game is kept: previews are made in memory from the player's own files and sent to the page; the list
-of sources (each a kind and a path on this PC) is the Mod Loader's loader_data/art_browser.json.
+of sources (each a kind and a path on this PC) is that of Settings > Your games (hodlib/gamelibrary.py).
 
 Generic: the games are the readers' tables (romart.ROMS, romsound.ROMS, item_icons.ROM_ICON_ROMS), so a source another
 session adds there shows here at once; the items are every source, sound and icon that a known recipe names for that
@@ -41,12 +41,10 @@ import time
 import zipfile
 
 from hodlib import cotm_gfx as cg
-from hodlib import dumps, item_icons, resources, resrecipes, romart, romsound
+from hodlib import dumps, item_icons, resources, resrecipes, romart, romsound, ziputil
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(TOOLS)
-STORE_FORMAT = "hod-art-browser"
-MAX_SOURCES = 64
 MAX_FRAMES = 512          # (frames probed in one source)
 MAX_ANIMS, MAX_STEPS = 256, 128
 MAX_PALETTES = 64
@@ -77,7 +75,7 @@ def _need(cond, what):
 
 
 def configure(data_dir, extra_mod_dirs=()):
-    """The Mod Loader's data folder (art_browser.json, dump-temp) and the folders of mods added there."""
+    """The Mod Loader's data folder (game_library.json, dump-temp) and the folders of mods added there."""
     _CONF["data"] = data_dir
     _CONF["extra_mods"] = list(extra_mod_dirs)
 
@@ -112,58 +110,34 @@ def kinds():
 
 # ------------------------------------------------------------------------------------------------ the sources
 
-def _store_path():
+def _library():
+    from . import gamelibrary
     _need(_CONF["data"], "the art browser is not set up")
-    return os.path.join(_CONF["data"], "art_browser.json")
+    return gamelibrary.of(_CONF["data"])
 
 
-def _load_store():
+def _load_store(look=False):
+    """The linked files (hodlib/gamelibrary.py). look: those not looked at yet are opened first; never while holding _LOCK (a look
+    may need known_recipes, and another thread's look may be waited for)."""
+    from . import gamelibrary
     try:
-        with open(_store_path(), "rb") as f:
-            v = json.loads(f.read(1 << 20).decode("utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
-        return []
-    if not isinstance(v, dict) or v.get("format") != STORE_FORMAT or not isinstance(v.get("sources"), list):
-        return []
-    known = set(dumps.KINDS)
-    return [s for s in v["sources"] if isinstance(s, dict) and s.get("kind") in known and
-            isinstance(s.get("path"), str) and isinstance(s.get("id"), str)][:MAX_SOURCES]
-
-
-def _save_store(sources):
-    p = _store_path()
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"format": STORE_FORMAT, "sources": sources}, f, indent=1)
-    os.replace(tmp, p)
-
-
-def _source_id(kind, path):
-    return hashlib.sha1(("%s|%s" % (kind, os.path.normcase(os.path.abspath(path)))).encode("utf-8")).hexdigest()[:12]
+        return _library().files(look)
+    except (gamelibrary.LibraryError, OSError) as e:
+        raise BrowseError(str(e)) from None
 
 
 def list_sources():
-    with _LOCK:
-        out = []
-        for s in _load_store():
-            out.append({"id": s["id"], "kind": s["kind"], "path": s["path"], "label": s.get("label", ""),
-                        "missing": not os.path.exists(s["path"])})
-        return out
+    return [{"id": s["id"], "kind": s["kind"], "path": s["path"], "label": s.get("label", ""), "missing": s["missing"]}
+            for s in _load_store(look=True)]
 
 
 def add_source(kind, path):
-    """Add the player's dump (checked by opening it); the same file again is the entry it already has."""
+    """Link the player's dump (checked by opening it); the same file again is the entry it already has."""
+    from . import gamelibrary
     _need(kind in dumps.KINDS, "unknown kind of source")
     _need(isinstance(path, str) and path and os.path.isfile(path), "there is no file there")
     path = os.path.abspath(path)
     with _LOCK:
-        sources = _load_store()
-        sid = _source_id(kind, path)
-        old = next((s for s in sources if s["id"] == sid), None)
-        if old:
-            return old
-        _need(len(sources) < MAX_SOURCES, "at most %d sources: remove one first" % MAX_SOURCES)
         d = _open_dump(kind, path)
         try:
             label = getattr(d, "label", "") or os.path.basename(path)
@@ -171,18 +145,20 @@ def add_source(kind, path):
                 label += ": " + ", ".join(d.games)
         finally:
             d.close()
-        ent = {"id": sid, "kind": kind, "path": path, "label": str(label)[:300]}
-        sources.append(ent)
-        _save_store(sources)
-        return ent
+        try:
+            got = dict(gamelibrary.identify(path, kind, os.path.join(_CONF["data"], "dump-temp")), label=str(label)[:300])
+            return _library().link(path, kind, got=got)
+        except gamelibrary.LibraryError as e:
+            raise BrowseError(str(e)) from None
 
 
 def remove_source(sid):
+    from . import gamelibrary
     with _LOCK:
-        sources = _load_store()
-        keep = [s for s in sources if s["id"] != sid]
-        _need(len(keep) != len(sources), "that source is not in the list")
-        _save_store(keep)
+        try:
+            _library().unlink(sid)
+        except gamelibrary.LibraryError as e:
+            raise BrowseError(str(e)) from None
         for k in [k for k in _OPEN if k[0] == sid]:
             _close(k)
         for k in [k for k, v in _SPRITES.items() if v["source"] == sid]:
@@ -264,6 +240,12 @@ def _codes_for(d, kind):
         from hodlib import gba_art as ga
         gc = ident.get("game_code", "")
         return [c for c in cands if c == gc or gc in ga.codes(c) or c.startswith(gc + "-")]
+    return pinned_codes(d, kind) or cands
+
+
+def pinned_codes(d, kind):
+    """The table codes of a codeless dump by the files a known recipe pins ([]: no pin matches it)."""
+    cands = [c for c, g in games_table().items() if g["kind"] == kind]
     pinned = []
     for blk in known_recipes()["blocks"]:
         for s in blk["sources"]:
@@ -273,7 +255,7 @@ def _codes_for(d, kind):
                 code = a.get("game_code")
                 if code in cands and code not in pinned and a["files"] and _pins_match(d, a):
                     pinned.append(code)
-    return pinned or cands
+    return pinned
 
 
 def _pins_match(d, a):
@@ -317,6 +299,7 @@ def _game_row(g):
 # ------------------------------------------------------------------------------------------------ known recipes
 
 _RECIPES = {"sig": None, "value": None}
+_RECIPES_LOCK = threading.Lock()   # (its own: the linked games' list asks for the recipes too, gamelibrary)
 RECIPE_KINDS = ("rom-sprite", "rom-sound", "rom-icon")
 
 
@@ -345,7 +328,7 @@ def _recipe_files():
 def _read_manifest(path):
     try:
         if path.lower().endswith(".hodmod"):
-            with zipfile.ZipFile(path) as z:
+            with ziputil.SafeZip(path) as z:
                 info = next((i for i in z.infolist() if i.filename.lower() == "hodmod.json"), None)
                 if info is None or info.file_size > 8 << 20:
                     return None
@@ -423,7 +406,7 @@ def known_recipes():
         except OSError:
             pass
     sig = tuple(sig)
-    with _LOCK:
+    with _RECIPES_LOCK:
         if _RECIPES["sig"] != sig:
             recs, blocks = [], []
             for p, _t, _s in sig:
@@ -1027,7 +1010,7 @@ def sound_wav(sid, member, code, spec):
             elif s["format"] == "j2me-midi":
                 smp = romsound._j2me_clip(files, s, p)
             else:
-                smp = romsound._sdat_clip(files, s, p, {})
+                smp = romsound._louder(romsound._sdat_clip(files, s, p, {}), s)
         except BrowseError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -1212,7 +1195,7 @@ def snippet(req):
             except romart.RomArtError as e:
                 raise BrowseError(str(e)) from None
             block = resources_block(d, files, s["kind"], code, rs["inputs"], s["path"])
-            key = "data/%s/p_%s.opd" % (name, name)
+            key = "data/%s/" % name   # (its folder: every file the recipe makes, the pages and the palette too)
             frag = {"needs": ["resources", "packages", rs["capability"]], "resources": block,
                     "make": {key: {"kind": "rom-sprite", "params": params}}}
             notes.append("A package's make entry: the sprite is made in the mod's package (data/%s/). The template is "
@@ -1240,7 +1223,8 @@ def snippet(req):
                 raise BrowseError(str(e)) from None
             block = resources_block(d, files, s["kind"], code, rs["inputs"], s["path"])
             frag = {"needs": ["resources", "packages", rs["capability"]], "resources": block,
-                    "make": {"data/sound/%s.xwb" % bank: {"kind": "rom-sound", "params": params}}}
+                    "make": {"data/sound/%s%s" % (bank, ext): {"kind": "rom-sound", "params": params}
+                             for ext in (".xsb", ".xwb")}}   # (one run makes both; two banks may share the folder)
             notes.append("A package's make entry: the bank %s (.xsb, .xwb) is made in the mod's package's "
                          "data/sound/; a mod's code plays its cues by name." % bank)
         elif what == "icon":
@@ -1317,7 +1301,8 @@ def merge_fragment(m, frag, package=None):
     the same game is reused), then the make entry in a package or the overlay."""
     m = copy.deepcopy(m)
     _need(isinstance(frag, dict) and isinstance(frag.get("resources"), dict), "not a fragment from this page")
-    needs = m.setdefault("needs", [])
+    two = m.get("format_version") == 2   # (format 2 has no "needs" and no packages: a recipe is an "art" entry)
+    needs = [] if two else m.setdefault("needs", [])
     for n in frag.get("needs", []):
         if n not in needs:
             needs.append(n)
@@ -1366,7 +1351,25 @@ def merge_fragment(m, frag, package=None):
                 f["name"] = "%s/%d_%s" % (head, k, tail)
             names.add(f["name"].lower())
             res["files"].append(f)
-    if "make" in frag:
+    if two:
+        arts = m.setdefault("art", [])
+        if "make" in frag:
+            key, r = next(iter(frag["make"].items()))   # (every entry is of the same run)
+            base = re.sub(r"[^a-z0-9]+", "-", os.path.splitext(key.rstrip("/").rpartition("/")[2])[0].lower()).strip("-")
+        else:   # (an icon: a 16x16 .png that an item's "icon" names; no sheet and no cell)
+            r, base = copy.deepcopy(frag["overlay"]["build"]), "icon"
+            r["params"].pop("sheet", None)
+            for ic in r["params"]["icons"]:
+                ic.pop("cell", None)
+        ids = {a.get("id") for a in arts if isinstance(a, dict)}
+        aid, k = base, 1
+        while aid in ids:
+            k += 1
+            aid = "%s-%d" % (base, k)
+        arts.append({"id": aid, "kind": r["kind"], "params": copy.deepcopy(r["params"])})
+        if r["kind"] == "rom-sound":
+            m.setdefault("sounds", []).append({"id": aid, "art": aid})
+    elif "make" in frag:
         pkgs = [p for p in m.get("packages") or [] if isinstance(p, dict)]
         _need(pkgs, "the mod has no package: add one on the HoD Mods page first (or copy the snippet)")
         pkg = next((p for p in pkgs if p.get("id") == package), pkgs[0]) if package else pkgs[0]

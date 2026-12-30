@@ -898,7 +898,7 @@ def _pid(args):
     import hodsense as hs
     sys.path.insert(0, os.path.join(hs.REPO, "tools"))
     from hodlib import procs
-    pid = procs.find_pid(getattr(args, "exe", None) or "harmonyrecomp.exe")
+    pid = hs.game_pid(getattr(args, "exe", None))
     if pid is None:
         raise SystemExit("game not running: pass --pid")
     return pid

@@ -690,6 +690,34 @@ static void test_wasm() {
   CHECK(wi(m, "p_grounded") == 1, "grounded(p): 1 (air_mode 0)");
   at(g_p[0], charhost::FO_CTRL, 308) = 3;
   CHECK(wi(m, "p_grounded") == 0, "grounded(p): 0 (air_mode 3, falling)");
+  {   // (a script's state: the game doesn't keep air_mode there, the floor counts. B-api-grounded-late-in-script-state)
+    auto ctrl = [](uint32_t off) -> double& { return at(g_p[0], charhost::FO_CTRL, off); };
+    double& vy = at(g_p[0], charhost::FO_BODY, 340);
+    const double was = ctrl(572), was_vy = vy;
+    ctrl(780) = -1, ctrl(60) = 1, vy = 480;
+    CHECK(wi(m, "p_grounded") == 0, "grounded(p): the game's own state goes by air_mode, whatever the floor");
+    ctrl(572) = char_template(c)->slots[1];
+    CHECK(wi(m, "p_grounded") == 1, "grounded(p): a script's state that began in the air, on the floor with his fall's speed");
+    ctrl(60) = 0;
+    CHECK(wi(m, "p_grounded") == 0, "grounded(p): a script's state, no floor");
+    ctrl(308) = 0;
+    CHECK(wi(m, "p_grounded") == 0, "grounded(p): a script's state that began on the ground, now in the air");
+    ctrl(60) = 1, vy = -300;
+    CHECK(wi(m, "p_grounded") == 0, "grounded(p): a script's state, rising");
+    vy = 0;
+    CHECK(wi(m, "p_grounded") == 1, "grounded(p): a script's state, standing");
+    for (int floor : {2, 7, 8}) {
+      ctrl(60) = floor, ctrl(76) = 0;
+      CHECK(wi(m, "p_grounded") == 1, "grounded(p): a floor he can drop through");
+      ctrl(76) = 2;
+      CHECK(wi(m, "p_grounded") == 0, "grounded(p): while he drops through it");
+    }
+    ctrl(76) = 0, ctrl(60) = 2, ctrl(776) = 5, ctrl(780) = 5;
+    CHECK(wi(m, "p_grounded") == 0, "grounded(p): the moving floor he drops through");
+    ctrl(776) = 6;
+    CHECK(wi(m, "p_grounded") == 1, "grounded(p): the next moving floor");
+    ctrl(572) = was, vy = was_vy, ctrl(60) = ctrl(776) = ctrl(780) = 0;
+  }
   at(g_p[0], charhost::FO_CTRL, 308) = 0;
   {
     int wy = charhost::group_index(*char_template(c), "weapon_y", 8);
@@ -782,7 +810,7 @@ static void test_record() {
   CharRecord r{};
   const SpawnEv e = g_spawn[0];
   CHECK(char_record_check(13, (uint32_t)e.a[1], (uint32_t)e.a[4], (uint32_t)e.a[5], (uint32_t)e.a[6], e.f1, &r) &&
-            r.base == 37 && r.motion == 193 && r.a == 7 && r.b == 200,
+            r.base == 37 && r.motion == 193 && nv_same(r.a, nv_int(7)) && nv_same(r.b, nv_int(200)),
         "char_record_check: slot 0 is base 37, motion 193, args");
   CHECK(!char_record_check(13, (uint32_t)e.a[1], 7, 200, (uint32_t)e.a[6] ^ 1, e.f1, &r), "another mod's tag: not ours");
   CHECK(!char_record_check(13, (uint32_t)(e.a[1] ^ 0x10), 7, 200, (uint32_t)e.a[6], e.f1, &r) &&
@@ -840,6 +868,21 @@ static void test_select_voice() {
     bank = bank || (!strcmp(g_banks[i].xsb, "D:\\data\\sound\\VX_SELTEST.xsb") &&
                     !strcmp(g_banks[i].xwb, "D:\\data\\sound\\VX_SELTEST.xwb"));
   CHECK(bank, "select_voice: its bank is queued with the mods' banks");
+  for (int i = 0; i < g_nbanks.load(); i++)
+    if (!strcmp(g_banks[i].xsb, "D:\\data\\sound\\VX_SELTEST.xsb"))
+    {
+      CHECK(g_banks[i].both, "select_voice: cue_ja is not a VXJ_ name: the bank named stays loaded beside a twin");
+      CHECK(bank_select_langs(i, 0) == 1 && bank_select_langs(i, 1) == 2, "select_voice: asked in the game's language");
+      const char* why = nullptr;
+      m->mod.loading = true;
+      CHECK(voice_language_set(m->mod, "C15", 3, 1, &why) && bank_select_langs(i, 0) == 2 &&
+                char_voice_lang(*char_of_seat(15), 0) == 1, "select_voice: the seat's tag C15 in Japanese, the game in English");
+      CHECK(voice_language_set(m->mod, "C15", 3, 0, &why) && bank_select_langs(i, 1) == 1, "select_voice: and in English");
+      CHECK(voice_language_set(m->mod, "C15", 3, -1, &why) && bank_select_langs(i, 1) == 2, "select_voice: and the game's");
+      m->mod.loading = false;
+      for (int k = 0; k < g_nbanks.load(); k++)
+        if (k != i) CHECK(!bank_select_langs(k, 0), "select_voice: no other bank is a select voice's");
+    }
   LoadedMod* bad = find("voicebad");
   LoadedMod* badc = find("voicecue");
   CHECK(bad && bad->mod.off.load() && has("must name one of the mod's sound banks"), "select_voice: an unknown bank refuses");
@@ -872,6 +915,7 @@ static void test_borrow() {
   }
   HostChar& c = m->mod.chars[0];
   const charhost::Template& t = *char_template(c);
+  CHECK(charhost::group_index(t, "guardian", 8) == 0 && (char_off_groups(14) & 1), "outside OpenHoD a Soma character's guardians are always off");
   CHECK(c.nborrow == 2 && c.borrow[0].slot == t.nslots - 1 && c.borrow[1].slot == t.nslots - 2 &&
             !strcmp(charhost::kTemplates[c.borrow[0].donor].name, "simon") &&
             !strcmp(charhost::kTemplates[c.borrow[1].donor].name, "charlotte") && c.borrow[0].state == 23,
@@ -920,8 +964,10 @@ static void test_borrow() {
       {"[{\"name\": \"w\", \"from\": \"simon\", \"state\": 23}]", "hod.state{id = \"w\"}\n", "is the name of a borrowed move"},
       {"[{\"name\": \"a\", \"from\": \"simon\", \"state\": 23}, {\"name\": \"b\", \"from\": \"simon\", \"state\": 23}, "
        "{\"name\": \"c\", \"from\": \"simon\", \"state\": 23}, {\"name\": \"d\", \"from\": \"simon\", \"state\": 23}, "
-       "{\"name\": \"e\", \"from\": \"simon\", \"state\": 23}]", "", "at most 4 moves"},
-      {"{\"name\": \"w\"}", "", "at most 4 moves"},
+       "{\"name\": \"e\", \"from\": \"simon\", \"state\": 23}, {\"name\": \"f\", \"from\": \"simon\", \"state\": 23}, "
+       "{\"name\": \"g\", \"from\": \"simon\", \"state\": 23}, {\"name\": \"h\", \"from\": \"simon\", \"state\": 23}, "
+       "{\"name\": \"i\", \"from\": \"simon\", \"state\": 23}]", "", "at most 8 moves"},
+      {"{\"name\": \"w\"}", "", "at most 8 moves"},
   };
   for (const Bad& k : kBad) {
     d = mod_dir("borrowbad");
@@ -949,6 +995,69 @@ static void test_borrow() {
         "charhost_borrow.h: Jonathan's 23 uses the ctrl tail; Soma's ctrl is 840 bytes");
 }
 
+// --- mechanic groups (T-charmods-mix-mechanics): the "mechanics" key's parse and its refusals at load ----------------------
+static LoadedMod* load_mech(const std::string& borrow, const std::string& mech) {
+  std::string d = mod_dir("mech");
+  write_text(d + "\\behaviour.txt", "api 1\nlua main\ndata characters\ncharacter b 14 soma\n");
+  write_text(d + "\\main.lua", "");
+  write_text(d + "\\characters.json", "{\"b\": {\"host\": \"soma\", \"borrow\": [" + borrow + "], \"mechanics\": " + mech + "}}");
+  players_reset();
+  run("mech");
+  return find("mech");
+}
+static void test_mechanics() {
+  auto move = [](const char* name, const char* from, int st) {
+    return "{\"name\": \"" + std::string(name) + "\", \"from\": \"" + from + "\", \"state\": " + std::to_string(st) + "}";
+  };
+  auto group = [](const char* from, const char* g) {
+    return "{\"from\": \"" + std::string(from) + "\", \"group\": \"" + g + "\"}";
+  };
+  const std::string magnes = move("m1", "shanoa", 37) + ", " + move("m2", "shanoa", 38),
+                    charge = move("c1", "charlotte", 37) + ", " + move("c2", "charlotte", 38) + ", " + move("c3", "charlotte", 39),
+                    guardian = move("g1", "soma", 38) + ", " + move("g2", "soma", 39);
+  LoadedMod* m = load_mech(magnes + ", " + charge, "[" + group("shanoa", "magnes") + ", " + group("charlotte", "charge") + ", " +
+                                                       group("julius", "whip_alt") + "]");
+  uint8_t g[kMaxCharMech] = {};
+  bool on = m && !m->mod.off.load() && char_mechanics(14, g, kMaxCharMech) == 3;
+  if (!on) printf("%s", g_log.c_str());
+  CHECK(on && !strcmp(charhost::kGroups[g[0]].name, "magnes") && !strcmp(charhost::kGroups[g[1]].name, "charge") &&
+            !strcmp(charhost::kGroups[g[2]].name, "whip_alt") && charhost::kGroups[g[2]].caps == 0x200,
+        "mechanics: three groups in the entry's order");
+  CHECK(char_mechanics(13, g, kMaxCharMech) == 0 && char_mechanics(14, g, 1) == 1, "mechanics: another seat none; max kept");
+  const uint16_t tag = on ? m->mod.chars[0].layout : 0;
+  m = load_mech(magnes + ", " + charge, "[" + group("shanoa", "magnes") + "]");
+  CHECK(m && !m->mod.off.load() && m->mod.chars[0].nborrow == 5 && m->mod.chars[0].nmech == 1 && m->mod.chars[0].layout != tag,
+        "mechanics: more than 4 borrowed moves load; other groups give another layout tag");
+  std::string eight, nine;
+  for (int i = 0; i < 9; i++) {
+    nine += (i ? ", " : "") + move(("b" + std::to_string(i)).c_str(), "simon", 23);
+    if (i == 7) eight = nine;
+  }
+  m = load_mech(eight, "[]");
+  CHECK(m && !m->mod.off.load() && m->mod.chars[0].nborrow == 8, "borrow: 8 moves load");
+  std::string many;
+  for (int i = 0; i < 9; i++) many += (i ? ", " : "") + group("julius", "whip_alt");
+  struct Bad { std::string borrow, mech; const char* want; };
+  const Bad bad[] = {
+      {"", "[" + many + "]", "at most 8 groups"},
+      {"", "{}", "at most 8 groups"},
+      {"", "[" + group("shanoa", "nope") + "]", "mechanics 1: {\"from\""},
+      {"", "[" + group("nobody", "magnes") + "]", "mechanics 1: {\"from\""},
+      {"", "[5]", "mechanics 1: {\"from\""},
+      {"", "[" + group("julius", "whip_alt") + ", " + group("julius", "whip_alt") + "]", "can't be on one character"},
+      {charge + ", " + guardian, "[" + group("charlotte", "charge") + ", " + group("soma", "guardian") + "]",
+       "can't be on one character"},
+      {move("m1", "shanoa", 37), "[" + group("shanoa", "magnes") + "]", "needs shanoa state 38 in \"borrow\""},
+      {nine, "[]", "at most 8 moves"},
+  };
+  for (const Bad& k : bad) {
+    m = load_mech(k.borrow, k.mech);
+    bool ok = (!m || m->mod.off.load()) && has(k.want);
+    if (!ok) printf("%s", g_log.c_str());
+    CHECK(ok, (std::string("mechanics refused at load: ") + k.want).c_str());
+  }
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   thread_init();
@@ -973,6 +1082,7 @@ int main() {
   test_wasm_host_proof();
   test_record();
   test_select_voice();
+  test_mechanics();
   test_borrow();
   test_menupal_lua();
   test_menupal_wasm();

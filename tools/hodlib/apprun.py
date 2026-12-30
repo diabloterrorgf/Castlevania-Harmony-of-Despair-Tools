@@ -18,6 +18,7 @@ SCRIPTS = {
     "extract-gimmick-sprites": ("extract_gimmick_sprites.py",),
     "use-game": ("use_game.py",),
     "hodsense-pad": ("hodsense", "paddaemon.py"),   # (Game-sense's ViGEm pad daemon)
+    "hodsense-softpad": ("hodsense", "softpad.py"),   # (its software pads: no driver)
 }
 
 

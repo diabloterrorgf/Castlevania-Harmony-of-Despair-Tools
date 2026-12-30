@@ -1,7 +1,7 @@
 # Art from Dawn of Sorrow and Portrait of Ruin (`ds-sprite`)
 
 `rom-sprite`'s `ds-sprite` source reads sprites from the player's own Dawn of Sorrow (`ACVE`), Portrait of Ruin
-(`ACBE`) or Order of Ecclesia (`YR9E`) USA ROM. The mod carries no game art: the player's Mod Loader reads their ROM
+(`ACBE`) or Order of Ecclesia (`YR9E`) ROM (also the Japanese `ACVJ`, `ACBJ`, `YR9J` and the Korean `YR9K`). The mod carries no game art: the player's Mod Loader reads their ROM
 at Start. Spec: `docs/research/ROM_ART_RECIPES.md` section 12; reference: `docs/HODMOD_REFERENCE_FOR_AI.md` 7.4.
 
 The frame numbers, page files and sha256 values come from the ROM, so these examples are commands you run on your
@@ -45,9 +45,12 @@ could not read.
    surrounding mod):
    - a `resources` block with an `nds-rom` source that accepts `ACVE` and takes each file by path and sha256;
    - a package `make` entry: a `rom-sprite` that packs the animation's frames into `p_hjump.opd`, using
-     `opd/skill/rbc/p_rbc08.opd` as the container.
+     `opd/skill/rbc/p_rbc08.opd` as the container. Change its key to the folder (`"data/hjump/"`): the run also makes
+     the pages and the palette, and a key that names only the `.opd` is refused.
 
-   The mod's `needs` must include `resources`, `packages` and `dos-convert`. You can use `--frames 10,11,12` in place
+   In a format 1 mod, `needs` must include `resources`, `packages` and `dos-convert`. In a format 2 mod (for OpenHoD)
+   there is no `needs` and no package: keep the `resources` block, and write the recipe's `kind` and `params` as an
+   entry of `art` (reference 2A.6). You can use `--frames 10,11,12` in place
    of `--anim` to pick single frames.
 
 ## Portrait of Ruin: Jonathan
@@ -59,7 +62,7 @@ python tools/ds_sprite_info.py "<your ROM>" --player jonathan --anim 0 --name jo
 ```
 
 As on Order of Ecclesia, a Portrait of Ruin player's sprite is an `so/` file. When the table's sprite pointer is a
-buffer, the helper finds the file through the player entry's asset index. Use `por-convert` in `needs`.
+buffer, the helper finds the file through the player entry's asset index. In a format 1 mod, use `por-convert` in `needs`.
 
 ## The source by hand
 
@@ -94,10 +97,12 @@ python tools/nes_sprite_info.py "Castlevania (USA) (Rev A).nes" --preset items -
 ```
 
 The first `--recipe` writes a `resources` block (an `nes-rom` source that accepts the game by its body's sha256 and
-takes the whole body) and a package `make` entry (`rom-sprite`, the frames packed into `p_sypha.opd`). Add `resources`,
-`packages` and `cv3-convert` to `needs` (`cv1-convert` / `cv2-convert` for the other games). The `--icons` form writes
+takes the whole body) and a package `make` entry (`rom-sprite`, the frames packed into `p_sypha.opd`; change its key to
+the folder, `"data/sypha/"`). In a format 1 mod,
+add `resources`, `packages` and `cv3-convert` to `needs` (`cv1-convert` / `cv2-convert` for the other games). The `--icons` form writes
 a `rom-icon` overlay on `icon00_sub.dds` instead: give it the `expect_sha256` of the sheet (`hodtools build-hashes`),
-and put `file-overlay` in `needs`.
+and put `file-overlay` in `needs`. In a format 2 mod, use both recipes as `art` entries, without `needs`; leave `sheet` and
+`cell` out of the icons, and name the entry in the item's `icon`.
 
 Sounds from the NES games: `rom-sound` with `{"format": "nes-sound", "sound": N}` plays sound N with the game's own
 sound driver (effects and songs share the numbers). List them and listen first:

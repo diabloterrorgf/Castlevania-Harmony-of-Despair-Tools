@@ -1,24 +1,23 @@
 """Build the Mod Loader's own game mods (tools/modloader/mods/*.hodmod), checked against the game files on this machine.
 
-  python tools/make_hodmods.py [--dojutsu EXE] [--wrexxial EXE] [--game-data DIR] [--stage-list] [--only ID]
+  python tools/make_hodmods.py [--dojutsu EXE] [--exe EXE] [--game-data DIR] [--only ID]
 
-stage-list-99        room for 99 stages in the chapter list (docs/research/DLC_99_AND_HODPATCH.md section 7.2)
 charlotte-jump-kick  Charlotte: dive kick, the dive kick every character's code has, switched on (docs/research/CHARLOTTE_DIVE_KICK.md,
                      section 8 of the above)
 yoko-dive-kick       Yoko: dive kick, the same dive kick in Yoko's code, switched on, with frames of her own (her DLC, package 14; the
                      sprite through the HoD proxy's redirects; docs/research/YOKO_DIVE_KICK.md)
 charlotte-triple-jump  two air jumps for Charlotte instead of one: three changes to her code (one a 57-byte rewrite)
-                     (harmonyrecomp_dllCharlotte.dll; for Wrexxial's builds) turn her double-jump flag into a count
+                     (harmonyrecomp_dllCharlotte.dll; for the older PC build) turn her double-jump flag into a count
                      (docs/research/CHARLOTTE_TRIPLE_JUMP_WATER.md for water)
 sound-heap           Bigger sound and object memory: a bigger sound heap (32-192 MiB) for longer music, and more object
                      memory (32, 48 or 64 MiB, stock 24) for busy stages, and a bigger file table (8192 records,
                      stock 2048) for mods' art: numbers in the game's boot code
-                     (docs/research/SOUND_HEAP.md, OBJECT_HEAP.md; for Wrexxial's builds)
+                     (docs/research/SOUND_HEAP.md, OBJECT_HEAP.md, OPENHOD_LIMITS.md C6; for the older PC build)
 collision-shapes     Extended collision: half and quarter blocks (cell codes 0x11-0x16) for the levels that use
                      them, run by the HoD proxy (docs/research/COLLISION_SHAPES.md); no bytes of its own
 glyphs               Dana's Refectio and Arma Custos glyphs for Shanoa (CVHDmods, docs/research/GLYPHS_PORT.md): two
                      items the Mod Loader numbers and tables at each start (item slots), Chapter 7 chest entries made
-                     from the player's own files (recipes, checked here against the Wrexxial game's), and the HoD
+                     from the player's own files (recipes, checked here against the older game's), and the HoD
                      proxy's refectio / arma-custos features (--content DIR: the game's user content folder, when it
                      isn't found from the exe)
 shield-rod           Dana's Shield Rod for Alucard (CVHDmods, docs/research/SHIELD_ROD_PORT.md): a weapon item (item slots:
@@ -55,7 +54,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from hodlib import gamepaths, hodmod, itemslots, ooe_glyphs, opd, recipes, resrecipes, stagetime, survivalarena, txrc, version  # noqa: E402
+from hodlib import gamefiles, gamepaths, hodmod, itemslots, ooe_glyphs, opd, recipes, resrecipes, stagetime, survivalarena, txrc, version  # noqa: E402
 from hodlib.hodmod import Exe  # noqa: E402
 
 MADE_WITH = version.made_with("make_hodmods.py")   # (the tool that writes these .hodmod files, and its version)
@@ -76,6 +75,7 @@ DANA_OUT = os.path.join(HERE, "dana_mods")
 # nothing. A new mod, item or package gets a new random one (identity.py --mint) added here; a copy made to start
 # another mod gets new ones. stamp_uuids() refuses a manifest with an entry missing here.
 from hodlib import identity  # noqa: E402
+from hodlib import danamods  # noqa: E402   (Dana's five in format 2, not built here)
 from hodlib import shippedmods  # noqa: E402   (tools/modloader/mods/shipped.json: the mods the tools ship)
 
 BUILTIN_UUIDS = {
@@ -181,6 +181,8 @@ def stamp_uuids(m):
     m = dict(m, uuid=get(""))
     if m.get("item_slots"):
         m["item_slots"] = [dict(it, uuid=get("item/%s/%s" % (it["kind"], it["id"]))) for it in m["item_slots"]]
+    if m.get("format_version") == 2 and m.get("items"):   # (format 2: the same paths, so a moved mod keeps its items' UUIDs)
+        m["items"] = [dict(it, uuid=get("item/%s/%s" % (it["kind"], it["id"]))) for it in m["items"]]
     if m.get("packages"):
         m["packages"] = [dict(s, uuid=get("package/%s" % s["id"])) for s in m["packages"]]
     if m.get("characters"):   # (a built-in character's entry path is "character/<its package id>": one per package)
@@ -188,7 +190,8 @@ def stamp_uuids(m):
         if len(set(paths)) != len(paths):
             raise SystemExit("%s: two characters in one package (give BUILTIN_UUIDS a path for each)" % m["id"])
         m["characters"] = [dict(c, uuid=get(path)) for c, path in zip(m["characters"], paths)]
-    used = {"", *("item/%s/%s" % (it["kind"], it["id"]) for it in m.get("item_slots") or []),
+    used = {"", *("item/%s/%s" % (it["kind"], it["id"]) for it in (m.get("item_slots") or []) + (
+        m.get("items") or [] if m.get("format_version") == 2 else [])),
             *("package/%s" % s["id"] for s in m.get("packages") or []),
             *("character/%s" % c["package"] for c in m.get("characters") or [])}
     extra = sorted(set(table) - used - DORMANT_UUIDS.get(m["id"], set()))
@@ -217,99 +220,31 @@ def stamp_uuids(m):
 
 def restamp(path):
     """Write the stored UUIDs into a built .hodmod as it is (its files unchanged): for the mods that need the dev game,
-    a disc or a ROM to build."""
+    a disc or a ROM to build. One that ships with the tools (in OUT) says that it was made with this version of them, too: at a
+    release, after version.py has the new number."""
     import zipfile
     with zipfile.ZipFile(path) as z:
         m = json.loads(z.read("hodmod.json").decode("utf-8"))
         files = {n: z.read(n) for n in z.namelist() if n.startswith("files/") and not n.endswith("/")}
+    ours = os.path.normcase(os.path.abspath(os.path.dirname(path))) == os.path.normcase(os.path.abspath(OUT))
+    if ours:
+        m["made_with"] = MADE_WITH
     data = hodmod.build_patch(stamp_uuids(m), files)
     tmp = path + ".tmp"
     with open(tmp, "wb") as f:
         f.write(data)
     os.replace(tmp, path)
-    if os.path.normcase(os.path.abspath(os.path.dirname(path))) == os.path.normcase(os.path.abspath(OUT)):
+    if ours:
         shippedmods.note(OUT, hodmod.Patch(data).m)   # (Dana's, in DANA_OUT, are never recorded as shipped)
     return len(data)
 
 
 DOJUTSU = "dojutsu-release-v2026.10.18"
-WREXXIAL = "wrexxial-v0.3.1-9255d5a"
-WREXXIAL_051 = "wrexxial-v0.5.1-f966936"   # (our source build, by its hash)
-WREXXIAL_051_SETUP = "wrexxial-v0.5.1"       # (built by Wrexxial's setup on a player's PC, by its release tag)
-WREXXIAL_060 = "wrexxial-v0.6.0-2d977c2"   # (v0.6.0: our source build, and as Wrexxial's setup builds it)
-WREXXIAL_060_SETUP = "wrexxial-v0.6.0"
-
-# ---------------------------------------------------------------- stage-list-99 sites
-# (guest function, pattern = the instruction to change and the next one, n of m matches in the function, expect, write)
-# for each build, from the research's scratch build (mkpatch.py) and checked again here against the exe.
-SHIFT = 67 * 24   # (99 - 32) slots of 24 bytes: the fields after the slots move from +884..+923 to +2492..+2531
-
-
-def load_research(path):
-    doc = json.load(open(path))
-    out = {}
-    for t in doc["targets"]:
-        out[t["build"]] = t["patches"]
-    return out
-
-
-def unique_pattern(e, rva, n_min=6, n_max=32):
-    """A pattern starting at rva that matches exactly once in the exe's code (grown until it does)."""
-    for n in range(n_min, n_max + 1):
-        aob = list(e.read(rva, n))
-        hits = []
-        for _, va, vs, _r, _rs, x in e.sections:
-            if x:
-                hits += e.find(aob, va, va + vs)
-                if len(hits) > 1:
-                    break
-        if hits == [rva]:
-            return aob
-    raise SystemExit("no unique pattern for rva %X" % rva)
-
-
-def stage_list_99(dojutsu_exe, wrexxial_exe, research):
-    groups = []
-    for build, family, exe_path in ((DOJUTSU, "dojutsu", dojutsu_exe), (WREXXIAL, "wrexxial", wrexxial_exe)):
-        e = Exe(exe_path)
-        if e.build != build:
-            raise SystemExit("%s is not %s (sha256 %s)" % (exe_path, build, e.sha256))
-        writes = []
-        for k, p in enumerate(research[build], 1):
-            t = p["target"]
-            rva = int(p["rva"], 16)
-            expect, write = bytes.fromhex(p["expect"]), bytes.fromhex(p["write"])
-            if e.read(rva, len(expect)) != expect:
-                raise SystemExit("%s site %d: bytes at %X are not %s" % (build, k, rva, p["expect"]))
-            if t["kind"] == "host-func":
-                tgt = {"kind": "host-func", "guest_func": t["guest_func"], "aob": t["aob"], "occurrence": t["occurrence"],
-                       "of": t["of"], "rva": {build: p["rva"]}}
-                # the research's pattern must find this very site in this exe
-                w = {"id": "x", "target": hodmod._target(tgt, "x", len(expect)), "expect": expect}
-                got = hodmod.resolve_host(e, None, w)
-                if got != rva:
-                    raise SystemExit("%s site %d: pattern finds %X, not %X" % (build, k, got, rva))
-            else:   # (Dojutsu's own C++ unlock hooks: no guest function) a pattern unique in the exe's code
-                aob = unique_pattern(e, rva)
-                tgt = {"kind": "host-aob", "aob": bytes(aob).hex(), "occurrence": 1, "of": 1, "rva": {build: p["rva"]}}
-            writes.append({"id": "%02d" % k, "target": tgt, "expect": p["expect"], "write": p["write"],
-                           "what": p["what"]})
-        groups.append({"id": "chapter-select-" + family, "when": "early", "families": [family], "writes": writes})
-    return {
-        "format": "hodmod", "format_version": 1, "id": "stage-list-99", "version": 1,
-        "title": "Chapter list: room for 99 stages",
-        "summary": "The chapter-select screen holds 32 stages; this gives it room for 99, so more chapters can be "
-                   "installed. Chapter numbers still end at 32 (the save has room for 32): stages past that share a "
-                   "chapter number with another, and share its records (best time, high score) and default music. "
-                   "Start the game from the Mod Loader whenever more than 32 stages are installed: without this patch "
-                   "the game crashes at Select a Chapter.",
-        "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "same-set", "touches": ["chapter-select-layout"], "needs": ["code-patch"],
-        "loader": {"max_stages": 46, "max_packages": 63, "shared_chapters": True},
-        "builds": [{"name": DOJUTSU, "family": "dojutsu", "tested": True},
-                   {"name": WREXXIAL, "family": "wrexxial", "tested": False}],
-        "groups": groups,
-    }
-
+V031 = "harmonyrecomp-v0.3.1-9255d5a"
+V051 = "harmonyrecomp-v0.5.1-f966936"   # (our source build, by its hash)
+V051_SETUP = "harmonyrecomp-v0.5.1"       # (built by HarmonyRecomp's setup on a player's PC, by its release tag)
+V060 = "harmonyrecomp-v0.6.0-2d977c2"   # (v0.6.0: our source build, and as HarmonyRecomp's setup builds it)
+V060_SETUP = "harmonyrecomp-v0.6.0"
 
 # ---------------------------------------------------------------- charlotte-jump-kick: the sprite file
 # The mod carries no game file: it carries this recipe, and the Mod Loader makes the extended p_tpf.opd from the
@@ -344,7 +279,7 @@ def kick_opd(game_data):
 
 CHARLOTTE_KICK_DIR = os.path.join(HERE, "modloader", "builtin", "charlotte-jump-kick")
 CHARLOTTE_KICK_SCRIPT = "files/behaviour/jump_kick.lua"
-CHARLOTTE_KICK_TESTED = {WREXXIAL_060}   # (version 6: the version 5 script, game-checked 2026-12-05 side by side with v4)
+CHARLOTTE_KICK_TESTED = {V060}   # (version 6: the version 5 script, game-checked 2026-12-05 side by side with v4)
 
 
 def charlotte_jump_kick(game_data):
@@ -365,7 +300,7 @@ def charlotte_jump_kick(game_data):
     #  1-4. Her "may kick" answer through the engine's generic can_kick modifier; motions 45/46 through the block's
     #  "motions", written into each player's own motion table copy by the HoD proxy; the sprite recipe is unchanged)
     manifest = {
-        "format": "hodmod", "format_version": 1, "id": "charlotte-jump-kick", "version": 7,   # (raise it with any change)
+        "format": "hodmod", "format_version": 1, "id": "charlotte-jump-kick", "version": 8,   # (raise it with any change)
         "title": "Charlotte: dive kick",
         "summary": "Gives Charlotte a dive kick. Her character code has the dive kick every character has, switched off. "
                    "This switches it on and gives it frames of her "
@@ -378,16 +313,16 @@ def charlotte_jump_kick(game_data):
         "options": [{"id": "frames", "label": "Kick frames", "default": "new",
                      "choices": [{"value": "new", "label": "Her own kick frames (an extended copy of her sprite file, made from yours)"},
                                  {"value": "slide", "label": "Her slide frames (a test: no game file changed)"}]}],
-        # (versions 1-4 were tried in the game on the Dojutsu and Wrexxial builds; version 5, the script, not yet)
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in CHARLOTTE_KICK_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        # (versions 1-4 were tried in the game on the Dojutsu and older builds; version 5, the script, not yet)
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in CHARLOTTE_KICK_TESTED}
+                   for b in (V060, V060_SETUP)],
         "overlays": [{"id": "frames", "build": KICK_RECIPE, "target": TPF, "enabled_if": "frames=new",
                       "expect_sha256": hashlib.sha256(stock).hexdigest(), "sha256": hashlib.sha256(new).hexdigest()}],
         # Her motion table (image 0x831B2390, 8 bytes a motion; each player's copy at entity+0x74) holds Jonathan's
         # animations 30 (a landing in her sprite) at 45, the straight-down kick, and 29 (her air book attack) at 46,
         # the diagonal one: they become the recipe's two new animations (53 and 54 on the game's own file), or her
         # slide (16) for the test choice.
-        "behaviour": {"api": 1, "families": ["wrexxial"],
+        "behaviour": {"api": 1, "families": ["harmonyrecomp"],
                       "scripts": [{"id": "jump-kick", "lua": CHARLOTTE_KICK_SCRIPT}],
                       "motions": [{"base": "charlotte", "action": 45,
                                    "anim": {"frames=new": {"overlay": "frames", "new_anim": 0}, "frames=slide": 16}},
@@ -420,6 +355,8 @@ YOKO_KICK_RECIPE = {
 }
 YOKO_VT150_RVA, YOKO_RET0, YOKO_RET1 = 0x2F08, 0x8340CC28, 0x8340B0F8
 YOKO_ACT45_RVA, YOKO_ACT45, YOKO_ACT46 = 0x2318, 22, 21   # (her motion table at rva 0x21B0, 8 bytes per motion)
+YOKO_KICK_DIR = os.path.join(HERE, "modloader", "builtin", "yoko-dive-kick")
+YOKO_KICK_SCRIPT = "files/behaviour/dive_kick.lua"
 
 
 def yoko_dive_kick(exe, content):
@@ -440,39 +377,39 @@ def yoko_dive_kick(exe, content):
                          (len(opd.records(sprite, "frame")), len(opd.records(sprite, "anim"))))
     new, info = opd.build(sprite, YOKO_KICK_RECIPE, read)
     assert info == {"frames": [160, 161, 162], "anims": [40, 41]}, info
+    with open(os.path.join(YOKO_KICK_DIR, "dive_kick.lua"), "rb") as f:
+        files = {YOKO_KICK_SCRIPT: f.read()}
+    # (version 3, 2026-12-14, T-recomp-fork-yoko-dive-kick: a behaviour script instead of version 2's three memory
+    #  writes, as charlotte-jump-kick did at version 5. Her "may kick" answer through the engine's can_kick modifier;
+    #  motions 45/46 through the block's "motions", written into each player's own motion table copy by the engine; the
+    #  same form runs on the HoD proxy and on OpenHoD, which takes no memory patching. The word checks above stay: they
+    #  prove her module is the one the facts were read from. Release gate: v3 ships only once kit yoko_kick_v3 (YK1-YK6)
+    #  passes on HarmonyRecomp 0.6.0, else the release keeps v2: C-charmods-yoko-kick-v3)
     manifest = {
-        "format": "hodmod", "format_version": 1, "id": "yoko-dive-kick", "version": 2,   # (raise it with any change)
+        "format": "hodmod", "format_version": 1, "id": "yoko-dive-kick", "version": 4,   # (raise it with any change)
         "title": "Yoko: dive kick",
         "summary": "Gives Yoko a dive kick. Her character code has the dive kick every character has, switched off. This switches "
                    "it on and gives it frames of her own (her spell-cast lunge, one leg thrust out, with a kick "
                    "hitbox), made from your copy of her sprite. In the air after a double jump, hold Down and press "
                    "Jump: she dives diagonally, or straight down with no direction held; bouncing off an enemy gives "
-                   "her double jump back. Needs the Yoko Belnades DLC.",
+                   "her double jump back. Needs the Yoko Belnades DLC. A behaviour script: nothing of her code is "
+                   "changed.",
         "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
-        "needs": ["memory-patch", "file-overlay", "sprite-edit"],
-        "touches": ["dllYoko.vt+0x258", "dllYoko.actions[45]", "dllYoko.actions[46]"],
-        "builds": [{"name": WREXXIAL_060, "family": "wrexxial", "tested": False},   # (not tried in the game yet)
-                   {"name": WREXXIAL_060_SETUP, "family": "wrexxial", "tested": False}],
+        "needs": ["behaviour", "file-overlay", "sprite-edit"],
+        "builds": [{"name": V060, "family": "harmonyrecomp", "tested": False},   # (not tried in the game yet)
+                   {"name": V060_SETUP, "family": "harmonyrecomp", "tested": False}],
         "overlays": [{"id": "frames", "build": YOKO_KICK_RECIPE, "target": YOKO_OPD,
                       "expect_sha256": hashlib.sha256(sprite).hexdigest(), "sha256": hashlib.sha256(new).hexdigest()}],
-        "groups": [{"id": "kick", "when": "module:dllYoko.dll", "families": ["wrexxial"],
-                    "writes": [
-                        {"id": "can-kick", "target": {"kind": "guest-module", "module": "dllYoko.dll",
-                                                      "rva": "0x%X" % YOKO_VT150_RVA},
-                         "value_kind": "u32be", "expect": "0x%08X" % YOKO_RET0, "write": "0x%08X" % YOKO_RET1,
-                         "what": "ctrl vt+0x258 (may this character kick): her shared 'return 0' -> her 'return 1'"},
-                        {"id": "act45", "target": {"kind": "guest-module", "module": "dllYoko.dll",
-                                                   "rva": "0x%X" % YOKO_ACT45_RVA},
-                         "value_kind": "u32be", "expect": YOKO_ACT45, "write": {"overlay": "frames", "new_anim": 0},
-                         "what": "action 45 (straight-down kick): her standing animation 22 -> the recipe's first "
-                                 "(40 on the game's own file)"},
-                        {"id": "act46", "target": {"kind": "guest-module", "module": "dllYoko.dll",
-                                                   "rva": "0x%X" % (YOKO_ACT45_RVA + 8)},
-                         "value_kind": "u32be", "expect": YOKO_ACT46, "write": {"overlay": "frames", "new_anim": 1},
-                         "what": "action 46 (diagonal kick): her crouching attack 21 -> the recipe's second (41 on "
-                                 "the game's own file)"}]}],
+        # Her motion table (module rva 0x21B0, 8 bytes a motion; each player's copy at entity+0x74) holds her standing
+        # animation 22 at 45, the straight-down kick, and a crouching attack 21 at 46, the diagonal one: they become
+        # the recipe's two new animations (40 and 41 on the game's own file).
+        "behaviour": {"api": 1, "families": ["harmonyrecomp"],
+                      "scripts": [{"id": "dive-kick", "lua": YOKO_KICK_SCRIPT}],
+                      "motions": [{"base": "yoko", "action": 45, "anim": {"overlay": "frames", "new_anim": 0}},
+                                  {"base": "yoko", "action": 46, "anim": {"overlay": "frames", "new_anim": 1}}]},
+        "groups": [],
     }
-    return manifest, {}
+    return manifest, files
 
 
 # ---------------------------------------------------------------- charlotte-triple-jump: her jump count
@@ -484,14 +421,14 @@ def yoko_dive_kick(exe, content):
 # below 2; nothing of her code is changed.
 CHARLOTTE_TJ_DIR = os.path.join(HERE, "modloader", "builtin", "charlotte-triple-jump")
 CHARLOTTE_TJ_SCRIPT = "files/behaviour/triple_jump.lua"
-TRIPLE_BUILDS = {   # build name -> its exe here (only Wrexxial's: Dojutsu's release is being dropped)
-    WREXXIAL_060: r"recomps\wrexxial\game\harmonyrecomp.exe",
-    WREXXIAL_060_SETUP: r"recomps\wrexxial\game_v060_tag\harmonyrecomp.exe",
-    WREXXIAL_051: r"recomps\wrexxial\backup_v0.5.1_bin\harmonyrecomp.exe",
-    WREXXIAL_051_SETUP: r"test_release\wrexxial-v0.5.1\HarmonyRecomp\harmonyrecomp.exe",
+TRIPLE_BUILDS = {   # build name -> its exe here (only the older PC build's: Dojutsu's release is being dropped)
+    V060: r"recomps\gamefiles\stock_v060\game\harmonyrecomp.exe",
+    V060_SETUP: r"recomps\gamefiles\stock_v060\tag\harmonyrecomp.exe",
+    V051: r"recomps\gamefiles\stock_v051\harmonyrecomp.exe",
+    V051_SETUP: r"test_release\harmonyrecomp-v0.5.1\HarmonyRecomp\harmonyrecomp.exe",
 }
-# (the builds the old code-rewrite versions were checked against; still the four Wrexxial builds other patches use)
-CHARLOTTE_TJ_TESTED = {WREXXIAL_060}   # (version 7: the version 6 script, game-checked 2026-12-05 side by side with v5)
+# (the builds the old code-rewrite versions were checked against; still the four older builds other patches use)
+CHARLOTTE_TJ_TESTED = {V060}   # (version 7: the version 6 script, game-checked 2026-12-05 side by side with v5)
 
 
 def charlotte_triple_jump():
@@ -499,19 +436,18 @@ def charlotte_triple_jump():
     with open(os.path.join(CHARLOTTE_TJ_DIR, "triple_jump.lua"), "rb") as f:
         files = {CHARLOTTE_TJ_SCRIPT: f.read()}
     m = {
-        "format": "hodmod", "format_version": 1, "id": "charlotte-triple-jump", "version": 8,   # (raise it with any change)
+        "format": "hodmod", "format_version": 1, "id": "charlotte-triple-jump", "version": 10,   # (raise it with any change)
         "title": "Charlotte: triple jump",
-        "summary": "Idea: Dana (Discord: danacrysalis) from the HarmonyRecomp Discord. Charlotte can jump twice in the "
+        "summary": "Idea: Dana (GitHub: DanaCrysalis) from the HarmonyRecomp Discord. Charlotte can jump twice in the "
                    "air instead of once: a jump and two more. Landing, a new jump, the dive kick's bounce and a swim "
                    "stroke in water give both back (with the Charlotte: dive kick mod, Down + Jump kicks once she has used an air "
-                   "jump). A behaviour script on the HoD proxy's air jumps modifier: nothing of her code is changed. "
-                   "Needs the HoD proxy that comes with these tools.",
+                   "jump). A behaviour script: nothing of her code is changed.",
         "author": "Dana (danacrysalis) for the idea, made by HoD Map Editor",
         "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
         "needs": ["behaviour"],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in CHARLOTTE_TJ_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
-        "behaviour": {"api": 1, "families": ["wrexxial"],
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in CHARLOTTE_TJ_TESTED}
+                   for b in (V060, V060_SETUP)],
+        "behaviour": {"api": 1, "families": ["harmonyrecomp"],
                       "scripts": [{"id": "triple-jump", "lua": CHARLOTTE_TJ_SCRIPT}]},
         "groups": [],
     }
@@ -553,10 +489,10 @@ SOUND_HEAP_WRITES = [
     ("size", "b8 5c e3 91 82 c7 04 06 01 00 00 00", 8, "01000000", lambda n: n.to_bytes(4, "big").hex(),
      "heap size the sound heap is told (guest stw to 0x8291E35C, big-endian): 0x1000000 -> the chosen size"),
 ]
-SOUND_HEAP_BUILDS = TRIPLE_BUILDS   # (the same four Wrexxial builds)
+SOUND_HEAP_BUILDS = TRIPLE_BUILDS   # (the same four older builds)
 # (tried in the game 2026-11-22 on our v0.6.0 source build: 32 loads a 10.6 MB track with Charlotte's voices; 128
 # and 192 run chapter 6; 256 crashed chapter 6 about 10 s into the stage, twice, and was dropped)
-SOUND_HEAP_TESTED = {WREXXIAL_060, WREXXIAL_060_SETUP}   # (the release-tagged build: 2026-11-29, with the object memory runs)
+SOUND_HEAP_TESTED = {V060, V060_SETUP}   # (the release-tagged build: 2026-11-29, with the object memory runs)
 
 
 def sound_heap():
@@ -582,20 +518,18 @@ def sound_heap():
     obj_option, obj_group = object_heap_parts()
     ft_option, ft_group = file_table_parts()
     return {
-        "format": "hodmod", "format_version": 1, "id": "sound-heap", "version": 5,   # (raise it with any change; 2: 256 MiB dropped after the game tests; 3: object memory joined it; 4: tested on the release-tagged build; 5: the file table joined it, from the HoD proxy)
+        "format": "hodmod", "format_version": 1, "id": "sound-heap", "version": 6,   # (raise it with any change; 2: 256 MiB dropped after the game tests; 3: object memory joined it; 4: tested on the release-tagged build; 5: the file table joined it, from the HoD proxy)
         "title": "Bigger sound and object memory",
-        "summary": "Three memory limits, each set on its own. Sound (effects, voices, music) shares 16 MiB, so "
-                   "imported music had to be short: this makes it 32 to 192 MiB, the extra all for music. Objects "
-                   "(enemies, gimmicks, shots, drops) share 24 MiB, and a stage that needs more crashes as it loads: "
-                   "this makes it 32, 48 or 64 MiB. The game holds 2048 loaded files, and mods' art past that is "
-                   "skipped: this makes it 8192. Experimental above 32 MiB of sound and for more objects. It changes "
-                   "numbers in the game's code as it starts (Wrexxial's builds): start the game from the Mod Loader.",
+        "summary": "Three limits of the game: 16 MiB for sound (effects, voices, music), 24 MiB for objects (enemies, "
+                   "gimmicks, shots, drops) and 2048 loaded files. A current OpenHoD raises them by itself as the game "
+                   "needs it, so this mod has nothing to do there and there is no size to choose. An older OpenHoD "
+                   "takes the sound and object sizes chosen here.",
         "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe", "needs": ["code-patch"],
         "touches": ["sound-heap-size", "object-heap-size", "file-table-size"],
         "options": [{"id": "size", "label": "Sound memory", "default": "32",
                      "choices": [{"value": str(m), "label": sound_heap_label(m)} for m in SOUND_HEAP_MIB]}, obj_option, ft_option],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in SOUND_HEAP_TESTED} for b in SOUND_HEAP_BUILDS],
-        "groups": [{"id": "sound-heap", "when": "early", "families": ["wrexxial"], "writes": writes,
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in SOUND_HEAP_TESTED} for b in SOUND_HEAP_BUILDS],
+        "groups": [{"id": "sound-heap", "when": "early", "families": ["harmonyrecomp"], "writes": writes,
                     # (the heap descriptor's size, in zero-filled data: the boot code stores it just before it
                     # allocates the heap, so once it is set these writes come too late to change anything)
                     # (once set it holds exactly the "size" write's bytes; the heap's base follows at once, or stays 0
@@ -630,7 +564,7 @@ OBJECT_HEAP_WRITES = [
      "object heap size (guest r4 at 0x82220E20, the heap ctor's size): 0x1800000 -> the chosen size"),
 ]
 OBJECT_HEAP_BUILDS = TRIPLE_BUILDS
-OBJECT_HEAP_TESTED = {WREXXIAL_060, WREXXIAL_060_SETUP}   # (tried in the game 2026-11-29 on copies of both v0.6.0 builds:
+OBJECT_HEAP_TESTED = {V060, V060_SETUP}   # (tried in the game 2026-11-29 on copies of both v0.6.0 builds:
 # 160 bone pillars crash at the stock 24 MiB and load at 32; 50 fifteen-segment pillars crash at 48 and load at 64)
 
 
@@ -660,7 +594,7 @@ def object_heap_parts():
               "choices": [{"value": str(OBJECT_HEAP_STOCK_MIB), "label": "%d MiB: the game's own (18.4 MB for a stage's objects)"
                            % OBJECT_HEAP_STOCK_MIB}] +
                          [{"value": str(m), "label": object_heap_label(m)} for m in OBJECT_HEAP_MIB]}
-    group = {"id": "object-heap", "when": "early", "families": ["wrexxial"], "writes": writes,
+    group = {"id": "object-heap", "when": "early", "families": ["harmonyrecomp"], "writes": writes,
              # (the heap's size field, zero in the xex image: the ctor sets it right after allocating, so once
              # it is set the write comes too late. No "equals": the write is a little-endian immediate, the
              # guest stores the size big-endian, and the loader compares raw bytes. The base, +0x24, stays 0
@@ -682,7 +616,8 @@ def object_heap_parts():
 # 4 MiB by sub_82220BD8 (`lis r4, 0x40` at 0x82220E04; the same heap constructor as the object heap, CRT malloc, not
 # the 512 MiB pool). 8192 records take 1.53 MiB (stock 392 KiB), so heap A goes to 8 MiB: both writes or neither (a
 # bigger count without the bigger heap could fail its allocation). sub_82221030 calls sub_82220BD8 first, so heap A is
-# made before the table: the group's late check is heap A's size field. (T-api-file-table-raise.)
+# made before the table: the group's late check is heap A's size field. (OPENHOD_LIMITS.md C6; T-api-file-table-raise.)
+# On OpenHoD the table is the fork's own (T-recomp-fork-limit-file-table): these the older PC build writes never go in there.
 FILE_TABLE_STOCK = 2048
 FILE_TABLE_NEW = 8192
 FILE_TABLE_HEAP_A = 0x8291A148      # (the heap object: +0x0C its size, +0x24 its base, both zero until the ctor sets them)
@@ -723,7 +658,7 @@ def file_table_parts():
                            % FILE_TABLE_STOCK},
                           {"value": str(FILE_TABLE_NEW), "label": "%d files: room for mods' art (4 MiB more PC memory)"
                            % FILE_TABLE_NEW}]}
-    group = {"id": "file-table", "when": "early", "families": ["wrexxial"], "writes": writes,
+    group = {"id": "file-table", "when": "early", "families": ["harmonyrecomp"], "writes": writes,
              # (heap A's size field, zero in the xex image: its ctor sets it before the table is made, so once it is
              # set both writes come too late; no "equals": little-endian immediate, big-endian field. The base, +0x24,
              # stays 0 when the game could not get the memory.)
@@ -736,7 +671,7 @@ def file_table_parts():
 
 
 # ---------------------------------------------------------------- collision-shapes: half and quarter blocks
-COLLISION_SHAPES_TESTED = {WREXXIAL_060}   # (tried in the game 2026-11-22 on our v0.6.0 source build, proxy bd4ff976;
+COLLISION_SHAPES_TESTED = {V060}   # (tried in the game 2026-11-22 on our v0.6.0 source build, proxy bd4ff976;
 # the release-tagged build, which setup installs make, is not yet)
 
 
@@ -818,15 +753,68 @@ def jump_boots_overlay(read, files):
 KINDS_IN_MOD = True
 
 
-def collision_shapes(exe, content=None, jump_boots=JUMP_BOOTS_IN_MOD, kinds_markup=KINDS_IN_MOD):
+# Format 2 (version 13, OPENHOD_FORMAT2_STAGE_KEYS.md section 6; T-recomp-fork-mod2-stage-keys): what ships. No slot
+# number anywhere: the shapes and mirror tags go in the "levels" block (no default_code: the legacy levels' codes
+# 0x11-0x16 are kinds.LEGACY_DEFAULTS; a player-only alias by its game:cell/ name; DOOR's prompt game:text/enter), the
+# time limit and music zones are its two switches (the zones need no script there: OpenHoD checks them itself), the
+# boots are format 2 items with their own icons and the same UUIDs (BUILTIN_UUIDS: saves keep them), their scripts
+# api 2. Only OpenHoD runs it (Q1, decided 2026-12-21: the format 1 build, version 12, stays in git history; tests
+# compare the two with collision_shapes_manifest_format1).
+COLLISION_SHAPES_VERSION = 14
+
+
+def collision_shapes(exe=None, content=None):
+    """(manifest, carried files) of the format 2 build: it needs nothing of the game's."""
+    files = jump_boots_files()
+    return collision_shapes_manifest(), files
+
+
+def _boots_item(it, icon):
+    """A format 1 item_slots entry of the boots as a format 2 item (its UUID: stamp_uuids)."""
+    return {"id": it["id"], "kind": it["kind"], "blank": True,
+            "name": {lang: t[0] for lang, t in it["text"].items()},
+            "description": {lang: t[1] for lang, t in it["text"].items()}, "icon": icon}
+
+
+def collision_shapes_manifest():
+    """The format 2 manifest (section 6 of OPENHOD_FORMAT2_STAGE_KEYS.md); stamp_uuids gives it its UUIDs."""
+    from hodlib import kinds
+    tags = []
+    for t in kinds.ELEF_TAGS:
+        e, left = kinds.tag_to_levels(t)
+        if left is not None:
+            raise SystemExit("collision-shapes: gimmick tag %s: game_texts.json has no name for 0x%08X" % (t["tag"], left))
+        tags.append(e)
+    return {
+        "format": "hodmod", "format_version": 2, "id": "collision-shapes", "version": COLLISION_SHAPES_VERSION,
+        "title": "Enhanced Level Editor Features",
+        "summary": "The level editor's extras. Collision shapes: half and quarter blocks, one-way walls, ceilings and "
+                   "floors, player-only stairs, water hazards. Warp mirror tags: not drawn (HIDE), warp on touch "
+                   "(AUTO), Enter prompt (DOOR), off until switched on (SWON). Time limit: a level's own (%d-%d min "
+                   "instead of 30:00). Music zones: places that switch the music when walked into. Jump Boots, Speed "
+                   "Boots: pickups, jump height or speed x2 for 10 s. Needs OpenHoD. Extended collision suggested by "
+                   "尺🝗ᗪ尺ㄩ爪." % (stagetime.MIN_MINUTES, stagetime.MAX_MINUTES),
+        "author": "HoD Map Editor", "made_with": MADE_WITH,
+        "items": [_boots_item(JUMP_BOOTS_ITEM, JUMP_BOOTS_ICON), _boots_item(SPEED_BOOTS_ITEM, SPEED_BOOTS_ICON)],
+        "scripts": [{"id": "jump-boots", "lua": JUMP_BOOTS_SCRIPT}, {"id": "speed-boots", "lua": SPEED_BOOTS_SCRIPT}],
+        "levels": {"time_limit": True, "music_zones": True,
+                   "collision_shapes": [kinds.shape_to_levels(e) for e in kinds.ELEF_SHAPES],
+                   "gimmick_tags": tags},
+    }
+
+
+# The last format 1 build (version 12: engine kinds, the boots as item_slots with their icon overlay, the stage_time
+# block and the music-zones script; the older PC build and the HoD proxy). Not built or shipped any more: the tests build it to
+# prove the format 2 build gives the same kind files and the same boots UUIDs (test_mod2levels.py).
+def collision_shapes_format1(exe, content=None, jump_boots=JUMP_BOOTS_IN_MOD, kinds_markup=KINDS_IN_MOD):
     """(manifest, carried files); with Jump Boots, its icon overlay is made on the player's own item icon sheet."""
     if not jump_boots:
-        return collision_shapes_manifest(None, kinds_markup), None
+        return collision_shapes_manifest_format1(None, kinds_markup), None
     read, _stack = glyph_reader(exe, content)
     files = jump_boots_files()
     if kinds_markup:
         files.update(music_zones_files())
-    return collision_shapes_manifest(jump_boots_overlay(read, files), kinds_markup), files
+    return collision_shapes_manifest_format1(jump_boots_overlay(read, files), kinds_markup), files
 
 
 def music_zones_files():   # (the music zones' script: folded in from the Music zones game mod, 2026-12-06)
@@ -834,8 +822,8 @@ def music_zones_files():   # (the music zones' script: folded in from the Music 
         return {MUSIC_ZONES_SCRIPT: f.read()}
 
 
-def collision_shapes_manifest(icon, kinds_markup=KINDS_IN_MOD):
-    """The manifest; with the Jump Boots icon overlay (jump_boots_overlay; tests pass their own), Jump Boots too
+def collision_shapes_manifest_format1(icon, kinds_markup=KINDS_IN_MOD):
+    """The format 1 manifest (not shipped since version 13); with the Jump Boots icon overlay (jump_boots_overlay; tests pass their own), Jump Boots too
     (version 6); with None, the mod as it was (version 5). kinds_markup: the blocks and mirror tags as engine kinds
     (version 7 without Jump Boots, 8 with them) instead of the HoD proxy features."""
     m = {
@@ -846,21 +834,21 @@ def collision_shapes_manifest(icon, kinds_markup=KINDS_IN_MOD):
                    "warp but are not drawn (doors, teleporters). Jump Boots, Speed Boots: pickups; each doubles "
                    "jump height, or walking speed, for 10 seconds. Several bosses: Target tags and enemies that "
                    "must all be beaten before the stage clears. Only in games started from the Mod Loader or "
-                   "Play. Needs Wrexxial v0.6.0. Extended collision suggested by 尺🝗ᗪ尺ㄩ爪 (Discord: redrum0127).",
+                   "Play. Needs HarmonyRecomp v0.6.0. Extended collision suggested by 尺🝗ᗪ尺ㄩ爪.",
         "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
         "needs": ["collision-shapes", "hidden-warp", "item-slots", "behaviour", "file-overlay", "sprite-edit"],
         "touches": ["collision-checks"],
         # (the builds the HoD proxy's part runs on: it checks their collision code and stays off on any other)
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in COLLISION_SHAPES_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in COLLISION_SHAPES_TESTED}
+                   for b in (V060, V060_SETUP)],
         "item_slots": [JUMP_BOOTS_ITEM, SPEED_BOOTS_ITEM],
         "overlays": [icon],
         "behaviour": {"api": 1, "scripts": [{"id": "jump-boots", "lua": JUMP_BOOTS_SCRIPT},
                                             {"id": "speed-boots", "lua": SPEED_BOOTS_SCRIPT}],
                       "items": {"boots": {"item": "jump-boots"}, "speed-boots": {"item": "speed-boots"}},
-                      "families": ["wrexxial"]},
-        "features": [{"id": "collision-shapes", "families": ["wrexxial"]},
-                     {"id": "hidden-warp", "families": ["wrexxial"]}],   # (hodmod.OPTIONAL_FEATURES)
+                      "families": ["harmonyrecomp"]},
+        "features": [{"id": "collision-shapes", "families": ["harmonyrecomp"]},
+                     {"id": "hidden-warp", "families": ["harmonyrecomp"]}],   # (hodmod.OPTIONAL_FEATURES)
         "groups": [],
     }
     if icon is None:   # (no Jump Boots: version 5 as released)
@@ -872,15 +860,15 @@ def collision_shapes_manifest(icon, kinds_markup=KINDS_IN_MOD):
                         "of a cell) and quarter blocks (8 by 8 px), run by the HoD proxy with its own floor, wall "
                         "and ceiling checks (compared with the game's when it starts; off if they differ). Hidden "
                         "warp mirrors: mirrors that warp but are not drawn (custom doors, teleporters). Only in "
-                        "games started from the Mod Loader or Play; other stages don't change. Needs Wrexxial "
-                        "v0.6.0. Extended collision suggested by 尺🝗ᗪ尺ㄩ爪 (Discord: redrum0127).")
+                        "games started from the Mod Loader or Play; other stages don't change. Needs the older PC build "
+                        "v0.6.0. Extended collision suggested by 尺🝗ᗪ尺ㄩ爪.")
     if kinds_markup:
         from hodlib import kinds
         del m["features"]
         m["needs"] = [n for n in m["needs"] if n not in kinds.LEGACY_FEATURES]
         if "behaviour" not in m["needs"]:
             m["needs"].append("behaviour")
-        bh = m.setdefault("behaviour", {"api": 1, "families": ["wrexxial"]})
+        bh = m.setdefault("behaviour", {"api": 1, "families": ["harmonyrecomp"]})
         bh["collision_shapes"] = [dict(s) for s in kinds.ELEF_SHAPES]
         bh["gimmick_tags"] = [dict(t) for t in kinds.ELEF_TAGS]
         # (Custom time limit and Music zones, folded in 2026-12-06, in the build that ships (with the boots): the Mod
@@ -890,11 +878,12 @@ def collision_shapes_manifest(icon, kinds_markup=KINDS_IN_MOD):
             from hodlib import musiczones
             m["needs"].append("stage-time")
             m["touches"] = m["touches"] + ["stage-time-limit", "stage-music"]
-            m["stage_time"] = {"families": ["wrexxial"]}
+            m["stage_time"] = {"families": ["harmonyrecomp"]}
             bh.setdefault("scripts", []).append({"id": "music-zones", "lua": MUSIC_ZONES_SCRIPT})
             bh.setdefault("data", {})["zones"] = {"computed": musiczones.COMPUTED}
-        m["version"] = 11 if icon is not None else 8   # (9: one-way walls, ceiling, floor, player-only stairs: kinds 4;
-        #  10: the SWON mirror tag, off until switched on, ENEMY_GATES.md; 11: Custom time limit and Music zones in)
+        m["version"] = 12 if icon is not None else 8   # (9: one-way walls, ceiling, floor, player-only stairs: kinds 4;
+        #  10: the SWON mirror tag, off until switched on, ENEMY_GATES.md; 11: Custom time limit and Music zones in;
+        #  12: the water + hazard shapes, OpenHoD only: kinds.WATER_HAZARD_FEATURE)
         m["summary"] = ("The level editor's extras (engine kinds). Collision shapes: half and quarter "
                         "blocks. Warp mirror tags: not drawn (HIDE), warp on touch (AUTO), Enter prompt (DOOR), off "
                         "until switched on (SWON)." + (
@@ -902,8 +891,8 @@ def collision_shapes_manifest(icon, kinds_markup=KINDS_IN_MOD):
                             if icon is not None else "") +
                         " Time limit: a level's own (%d-%d min instead of 30:00), set as its stages start: keep the "
                         "Mod Loader open. Music zones: places that switch the music when walked into. Only in games "
-                        "started from the Mod Loader or Play. Needs Wrexxial v0.6.0 and a HoD proxy with engine kinds. "
-                        "Extended collision suggested by 尺🝗ᗪ尺ㄩ爪 (Discord: redrum0127)." % (stagetime.MIN_MINUTES,
+                        "started from the Mod Loader or Play. Needs HarmonyRecomp v0.6.0 and a HoD proxy with engine kinds. "
+                        "Extended collision suggested by 尺🝗ᗪ尺ㄩ爪." % (stagetime.MIN_MINUTES,
                                                                                          stagetime.MAX_MINUTES))
     return m
 
@@ -1034,7 +1023,7 @@ def behaviour_form(m, files, scripts, proofs, items, bins=None, native_rows=(), 
             files[name] = fh.read()
         block_scripts.append({"id": sid, "lua": name})
     files[behaviourmod.FOLDER + "settings.json"] = (json.dumps(settings, indent=1, sort_keys=True) + "\n").encode("ascii")
-    block = {"api": 1, "families": ["wrexxial"], "scripts": block_scripts,
+    block = {"api": 1, "families": ["harmonyrecomp"], "scripts": block_scripts,
              "data": {"settings": behaviourmod.FOLDER + "settings.json"},
              "items": {k: {"item": v} for k, v in items.items()}}
     bin_blocks = {}
@@ -1062,7 +1051,7 @@ def behaviour_form(m, files, scripts, proofs, items, bins=None, native_rows=(), 
     m["overlays"] = ovs
     m["behaviour"] = block
     parsed = behaviourmod.parse_block({k: v for k, v in block.items() if k not in ("items", "rows")},
-                                      set(files), ["wrexxial"])
+                                      set(files), ["harmonyrecomp"])
     behaviourmod.check_files(parsed, files)
     return m, files
 
@@ -1182,7 +1171,7 @@ def glyph_art_overlays(read, ooe_zip=OOE_ZIP, files=None):
 
 def glyph_reader(exe, content=None):
     """read(target) over the player's files (game data and installed official DLC), through the Mod Loader's Stack."""
-    gd = hodmod._wrexxial_game_data(exe)
+    gd = hodmod.exe_game_data(exe)
     if not content:   # (the game's own "user" folder next to it: never another install's content)
         own = os.path.join(os.path.dirname(os.path.abspath(exe)), "user")
         content = own if os.path.isdir(os.path.join(own, "0000000000000000")) else None
@@ -1195,8 +1184,8 @@ def glyph_reader(exe, content=None):
 # Shanoa's weapon glyph gate (Dana's request of 2026-12-01, HoD_glyphs_weapon_gate_request.md; checked 2026-12-02 in
 # the generated dllShanoa code): her module sorts a weapon index into "glyph-shot weapon" or not by a chain of
 # compares, 121 / <=132 / <=134 / <=136 / <=138, with 133-134 and 137-138 the glyph-shot ones and everything above 138
-# a plain weapon. The chain is a leaf function (83251310: which kind), the motion picker (832513A8: motion 30 for
-# 137-138) and inlined in her three attack states (83251680, 832518D8, 83251BA0). Raising the last bound from 138 to 163
+# a plain weapon. The chain is a leaf function (83251310: has it a melee swing), the voice picker (832513A8: voice 30,
+# 31 for 134) and inlined in her three attack states (83251680, 832518D8, 83251BA0). Raising the last bound from 138 to 163
 # makes weapons 139-163 take 137-138's path (a shot through the game's own weapon lookup, no table indexed by the
 # weapon), so Dana's weapon glyphs (Arcus, Ascia, Scutum) can sit at 161-163 in a glyphs update. Harmless alone: no
 # weapon 139-163 has Shanoa's bit 0x20 today (official 139-144, the Nathan and test rows, the Shield Rod are other
@@ -1209,7 +1198,7 @@ SHANOA_GATE_WRITES = [   # (id, guest function, pattern, offset, what); each "8A
     ("w832518d8", 0x832518D8, "3D8A0000000F87F0010000", 1, "Shanoa: attack state 2, weapons up to 163 (was 138)"),
     ("w83251ba0", 0x83251BA0, "3D8A0000000F87F0010000", 1, "Shanoa: attack state 3, weapons up to 163 (was 138)"),
 ]
-SHANOA_GATE_BUILDS = {WREXXIAL_060: TRIPLE_BUILDS[WREXXIAL_060], WREXXIAL_060_SETUP: TRIPLE_BUILDS[WREXXIAL_060_SETUP]}
+SHANOA_GATE_BUILDS = {V060: TRIPLE_BUILDS[V060], V060_SETUP: TRIPLE_BUILDS[V060_SETUP]}
 
 
 def shanoa_gate_group():
@@ -1233,7 +1222,7 @@ def shanoa_gate_group():
                "target": {"kind": "host-module-func", "module": "dllShanoa.dll", "guest_func": "0x%08X" % guest,
                           "aob": aob, "occurrence": 1, "of": 1, "offset": off, "rva": rvas[wid]}}
               for wid, guest, aob, off, what in SHANOA_GATE_WRITES]
-    return {"id": "shanoa-weapon-glyphs", "when": "early", "families": ["wrexxial"], "writes": writes}
+    return {"id": "shanoa-weapon-glyphs", "when": "early", "families": ["harmonyrecomp"], "writes": writes}
 
 
 def glyphs(exe, content=None, ooe_zip=OOE_ZIP):
@@ -1249,7 +1238,7 @@ def glyphs(exe, content=None, ooe_zip=OOE_ZIP):
         "format": "hodmod", "format_version": 1, "id": "glyphs", "version": 9,   # (raise it with any change; 9: the
         # weapon glyph gate, above Dana's own v8 update so it takes over from it)
         "title": "Glyphs: Refectio and Arma Custos (Shanoa)",
-        "summary": "By Dana (Discord: danacrysalis), CVHDmods, ported with permission. Two Order of Ecclesia glyphs for "
+        "summary": "By Dana (GitHub: DanaCrysalis), CVHDmods, ported with permission. Two Order of Ecclesia glyphs for "
                    "Shanoa: Refectio heals her over 20 s; Arma Custos raises her STR for 60 s (more at low HP, more "
                    "with Dextro and Sinestro Custos). Both drop from Chapter 7's chests, Normal and Hard (Refectio: "
                    "purple and boss chests; Arma Custos: boss chest). Made from your own Luminatio glyph and Chapter 7 "
@@ -1264,12 +1253,12 @@ def glyphs(exe, content=None, ooe_zip=OOE_ZIP):
                   "code-patch"],
         "touches": ["dllShanoa.weaponGlyphShot", "dllShanoa.weaponMotion", "dllShanoa.attackStates"],
         "item_slots": items,
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in GLYPHS_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in GLYPHS_TESTED}
+                   for b in (V060, V060_SETUP)],
         "resources": glyph_resources(),
         "overlays": overlays + art,
-        "features": [{"id": "refectio", "families": ["wrexxial"], "settings": REFECTIO_SETTINGS},
-                     {"id": "arma-custos", "families": ["wrexxial"], "settings": ARMA_CUSTOS_SETTINGS}],
+        "features": [{"id": "refectio", "families": ["harmonyrecomp"], "settings": REFECTIO_SETTINGS},
+                     {"id": "arma-custos", "families": ["harmonyrecomp"], "settings": ARMA_CUSTOS_SETTINGS}],
         "groups": [shanoa_gate_group()],
     }
     # (plan K7 C1: the Lua glyphs in place of the compiled features; the items, chests and art stay as they were)
@@ -1444,7 +1433,7 @@ def shield_rod(exe, content=None, chd=SOTN_CHD, host=ROD_HOST):
         "format": "hodmod", "format_version": 1, "id": "shield-rod", "version": 7,   # (raise it with any change;
         # 7: the Alucard Shield's leech strikes while its button is held, over the last guard rectangle learned)
         "title": "Shield Rod (Alucard)",
-        "summary": "By Dana (Discord: danacrysalis), CVHDmods, ported with permission. Symphony of the Night's Shield "
+        "summary": "By Dana (GitHub: DanaCrysalis), CVHDmods, ported with permission. Symphony of the Night's Shield "
                    "Rod for Alucard: hold a shield in one hand and the rod in the other, guard with the shield and "
                    "press the rod's button to cast that shield's SotN spell (13 spells). Rarely drops from Chapter 8 "
                    "Hard's boss chest. Its sprite, spell art and sounds are made on your machine from your own SotN "
@@ -1457,12 +1446,12 @@ def shield_rod(exe, content=None, chd=SOTN_CHD, host=ROD_HOST):
                    "each time you turn it on.",
         "needs": ["file-overlay", "table-edit", "resources", "sotn-convert", "shield-rod", "item-slots"],
         "touches": ["alucard-weapon-sprite-%02x" % ROD_SPRITE, "alucard-shield-sprites"],   # (its index: item slots)
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in SHIELD_ROD_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in SHIELD_ROD_TESTED}
+                   for b in (V060, V060_SETUP)],
         "resources": res_block,
         "item_slots": [item],
         "overlays": overlays,
-        "features": [{"id": "shield-rod", "families": ["wrexxial"], "settings": settings, "data": feature_data}],
+        "features": [{"id": "shield-rod", "families": ["harmonyrecomp"], "settings": settings, "data": feature_data}],
         "groups": [],
     }
     # (plan K7 C2: the Lua Shield Rod in place of the compiled feature; its spell data is a bin the script reads with
@@ -1700,13 +1689,13 @@ def familiars_behaviour(art):
     for name in ("main.lua", "settings.json"):
         with open(os.path.join(FAMILIARS_LUA_DIR, name), "rb") as f:
             files["files/behaviour/familiars/" + name] = f.read()
-    block = {"api": 1, "families": ["wrexxial"],
+    block = {"api": 1, "families": ["harmonyrecomp"],
              "scripts": [{"id": "familiars", "lua": "files/behaviour/familiars/main.lua"}],
              "data": {"settings": "files/behaviour/familiars/settings.json",
                       "art": {"build": dict(FAMILIARS_ART_BUILD, params=dict(FAMILIARS_ART_BUILD["params"])),
                               "sha256": hashlib.sha256(art).hexdigest()}},
              "items": {key: {"item": key} for key, _r, _t in FAMILIARS}}
-    parsed = behaviourmod.parse_block({k: v for k, v in block.items() if k != "items"}, set(files), ["wrexxial"])
+    parsed = behaviourmod.parse_block({k: v for k, v in block.items() if k != "items"}, set(files), ["harmonyrecomp"])
     behaviourmod.check_files(parsed, files)
     return block, files
 
@@ -1740,7 +1729,7 @@ def familiars(exe, content=None, chd=SOTN_CHD):
     m = {
         "format": "hodmod", "format_version": 1, "id": "familiars", "version": 8,   # (raise it with any change)
         "title": "Familiars (Alucard)",
-        "summary": "By Dana (Discord: danacrysalis), CVHDmods, ported with permission. Five Symphony of the Night "
+        "summary": "By Dana (GitHub: DanaCrysalis), CVHDmods, ported with permission. Five Symphony of the Night "
                    "familiar cards for Alucard's Enchanted row: the equipped card's familiar (Bat, Ghost, Faerie, "
                    "Demon or Sword) follows him and fights or heals; more copies make it stronger. The Bat, Ghost and "
                    "Imp drop cards; Faerie and Sword are in Chapter 7 and 8 Hard's purple chests. Art and sounds are "
@@ -1756,12 +1745,12 @@ def familiars(exe, content=None, chd=SOTN_CHD):
                   "item-slots"],
         "item_slots": items,
         "touches": ["alucard-equip-row-13", "alucard-familiar-art"],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in FAMILIARS_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in FAMILIARS_TESTED}
+                   for b in (V060, V060_SETUP)],
         "resources": res_block,
         "overlays": overlays + card,
-        "features": [{"id": "familiars", "families": ["wrexxial"], "settings": settings, "data": feature_data},
-                     {"id": "card-icon", "families": ["wrexxial"], "settings": {"character": ALUCARD}}],
+        "features": [{"id": "familiars", "families": ["harmonyrecomp"], "settings": settings, "data": feature_data},
+                     {"id": "card-icon", "families": ["harmonyrecomp"], "settings": {"character": ALUCARD}}],
         "groups": [],
     }
     # (plan K7 C3: the Lua Familiars in place of the compiled features: the familiars feature and the card-icon feature
@@ -1825,7 +1814,7 @@ def card_icon_overlays(read, files):
 # card soul rows (souls 90-110, D3), his text (Dana's, hodlib/nathan_text.py), his body, DSS art and invisible whip
 # sprites and the HoD proxy's nathan-dss.dat (one cotm-nathan-art run, from the player's own CotM USA ROM), his voice
 # banks (cotm-nathan-bank: our gba-m4a render, Q3), his game module dllTest12.dll (Simon's, rebased and patched) and
-# menu art (Dana's portrait); the module's host library is built on the player's PC (Q4: "needs clone building").
+# menu art (Dana's portrait); the module's host library is built on the player's PC.
 # Outside the package (overlays, D12-D16): the Tackle as Martial Art 11 in the base martialartsset.dat and its text in
 # the base text banks, Nathan's permission bit on the hunters' armour and sub-weapons (base and DLC 02/03/04/07 guard,
 # 02/04 sub-weapon tables), card drops on enemies (base and DLC 07's Hellmont) and in ten Hard boss chests; the overlays
@@ -2209,16 +2198,18 @@ def nathan_files(read, rom, files, host=False):
     return overlays, feature_data, made, data, {"card_frames": frames, "art_files": len(outputs)}
 
 
-def nathan_characters(host=NATHAN_HOST_IN_MOD):
+def nathan_characters(host=NATHAN_HOST_IN_MOD, equips=None):
     """The characters block (docs/research/CHARACTER_SLOTS_DESIGN.md §3, piece S2): the host Nathan, seated per start
     (preferred seat NATHAN_HOST_SEAT), his record made by the package's def-clone recipe. The compiled Nathan (host
     False, version 5) needed seat 12 (his module and nathan.h name its base) through a pin, dropped after 0.7.1
     (charseats.PINS is empty): that build is refused. His UUID stays BUILTIN_UUIDS "character/nathan" (charseats.NATHAN)
-    for his saves."""
+    for his saves. equips: the items of the game he may use (nathan_host_equips), read by OpenHoD, where he has no seat
+    bit (B-fork-nathan-skill-list-empty); the proxy route uses the host-equip-bits overlays."""
     from hodlib import charseats
     assert BUILTIN_UUIDS["nathan"]["character/nathan"] == charseats.NATHAN, "Nathan's character UUID is charseats'"
     if host:   # (the host-only build: Nathan on the Simon host, H6, seated per start; the compiled one is retired)
-        return [{"name": "Nathan Graves", "seat": NATHAN_HOST_SEAT, "package": NATHAN_HOST_PKG, "def": NATHAN_HOST_DEF}]
+        return [dict({"name": "Nathan Graves", "seat": NATHAN_HOST_SEAT, "package": NATHAN_HOST_PKG,
+                      "def": NATHAN_HOST_DEF}, **({"equips": equips} if equips else {}))]
     raise SystemExit("the compiled Nathan (version 5) needs his pin to seat 12, dropped after 0.7.1: build the host "
                      "Nathan (NATHAN_HOST_IN_MOD)")
 
@@ -2359,6 +2350,21 @@ def nathan_host_overlays(read, made):
     return out
 
 
+def nathan_host_equips(read, overlays):
+    """His "equips": by UUID, the game's items his host-equip-bits overlays open to him (Simon's armour and sub-weapons,
+    the DLC ones too), and no more: not "like" Simon, whose whips he doesn't use. And his Tackle, whose row's mask is a seat
+    bit too: OpenHoD knows it by its pin's UUID (itemslots.PINS, written to identity.txt at each start)."""
+    from hodlib import charmodules
+    items = {itemslots.pin_uuid(itemslots._NATHAN, "martial", TACKLE_ART)}
+    for o in overlays:
+        if o["id"].startswith("host-equip-bits-"):
+            got = charmodules.seat_edit_items(o, read)
+            if got is None:
+                raise SystemExit("the items of %s can't be told from the game's %s" % (o["id"], o["target"]))
+            items.update(got)
+    return {"items": sorted(items)}
+
+
 NATHAN_HOST_DIR = os.path.join(ROOT, "tools", "hodproxy", "behaviour", "proof", "proof-nathan-host")
 NATHAN_HOST_FILES = {"main.lua": "files/behaviour/nathan_host/main.lua",
                      "dss.lua": "files/behaviour/nathan_host/dss.lua",
@@ -2441,7 +2447,7 @@ def nathan_host_behaviour(character, dss_art=None):
         data["dss-art"] = {"build": {"kind": "cotm-nathan-art", "params": NATHAN_HOST_ART,
                                      "output": resrecipes.NATHAN_DSS_ART},
                            "sha256": hashlib.sha256(dss_art).hexdigest()}
-    block = {"api": 1, "families": ["wrexxial"],
+    block = {"api": 1, "families": ["harmonyrecomp"],
              "scripts": [{"id": "nathan", "lua": NATHAN_HOST_FILES["main.lua"]},
                          {"id": "dss", "lua": NATHAN_HOST_FILES["dss.lua"]}],
              "data": data,
@@ -2453,7 +2459,7 @@ def nathan_host_behaviour(character, dss_art=None):
              # recipe's frames; the proxy's card-icon feature is retired with the compiled Nathan)
              "menu_icons": [{"slot": "enchanted", "characters": [{"character": character, "as": "id"}],
                              "frame": "card-icon/card_frame", "dim_frame": "card-icon/card_dim_frame"}]}
-    parsed = behaviourmod.parse_block({k: v for k, v in block.items() if k != "items"}, set(files), ["wrexxial"])
+    parsed = behaviourmod.parse_block({k: v for k, v in block.items() if k != "items"}, set(files), ["harmonyrecomp"])
     behaviourmod.check_files(parsed, files)
     return block, files
 
@@ -2478,11 +2484,11 @@ def nathan(exe, content=None, cotm=COTM_ZIP, host=NATHAN_HOST_IN_MOD):
     m = {
         "format": "hodmod", "format_version": 1, "id": "nathan", "version": 5,   # (as released up to 0.5.5)
         "title": "Nathan Graves (Circle of the Moon)",
-        "summary": "By Dana (Discord: danacrysalis), CVHDmods, ported with permission. Nathan Graves as a 12th "
+        "summary": "By Dana (GitHub: DanaCrysalis), CVHDmods, ported with permission. Nathan Graves as a 12th "
                    "character: the Hunter Whip, Circle of the Moon's Dual Set-up System (10 Action and 10 Attribute "
                    "cards, all 100 pairs, Card Swap) and the Tackle. Cards drop from enemies and Hard boss chests. His "
                    "sprites, sounds and code module are made on your machine from your own CotM USA ROM and Simon "
-                   "Belmont DLC; his module's code is compiled on your PC (clone building); the HoD proxy runs his "
+                   "Belmont DLC; his module's code is compiled on your PC; the HoD proxy runs his "
                    "DSS. Needs the Simon Belmont DLC.",
         "author": "Dana (danacrysalis), ported by HoD Map Editor",
         "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
@@ -2494,15 +2500,15 @@ def nathan(exe, content=None, cotm=COTM_ZIP, host=NATHAN_HOST_IN_MOD):
         "touches": ["character-%d" % NATHAN, "soul-index-%d-%d" % (CARD_FIRST, CARD_FIRST + len(CARDS) - 1),
                     "weapon-index-%d" % HUNTER_WHIP, "weapon-index-%d" % (HUNTER_WHIP + 1),
                     "martial-art-%d" % TACKLE_ART, "permission-bit-0x%x" % NATHAN_MASK],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in NATHAN_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in NATHAN_TESTED}
+                   for b in (V060, V060_SETUP)],
         "resources": nathan_resources(),
         "packages": packages,
         "characters": nathan_characters(False),
         "item_slots": items,   # (his cards; the def-clone in his package still names their ids, which are fixed)
         "overlays": overlays,
-        "features": [{"id": "nathan-dss", "families": ["wrexxial"], "settings": settings, "data": feature_data},
-                     {"id": "card-icon", "families": ["wrexxial"], "settings": {"character": NATHAN}}],
+        "features": [{"id": "nathan-dss", "families": ["harmonyrecomp"], "settings": settings, "data": feature_data},
+                     {"id": "card-icon", "families": ["harmonyrecomp"], "settings": {"character": NATHAN}}],
         "groups": [],
     }
     return m, files
@@ -2542,10 +2548,10 @@ def nathan_host_only(exe, content=None, cotm=COTM_ZIP):
         NATHAN_HOST_PKG, NATHAN_HOST_BUILT, len(packages[0]["make"]), len(overlays),
         sum("enabled_if" in o for o in overlays), info["card_frames"]))
     m = {
-        "format": "hodmod", "format_version": 1, "id": "nathan", "version": 9,   # (raise it with any change; 9: Card
-        # Swap row, above Dana's v8 update)
+        "format": "hodmod", "format_version": 1, "id": "nathan", "version": 10,   # (raise it with any change; 9: Card
+        # Swap row, above Dana's v8 update; 10: "equips", his armour, sub-weapons and Tackle on OpenHoD)
         "title": "Nathan Graves (Circle of the Moon)",
-        "summary": "By Dana (Discord: danacrysalis), CVHDmods, ported with permission. Nathan Graves as a new "
+        "summary": "By Dana (GitHub: DanaCrysalis), CVHDmods, ported with permission. Nathan Graves as a new "
                    "character on the Simon character host: the Hunter Whip, Circle of the Moon's Dual Set-up System "
                    "(10 Action and 10 Attribute cards, all 100 pairs) and the Tackle, run as Lua scripts in the HoD "
                    "proxy's behaviour engine. Cards drop from enemies and Hard boss chests. His sprites and sounds are "
@@ -2558,11 +2564,11 @@ def nathan_host_only(exe, content=None, cotm=COTM_ZIP):
         "needs": ["packages", "resources", "cotm-convert", "file-overlay", "table-edit", "sprite-edit",
                   itemslots.CAPABILITY, "behaviour"],
         "touches": ["soul-index-%d-%d" % (CARD_FIRST, CARD_FIRST + len(CARDS) - 1), "martial-art-%d" % TACKLE_ART],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in NATHAN_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in NATHAN_TESTED}
+                   for b in (V060, V060_SETUP)],
         "resources": nathan_resources(),
         "packages": packages,
-        "characters": nathan_characters(True),
+        "characters": nathan_characters(True, nathan_host_equips(read, overlays)),
         "item_slots": items,   # (his cards; his def names Mercury and Salamander by their fixed ids)
         "overlays": overlays,
         "behaviour": bh_block,   # (his scripts, data, host entry and card icon, H6)
@@ -2739,7 +2745,7 @@ def cotm_behaviour():
     for sid in COTM_BEHAVIOUR_SCRIPTS:
         with open(os.path.join(COTM_BEHAVIOUR_DIR, sid + ".lua"), "rb") as f:
             files["files/behaviour/cotm/%s.lua" % sid] = f.read()
-    block = {"api": 1, "families": ["wrexxial"],
+    block = {"api": 1, "families": ["harmonyrecomp"],
              "scripts": [{"id": sid, "lua": "files/behaviour/cotm/%s.lua" % sid} for sid in COTM_BEHAVIOUR_SCRIPTS],
              "enemies": [{"id": "pworm", "slot": "0x87600000", "think": "instead", "base": "bat",
                           "options": {"poison_touch": True, "no_collision_dying": True},
@@ -2766,7 +2772,7 @@ def cotm_behaviour():
         keep = {n: v for n, v in opts.items() if n in behaviourmod.LINE_OPTIONS}
         if keep:
             e["options"] = keep
-    parsed = behaviourmod.parse_block(block, set(files), ["wrexxial"])
+    parsed = behaviourmod.parse_block(block, set(files), ["harmonyrecomp"])
     behaviourmod.check_files(parsed, files)
     return block, files
 
@@ -2825,10 +2831,10 @@ def cotm_enemies(exe, content=None, cotm=COTM_ZIP, scripted=None):
     m = {
         "format": "hodmod", "format_version": 1, "id": ck.MOD_ID, "version": 3,   # (raise it with any change)
         "title": "CotM enemies (Circle of the Moon)",
-        "summary": "By Dana (Discord: danacrysalis), CVHDmods, ported with permission. Circle of the Moon's Poison Worm, "
+        "summary": "By Dana (GitHub: DanaCrysalis), CVHDmods, ported with permission. Circle of the Moon's Poison Worm, "
                    "Cerberus (a boss) and Skeleton Bomber as enemies a level can place, their Soma souls and Charlotte's "
                    "Lightning Orb. Their sprites, sounds and code modules are made on your machine from your own CotM USA "
-                   "ROM and the official DLC 02 and 04; their code is compiled on your PC (clone building); the HoD "
+                   "ROM and the official DLC 02 and 04; their code is compiled on your PC; the HoD "
                    "proxy registers the shot modules. Needs the official DLC 02 and 04.",
         "author": "Dana (danacrysalis), ported by HoD Map Editor",
         "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
@@ -2838,7 +2844,7 @@ def cotm_enemies(exe, content=None, cotm=COTM_ZIP, scripted=None):
         "needs": ["packages", "resources", "cotm-convert"],
         "touches": ["soul-index-%d-%d" % (ck.SOULS[0], ck.SOULS[-1]), "spell-index-%d" % ck.SPELL,
                     "shot-id-0x4050", "shot-id-0x4068", "shot-id-0x4007"],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in COTM_TESTED} for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in COTM_TESTED} for b in (V060, V060_SETUP)],
         "resources": resources,
         "packages": packages,
         "items": ck.ITEMS,   # (hodlib/items.py: the editor's chest pickers; the loader ignores it)
@@ -2847,7 +2853,7 @@ def cotm_enemies(exe, content=None, cotm=COTM_ZIP, scripted=None):
     }
     if scripted:   # (the scripted enemies: a new version, the scripts carried, the items on item slots)
         m["version"] = 4
-        m["summary"] = ("By Dana (Discord: danacrysalis), CVHDmods, ported with permission. Circle of the Moon's "
+        m["summary"] = ("By Dana (GitHub: DanaCrysalis), CVHDmods, ported with permission. Circle of the Moon's "
                         "Poison Worm, Cerberus (a boss) and Skeleton Bomber as enemies a level can place, their Soma "
                         "souls and Charlotte's Lightning Orb. Their sprites and sounds are made on your machine from "
                         "your own CotM USA ROM and the official DLC 02 and 04; they run as behaviour scripts in the "
@@ -2869,7 +2875,7 @@ def cotm_enemies(exe, content=None, cotm=COTM_ZIP, scripted=None):
 # ---------------------------------------------------------------- (time-limit, music-zones: folded into collision-shapes)
 # Custom time limit ("time-limit", version 1) and Music zones ("music-zones", version 3) were built-in game mods of their
 # own until 2026-12-06 (the user): they are level editor features, so Enhanced Level Editor Features runs both now
-# (collision_shapes_manifest: its stage_time block and the music-zones script). Chapters, packs and loader data that
+# (format 2 since version 13: levels.time_limit and levels.music_zones; collision_shapes_manifest_format1 had a stage_time block and the music-zones script). Chapters, packs and loader data that
 # name the old ids or uuids mean that mod (kinds.NEED_ALIASES, levelrefs.FOLDED_IDS / FOLDED_UUIDS).
 # Time limit: every stage counts down from 30:00: the stage-start code writes 1800.0 into the stage manager, the
 # per-frame code compares the elapsed time with it (docs/research/TIME_LIMIT.md). A chapter asks for its own limit
@@ -2886,26 +2892,25 @@ MUSIC_ZONES_SCRIPT = "files/behaviour/music_zones.lua"
 # Survival always starts stage list entry 0 (the base game's Chapter 1) and reads that stage's package's
 # data/stage/survival_set.dat (docs/research/SURVIVAL_STAGES.md). This mod has the Mod Loader swap entry 0 with the
 # arena chapter's entry while the game is in Survival (survival_arena, hodlib/survivalarena.py). No code or file
-# changes: two pointers in guest data every Wrexxial build has.
+# changes: two pointers in guest data every older build has.
 SURVIVAL_ARENA_TESTED = set()   # (not tried in the game yet; the watcher checks the game's own Survival path text)
 
 
 def survival_arena():
     return {
-        "format": "hodmod", "format_version": 1, "id": survivalarena.MOD_ID, "version": 3,   # (raise it with any change)
+        "format": "hodmod", "format_version": 1, "id": survivalarena.MOD_ID, "version": 4,   # (raise it with any change)
         "title": "Survival arena",
         "summary": "Makes Survival play a chapter made with the Level Editor that is a Survival arena (its package "
                    "carries data/stage/survival_set.dat and survival_set_hard.dat), in place of the game's own "
-                   "Survival stage. With several arenas installed, the one picked in the Mod Loader is played. The Mod "
-                   "Loader swaps the arena in while the game is in Survival and puts the game's own order back after, "
-                   "so keep it open while you play (Wrexxial's builds; nothing on disk changes). Online, the game "
+                   "Survival stage. With several arenas installed, the one picked in the Mod Loader is played. OpenHoD "
+                   "puts it in by itself when Survival starts; nothing on disk changes. Online, the game "
                    "sends no stage for Survival, so each machine plays its own arena.",
         "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
         "needs": ["survival-arena"],
         "touches": ["survival-stage"],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in SURVIVAL_ARENA_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
-        "survival_arena": {"families": ["wrexxial"]},
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in SURVIVAL_ARENA_TESTED}
+                   for b in (V060, V060_SETUP)],
+        "survival_arena": {"families": ["harmonyrecomp"]},
     }
 
 
@@ -2918,7 +2923,7 @@ def survival_arena():
 VOICE_LANGUAGE_DIR = os.path.join(HERE, "modloader", "builtin", "voice-language")
 VOICE_LANGUAGE_SCRIPT = "files/behaviour/voice_language.lua"
 VOICE_LANGUAGE_DATA = "files/behaviour/voices.json"
-VOICE_LANGUAGE_TESTED = {WREXXIAL_060}   # (game check 2026-12-05: select voices, a player bank, enemy voices)
+VOICE_LANGUAGE_TESTED = {V060}   # (game check 2026-12-05: select voices, a player bank, enemy voices)
 VOICE_ROWS = [   # (option id, label, the tags: bank name's, cues')
     ("soma", "Soma Cruz", ["SOMA", "SOM"]),
     ("alucard", "Alucard", ["ALUCARD", "ALC"]),
@@ -2932,6 +2937,12 @@ VOICE_ROWS = [   # (option id, label, the tags: bank name's, cues')
     ("simon", "Simon Belmont", ["CIMON", "CIM"]),
 ] + [("host%d" % s, "Host character, seat %d (Japanese needs its mod's own Japanese voices)" % s,
       ["CH%d" % s, "C%d" % s]) for s in (12, 13, 14, 15)] + [
+    # (OpenHoD's seatless characters, T-recomp-fork-uuid-char-seatless T-10: their tags C<8 hex> come from their UUIDs
+    #  and are not known when this mod is made, so the row has none: the script asks the game for them at run time,
+    #  hod.mod_characters() (the fork's behaviour engine); a HoD proxy has no such call and the row does nothing there,
+    #  while the seat rows above do nothing on OpenHoD, whose characters have no seats)
+    ("modchars", "Mod characters on OpenHoD (Japanese needs the mod's own Japanese voices)",
+     []),
     ("dracula", "Boss: Dracula", ["DRA"]),
     ("death", "Boss: Death", ["DEATH"]),
     ("astarte", "Boss: Astarte", ["ASH"]),
@@ -2950,23 +2961,24 @@ def voice_language():
     rows = [{"option": o, "tags": t} for o, _, t in VOICE_ROWS]
     files[VOICE_LANGUAGE_DATA] = json.dumps({"rows": rows}, indent=1).encode("utf-8")
     m = {
-        "format": "hodmod", "format_version": 1, "id": "voice-language", "version": 1,   # (raise it with any change)
+        "format": "hodmod", "format_version": 1, "id": "voice-language", "version": 4,   # (raise it with any change)
         "title": "Voice language per character",
         "summary": "English or Japanese voices for each character instead of the game's one setting: the playable "
-                   "characters, host characters (seats 12-15), the bosses with their own voices and one choice for "
+                   "characters, host characters (seats 12-15; OpenHoD: all mod characters), the bosses with their own voices and one choice for "
                    "all other enemies. Character Select's voices follow it too. \"The game's setting\" follows the "
                    "game. Getsu Fuma and Axe Armor have no voices. A host character needs its mod's Japanese voices "
                    "for Japanese; without them it is silent, as with the game's Japanese setting. Each machine plays "
-                   "its own choice online. Needs the HoD proxy that comes with these tools.",
+                   "its own choice online.",
         "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
         "needs": ["behaviour"],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in VOICE_LANGUAGE_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in VOICE_LANGUAGE_TESTED}
+                   for b in (V060, V060_SETUP)],
         "options": [{"id": o, "label": label, "default": "game", "choices": VOICE_CHOICES}
                     for o, label, _ in VOICE_ROWS],
-        "behaviour": {"api": 1, "families": ["wrexxial"],
+        "behaviour": {"api": 1, "families": ["harmonyrecomp"],
                       "scripts": [{"id": "voice-language", "lua": VOICE_LANGUAGE_SCRIPT}],
-                      "data": {"voices": VOICE_LANGUAGE_DATA, "options": {"computed": "options"}}},
+                      "data": {"voices": VOICE_LANGUAGE_DATA, "options": {"computed": "options"},
+                               "mod-voices": {"computed": "mod-voices"}}},
         "groups": [],
     }
     return m, files
@@ -2993,20 +3005,20 @@ def practice_mode():
         return {"id": oid, "label": label, "default": default,
                 "choices": [{"value": v, "label": t} for v, t in PRACTICE_KEYS]}
     m = {
-        "format": "hodmod", "format_version": 1, "id": "practice-mode", "version": 1,   # (raise it with any change)
+        "format": "hodmod", "format_version": 1, "id": "practice-mode", "version": 4,   # (raise it with any change)
         "title": "Practice mode",
         "summary": "For learning bosses and testing levels: HP and MP kept full (or refilled on a key), "
                    "invincibility on and off, optional one-hit kills, a status line with the last hit's damage and "
                    "the room; the Hitbox overlay comes on with it. Keys: Home refill, Page Up invincibility, Page Down "
                    "one-hit kills, Delete status line. The mod saves nothing, but what you gain (experience, gold, "
                    "drops, clears) is saved as usual. To start in a room of your level, move Player start 1 there in the "
-                   "Level Editor and Play. Off online. Needs the HoD proxy that comes with these tools.",
+                   "Level Editor and Play. Off online.",
         "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "local-only",   # (its own switch-off online;
         # no online rule for other mods: user)
         "needs": ["behaviour"],
         "depends": [{"uuid": BUILTIN_UUIDS["hitbox-overlay"][""], "name": "Hitbox overlay", "min_version": 3}],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in PRACTICE_MODE_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in PRACTICE_MODE_TESTED}
+                   for b in (V060, V060_SETUP)],
         "options": [{"id": "hp_mp", "label": "HP and MP", "default": "full",
                      "choices": [{"value": "full", "label": "Kept full"},
                                  {"value": "key", "label": "Refilled on its key only"}]},
@@ -3021,7 +3033,7 @@ def practice_mode():
                     key("key_invincible", "Key: invincibility on/off", "PAGEUP"),
                     key("key_onehit", "Key: one-hit kills on/off", "PAGEDOWN"),
                     key("key_status", "Key: status line on/off", "DELETE")],
-        "behaviour": {"api": 1, "families": ["wrexxial"],
+        "behaviour": {"api": 1, "families": ["harmonyrecomp"],
                       "scripts": [{"id": "practice-mode", "lua": PRACTICE_MODE_SCRIPT}],
                       "data": {"options": {"computed": "options"}}},
         "groups": [],
@@ -3050,17 +3062,17 @@ def hitbox_overlay_manifest(overlays):
         return {"id": oid, "label": label, "default": default,
                 "choices": [{"value": v, "label": t} for v, t in keys]}
     return {
-        "format": "hodmod", "format_version": 1, "id": "hitbox-overlay", "version": 6,   # (raise it with any change)
+        "format": "hodmod", "format_version": 1, "id": "hitbox-overlay", "version": 10,   # (raise it with any change)
         "title": "Hitbox overlay",
         "summary": "Draws the game's attack hitboxes, hurtboxes and collision (solid ground, one-way floors, walls, "
                    "half blocks, slopes, hazards, water and Level Editor shapes) over the stage in different colours, "
-                   "with a legend. Keys turn it on and off while the game window is in front: F8 everything, F5 "
+                   "with a legend. Keys turn it on and off (on a phone, the KEYS button on the screen has them): F8 everything, F5 "
                    "hitboxes, F9 hurtboxes, F1 collision, End how enemy AI reads the room. The options change the keys, the colours, the box lines and "
-                   "fill, and whether it shows at a stage's start. For testing levels, enemies and mods. Needs the HoD proxy that comes with these tools.",
+                   "fill, and whether it shows at a stage's start. With more than about 150 boxes on the screen at once, some are left out. For testing levels, enemies and mods.",
         "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
         "needs": ["behaviour", "file-overlay", "sprite-edit"],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in HITBOX_OVERLAY_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in HITBOX_OVERLAY_TESTED}
+                   for b in (V060, V060_SETUP)],
         "options": [key("key_all", "Key: everything on/off", "F8"), key("key_hit", "Key: hitboxes", "F5"),
                     key("key_hurt", "Key: hurtboxes", "F9"), key("key_cells", "Key: collision", "F1"),
                     key("key_ai", "Key: AI view (rooms, targets)", "END", HITBOX_AI_KEYS),
@@ -3084,7 +3096,7 @@ def hitbox_overlay_manifest(overlays):
                                  {"value": "light", "label": "Outline and faint fill"},
                                  {"value": "solid", "label": "Strong fill, no outline"}]}],
         "overlays": overlays,
-        "behaviour": {"api": 1, "families": ["wrexxial"],
+        "behaviour": {"api": 1, "families": ["harmonyrecomp"],
                       "scripts": [{"id": "hitbox-overlay", "lua": HITBOX_OVERLAY_SCRIPT}],
                       "data": {"overlay": HITBOX_OVERLAY_DATA, "options": {"computed": "options"}}},
         "groups": [],
@@ -3126,22 +3138,21 @@ def hitbox_overlay(exe, content=None):
 # The recomp runtime shows the game's message boxes (the pause menu's Exit Game "Are you sure?") as an ImGui popup that
 # only a mouse click answers. The HoD proxy's host-side feature pad-message-box (tools/hodproxy/padbox.h) lets the pad
 # answer it: A the first button (Yes), B the last (No). Nothing else; no files, no game code.
-PAD_MESSAGE_BOX_TESTED = {WREXXIAL_060}   # (game check 2026-12-05: Exit Game box, B No, A Yes, on our source build)
+PAD_MESSAGE_BOX_TESTED = {V060}   # (game check 2026-12-05: Exit Game box, B No, A Yes, on our source build)
 
 
 def pad_message_box():
     return {
-        "format": "hodmod", "format_version": 1, "id": "pad-message-box", "version": 1,   # (raise it with any change)
+        "format": "hodmod", "format_version": 1, "id": "pad-message-box", "version": 2,   # (raise it with any change)
         "title": "Gamepad on message boxes",
         "summary": "Lets the gamepad answer the message boxes the game shows in its own window, such as the pause "
                    "menu's Exit Game \"Any unsaved data will be lost. Are you sure?\": A picks Yes (the first button) "
-                   "and B picks No (the last one), with no mouse. Needs the HoD proxy that comes with these tools; an "
-                   "XInput pad (Xbox-style, or one Steam Input shows as one).",
+                   "and B picks No (the last one), with no mouse. OpenHoD does this by itself, without this mod.",
         "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe",
         "needs": ["pad-message-box"],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in PAD_MESSAGE_BOX_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
-        "features": [{"id": "pad-message-box", "families": ["wrexxial"]}],
+        "builds": [{"name": b, "family": "harmonyrecomp", "tested": b in PAD_MESSAGE_BOX_TESTED}
+                   for b in (V060, V060_SETUP)],
+        "features": [{"id": "pad-message-box", "families": ["harmonyrecomp"]}],
         "groups": [],
     }
 
@@ -3149,14 +3160,10 @@ def pad_message_box():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dojutsu", default=os.path.join(ROOT, r"runtime\release\HarmonyRecomp-windows-amd64\harmonyrecomp.exe"))
-    ap.add_argument("--wrexxial", default=os.path.join(ROOT, r"recomps\wrexxial\game\harmonyrecomp.exe"))
+    ap.add_argument("--exe", default=gamefiles.EXE)
     ap.add_argument("--game-data", default=os.path.join(ROOT, "game", "game-data"))
-    ap.add_argument("--research", default=os.path.join(HERE, "hodmod_sites.json"),
-                    help="the chapter-list sites per build (expect/write/rva/pattern), checked against the exes")
-    ap.add_argument("--stage-list", action="store_true",
-                    help="also build stage-list-99.hodmod (research only: it is to become part of a chapters 33-99 mod)")
     ap.add_argument("--content", help="collision-shapes, glyphs, shield-rod, familiars, nathan: the game's user content folder (default: found "
-                                      "from --wrexxial)")
+                                      "from --exe)")
     ap.add_argument("--sotn", default=SOTN_CHD,
                     help="shield-rod, familiars: your own SotN USA disc image (.chd, .cue, .bin or .iso; default "
                          "%(default)s)")
@@ -3170,15 +3177,6 @@ def main():
                                        "collision-shapes", "survival-arena", "hitbox-overlay",
                                        "voice-language", "practice-mode", "pad-message-box", "glyphs", "shield-rod", "familiars", "nathan", "cotm-enemies"),
                     help="build just this mod (each build rewrites its file, with a new time inside)")
-    ap.add_argument("--jump-boots", action="store_true",
-                    help="collision-shapes: build it with Jump Boots (needs a HoD proxy with the behaviour engine and "
-                         "the pickup event; on by default once JUMP_BOOTS_IN_MOD is True)")
-    ap.add_argument("--speed-boots", action="store_true",
-                    help="collision-shapes: the same as --jump-boots (the Speed Boots ride the Jump Boots' switch: one "
-                         "icon overlay, one behaviour block)")
-    ap.add_argument("--kinds", action="store_true",
-                    help="collision-shapes: build it with its blocks and mirror tags as engine kinds (version 7/8; "
-                         "needs a HoD proxy with hodkinds 1; on by default once KINDS_IN_MOD is True)")
     ap.add_argument("--cotm-scripted", action="store_true",
                     help="cotm-enemies: build the scripted CotM enemies (behaviour scripts with field lines, the souls "
                          "and Lightning Orb as item_slots items, plain module clones, no compiled code; the default "
@@ -3188,37 +3186,33 @@ def main():
                          "HoD proxy's nathan-dss and card-icon features, which the release proxy no longer has); dev only, "
                          "never commit the .hodmod it writes. The default build is the host-only Nathan (NATHAN_HOST_IN_MOD)")
     ap.add_argument("--restamp", action="store_true",
-                    help="only write the stored UUIDs (BUILTIN_UUIDS) into the built .hodmod files as they are, "
-                         "without building them (their files are unchanged)")
+                    help="only write the stored UUIDs (BUILTIN_UUIDS), and into the tools' own mods this version of the tools, "
+                         "into the built .hodmod files as they are, without building them (their files are unchanged)")
     a = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
     if a.restamp:
         for folder in (OUT, DANA_OUT):
             for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+                if folder == OUT and name[:-len(hodmod.EXT)] in danamods.MODS:   # (Dana's five: tools/pack_dana_mods.py packs them)
+                    continue
                 if name.endswith(hodmod.EXT) and (not a.only or name == a.only + hodmod.EXT):
                     print(name, restamp(os.path.join(folder, name)), "bytes (UUIDs stamped)")
         return
-    if a.stage_list:
-        m = stage_list_99(a.dojutsu, a.wrexxial, load_research(a.research))
-        data = hodmod.build_patch(stamp_uuids(m))
-        open(os.path.join(OUT, "stage-list-99.hodmod"), "wb").write(data)
-        print("stage-list-99.hodmod", len(data), "bytes,", sum(len(g["writes"]) for g in m["groups"]), "writes")
     makers = {"charlotte-jump-kick": lambda: charlotte_jump_kick(a.game_data),
-              "yoko-dive-kick": lambda: yoko_dive_kick(a.wrexxial, a.content),
+              "yoko-dive-kick": lambda: yoko_dive_kick(a.exe, a.content),
               "charlotte-triple-jump": charlotte_triple_jump,
               "sound-heap": lambda: (sound_heap(), None),
-              "collision-shapes": lambda: collision_shapes(a.wrexxial, a.content, a.jump_boots or a.speed_boots or JUMP_BOOTS_IN_MOD,
-                                                           a.kinds or KINDS_IN_MOD),
+              "collision-shapes": collision_shapes,
               "survival-arena": lambda: (survival_arena(), None),
-              "hitbox-overlay": lambda: hitbox_overlay(a.wrexxial, a.content),
+              "hitbox-overlay": lambda: hitbox_overlay(a.exe, a.content),
               "pad-message-box": lambda: (pad_message_box(), None),
               "voice-language": voice_language,
               "practice-mode": practice_mode,
-              "glyphs": lambda: glyphs(a.wrexxial, a.content, a.ooe),
-              "shield-rod": lambda: shield_rod(a.wrexxial, a.content, a.sotn),
-              "familiars": lambda: familiars(a.wrexxial, a.content, a.sotn),
-              "nathan": lambda: nathan(a.wrexxial, a.content, a.cotm, NATHAN_HOST_IN_MOD and not a.nathan_compiled),
-              "cotm-enemies": lambda: cotm_enemies(a.wrexxial, a.content, a.cotm, a.cotm_scripted or _cotm_scripted())}
+              "glyphs": lambda: glyphs(a.exe, a.content, a.ooe),
+              "shield-rod": lambda: shield_rod(a.exe, a.content, a.sotn),
+              "familiars": lambda: familiars(a.exe, a.content, a.sotn),
+              "nathan": lambda: nathan(a.exe, a.content, a.cotm, NATHAN_HOST_IN_MOD and not a.nathan_compiled),
+              "cotm-enemies": lambda: cotm_enemies(a.exe, a.content, a.cotm, a.cotm_scripted or _cotm_scripted())}
     for mid, make in makers.items():
         if a.only and mid != a.only:
             continue
@@ -3226,7 +3220,7 @@ def main():
             m, files = make()
         except SystemExit as e:   # (glyphs, shield-rod and familiars need the dev game and its DLC, the last two the SotN
             # disc too: skipped on a full run without them)
-            if a.only or mid not in ("collision-shapes", "yoko-dive-kick", "hitbox-overlay", "glyphs", "shield-rod", "familiars", "nathan", "cotm-enemies") or \
+            if a.only or mid not in ("yoko-dive-kick", "hitbox-overlay", "glyphs", "shield-rod", "familiars", "nathan", "cotm-enemies") or \
                     not any(w in str(e) for w in ("was not found", "is not installed", "is not here")):
                 raise
             print("%s.hodmod skipped:" % mid, e)

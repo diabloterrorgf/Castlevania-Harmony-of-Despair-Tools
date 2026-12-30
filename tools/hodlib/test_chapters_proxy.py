@@ -1,6 +1,6 @@
 r"""Offline checks of the HoD proxy's "chapters" feature (chapters 33-99 in single player,
 docs/research/DLC_99_AND_HODPATCH.md §11.3 step 3): builds tools/hodproxy/test_chapters.cpp with the portable clang and
-runs it, and checks the hook rows in features.h against the fingerprints of Wrexxial v0.6.0 (gen_hubmasks.py's tables).
+runs it, and checks the hook rows in features.h against the fingerprints of HarmonyRecomp v0.6.0 (gen_hubmasks.py's tables).
 
 usage: .venv/Scripts/python.exe -I tools/hodlib/test_chapters_proxy.py"""
 import os

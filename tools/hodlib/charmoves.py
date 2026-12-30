@@ -32,6 +32,8 @@ MAX_KEYS = 127         # hod.strike keys 1-127 (0 is the library moves'): one pe
                        # target's repeat window
 CUE_RE = re.compile(r"[A-Za-z0-9_]{1,48}")   # (ASCII only: the Lua literal is written by json.dumps; no "-": hod.sound
                                               # raises on it, bh_sound.h, which turns the whole mod off)
+OWN_CUE_RE = re.compile(r"own:[A-Z][A-Z0-9_]{0,15}")   # (an extra line of the character's Voice part: charhost/charvoice.py
+                                                       # names its bank's cue before the build compiles the move)
 MAX_REPEAT = 2.0       # s: hod.strike's repeat range is 0-2 (bh_strike.h raises past it); a longer hit can land again
 
 
@@ -50,8 +52,8 @@ def _s(v):
 
 
 def _cue(v, what):
-    if not isinstance(v, str) or not CUE_RE.fullmatch(v):
-        raise MoveError("%s: a cue name (letters, digits and _, up to 48)" % what)
+    if not isinstance(v, str) or not (CUE_RE.fullmatch(v) or OWN_CUE_RE.fullmatch(v)):
+        raise MoveError("%s: a cue name (letters, digits and _, up to 48), or \"own:<NAME>\" (an extra voice line)" % what)
     return v
 
 
@@ -437,5 +439,6 @@ def compile_move(slug, model):
 
 def _event(e):
     if e["do"] in ("sound", "voice"):
-        return "hod.sound(%s, p.x, p.y)" % _s(e["cue"])
+        # (an extra line compiled outside a build, in the move editor: a name no bank has, as ":" would raise)
+        return "hod.sound(%s, p.x, p.y)" % _s(e["cue"].replace("own:", "VX_OWN_"))
     return "if RA then RA(p) end"

@@ -52,7 +52,7 @@ static void test_menuitems_lua() {
   CHECK(!menu_item_get(MI_FOOTER, 0x7D2, &x, &y) && !menu_item_get(MI_TEXT, 0x7D2, &x, &y) &&
             !menu_item_get(MI_TEXT, 9000, &x, &y),
         "menu items: both nil, unset items and items past 8330: none");
-  ev_stage_start();   // (withdrawn: nil)
+  ev_stage_enter(); ev_stage_start();   // (withdrawn: nil)
   CHECK(!menu_item_get(MI_TEXT, 0x7D1, &x, &y) && !menu_item_get(MI_FOOTER, 0x7D1, &x, &y), "menu items: nil withdraws");
   ev_stage_end();
   run("");
@@ -75,7 +75,7 @@ static void test_menuitems_wasm() {
   CHECK(has("items: 1 1") && menu_item_get(MI_TEXT, 0x7D3, &x, &y) && x == 5 &&
             menu_item_get(MI_FOOTER, 0x7D3, &x, &y) && x == 1 && y == -1,
         "menu items wasm: item_text, menu_footer (mp hidden)");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(has("suppress: 1") && isup_take(g_p[0].guest) == 0x10, "input_suppress wasm: the mask");
   frame();

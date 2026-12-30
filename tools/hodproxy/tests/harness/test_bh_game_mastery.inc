@@ -54,7 +54,7 @@ static void test_mastery_lua() {
     return v;
   };
   auto has_s = [&](const char* n, const char* part) { return gstr(m, n).find(part) != std::string::npos; };
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   lua_pushinteger(L, 1), lua_setglobal(L, "step");
   frame();
@@ -86,7 +86,7 @@ static void test_mastery_wasm() {
   CHECK(run("gmasteryw") == 1, "mastery wasm: the mod loads");
   LoadedMod* m = find("gmasteryw");
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   frame();
   CHECK(has("mastery: 7005 10003 16049 -1 -1"),

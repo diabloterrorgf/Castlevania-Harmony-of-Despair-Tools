@@ -223,6 +223,51 @@ int main() {
   hubcore::wr8(g_b, kBoss + 236, 0);
   spawn("ya_skl", 1400, 200, kBoss, hBoss);
   check("P2: a copy of an unlisted class does not", g_seen_boss == 0);
+  // ---- P2: the art loader 82242170 (B-proxy-stock-dula-boss-art): a P2 object loads its class's art, enemy/
+  {
+    auto art = [](uint32_t o, uint32_t name) {
+      uint64_t ctx[40] = {};
+      ctx[3] = o, ctx[4] = name, g_seen_boss = -1;
+      bossrules::art_folder(hub::Next{game_hp}, ctx, g_b);
+    };
+    w32(kBoss, kDulaVt), hubcore::wr8(g_b, kBoss + 236, 0);
+    spawn("ya_skl", 1400, 200, kBoss, hBoss);
+    art(kBoss, kName);
+    check("art: a stage boss given the byte loads with +236 clear (enemy/), and has it again after",
+          g_seen_boss == 0 && hubcore::rd8(g_b, kBoss + 236) == 1);
+    art(kBoss, kName);
+    check("art: ... on every load of its art", g_seen_boss == 0 && hubcore::rd8(g_b, kBoss + 236) == 1);
+    art(kBoss, 0);
+    check("art: no name: left alone", g_seen_boss == 1);
+    hubcore::wr8(g_b, kBoss2 + 236, 1), w32(kBoss2, 0x821E2C68);
+    art(kBoss2, kName);
+    check("art: an object with a byte of its own (not given here) keeps boss/", g_seen_boss == 1);
+    w32(kBoss, kZombVt);
+    art(kBoss, kName);
+    check("art: the address reused by another class: left alone", g_seen_boss == 1);
+    w32(kBoss, kDulaVt);
+    bossrules::g_gen++;
+    art(kBoss, kName);
+    check("art: the address reused in another stage: left alone", g_seen_boss == 1);
+    bossrules::g_gen--;
+    hubcore::wr8(g_b, kBoss + 236, 0);
+    art(kBoss, kName);
+    check("art: byte 0: left alone", g_seen_boss == 0 && hubcore::rd8(g_b, kBoss + 236) == 0);
+    {   // (the first spawn of a new stage: spawn() bumps the generation only after the game's spawn returns)
+      char was[sizeof bossrules::g_stage];
+      memcpy(was, bossrules::g_stage, sizeof was);
+      snprintf(bossrules::g_stage, sizeof bossrules::g_stage, "stage_before");
+      uint32_t gen0 = bossrules::g_gen;
+      spawn("ya_skl", 1400, 200, kBoss, hBoss);
+      art(kBoss, kName);
+      check("art: the first boss spawned in a new stage loads from enemy/ too",
+            bossrules::g_gen == gen0 + 1 && g_seen_boss == 0 && hubcore::rd8(g_b, kBoss + 236) == 1);
+      memcpy(bossrules::g_stage, was, sizeof was);
+    }
+    for (uint32_t i = 0; i < bossrules::kMaxGiven + 1; i++) bossrules::given_add(g_b, 0x60000000 + 0x400 * i, kDulaVt);
+    check("art: a full list gives way to the newest", bossrules::given_is(0x60000000 + 0x400 * bossrules::kMaxGiven, kDulaVt) &&
+                                                          !bossrules::given_is(0x60000000, kDulaVt));
+  }
   w32(kBoss, kSkelVt), hubcore::wr8(g_b, kBoss + 236, 0);   // (the rest as before: a Skeleton boss row)
   spawn("ya_skl", 1400, 200, kBoss, hBoss);
 

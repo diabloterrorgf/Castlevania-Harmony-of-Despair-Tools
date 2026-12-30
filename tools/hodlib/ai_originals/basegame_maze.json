@@ -4,8 +4,8 @@
   "title": "Aliorumnas",
   "summary": [
     "Floats in the air in a slow wave around its spot and passes through walls.",
-    "Turns to face a player it can see within 200 px.",
-    "Now and then (1 time in 80 each frame, about once every 1.3 seconds) when a player is in front of it within 200 px and in sight, it attacks.",
+    "Turns to face a player in its own room within 200 px.",
+    "Now and then (1 time in 80 each frame, about once every 1.3 seconds) when a player is in front of it within 200 px and in its room, it attacks.",
     "It may have up to three parts to send out, each once (its placement's \"Special 1 / 2 / 3\"): while it still has any, each attack sends one of them out (picked at random among those left); with none left, every attack is its three-part casting sequence.",
     "After each attack it goes back to floating.",
     "When it dies it fades out (its own code)."
@@ -17,7 +17,7 @@
     },
     {
       "name": "float",
-      "what": "state 1: floats in a wave around its anchor (sine and cosine of a phase that grows with time); faces a player seen within 200 px; each frame a 1-in-80 roll with a player in front within 200 px and in sight starts an attack, its part picked at random among the ones it still has (none: it casts)"
+      "what": "state 1: floats in a wave around its anchor (sine and cosine of a phase that grows with time); faces a player in its room within 200 px; each frame a 1-in-80 roll with a player in front within 200 px and in its room starts an attack, its part picked at random among the ones it still has (none: it casts)"
     },
     {
       "name": "windup",
@@ -36,10 +36,10 @@
       "what": "state 6: a sound and its voice, fades its parts out (alpha down 4 a frame), then removes itself (state 7)"
     }
   ],
-  "script": "# Aliorumnas (maze): its own AI, written down (docs/research/ai_copies/maze.md). Its think 0x82332338; state\n# obj+0xF470, sub-state obj+0xF494. It flies (no collision of its own). Its animations play on its SECOND sprite, which\n# `anim` can't reach: left out. Its death is always its own (a sound and its voice, its parts fading out).\nstate start:                    # state 0: a random phase for its float wave, then state 1\n    velocity 0, 0\n    p1 = placement(1)           # its three parts, as its placement gives them (\"Special 1 / 2 / 3\")\n    p2 = placement(2)\n    p3 = placement(3)\n    goto float\n\nstate float:                    # state 1: floats round its anchor in a wave (not decoded: it hovers here)\n    velocity 0, 0\n    every 1:                    # at each cycle's end of its animation it faces a player it sees within 200 px\n        if players and distance(player) < 200 and sees_player:\n            face player\n    # each frame RandInt(0, 80) == 0, with a player in front within 200 px and in sight: an attack, its part picked\n    # at random among those it still has (0x82334698; none: it casts)\n    if players and distance(player) < 200 and facing_player and sees_player and randint(0, 80) == 0:\n        part = 0\n        left = p1 + p2 + p3\n        if left > 0:\n            k = randint(0, left)\n            if p1:\n                if k == 0:\n                    part = 1\n                k = k - 1\n            if p2 and part == 0:\n                if k == 0:\n                    part = 2\n                k = k - 1\n            if p3 and part == 0:\n                part = 3\n        if part == 1:\n            attack own 1         # sends its part 1 (its own code places, shows and sends it; refused once it has sent it)\n            p1 = 0\n        elif part == 2:\n            attack own 2\n            p2 = 0\n        elif part == 3:\n            attack own 3\n            p3 = 0\n        else:\n            attack own 4         # its cast: faces the player, animations 1, 2, 3 on its own body\n        goto attack_wait\n\nstate attack_wait:              # its own code runs the attack (its wind-up, sending, casting); about 3.5 s\n    wait 3.5\n    goto float\n",
+  "script": "# Aliorumnas (maze): its own AI, written down (docs/research/ai_copies/maze.md). Its think 0x82332338; state\n# obj+0xF470, sub-state obj+0xF494. It flies (no collision of its own). Its animations play on its SECOND sprite, which\n# `anim` can't reach: left out. No `velocity` here: its own code moves it, and its wind-up must reach its point.\n# Its death is always its own (a sound and its voice, its parts fading out).\nstate start:                    # state 0: a random phase for its float wave, then state 1\n    p1 = placement(1)           # its three parts, as its placement gives them (\"Special 1 / 2 / 3\")\n    p2 = placement(2)\n    p3 = placement(3)\n    goto float\n\nstate float:                    # state 1: floats round its anchor in a wave: its own code does that beside this script\n    every 1:                    # at each cycle's end of its animation it faces a player in its room within 200 px\n        if players and distance(player) < 200 and room(player) == room:\n            face player\n    # each frame RandInt(0, 80) == 0, with a player in front within 200 px and in its room: an attack, its part picked\n    # at random among those it still has (0x82334698; none: it casts)\n    if players and distance(player) < 200 and facing_player and room(player) == room and randint(0, 80) == 0:\n        part = 0\n        left = p1 + p2 + p3\n        if left > 0:\n            k = randint(0, left)\n            if p1:\n                if k == 0:\n                    part = 1\n                k = k - 1\n            if p2 and part == 0:\n                if k == 0:\n                    part = 2\n                k = k - 1\n            if p3 and part == 0:\n                part = 3\n        if part == 1:\n            attack own 1         # sends its part 1 (its own code places, shows and sends it; refused once it has sent it)\n            p1 = 0\n        elif part == 2:\n            attack own 2\n            p2 = 0\n        elif part == 3:\n            attack own 3\n            p3 = 0\n        else:\n            attack own 4         # its cast: faces the player, animations 1, 2, 3 on its own body\n        goto attack_wait\n\nstate attack_wait:              # its own code runs the attack (its wind-up, sending, casting); about 3.5 s\n    wait 3.5\n    goto float\n",
   "fidelity": "rough",
   "not_expressible": [
-    "Its slow floating wave around its spot: the copy hovers in place.",
+    "Its slow floating wave around its spot is left to its own code, which runs beside the copy.",
     "Its animations play on a second part of its picture, which the copy can't play.",
     "What its attacks do (its wind-up, its casting, its parts sent out) is left to its own code (attack own 1 to 4, only beside its own AI); the copy only waits their length, and its lengths are guesses.",
     "Its many parts are kept placed around its body every frame by its own code; the copy doesn't move them.",
@@ -49,7 +49,7 @@
     "docs/research/ai_copies/maze.md (2026-11-29: placement, the part pick, sounds, proxy needs)",
     "vtable 0x821E4698: vt+0x4C 0x82331350 placement (nibbles 0-2 -> +0xF4B6..+0xF4B8), vt+0x68 0x82331670 activation",
     "0x82332338 think (states +0xF470, sub-states +0xF494); 0x82334300 state 0; 0x82333C10 state 1 (200 px, RandInt(0, 80) == 0; wave phase +0xF498, sin +0xF484, cos +0xF488)",
-    "0x8224F0F8 / 0x8224EEB8 in-front-and-in-sight checks; 0x82334698 part pick into +0xF4BC; 0x823336A0 none -> state 3, else state 4; 0x82332F50 the part's flag cleared",
+    "0x8224F0F8 / 0x8224EEB8 in-front-and-same-room checks; 0x82334698 part pick into +0xF4BC; 0x823336A0 none -> state 3, else state 4; 0x82332F50 the part's flag cleared",
     "0x82333608 state 2; 0x82333354 state 3 (sound 0x3C 0x8233347C); 0x8233296C state 4 (voice VX_ARIORU_ATK 0x82332F14); 0x82332668 state 6 (sound 0x3B, voice VX_ARIORU_OUT)",
     "docs/research/ENEMY_AI.md 4.5 (maze's preamble)"
   ]

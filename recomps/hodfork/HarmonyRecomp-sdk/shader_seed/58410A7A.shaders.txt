@@ -1,0 +1,14 @@
+openhod-shader-list 1
+# Where the game's files hold the vertex shaders the pipeline descriptions name. No shader code.
+# arc HASH PROGRAM NUMBER dword:prefetch:swizzle:signed:integer:format:exponent:mini:stride:offset ...
+# exe HASH ADDRESS SIZE
+arc 1B4BB4DC40F04365 data/shader/dchd_normalmap.gsp 0 9:4:4C1:1:1:20:0:0:5:0 C:0:FC1:1:1:1F:0:1:5:4 F:0:688:0:0:6:0:1:5:3
+arc 2086F1B9321AC5A9 data/shader/gs_screencommand_default.gsp 0 9:2:B01:1:1:1F:0:0:3:0 C:0:E0F:1:1:1F:0:1:3:1 F:0:688:0:0:6:0:1:3:2
+arc 4EA8395B1E872215 data/shader/dchd_default.gsp 0 9:4:4C1:1:1:20:0:0:5:0 C:0:FC1:1:1:1F:0:1:5:4 F:0:688:0:0:6:0:1:5:3
+arc 5B6CE6C29AD4702A data/shader/sys_copy_stretch.gsp 0 9:0:21A:1:1:26:0:0:4:0
+arc 92EE3396BDA74DB4 data/shader/dchd_constant_color.gsp 0 9:3:4C1:1:1:20:0:0:5:0 C:0:688:0:0:6:0:1:5:3
+arc 9A7C89D7D4DCBA82 data/shader/gs_model_default.gsp 0 9:4:E88:1:1:39:0:0:5:0 C:0:FC1:1:1:1F:0:1:5:4
+arc C00DDF2469A9036E data/shader/dchd_mask.gsp 0 9:4:4C1:1:1:20:0:0:5:0 C:0:FC8:1:0:10:0:1:5:2 F:0:7F:1:1:1F:0:1:5:4 12:0:688:0:0:6:0:1:5:3
+arc E5E24D23885C4874 data/shader/dchd_optcam.gsp 0 9:4:4C1:1:1:20:0:0:5:0 C:0:FC1:1:1:1F:0:1:5:4
+exe 1E6883FCCDE1F688 820730C0 6C
+exe B6C9863F710683EC 82073150 60

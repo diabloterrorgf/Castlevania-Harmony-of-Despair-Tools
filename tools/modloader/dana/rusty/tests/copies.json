@@ -1,0 +1,49 @@
+{
+ "name": "copies",
+ "fields": {
+  "hp": 100,
+  "is_local": true,
+  "alive": true,
+  "x": 500,
+  "y": 300,
+  "facing": 1,
+  "state": 1,
+  "skill_power": 20,
+  "handle": 7,
+  "motion": 0,
+  "body.frame": 0,
+  "air_mode": 0
+ },
+ "steps": [
+  {
+   "event": "update",
+   "repeat": 3,
+   "expect": {
+    "no_log": [
+     "warn",
+     "ERROR"
+    ],
+    "calls": [
+     "modify_item"
+    ],
+    "log": [
+     "chappy: 0 -> 2 copies",
+     "shadow-dance: 0 -> 2 copies"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "repeat": 60,
+   "expect": {
+    "no_log": [
+     "warn",
+     "ERROR"
+    ],
+    "no_calls": [
+     "modify_item"
+    ]
+   }
+  }
+ ]
+}

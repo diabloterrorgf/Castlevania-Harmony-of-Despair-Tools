@@ -33,9 +33,14 @@
     const e = en[en.length - 1];
     S.sel = { kind: 'enemy', i: en.length - 1 }; showProps();
     change($('br-gates'), '4, 4, 300, x 9');
-    ok('Opens switch groups: 4 and 9 kept (300 out of range, each once)', JSON.stringify(e.gates) === '[4,9]', e.gates);
+    // (OpenHoD takes group numbers of 16 bits, the old build up to 255)
+    const kept = onOpenHoD() ? [4, 300, 9] : [4, 9];
+    ok(`Opens switch groups: ${kept.join(', ')} kept, each once`, JSON.stringify(e.gates) === JSON.stringify(kept), e.gates);
     showProps();
-    ok('... shown back', $('br-gates').value === '4, 9', $('br-gates').value);
+    ok('... shown back', $('br-gates').value === kept.join(', '), $('br-gates').value);
+    change($('br-gates'), '4, 65535, 65536, 0, 9');
+    ok('... 0 and a number past the game\'s last one are left out', JSON.stringify(e.gates) === (onOpenHoD() ? '[4,65535,9]' : '[4,9]'), e.gates);
+    showProps(); change($('br-gates'), '4, 9');
     let lc = checks();
     ok('level check: group 4 has no switch', lc.some((m) => /Switch group 4 .*no enemy switch waits/.test(m)), lc.filter((m) => /group/i.test(m)));
     // its switch, a door under it
@@ -53,7 +58,7 @@
     ok('... its note counts the group', /Waits for the 1 enemy of group 4/.test($('p-gnote').textContent), $('p-gnote').textContent);
     lc = checks();
     ok('level check: no group warning now', !lc.some((m) => /Switch group 4 .*no enemy switch|waits for group 4/.test(m)), lc.filter((m) => /group/i.test(m)));
-    ok('level check: the mod note', lc.some((m) => /Enemy switch groups.*Enhanced Level Editor Features/.test(m)));
+    ok('level check: the mod note, but where it is part of the game', elefBuiltIn() !== lc.some((m) => /Enemy switch groups.*Enhanced Level Editor Features/.test(m)));
     change(wsel(), String(0x45470007));
     ok('a group with no enemies: the note warns', /No enemy here is in group 7/.test($('p-gnote').textContent), $('p-gnote').textContent);
     ok('... and the level check', checks().some((m) => /waits for group 7, but no enemy is in it/.test(m)));

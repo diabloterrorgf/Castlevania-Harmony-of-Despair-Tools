@@ -3,6 +3,9 @@
   .venv/Scripts/python.exe -I tools/run_suites.py                 every suite
   .venv/Scripts/python.exe -I tools/run_suites.py shapes cereopen  only suites whose name contains one of the words
   options: --timeout SECONDS (per suite, default 180)   --list   --no-py (skip the Python suites)
+           --only a,b,c   exactly these suites (tools/run_all_tests.py gives each of its parts a list)
+           --slow MS      as on a slow PC: a quarter of the processor, and each POST waits MS (which suites wait by the clock?)
+           --make-level   only make or refresh projects/suite_ch1.json, the level the suites and some Python tests read
 
 It starts the Level Editor server on a free port and headless Edge (CDP), loads a fresh page for each suite
 ("/" for most, "/music", "/hodmods?mod=collision-shapes" for those), evaluates the suite file and reads its own result (a list of
@@ -28,7 +31,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 TESTS = os.path.join(HERE, "editor", "static", "tests")
-sys.path.insert(0, os.path.join(ROOT, "docs", "start_here", "enemy_maker_scripts"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
 from cdpshot import WS, EDGE  # noqa: E402
 
 PY = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
@@ -38,7 +41,7 @@ if not os.path.isfile(PY):
 SERVER_LOG = os.path.join(ROOT, "work", "suite_server.log")   # the editor server's output during the last run
 PAGES = {"musictab": "/music", "hodmods": "/hodmods?mod=collision-shapes"}
 # suites that don't open suite_ch1 but still read the player's game files
-NEEDS_GAME = {"enemylib", "customenemies", "catacombs", "clonekit", "previewgame", "quickvariants"}
+NEEDS_GAME = {"enemylib", "customenemies", "catacombs", "previewgame", "quickvariants"}
 SKIP_ALWAYS = {"testlevel": "helper: makes projects/suite_ch1.json; every level suite runs it first",
                "charviewer": "a Mod Loader page: py:test_charviewer_page runs it",
                "artbrowser": "a Mod Loader page: py:test_artbrowser_page runs it",
@@ -118,7 +121,7 @@ def stop(p):
 
 def have_game():
     try:
-        with open(os.path.join(ROOT, "paths.json"), encoding="utf-8") as f:
+        with open(os.environ.get("HOD_PATHS_JSON") or os.path.join(ROOT, "paths.json"), encoding="utf-8") as f:   # (as hodlib/gamepaths.py)
             gd = json.load(f).get("game_data")
     except Exception:  # noqa: BLE001
         gd = None
@@ -144,6 +147,11 @@ def normalize(val):
         fl = val.get("failures") or []
         return val["passed"], val.get("failed", len(fl)), ["FAIL %s" % (json.dumps(f)[:300]) for f in fl]
     return None
+
+
+SLOW = 0   # (--slow: what a page sends to be saved or worked on arrives late, what it reads does not: a wait of a fixed time shows itself)
+SLOWED = ("{ const real = window.fetch; window.fetch = async (u, o) => { if (o && o.method === 'POST') await new Promise((r) => setTimeout(r, %d)); "
+          "return real(u, o); }; }")
 
 
 class Browser:
@@ -195,6 +203,8 @@ class Browser:
         self.ws.call("Inspector.enable")
         self.ws.call("Network.enable")
         self.ws.call("Page.addScriptToEvaluateOnNewDocument", source=PROBE)
+        if SLOW:
+            self.ws.call("Page.addScriptToEvaluateOnNewDocument", source=SLOWED % SLOW)
 
     def close(self):
         if self.ws:
@@ -213,10 +223,14 @@ class Browser:
         self.ws.s.settimeout(timeout)
         return self.ws.call("Runtime.evaluate", expression=expr, awaitPromise=True, returnByValue=True)
 
-    def load(self, url, editor):
+    def load(self, url, editor, evals=False):
         self.base = "/".join(url.split("/", 3)[:3])
         self.events, self.urls, self.t_load = [], {}, time.time()
         self.ws.s.settimeout(60)
+        # (the pages' policy, hodlib/webguard.py, allows no eval, which some suites use inside a framed Enemy Maker)
+        self.ws.call("Page.setBypassCSP", enabled=evals)
+        if SLOW:
+            self.ws.call("Emulation.setCPUThrottlingRate", rate=4)
         self.ws.call("Page.navigate", url=url)
         ready = ("typeof S !== 'undefined' && !!S.ready" if editor else
                  "typeof openMod === 'function' && document.querySelectorAll('#hv-tree .row').length > 0" if "/hodmods" in url
@@ -306,16 +320,76 @@ def remove_created(val):
                 break
 
 
+class BuiltClone:
+    """For enemylib.js: a cloned enemy in the library whose module counts as built (the suite reads that it is there, never
+    its code: an empty host library and a description of the layout the tools write now). Gone again afterwards."""
+    def __init__(self, base):
+        self.base, self.id, self.dir = base, None, None
+
+    def post(self, path, body):
+        q = urllib.request.Request(self.base + path, json.dumps(body).encode("utf-8"), {"Content-Type": "application/json"})
+        return json.loads(urllib.request.urlopen(q, timeout=60).read())
+
+    def __enter__(self):
+        try:
+            return self.make()
+        except BaseException:
+            self.__exit__()
+            raise
+
+    def make(self):
+        sys.path.insert(0, HERE)
+        from hodlib import enemyclone, library, relocmodule
+        e = self.post("/api/enemylib/new", {"base": "DLL_FCbat", "kind": "clone"})["enemy"]
+        e = self.post("/api/enemylib/save", {"enemy": dict(e, name="Suite Clone")})["enemy"]
+        self.id, name = e["id"], e["clone"]["name"]
+        self.dir = os.path.join(ROOT, "projects", "enemymods", name)
+        info = {"name": name, "profile": "harmonyrecomp", "image_base": e["clone"].get("image_base"), "layout": enemyclone.LAYOUT, "built_here": True}
+        if info["image_base"] is None:   # (for OpenHoD: a module that runs at any address, built for the SDK of the game in use)
+            sdk = relocmodule.game_sdk_image(os.path.dirname(library.PATHS["exe"]))
+            info.update(profile="hodfork", image_base="0x%08X" % relocmodule.BASE, layout=relocmodule.LAYOUT, relocatable=True)
+            info.update({relocmodule.INFO_KEY: sdk} if sdk is not None else {})
+        d = os.path.join(self.dir, info["profile"])
+        os.makedirs(d)
+        with open(os.path.join(d, "harmonyrecomp_%s.dll" % name), "wb"):
+            pass
+        with open(os.path.join(d, "%s.%s.json" % (name, info["profile"])), "w", encoding="utf-8") as f:
+            json.dump(info, f)
+        return self
+
+    def __exit__(self, *_):
+        if self.dir:
+            shutil.rmtree(self.dir, ignore_errors=True)
+        if self.id:
+            self.post("/api/enemylib/delete", {"id": self.id})
+
+
+def build_script_runner():
+    """The script runner of the previews first: built while a suite waits 15 s for its first picture, that suite runs out of time (ownflow)."""
+    subprocess.run([PY, "-c", "import sys; sys.path.insert(0, 'tools'); from hodlib import enemyrun; enemyrun.exe()"], cwd=ROOT, capture_output=True, timeout=900)
+
+
 def run_js(br, base, name, timeout):
+    if name == "enemylib":
+        with BuiltClone(base):
+            return run_page(br, base, name, timeout)
+    return run_page(br, base, name, timeout)
+
+
+def run_page(br, base, name, timeout):
     path = PAGES.get(name, "/")
-    br.load(base + path, path == "/")
     with open(os.path.join(TESTS, name + ".js"), encoding="utf-8") as f:
         src = f.read()
+    br.load(base + path, path == "/", evals=bool(re.search(r"\beval\b", src)))
     r = br.ev(src, timeout)
     if "exceptionDetails" in r:
         d = r["exceptionDetails"]
         return "ERROR", "exception: " + str((d.get("exception") or {}).get("description") or d.get("text"))[:400], []
     remove_created(r.get("result", {}).get("value"))
+    if name == "testlevel":   # (--make-level: it answers the level's name)
+        made = r.get("result", {}).get("value")
+        there = isinstance(made, str) and os.path.isfile(os.path.join(ROOT, "projects", made + ".json"))
+        return ("PASS" if there else "FAIL"), "projects/%s.json" % made, []
     n = normalize(r.get("result", {}).get("value"))
     if n is None:
         return "ERROR", "unreadable result: " + str(r.get("result"))[:300], []
@@ -339,8 +413,13 @@ def run_py(args, timeout):
 
 
 def main():
+    if "HOD_TEST_GAME_LIBRARY" not in os.environ:   # (the suites link ROMs: in a list of their own, hodlib/gamelibrary.py)
+        import atexit
+        own = tempfile.mkdtemp(prefix="hod-your-games-")
+        os.environ["HOD_TEST_GAME_LIBRARY"] = own
+        atexit.register(shutil.rmtree, own, ignore_errors=True)
     argv = sys.argv[1:]
-    timeout, words, no_py, listing = 180, [], False, False
+    timeout, words, no_py, listing, only, make_level = 180, [], False, False, None, False
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -351,6 +430,15 @@ def main():
             no_py = True
         elif a == "--list":
             listing = True
+        elif a == "--only":
+            only = argv[i + 1].split(",")
+            i += 1
+        elif a == "--slow":
+            global SLOW
+            SLOW = int(argv[i + 1])
+            i += 1
+        elif a == "--make-level":
+            make_level = True
         else:
             words.append(a.lower())
         i += 1
@@ -360,11 +448,19 @@ def main():
     pick = lambda n: not words or any(w in n.lower() for w in words)  # noqa: E731
     names = [n for n in names if pick(n)]
     pys = [p for p in pys if pick(p[0])]
+    if only is not None:
+        missing = [n for n in only if n not in names and n not in [p[0] for p in pys]]
+        if missing:
+            print("no such suite: " + " ".join(missing))
+            return 1
+        names, pys = [n for n in names if n in only], [p for p in pys if p[0] in only]
+    if make_level:
+        names, pys = ["testlevel"], []
     if not names and not pys:
         print("no suite matches: " + " ".join(words))
         return 1
     if listing:
-        print("\n".join(names + [p[0] for p in pys]))
+        print("\n".join([n for n in names if n not in SKIP_ALWAYS] + [p[0] for p in pys]))
         return 0
     game = have_game()
     results = []   # (name, status, summary, failure lines)
@@ -375,15 +471,19 @@ def main():
     try:
         todo = []
         for n in names:
-            if n in SKIP_ALWAYS:
+            if n in SKIP_ALWAYS and not make_level:
                 results.append((n, "SKIP", SKIP_ALWAYS[n], []))
+                print("%-8s %-22s %s" % ("SKIP", n, SKIP_ALWAYS[n]), flush=True)
                 continue
             with open(os.path.join(TESTS, n + ".js"), encoding="utf-8") as f:
                 needs = "testlevel.js" in f.read() or n in NEEDS_GAME
             if needs and not game:
                 results.append((n, "SKIP", "needs the player's game files (paths.json has none)", []))
+                print("%-8s %-22s needs the player's game files" % ("SKIP", n), flush=True)
             else:
                 todo.append(n)
+        if todo and not make_level:
+            build_script_runner()
         if todo or pys:
             os.makedirs(os.path.dirname(SERVER_LOG), exist_ok=True)
             with open(SERVER_LOG, "w", encoding="utf-8") as log:   # (its errors: Browser.diagnose quotes them)

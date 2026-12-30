@@ -72,7 +72,7 @@ static void test_itemname_lua() {
   menu_item_name(0x7D2, &gone);
   char t[8];
   CHECK(menu_name_text(id & 0xFFFF, t, sizeof t) == 0 && t[0] == 0, "item name: a buffer too small: empty");
-  ev_stage_start();   // ("Chain Whip"; 0x7D2 withdrawn)
+  ev_stage_enter(); ev_stage_start();   // ("Chain Whip"; 0x7D2 withdrawn)
   menu_item_name(0x7D0, &id2);
   CHECK(item_name_shown(0x7D0) == "Chain Whip" && id2 == id, "item name: changed in place (the same row)");
   char g[kItemNameBytes + 1];
@@ -97,7 +97,7 @@ static void test_itemname_wasm() {
   CHECK(has("names: 1 1 1") && item_name_shown(0x7D5) == "Vampire Killer" && item_name_shown(0x7D6) == "id 7" &&
             item_name_shown(0x7D7) == "<none>",
         "item name wasm: item_name_text, item_name, a withdrawn row");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(m->mod.off.load(), "item name wasm: a name with a byte past 0x7E traps");
   ev_stage_end();

@@ -29,6 +29,7 @@ static bool g_panel_kb_was;                    // (the frame step only: under g_
 static int g_panel_pad_n;
 // The input reads (tests replace them): the keyboard combo held with the game's window in front; the pad combo held
 static bool panel_kb_now() {
+  if (dv_test_key(0x11, false) && dv_test_key(0x2D, false)) return true;   // (a host's test start: both held by the test)
   if (!dv_user32()) return false;
   return (g_dv_async(0x11) & 0x8000) && (g_dv_async(0x2D) & 0x8000) && dv_focused();   // (CTRL, INSERT)
 }
@@ -164,8 +165,8 @@ static void panel_format(LoadedMod& lm, uint32_t f, PanelText& t) {
     uint32_t calls;
     dstats_frame(r, last, &c, &calls);
     char name[kStatLabel + 8];
-    if (r.key != kStatNoKey && (r.key & 0xFF) > 0)
-      snprintf(name, sizeof name, "%s#%u", r.label, (unsigned)(r.key & 0xFF) + 1);
+    if (r.key != kStatNoKey && stat_rank(r.key) > 0)
+      snprintf(name, sizeof name, "%s#%u", r.label, (unsigned)stat_rank(r.key) + 1);
     else
       snprintf(name, sizeof name, "%s", r.label);
     panel_add(t, kPanelWhite, "%-16s %6.2f ms max %6.2f x%u", name, c, r.cpu_max, calls);

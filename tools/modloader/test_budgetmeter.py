@@ -107,6 +107,30 @@ def main():
         check(Mods.budget_meter(exe, "calm") is None and Mods.proxy_notes(exe) == {}, "no log")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    # (OpenHoD: no hodproxy.log; the engine's lines are in the game log, behind "openhod: ")
+    tmp = tempfile.mkdtemp(prefix="budgetmeter_fk_")
+    try:
+        exe = os.path.join(tmp, "harmonyrecomp.exe")
+        open(exe, "wb").write(b"MZ")
+        open(os.path.join(tmp, "openhod.json"), "w").write("{}")
+        os.makedirs(os.path.join(tmp, "logs"))
+        with open(os.path.join(tmp, "logs", "harmonyrecomp.log"), "w", encoding="utf-8", newline="\n") as f:
+            for ln in LOG.splitlines():
+                f.write("2026-12-21 10:00:00 info mods t1 openhod: %s\n" % ln)
+            f.write("2026-12-21 10:00:01 info x t1 other: calm: budget over: owner=global pct=500 top=frame\n")
+        Mods._pnote = None
+        old = Mods.LOADER_DATA
+        Mods.LOADER_DATA = os.path.join(tmp, "nodata")
+        try:
+            m = Mods.budget_meter(exe, "rod")
+            check(m and m["pct"] == 81, "OpenHoD: budget_meter from the game log: %r" % m)
+            check(Mods.proxy_notes(exe).get("refectio") == [("warning", "hooked on a build it was not made for")],
+                  "OpenHoD: proxy_notes from the game log")
+            check(Mods.budget_meter(exe, "calm")["pct"] == 49, "OpenHoD: lines without the head are skipped")
+        finally:
+            Mods.LOADER_DATA = old
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     print("%d ok, %d failed" % (ok, fails))
     sys.exit(1 if fails else 0)
 

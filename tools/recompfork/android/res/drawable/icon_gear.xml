@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- On the settings icon, over the castle: a gear, inside the circle no launcher cuts into. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="1676" android:viewportHeight="1676">
+    <group android:translateX="326" android:translateY="326">
+        <path android:pathData="M580 750a170 170 0 1 1 340 0a170 170 0 1 1 -340 0Z" android:fillColor="#FF24103F" android:strokeColor="#FFFFB347" android:strokeWidth="16" />
+        <path android:pathData="M728 655L730 616L770 616L772 655L802 667L831 641L859 669L833 698L845 728L884 730L884 770L845 772L833 802L859 831L831 859L802 833L772 845L770 884L730 884L728 845L698 833L669 859L641 831L667 802L655 772L616 770L616 730L655 728L667 698L641 669L669 641L698 667ZM706 750a44 44 0 1 0 88 0a44 44 0 1 0 -88 0Z" android:fillColor="#FFFFF1C9" android:fillType="evenOdd" />
+    </group>
+</vector>

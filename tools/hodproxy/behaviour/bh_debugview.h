@@ -11,6 +11,7 @@
 //     this copy), without it any XInput pad 0-3): PAD_A, PAD_B, PAD_X, PAD_Y, PAD_LB, PAD_RB, PAD_LS,
 //     PAD_RS (the stick clicks), PAD_BACK, PAD_START, PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT. An unknown name raises.
 //     User32's GetAsyncKeyState and GetForegroundWindow, found at the first call (no hook, no window procedure).
+//     A host's own test start may add test keys (g_dv_test_key): those count without the window in front.
 //   hod.collision_boxes() -> array (<= 1024): the collision shapes the game registered (823C4C40) or queried with
 //     (823C5098) in the last complete frame, each {kind = "rect" | "circle" | "quad", x0, y0, x1, y1 (bounds), cx, cy
 //     (centre), r (circle), quad = {x1, y1, ..., x4, y4} (quad), flags (the request's raw flags word), list (its byte),
@@ -117,9 +118,18 @@ static bool dv_focused() {
   DWORD pid = 0;
   return w && g_dv_pid(w, &pid) && pid == GetCurrentProcessId();
 }
+// Test keys (a host sets it in a test start only, never for players; null otherwise): the key is held by a test, or,
+// with `tap`, was tapped and not read yet. Asked beside the system's key state; no window focus needed.
+typedef bool (*DvTestKey)(int vk, bool tap);
+static std::atomic<DvTestKey> g_dv_test_key{nullptr};
+static bool dv_test_key(int vk, bool tap) {
+  DvTestKey f = g_dv_test_key.load(std::memory_order_acquire);
+  return f && f(vk, tap);
+}
 static std::atomic<uint64_t> g_dv_last_read[256];   // (GetTickCount64 of each key's last read, by virtual-key code)
 static bool dv_key_down(int code) {
   if (code < 0x10000) {   // (held, or tapped since the last read: a key sent or tapped between two frames)
+    if (dv_test_key(code, true)) return true;
     if (!dv_user32()) return false;
     SHORT s = g_dv_async(code);   // (read before the focus test: a tap made in another window is used up, not kept)
     // (a tap counts only when the last keyboard read was recent: after a pause, a load or time away, a stale one doesn't)
@@ -154,8 +164,10 @@ static int api_key(lua_State* L) {
 static int api_collision_boxes(lua_State* L) {
   bhcv::ask(GetTickCount64());
   // (scratch as a userdata under the result: a raise while the table is built leaks nothing)
-  bhcv::Rec* got = (bhcv::Rec*)lua_newuserdatauv(L, sizeof(bhcv::Rec) * bhcv::kRecs, 0);
-  int n = bhcv::take(g_frame_no.load(std::memory_order_relaxed), got, bhcv::kRecs);
+  const uint32_t frame = g_frame_no.load(std::memory_order_relaxed);
+  int n = bhcv::count(frame);
+  bhcv::Rec* got = (bhcv::Rec*)lua_newuserdatauv(L, sizeof(bhcv::Rec) * (size_t)(n ? n : 1), 0);
+  n = bhcv::take(frame, got, n);
   lm_charge(L, kGetCost * (2 + 2 * (size_t)n));
   static const char* const kKind[] = {"", "rect", "circle", "quad"};
   static const char* const kOwner[] = {"other", "player", "enemy"};
@@ -192,6 +204,7 @@ struct DvCells {
   uint8_t* base;
   int32_t cx0, cy0, w, h;
 };
+static CellReader dv_reader(uint8_t* base, SolidOp op, int32_t step) { return {g_game.cell, g_game.cell_row, base, op, step}; }
 // (a: x0, y0, x1, y1, finite and within 1e7; maxcells >= 1)
 static bool dv_cells_rect(const double a[4], int32_t maxcells, DvCells* c) {
   int32_t cx0 = solid_div((std::min)(a[0], a[2])), cy0 = solid_div((std::min)(a[1], a[3]));
@@ -231,10 +244,10 @@ static int api_cells(lua_State* L) {
   luaL_Buffer buf;
   char* out = luaL_buffinitsize(L, &buf, n);
   bh_engine_enter(L);
-  uint32_t stamp = 0;
+  CellReader read = dv_reader(c.base, SOLID_READ, CellReader::kMost);
   for (int32_t y = 0; y < c.h; y++)
     for (int32_t x = 0; x < c.w; x++) {
-      int v = g_game.cell(c.base, SOLID_READ, c.cx0 + x, c.cy0 + y, &stamp);
+      int v = read(c.cx0 + x, c.cy0 + y);
       out[(size_t)y * c.w + x] = (char)(v < 0 ? 0 : v);
     }
   bh_engine_leave(L);
@@ -284,10 +297,9 @@ static int api_cell_runs(lua_State* L) {
   memcpy(table, cls, 256);
   lm_charge(L, kGetCost + (size_t)c.w * (size_t)c.h / 8);
   bh_engine_enter(L);
-  uint32_t stamp = 0;
   uint8_t* base = c.base;
   int n = dv_cell_runs(c.cx0, c.cy0, c.w, c.h, table,
-                       [base, &stamp](int32_t x, int32_t y) { return g_game.cell(base, SOLID_READ, x, y, &stamp); },
+                       dv_reader(base, SOLID_READ, CellReader::kMost),
                        runs, kMaxCellRuns);
   bh_engine_leave(L);
   lm_charge(L, (size_t)n * 4);
@@ -347,10 +359,9 @@ static int api_rooms(lua_State* L) {
   int32_t (*runs)[4] = (int32_t(*)[4])lua_newuserdatauv(L, sizeof(int32_t) * 4 * kMaxCellRuns, 0);
   lm_charge(L, kGetCost + (size_t)c.w * (size_t)c.h / 8);
   bh_engine_enter(L);
-  uint32_t stamp = 0;
   uint8_t* base = c.base;
   int n = dv_room_runs(c.cx0, c.cy0, c.w, c.h,
-                       [base, &stamp](int32_t x, int32_t y) { return g_game.cell(base, SOLID_ROOM, x, y, &stamp); },
+                       dv_reader(base, SOLID_ROOM, CellReader::kMost),
                        runs, kMaxCellRuns);
   bh_engine_leave(L);
   lm_charge(L, (size_t)n * 4);
@@ -374,9 +385,8 @@ static int api_room_at(lua_State* L) {
   }
   double r[4];
   bh_engine_enter(L);
-  uint32_t stamp = 0;
   const int rm = dv_room_at(solid_div(x), solid_div(y), (int32_t)(sw / 16), (int32_t)(sh / 16),
-                            [base, &stamp](int32_t cx, int32_t cy) { return g_game.cell(base, SOLID_ROOM, cx, cy, &stamp); },
+                            dv_reader(base, SOLID_ROOM, 32),
                             r);
   bh_engine_leave(L);
   if (rm <= 0) {
@@ -560,10 +570,9 @@ static int api_ray_cell(lua_State* L) {
   }
   int32_t c[3] = {0, 0, 0}, walked = 0;
   double p[2] = {0, 0};
-  uint32_t stamp = 0;
   bh_engine_enter(L);
   int r = dv_ray(a[0], a[1], a[2], a[3], use_cls ? table : nullptr,
-                 [base, &stamp](int32_t x, int32_t y) { return g_game.cell(base, SOLID_READ, x, y, &stamp); }, c, p, &walked);
+                 dv_reader(base, SOLID_READ, 32), c, p, &walked);
   bh_engine_leave(L);
   lm_charge(L, kGetCost + (size_t)walked / 8);
   if (r < 0) {
@@ -639,10 +648,15 @@ m3ApiRawFunction(wapi_collision_boxes) {
   m3ApiReturnType(int32_t);
   m3ApiGetArgMem(double*, dst);
   m3ApiGetArg(int32_t, max);
-  if (max < 0 || max > bhcv::kRecs) m3ApiTrap("hod.collision_boxes: max is 0-1024");
+#ifdef HOD_FORK_HOST
+  if (max < 0) m3ApiTrap("hod.collision_boxes: max is 0 or more");
+#else
+  if (max > bhcv::kRecs || max < 0) m3ApiTrap("hod.collision_boxes: max is 0-1024");
+#endif
   if (max) m3ApiCheckMem(dst, (size_t)max * kDvBoxDoubles * sizeof(double));
   if (!wm_pay(runtime, kGetCost * 2)) m3ApiTrap(wm_pay_trap(runtime));
   bhcv::ask(GetTickCount64());
+  max = (std::min)(max, bhcv::count(g_frame_no.load(std::memory_order_relaxed)));
   if (!max) m3ApiReturn(0);
   bhcv::Rec* got = (bhcv::Rec*)malloc(sizeof(bhcv::Rec) * (size_t)max);
   if (!got) m3ApiReturn(0);
@@ -686,10 +700,10 @@ m3ApiRawFunction(wapi_cells) {
   }
   size_t n = (size_t)c.w * (size_t)c.h;
   if (!wm_pay(runtime, kGetCost + n / 8)) m3ApiTrap(wm_pay_trap(runtime));
-  uint32_t stamp = 0;
+  CellReader read = dv_reader(c.base, SOLID_READ, CellReader::kMost);
   for (int32_t y = 0; y < c.h; y++)
     for (int32_t x = 0; x < c.w; x++) {
-      int v = g_game.cell(c.base, SOLID_READ, c.cx0 + x, c.cy0 + y, &stamp);
+      int v = read(c.cx0 + x, c.cy0 + y);
       dst[(size_t)y * c.w + x] = (uint8_t)(v < 0 ? 0 : v);
     }
   const int32_t r4[4] = {c.cx0, c.cy0, c.w, c.h};
@@ -719,9 +733,8 @@ m3ApiRawFunction(wapi_ray_cell) {
   }
   int32_t c[3] = {0, 0, 0}, walked = 0;
   double p[2] = {0, 0};
-  uint32_t stamp = 0;
   int r = dv_ray(x0, y0, x1, y1, use_cls ? table : nullptr,
-                 [base, &stamp](int32_t x, int32_t y) { return g_game.cell(base, SOLID_READ, x, y, &stamp); }, c, p, &walked);
+                 dv_reader(base, SOLID_READ, 32), c, p, &walked);
   if (!wm_pay(runtime, kGetCost + walked / 8)) m3ApiTrap(wm_pay_trap(runtime));
   if (r == 1) {
     const double o[5] = {(double)c[0], (double)c[1], (double)c[2], p[0], p[1]};
@@ -754,10 +767,9 @@ m3ApiRawFunction(wapi_cell_runs) {
   memcpy(table, cls, 256);
   int32_t(*runs)[4] = (int32_t(*)[4])malloc(sizeof(int32_t) * 4 * (size_t)max);
   if (!runs) m3ApiReturn(0);
-  uint32_t stamp = 0;
   uint8_t* base = c.base;
   int n = dv_cell_runs(c.cx0, c.cy0, c.w, c.h, table,
-                       [base, &stamp](int32_t x, int32_t y) { return g_game.cell(base, SOLID_READ, x, y, &stamp); },
+                       dv_reader(base, SOLID_READ, CellReader::kMost),
                        runs, max);
   memcpy(dst, runs, sizeof(int32_t) * 4 * (size_t)n);
   free(runs);

@@ -2,7 +2,7 @@
 
   .venv/Scripts/python.exe -I tools/modloader/test_dlcdiag.py
 Package files are stand-ins (dlcdiag.package_info is given a map from file name to package number); one check reads a
-real DLC file from recomps/wrexxial/game/dlc when it is there (read only).
+real DLC file from recomps/gamefiles/dlc when it is there (read only).
 """
 import glob
 import os
@@ -16,6 +16,7 @@ ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
 from hodlib import dlcdiag, gamepaths  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 import test_longdlcnames as t  # noqa: E402  (make_game, package)
 
 ok = fails = 0
@@ -62,7 +63,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="dlcdiag_")
     dlcdiag.package_info = fake_info
     real_roots = gamepaths.default_content_roots   # (this PC's own Documents\harmonyrecomp stays out of the test)
-    gamepaths.default_content_roots = lambda: [os.path.join(tmp, "no-default")]
+    gamepaths.default_content_roots = lambda exe=None: [os.path.join(tmp, "no-default")]
     try:
         for n in (1, 2, 3, 4, 7, 11, 28, 29):
             NUMS[name(n)] = n
@@ -195,7 +196,7 @@ def main():
         dlcdiag.package_info = real_info
         gamepaths.default_content_roots = real_roots
         shutil.rmtree(tmp, ignore_errors=True)
-    real = sorted(glob.glob(os.path.join(ROOT, "recomps", "wrexxial", "game", "dlc", "9CF520072EB8FA1F1BFFAE7F2C4CC375043CDA9658")))
+    real = sorted(glob.glob(os.path.join(gamefiles.GAME, "dlc", "9CF520072EB8FA1F1BFFAE7F2C4CC375043CDA9658")))
     if real:   # (a real package, read only: its number and title from its file table and header)
         n, title = dlcdiag.package_info(real[0])
         check(n == 2 and title, "real Legion package reads as package 2 (%r, %r)" % (n, title))

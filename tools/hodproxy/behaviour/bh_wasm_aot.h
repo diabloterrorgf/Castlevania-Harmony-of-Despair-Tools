@@ -28,19 +28,20 @@ namespace bh {
 static const uint32_t kAotStackBytes = 64u << 10;        // WAMR's exec_env stack (AOT frames live on the native stack)
 static const size_t kAotNativeBytes = 128u << 10;        // native stack the AOT code may use per entry
 static const size_t kAotMaxBytes = 16u << 20;            // a dev .aot file
-static const int kAotMaxImports = 256;
 
 struct AotImp {
   M3RawCall fn;
   uint8_t nargs;
   bool ret;
 };
-static AotImp g_aot_imps[kAotMaxImports];
-static NativeSymbol g_aot_syms[kAotMaxImports];
-static char g_aot_sigs[kAotMaxImports][40];
+typedef char AotSig[40];   // (a signature as WAMR writes it: wm_aot_sig refuses a longer one)
+// One entry per import of g_wasm_imps, made once by wm_aot_init_locked and kept: WAMR holds pointers into them
+static AotImp* g_aot_imps;
+static NativeSymbol* g_aot_syms;
+static AotSig* g_aot_sigs;
 static SRWLOCK g_aot_lock = SRWLOCK_INIT;
 static int g_aot_state;   // 0 not tried, 1 ready, -1 failed (under g_aot_lock)
-static wchar_t g_aot_dir[MAX_PATH];
+static wchar_t g_aot_dir[1100];
 
 static size_t bh_wasm_mem_size(IM3Runtime rt, const void* mem) {
   WasmMod* wm = (WasmMod*)m3_GetUserData(rt);
@@ -95,7 +96,11 @@ static bool wm_aot_init_locked() {
   if (g_aot_state) return g_aot_state > 0;
   if (!g_wasm_imps) return false;   // (no import table published yet: not a failure, try again at the next load)
   g_aot_state = -1;
-  if (g_wasm_nimps <= 0 || g_wasm_nimps > kAotMaxImports) return false;
+  if (g_wasm_nimps <= 0) return false;
+  g_aot_imps = (AotImp*)calloc((size_t)g_wasm_nimps, sizeof *g_aot_imps);
+  g_aot_syms = (NativeSymbol*)calloc((size_t)g_wasm_nimps, sizeof *g_aot_syms);
+  g_aot_sigs = (AotSig*)calloc((size_t)g_wasm_nimps, sizeof *g_aot_sigs);
+  if (!g_aot_imps || !g_aot_syms || !g_aot_sigs) return false;
   for (int i = 0; i < g_wasm_nimps; i++) {
     AotImp& a = g_aot_imps[i];
     a.fn = g_wasm_imps[i].fn;
@@ -144,11 +149,11 @@ static void wm_aot_release(WasmMod* wm) {
 static bool aot_tier_ready(Mod& m) {
   AcquireSRWLockExclusive(&g_aot_lock);
   if (!g_aot_dir[0] && g_aot_state == 0) {
-    DWORD n = GetEnvironmentVariableW(L"HOD_WASM_AOT_DIR", g_aot_dir, MAX_PATH);
-    if (n >= MAX_PATH - 40)   // (its files' names need 40 more characters: the tier off, said once)
+    DWORD n = GetEnvironmentVariableW(L"HOD_WASM_AOT_DIR", g_aot_dir, _countof(g_aot_dir));
+    if (n >= _countof(g_aot_dir) - 40)   // (its files' names need 40 more characters: the tier off, said once)
       mod_log(m, "AOT: HOD_WASM_AOT_DIR is %lu characters, longer than %d: the compiled tier is off, mods run on "
-              "wasm3", (unsigned long)n, MAX_PATH - 41);
-    if (!n || n >= MAX_PATH - 40) g_aot_dir[0] = 0;
+              "wasm3", (unsigned long)n, (int)_countof(g_aot_dir) - 41);
+    if (!n || n >= _countof(g_aot_dir) - 40) g_aot_dir[0] = 0;
     if (!g_aot_dir[0]) g_aot_state = -1;   // (no flag: never again)
   }
   bool ready = g_aot_dir[0] && wm_aot_init_locked();
@@ -159,7 +164,7 @@ static bool aot_tier_ready(Mod& m) {
 // HOD_WASM_AOT_DIR\<key>.aot when <key>.aot.fnv matches it: malloc'd bytes (*alen), or null with *why. No .aot yet:
 // the injected copy (prepped) goes beside it as <key>.wasm, for wamr\make_aot.py.
 static uint8_t* aot_read_key(uint64_t key, const uint8_t* prepped, uint32_t plen, size_t* alen, const char** why) {
-  wchar_t path[MAX_PATH + 48], hpath[MAX_PATH + 48];
+  wchar_t path[1300], hpath[1300];
   _snwprintf_s(path, _countof(path), _TRUNCATE, L"%s\\%016llx.aot", g_aot_dir, (unsigned long long)key);
   _snwprintf_s(hpath, _countof(hpath), _TRUNCATE, L"%s\\%016llx.aot.fnv", g_aot_dir, (unsigned long long)key);
   size_t hlen = 0;
@@ -167,7 +172,7 @@ static uint8_t* aot_read_key(uint64_t key, const uint8_t* prepped, uint32_t plen
   uint8_t* hs = wm_aot_read(hpath, 64, &hlen);
   uint8_t* aot = hs ? wm_aot_read(path, kAotMaxBytes, alen) : nullptr;
   if (!aot) {
-    wchar_t wpath[MAX_PATH + 48];
+    wchar_t wpath[1300];
     _snwprintf_s(wpath, _countof(wpath), _TRUNCATE, L"%s\\%016llx.wasm", g_aot_dir, (unsigned long long)key);
     HANDLE h = CreateFileW(wpath, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h != INVALID_HANDLE_VALUE) {

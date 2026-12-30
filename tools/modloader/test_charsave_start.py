@@ -65,6 +65,14 @@ def main():
         ml.remap_saves(cfg, [])
         with open(save, "rb") as f:
             check(cs.read_rows(f.read(), 12) == nathan, "Nathan on: his progress back byte for byte")
+        # An OpenHoD seatless start (T-recomp-fork-uuid-char-seatless): no seat-row move, the rows at 12-15 stay for the
+        # fork's adoption of rows saved before OHCR (seatless review r2 MAJOR: the mover zeroed them)
+        from hodlib import charmodules
+        ml.HODMODS.start_seats = charmodules.SeatlessSeats()
+        ml.remap_saves(cfg, [])
+        with open(save, "rb") as f:
+            check(cs.read_rows(f.read(), 12) == nathan, "seatless start: seat 12's rows left in the save")
+        ml.HODMODS.start_seats = seats({charseats.NATHAN: 12})
         # Numbers that can't be read, with a character seated: refused (the rows would not move).
         real_cn = sr.current_numbers
 

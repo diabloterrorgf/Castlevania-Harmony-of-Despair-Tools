@@ -478,7 +478,7 @@ static size_t build_vertices(const List& l, int bw, int bh, const Cam* cam) {
   static SetEntry* sets[kListTexts];
   double pic_x, pic_y, pic_w, pic_h;   // (texts sized by the game picture's height: screen space is a view of it)
   picture(cam, bw, bh, &pic_x, &pic_y, &pic_w, &pic_h);
-  sets_for(l, (int)std::lround(pic_h), sets);   // (first: it may make the atlas, which the solid quads' white texels are in)
+  sets_for(l, (int)std::lround(screen_area_h(pic_w, pic_h)), sets);   // (first: it may make the atlas, which the solid quads' white texels are in)
   const float wu = 1.0f / kAtlasW, wv = g_atlas_h ? 1.0f / g_atlas_h : 0;
   const float su[4] = {0.5f * wu, 1.5f * wu, 1.5f * wu, 0.5f * wu}, sv[4] = {0.5f * wv, 0.5f * wv, 1.5f * wv, 1.5f * wv};
   for (int i = 0; i < l.nq; i++) {

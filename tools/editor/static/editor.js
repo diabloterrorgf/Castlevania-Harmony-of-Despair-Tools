@@ -85,7 +85,7 @@ const UNUSED_GROUP = "Not used by the game's stages (tried in game)";
 // game reads 0x10 without 0x20 as nothing), are half and quarter blocks when the Enhanced Level Editor Features game mod runs
 // (the HoD proxy's own floor, wall and ceiling checks). A level offers them only with its setting on (collision_ext),
 // and such a level needs that game mod. [code, name, solid part: x0, y0, x1, y1 in px of the 16 px cell]
-const EXT_GROUP = 'Extended collision (half and quarter blocks: needs the game mod)';
+const EXT_GROUP = 'Extended collision (half and quarter blocks)';
 const TL_MIN = 3, TL_MAX = 99, TL_DEFAULT = 30, TL_SHORT = 10;   // (Custom time limit, minutes: hodlib/stagetime.py)
 const EXT_SHAPES = [
   [0x11, 'Half block, left', 0, 0, 8, 16], [0x12, 'Half block, right', 8, 0, 16, 16],
@@ -125,7 +125,7 @@ const COLLISION = [
       [0x07, 'Solid 0x07 (never hurts)', '#e0a040', 'Tried in game: a solid block like 0x03; its hazard bit never hurts']]
     .map(([v, n, c, h]) => [v, n, c, UNUSED_GROUP, h]),
   ...EXT_SHAPES.map(([v, n]) => [v, n, '#e05a40', EXT_GROUP, `${n}: solid on its part of the cell (you stand on it, it is a wall and a ceiling there). ` +
-    'Needs the Enhanced Level Editor Features game mod (Level settings: Extended collision); the game alone treats it as another code']),
+    'Turn Extended collision on in Level settings (in a game other than OpenHoD it also needs the game mod Enhanced Level Editor Features)']),
 ];
 // Help shown in a row's tooltip (the 5th field of a COLLISION entry).
 const COLL_HELP = Object.fromEntries(COLLISION.filter((e) => e[4]).map((e) => [e[0], e[4]]));
@@ -168,7 +168,7 @@ const COLL_DEFAULT = Object.fromEntries(COLLISION.map((e) => [e[0], e[1]]));
 // The rarely used groups start folded (click a group's heading); which groups are open is kept in this browser.
 const COLL_FOLDS = new Set(['Slopes over 4 cells (left cell first)', 'Slopes with water in the open part', UNUSED_GROUP]);
 // A row's tooltip: its help, a slope's shape, the built-in name when renamed.
-const collTip = (v, custom) => (COLL_HELP[v] ? COLL_HELP[v] + '. ' : '') + (SLOPE[v] ? slopeHelp(v) + '. ' : '') +
+const collTip = (v, custom) => (COLL_HELP[v] ? hostWords(COLL_HELP[v]) + '. ' : '') + (SLOPE[v] ? slopeHelp(v) + '. ' : '') +
   (custom ? `Built-in name: ${COLL_DEFAULT[v]}. ` : '') + 'Double-click to rename';
 let collOpen = [];
 try { collOpen = JSON.parse(localStorage.getItem('hod-coll-open') || '[]'); } catch (e) { collOpen = []; }
@@ -183,12 +183,13 @@ const S = {
   index: null, project: null, mode: 'normal', tool: 'stamp', lastPaint: 'stamp',
   zoom: 1, ox: 0, oy: 0, sel: null, linkFrom: null,
   collValue: 0x03, roomValue: 1, brush: null, pick: null,
-  atlases: {}, chunks: new Map(), far: null, undo: [], redo: [], dirty: false,
+  atlases: {}, chunks: new Map(), far: null, undo: [], redo: [], histLast: null, dirty: false,
   src: { key: null, meta: null, fg: null, bg: null, hit: null, img: null, zoom: 0.25, ox: 0, oy: 0, sel: null },
 };
 
 // ---------------------------------------------------------------- utilities
 function status(msg, isError) {
+  msg = hostWords(msg);
   const el = $('status');
   el.textContent = msg;
   el.title = msg;
@@ -209,6 +210,7 @@ async function api(path, opts) {
     }
   }
   const j = await r.json().catch(() => ({ error: 'HTTP ' + r.status }));
+  if (j.error) msRuntime.saw(j.message || j.error);
   if (!r.ok || j.error) throw Object.assign(new Error(j.message || j.error || 'HTTP ' + r.status), { code: j.error });
   return j;
 }
@@ -250,7 +252,7 @@ function pkgName(n) {
 function place() { return S.project[S.mode]; }
 // The Survival layer (hodlib/survivalarena.py, docs/research/SURVIVAL_STAGES.md 3-4): a level's optional placements
 // "survival" and "survival_hard", built as the package's survival_set.dat and survival_set_hard.dat. With them the
-// installed chapter is a Survival arena (the Survival arena game mod plays it in Survival). Edited like a difficulty:
+// installed chapter can be chosen in the game's Survival mode (docs/research/SURVIVAL_CHAPTERS.md). Edited like a difficulty:
 // pick Survival or Survival (Hard) next to Normal/Hard. Every list of a level's placements counts them (placeModes).
 const SURVIVAL_MODES = ['survival', 'survival_hard'], PLACE_MODES = ['normal', 'hard', ...SURVIVAL_MODES];
 const SURVIVAL_STARTS = 6;   // (the lobby takes 6 players; the game's own files place 6)
@@ -289,13 +291,18 @@ function tilesetIndex(key) {
   if (i < 0) { S.project.tilesets.push(key); i = S.project.tilesets.length - 1; ensureAtlas(key).catch(() => {}); }
   return i;
 }
+// The tileset's pictures, or null while they load (a missing one is asked for; a failed one again after a pause).
+function readyAtlas(key) {
+  const a = S.atlases[key];
+  if (!a) { if (key) ensureAtlas(key).catch(() => {}); return null; }
+  if (a.failed) { if (Date.now() - a.failed > 10000) { a.failed = 0; ensureAtlas(key, true).catch(() => {}); } return null; }
+  return a.ready ? a : null;
+}
 function drawTile(ctx, v, dx, dy, size, tilesets) {
   if (!v) return;
   const ts = (v >>> 24) - 1, isBg = (v & 0x800000) !== 0, tile = v & 0x7FFFFF;
-  const key = (tilesets || S.project.tilesets)[ts], a = S.atlases[key];
-  if (!a) { if (key) ensureAtlas(key).catch(() => {}); return; }
-  if (a.failed) { if (Date.now() - a.failed > 10000) { a.failed = 0; ensureAtlas(key, true).catch(() => {}); } return; }
-  if (!a.ready) return;
+  const a = readyAtlas((tilesets || S.project.tilesets)[ts]);
+  if (!a) return;
   const im = isBg ? a.bg : a.fg;
   ctx.drawImage(im, (tile % ATLAS_COLS) * CELL, Math.floor(tile / ATLAS_COLS) * CELL, CELL, CELL, dx, dy, size, size);
 }
@@ -374,7 +381,10 @@ function uuidV5(parent, name) {   // name-based, under a parent uuid (identity._
 // A custom enemy's uuid: v5(level uuid, "enemy/<local id>") (identity.migrate_level_enemy). Always this, worked out
 // again at each open and save: a copy of the level (new uuid) gives its enemies new ones, and an older editor that
 // drops the key on save (it rebuilds custom enemies from the keys it knows) loses nothing.
+// The exception: one its author called the same as an enemy of another level ("same_as": {uuid, name}) has that one's.
 const ceUuidOf = (levelUuid, id) => uuidV5(levelUuid, 'enemy/' + id);
+const ceSameAs = (c) => refOf(c && c.same_as);   // (identity.same_as)
+const ceUuid = (levelUuid, c) => (ceSameAs(c) || { uuid: ceUuidOf(levelUuid, c.id) }).uuid;   // (identity.level_enemy_uuid)
 // {uuid, name} reference (identity.ref / read_ref): the reference cleaned, or null.
 function refOf(v, max = 80) { const u = v && typeof v === 'object' ? uuidOf(v.uuid) : ''; return u ? { uuid: u, name: String(typeof v.name === 'string' ? v.name : '').slice(0, max) } : null; }
 // Fill in what the level's identity keys need (open, save): its uuid, each custom enemy's, a library link's uuid (from
@@ -384,7 +394,9 @@ function identityFill(p) {
   p.uuid = uuidOf(p.uuid) || uuidV4();
   const bases = new Map(((S.index && S.index.custom_enemy_bases) || []).map((b) => [b.name, b]));
   for (const c of p.custom_enemies || []) {
-    c.uuid = ceUuidOf(p.uuid, c.id);
+    const was = uuidOf(c.uuid);
+    c.uuid = ceUuid(p.uuid, c);
+    if (was && was !== c.uuid) scriptUuid(p, was, c.uuid);   // (a copy of the level: its script means the copy's enemy)
     if (c.library && !c.library.uuid && CE.lib) {
       const e = (CE.lib.enemies || []).find((x) => x.id === c.library.id && !x.error && uuidOf(x.uuid));
       if (e) Object.assign(c.library, { uuid: uuidOf(e.uuid), name: String(e.name || '').slice(0, 80) });
@@ -426,20 +438,36 @@ function extCells(p) { let n = 0; for (const e of shapesUsed(p).values()) n += e
 // Tiles or a parallax background from the player's own ROMs (format 11, sharepack._rom_used)
 const romUsed = (p) => !!(p && (p.far_rom || (p.tilesets || []).some((k) => k.startsWith('custom:') &&
   (S.customTilesets || []).some((c) => c.name === k.slice(7) && c.rom))));
-function levelFormatOf(p) { return hitIsWide(p.hit) ? 12 : romUsed(p) ? 11 : ptUsed(p) ? 10 : shapesForSave(p) ? 9 : extCells(p) ? 8 : ownWallsUsed(p) || ceOwnUsed(p) ? 7 : ceNewerKinds(p) ? 6 : ceNewKinds(p) ? 5 : hasSpawners(p) ? 4 : (p.custom_enemies && p.custom_enemies.length) ? 3 : 2; }
+// 16: an enemy with a module of its own that names no guest address (made for OpenHoD): an older editor drops it on load.
+// Keep in step with hodlib/sharepack.py's _addressless_enemies.
+const ceAddressless = (p) => ((p || {}).custom_enemies || []).some((c) => [c && c.clone, c && c.base === 'own' && c.own].some((m) => m && typeof m === 'object' && (m.image_base === undefined || m.image_base === null)));
+// 17: an enemy made from scratch with its whole description and script ("own": {"def"}: hodlib/scriptenemies.py): an older
+// editor would drop them on save. Keep in step with hodlib/sharepack.py's _level_format.
+const ceScripted = (p) => ((p || {}).custom_enemies || []).some((c) => c && c.base === 'own' && c.own && c.own.def && typeof c.own.def === 'object');
+// 18: an enemy that is the same as another level's ("same_as"): an older editor would drop that on save. Keep in step with
+// hodlib/sharepack.py's _same_enemies.
+const ceSameUsed = (p) => ((p || {}).custom_enemies || []).some((c) => ceSameAs(c));
+// (things to pick up, throw and break, hodlib/things.py used: the level's setting, or an enemy that is one)
+const ceThing = (c) => !!(c && c.own && (c.own.thing === true || (c.own.def && c.own.def.own && c.own.def.own.object)));
+const thingsUsed = (p) => p.pick_up_things === true || ((p || {}).custom_enemies || []).some(ceThing);
+function levelFormatOf(p) { return p.missing_pieces ? 23 : thingsUsed(p) ? 22 : nextChapterOf(p) ? 20 : p.skeletons_go_on === true ? 19 : ceSameUsed(p) ? 18 : ceScripted(p) ? 17 : ceAddressless(p) ? 16 : bossRoomsOf(p).length ? 15 : levelScriptOf(p).trim() ? 14 : cellShapesForSave(p) ? 13 : hitIsWide(p.hit) ? 12 : romUsed(p) ? 11 : ptUsed(p) ? 10 : shapesForSave(p) ? 9 : extCells(p) ? 8 : ownWallsUsed(p) || ceOwnUsed(p) ? 7 : ceNewerKinds(p) ? 6 : ceNewKinds(p) ? 5 : hasSpawners(p) ? 4 : (p.custom_enemies && p.custom_enemies.length) ? 3 : 2; }
 // What a save writes: this editor's own number for what the level holds, or a newer editor's number (it keeps what it
 // did not understand).
 function savedFormat(p) { return (p.format | 0) > levelFormat() ? p.format | 0 : levelFormatOf(p); }
-function serializeProject(asDraft = false) {
+function serializeProject(asDraft = false, rows = null) {   // (rows: the shape rows found already, for a level without its three layers)
   const p = S.project;
   identityFill(p);
-  const out = hitToSave(p.hit, Object.assign({}, p, { fg: b64FromTyped(p.fg), bg: b64FromTyped(p.bg) }));
+  const out = Object.assign({}, p);
+  if (!rows) hitToSave(p.hit, Object.assign(out, { fg: b64FromTyped(p.fg), bg: b64FromTyped(p.bg) }));
+  else for (const k of ['fg', 'bg', 'hit', 'hit32']) delete out[k];
   if (!out.far_image) delete out.far_image;
   if (!out.far_rom) delete out.far_rom;
   // (the shape table: one row per (room, code) cells use; none for a level without shapes or with only the six
   // default ones, which then saves as before)
-  const cs = shapesForSave(p);
+  const cs = rows ? shapeRowsDone(rows) : shapesForSave(p);
   if (cs) out.collision_shapes = cs; else delete out.collision_shapes;
+  const cc = cellShapesForSave(p);   // (OpenHoD's per-cell shapes, more than 16 in a room: [[index, mod, shape]])
+  if (cc) out.collision_shape_cells = cc; else delete out.collision_shape_cells;
   // (a level from a newer editor keeps its higher format number: this editor kept what it did not understand)
   out.format = asDraft ? (p.format | 0) || 1 : savedFormat(p);   // (a draft is not a save)
   // (spawner_x 'px': spawner x in plain pixels as the game reads it, and nothing in doubt: see levelCompatNotes; a level
@@ -484,7 +512,7 @@ function levelCompatNotes(json) {
     }
     const chests = [];
     for (const mode of PLACE_MODES) for (const g of (json[mode] && json[mode].gimmicks) || []) {
-      if (String(g.name).replace(/^\++/, '') === 'treasureBox' && String(g.params || '').length > 32) chests.push(`${g.x},${g.y & 0x3FFF}${modeTag(mode)}`);
+      if (String(g.name).replace(/^\++/, '') === 'treasureBox' && String(g.params || '').length > 32) chests.push(`${GY(g.x)},${GY(g.y)}${modeTag(mode)}`);
     }
     if (chests.length) {
       out.push({ sev: 'warn', msg: `Chest loot: each item's number is its chance out of 1000, as the game reads it (earlier versions showed it as a share of the total). ` +
@@ -505,11 +533,25 @@ function levelCompatNotes(json) {
 }
 // A level file comes from disk, a share pack or a .hodchapter: give every field the editor shows the type it should
 // have (a crafted file could otherwise put markup into the page), and leave out objects with impossible names.
+// It never cuts a list to what the game takes (B-le-open-cuts-level: saving then lost the rest): capNotes, in the level
+// check, says what is too many.
 // Returns how many objects were left out.
 const OBJ_NAME_RE = /^(\+{0,8}[A-Za-z0-9_.\-]{1,40}|@[A-Za-z0-9]{1,12})$/;   // (@id: one of the level's custom enemies)
-// The editor's caps (tools/hodlib/toolcaps.py; /api/index "caps"): the Wrex / proxy numbers.
-const CAPS = { music_zones: 64, chest_pools: 100, chest_pool_items: 100, patrol_paths: 64, patrol_links: 512, own_wall_pictures: 32 };
+// Caps that depend on the game build (tools/hodlib/toolcaps.py; /api/index "caps"): the Wrex / proxy numbers until the
+// server says the game is an OpenHoD build, whose caps are higher (T-recomp-fork-limit-tool-caps).
+const CAPS = { music_zones: 64, chest_pools: 100, chest_pool_items: 100, patrol_paths: 64, patrol_links: 512, own_wall_pictures: 32,
+  path_points: 32, gate_id: 255, all_path_links: 4096, boss_rooms: 256, level_side: 512, level_cells: 512 * 512 };
+// (the server's null: the game has no such limit)
+const setCaps = (caps) => { for (const [k, v] of Object.entries(caps || {})) CAPS[k] = v === null ? Infinity : v; };
 // (level pools: items in one, pools in a level; see "chest pools"; the music zones' cap is CAPS.music_zones)
+// The game the level is built for (/api/index "target"), named in every message about one of its limits.
+const targetGame = () => (S.index && S.index.target && S.index.target.name) || 'this game';
+// Whether Enhanced Level Editor Features is part of the game the tools are set to (hodlib/builtinmods.py): then no level
+// "needs the game mod", and the texts leave it out. elefNeed(text): the text, '' there.
+const elefBuiltIn = () => !!((((S.index || {}).game_mods || {})['collision-shapes']) || {}).built_in;
+const elefNeed = (text) => (elefBuiltIn() ? '' : text);
+const onOpenHoD = () => !!(S.index && S.index.target && S.index.target.openhod);
+hostIsOpenHoD = onOpenHoD;   // (hostwords.js)
 // An enemy made from scratch's own projectiles' names for the level (as hodlib/enemylib._own_entry and
 // hodlib/scratch/ownkind.clean: 1-8 different names, SHOT_NAME_RE; the library's {name, ...} or the level's names),
 // or null for none or damaged ones (the server refuses those: the level then keeps none).
@@ -537,8 +579,8 @@ function sanitizeProject(json) {
   if (json.music_zones !== undefined) {   // (music zones: tools/hodlib/musiczones.py clean_zones; a bad one is left out)
     const raw = Array.isArray(json.music_zones) ? json.music_zones : [];
     const zs = raw.filter((z) => z && typeof z === 'object' && ['x', 'y', 'w', 'h'].every((k) => Number.isInteger(z[k])) &&
-      z.x >= 0 && z.y >= 0 && z.w > 0 && z.h > 0 && z.x + z.w <= 0x4000 && z.y + z.h <= 0x4000 &&
-      typeof z.cue === 'string' && /^[A-Za-z0-9_]{1,31}$/.test(z.cue)).slice(0, CAPS.music_zones).map((z) => ({ x: z.x, y: z.y, w: z.w, h: z.h, cue: z.cue }));
+      z.x >= 0 && z.y >= 0 && z.w > 0 && z.h > 0 && z.x + z.w <= 0x10000 && z.y + z.h <= 0x10000 &&   // (musiczones.MAX_PX)
+      typeof z.cue === 'string' && /^[A-Za-z0-9_]{1,31}$/.test(z.cue)).map((z) => ({ x: z.x, y: z.y, w: z.w, h: z.h, cue: z.cue }));
     dropped += raw.length - zs.length;
     if (zs.length) json.music_zones = zs; else delete json.music_zones;
   }
@@ -548,9 +590,20 @@ function sanitizeProject(json) {
   if (json.oneway_stairs !== true || !json.collision_ext) delete json.oneway_stairs;   // (drawn with the Stairs option: needs the game mod)
   const cs = shapesClean(json.collision_shapes);   // (custom collision shapes: shapes.js)
   if (cs) json.collision_shapes = cs; else delete json.collision_shapes;
+  const cc = cellShapesClean(json.collision_shape_cells, (json.width | 0) * (json.height | 0));   // (per-cell shapes: in memory {index: key})
+  if (cc) json.collision_shape_cells = cc; else delete json.collision_shape_cells;
   if (!(Number.isInteger(json.object_memory_mib) && json.object_memory_mib > 0)) delete json.object_memory_mib;   // (worked out again at each save)
   // (Custom time limit: on, or not there; the minutes kept as a whole number, the level check says when out of range)
   if (json.custom_time_limit !== true) delete json.custom_time_limit;
+  if (nextChapterOf(json)) json.next_chapter = nextChapterOf(json); else delete json.next_chapter;   // (hodlib/nextchapter.py: {uuid, name}, or not there)
+  if (json.skeletons_go_on !== true) delete json.skeletons_go_on;   // (hodlib/skeletons.py: on, or not there)
+  if (json.pick_up_things !== true) delete json.pick_up_things;   // (hodlib/things.py: the same)
+  if (json.boss_rooms !== undefined) {   // (boss rooms: tools/hodlib/bossrooms.py clean_entries; a bad one is left out)
+    const br = cleanBossRooms(json.boss_rooms);
+    if (br.length) json.boss_rooms = br; else delete json.boss_rooms;
+  }
+  delete json.boss_rooms_game;   // (worked out by the install)
+  if (typeof json.level_script !== 'string' || !json.level_script.trim()) delete json.level_script;   // (OpenHoD level script: text, or not there)
   if (json.time_limit_minutes !== undefined) json.time_limit_minutes = Math.max(0, Math.min(999, int(json.time_limit_minutes, TL_DEFAULT)));
   for (const k of ['created_with', 'saved_with']) {   // {tool, version}: short strings, or gone
     const s = json[k];
@@ -583,9 +636,11 @@ function sanitizeProject(json) {
   // Bases: a DLC enemy (DLL_…) or a base-game one (zombi, armc02…), as the server lists them (custom_enemy_bases);
   // before the list is here, the names hodlib/customenemies.check_project can accept (its BASES and BASE_GAME).
   const ceBases = new Set(((S.index && S.index.custom_enemy_bases) || []).map((b) => b.name));
+  // (a clone or an enemy made from scratch without an image_base: made for OpenHoD, customenemies.clone_base)
+  const ceNoBase = (m) => m.image_base === undefined || m.image_base === null;
   // (made from scratch: base "own" with its game name and guest address, hodlib/scratch/ownkind.py; its build is in the
   // module store)
-  const ceOwnOk = (c) => c.base === 'own' && c.own && typeof c.own === 'object' && /^DLL_[A-Za-z0-9]{5}$/.test(String(c.own.name)) && /^0x[0-9A-Fa-f]{1,8}$/.test(String(c.own.image_base));
+  const ceOwnOk = (c) => c.base === 'own' && c.own && typeof c.own === 'object' && /^DLL_[A-Za-z0-9]{5}$/.test(String(c.own.name)) && (ceNoBase(c.own) || /^0x[0-9A-Fa-f]{1,8}$/.test(String(c.own.image_base)));
   const ceBaseOk = (b) => typeof b === 'string' && b !== 'own' && (/^DLL_\w{1,16}$/.test(b) || (ceBases.size ? ceBases.has(b) : /^[A-Za-z0-9_]{1,6}$/.test(b)));
   json.custom_enemies = (Array.isArray(json.custom_enemies) ? json.custom_enemies : []).filter((c) => c && typeof c === 'object' &&
     typeof c.id === 'string' && /^[A-Za-z0-9]{1,12}$/.test(c.id) && !ceSeen.has(c.id.toLowerCase()) && ceSeen.add(c.id.toLowerCase()) && (ceBaseOk(c.base) || ceOwnOk(c)))
@@ -597,6 +652,8 @@ function sanitizeProject(json) {
       }
       if (Array.isArray(c.resist) && c.resist.length === 11) o.resist = c.resist.map((v) => Math.max(-100, Math.min(100, int(v))));   // (else the base's)
       if (typeof c.portrait === 'string' && /^[A-Za-z0-9_\- .]{1,64}\.(png|jpg|jpeg)$/i.test(c.portrait)) o.portrait = c.portrait;
+      const same = ceSameAs(c); if (same) o.same_as = same;   // (the same enemy as another level's)
+      if (c.can_grab === 'yes' || c.can_grab === 'no') o.can_grab = c.can_grab;   // (the Enemy Maker's "Can be grabbed"; no key: the default)
       // its own gravity (the Enemy Maker's; hodlib/customenemies.clean_gravity checks it again: a module or a base-game one only)
       if (typeof c.gravity === 'number' && Number.isFinite(c.gravity) && c.gravity >= 0.25 && c.gravity <= 3 && c.gravity !== 1) o.gravity = Math.round(c.gravity * 100) / 100;
       // From the enemy library (the Enemy Maker); a clone has a module of its own and its own look.
@@ -615,22 +672,28 @@ function sanitizeProject(json) {
           JSON.stringify(x.rom).length <= 2048;
         const sn = c.sounds.filter((x) => x && typeof x === 'object' && /^[A-Za-z0-9_][A-Za-z0-9_ \-]{0,23}$/.test(String(x.name)) &&
           (romSnd(x) || /^[A-Za-z0-9_\-]{1,60}\.wav$/.test(String(x.file))))
-          .map((x) => (romSnd(x) ? { name: String(x.name), rom: JSON.parse(JSON.stringify(x.rom)) } : { name: String(x.name), file: String(x.file) }));
+          .map((x) => Object.assign(romSnd(x) ? { name: String(x.name), rom: JSON.parse(JSON.stringify(x.rom)) } : { name: String(x.name), file: String(x.file) },
+            x.heard === 'everywhere' ? { heard: 'everywhere' } : {}));   // (no key: it fades with the distance)
         if (sn.length === c.sounds.length) o.sounds = sn;
       }
       const ib = c.clone && typeof c.clone === 'object' && Number.isInteger(c.clone.image_base) && c.clone.image_base > 0 && c.clone.image_base <= 0xFFFFFFFF
         ? '0x' + c.clone.image_base.toString(16).toUpperCase().padStart(8, '0') : String(c.clone && c.clone.image_base);   // (the server takes a number too)
       if (ceOwnOk(c)) {   // made from scratch: its name and address; its AI only "only my AI" (aicomp checks it when building)
-        o.own = { name: String(c.own.name), image_base: String(c.own.image_base) };
+        o.own = { name: String(c.own.name) };
+        if (!ceNoBase(c.own)) o.own.image_base = String(c.own.image_base);
         const sh = ceOwnShots(c.own.shots);   // (its own projectiles' names: hodlib/scratch/ownkind.clean checks them again)
         if (sh) o.own.shots = sh;
+        if (c.own.thing === true) o.own.thing = true;   // (a thing to pick up, throw and break: hodlib/things.py)
         if (c.own.boss === true) o.own.boss = true;   // (a boss: built into its module; ownkind.stage checks the build)
+        // (the whole enemy as data and script, from a file: kept as it is, hodlib/scriptenemies.clean checks it when building)
+        if (c.own.def && typeof c.own.def === 'object' && !Array.isArray(c.own.def)) o.own.def = JSON.parse(JSON.stringify(c.own.def));
         delete o.gravity;
         if (c.ai && typeof c.ai === 'object' && c.ai.mode === 'replace') {
           try { const t = JSON.stringify(c.ai); if (t.length < 200000) o.ai = JSON.parse(t); } catch (e) { /* dropped */ }
         }
-      } else if (c.clone &&typeof c.clone === 'object' && /^DLL_[A-Za-z0-9]{5}$/.test(String(c.clone.name)) && (String(c.clone.name).slice(4).match(/[A-Za-z]/g) || []).length >= 3 && !['dll_fcaxe', 'dll_fcbat', 'dll_fcskl'].includes(String(c.clone.name).toLowerCase()) && /^0x[0-9A-Fa-f]{1,8}$/.test(ib)) {
-        o.clone = { name: String(c.clone.name), image_base: ib };
+      } else if (c.clone &&typeof c.clone === 'object' && /^DLL_[A-Za-z0-9]{5}$/.test(String(c.clone.name)) && (String(c.clone.name).slice(4).match(/[A-Za-z]/g) || []).length >= 3 && !['dll_fcaxe', 'dll_fcbat', 'dll_fcskl'].includes(String(c.clone.name).toLowerCase()) && (ceNoBase(c.clone) || /^0x[0-9A-Fa-f]{1,8}$/.test(ib))) {
+        o.clone = { name: String(c.clone.name) };
+        if (!ceNoBase(c.clone)) o.clone.image_base = ib;
         if (typeof c.clone.boss === 'boolean') o.clone.boss = c.clone.boss;   // (the stage's boss or not, unlike its base)
         const a = cleanEnemyArt(c.art);
         if (a) o.art = a;
@@ -654,9 +717,9 @@ function sanitizeProject(json) {
   // Level pools (item lists chests are linked to: see "chest pools") and the links; a link to no pool goes.
   const cpSeen = new Set();
   json.chest_pools = (Array.isArray(json.chest_pools) ? json.chest_pools : []).filter((c) => c && typeof c === 'object' &&
-    typeof c.id === 'string' && /^[A-Za-z0-9]{1,12}$/.test(c.id) && !cpSeen.has(c.id) && cpSeen.add(c.id)).slice(0, CAPS.chest_pools)
-    .map((c) => ({ id: c.id, name: String(c.name || c.id).slice(0, 40), items: (Array.isArray(c.items) ? c.items : []).slice(0, CAPS.chest_pool_items).map(uint) }));
-  cpSeen.clear(); for (const c of json.chest_pools) cpSeen.add(c.id);   // (pools past the cap are gone: their links go too)
+    typeof c.id === 'string' && /^[A-Za-z0-9]{1,12}$/.test(c.id) && !cpSeen.has(c.id) && cpSeen.add(c.id))
+    .map((c) => ({ id: c.id, name: String(c.name || c.id).slice(0, 40), items: (Array.isArray(c.items) ? c.items : []).map(uint) }));
+  cpSeen.clear(); for (const c of json.chest_pools) cpSeen.add(c.id);
   for (const mode of PLACE_MODES) {
     for (const g of (json[mode] && json[mode].gimmicks) || []) {
       if (g.pool !== undefined && !(typeof g.pool === 'string' && cpSeen.has(g.pool) && baseName(g.name) === 'treasureBox')) delete g.pool;
@@ -673,9 +736,13 @@ function sanitizeProject(json) {
   if (json.own_walls && typeof json.own_walls === 'object') {
     const ow = {};
     for (const kind of ['ewall', 'bwall']) {
-      ow[kind] = (Array.isArray(json.own_walls[kind]) ? json.own_walls[kind] : []).slice(0, CAPS.own_wall_pictures).map((e) => {
+      ow[kind] = (Array.isArray(json.own_walls[kind]) ? json.own_walls[kind] : []).map((e) => {
         if (!e || typeof e !== 'object' || typeof e.image !== 'string' || !/^[A-Za-z0-9_\- .]{1,64}\.(png|jpg|jpeg)$/i.test(e.image)) return {};
         const out = { image: e.image }, c = e.cells;
+        if (e.stages && typeof e.stages === 'object' && !Array.isArray(e.stages)) {   // (the maker's stages, while it waits for its tiles: ownwalls.py)
+          const st = Object.entries(e.stages).filter(([k, v]) => /^stage\d\d_\d\d$/.test(k) && /^[0-9a-f]{64}$/.test(v)).slice(0, 64);
+          if (st.length) out.stages = Object.fromEntries(st);
+        }
         if (c && typeof c === 'object' && Number.isInteger(c.w) && Number.isInteger(c.h) && c.w >= 1 && c.h >= 1 && c.w <= 64 && c.h <= 64 &&
             typeof c.bg === 'string' && typeof c.fg === 'string' && c.bg.length < 30000 && c.fg.length < 30000) {
           out.cells = { w: c.w, h: c.h, bg: c.bg, fg: c.fg };
@@ -706,8 +773,13 @@ async function openProject(json, file = null) {   // file: {name, id} of the sav
   if (!S.compatNotes.some((n) => n.spawnerX)) json.spawner_x = 'px'; else delete json.spawner_x;   // (drafts and saves say pixels once nothing is in doubt)
   // (what still loads without a uuid, legacy: the server's warnings, levelrefs.no_uuid_notes; in the check until a save
   // writes the UUIDs, user 2026-12-06 "Warn for now")
-  const noUuid = (Array.isArray(json._no_uuid) ? json._no_uuid : []).filter((n) => typeof n === 'string' && n).slice(0, 8);
-  delete json._no_uuid;
+  S.missingState = json._missing_state && typeof json._missing_state === 'object' ? json._missing_state : null;   // (what the server knows of parts it lacks)
+  for (const k of Object.keys(OWNPIC)) if (!OWNPIC[k]) delete OWNPIC[k];   // (one that couldn't be loaded may be there now)
+  S.undrawnWalls = Array.isArray(json._undrawn_walls) ? json._undrawn_walls.filter((v) => typeof v === 'string') : [];
+  S.partsBack = typeof json._parts_back === 'string' ? json._parts_back : '';
+  for (const k of ['_missing_state', '_undrawn_walls', '_parts_back']) delete json[k];
+  const noUuid = [json._rom_notes, json._no_uuid].flatMap((l) => (Array.isArray(l) ? l : [])).filter((n) => typeof n === 'string' && n).slice(0, 8);
+  delete json._no_uuid; delete json._rom_notes;   // (_rom_notes: tilesets that are gone or are others now, tilesets.rom_troubles)
   S.compatNotes.push(...noUuid.map((msg) => ({ sev: 'warn', noUuid: true, msg })));
   const n = json.width * json.height;
   json.fg = typedFromB64(json.fg, Uint32Array, n);
@@ -731,11 +803,12 @@ async function openProject(json, file = null) {   // file: {name, id} of the sav
     const own = json[k] === 'BGM_EX_CASTLE' && ((S.index && S.index.custom_music) || []).find((t) => /^BGM_U_EX_CASTLE_[0-9A-F]{5}$/.test(t.cue));
     if (own) json[k] = own.cue;
   }
+  if ($('dlg-wallpaint').open) { WP.picking = null; WP.dirty = false; view.style.cursor = ''; $('dlg-wallpaint').close(); }   // (it paints a wall of the level before)
   S.project = json;
-  S.sel = null; S.undo = []; S.redo = []; S.chunks.clear(); S.far = null; S.brush = null; S.dirty = false; S.tpSel = null; S.tpEdits = null;
+  S.sel = null; S.undo = []; S.redo = []; S.histLast = null; S.chunks.clear(); S.far = null; S.brush = null; S.dirty = false; S.tpSel = null; S.tpEdits = null;
   collExtFollow();
   S.multi = []; S.recent = []; renderRecent();   // (recent brushes point at this level's tileset slots)
-  S.savedAs = file ? file.name : null; S.savedId = file ? file.id : null;   // known before anything loads (a save may come)
+  S.savedAs = file ? file.name : null; S.savedId = file ? file.id : null; S.savedStamp = (file && file.stamp) || '';   // known before anything loads (a save may come)
   S.saveNote = '';
   S.linkFrom = null; S.slopeFrom = null; S.roomsDirty = true;   // (a slope line's start belongs to one level)
   S.area = null; if ($('area-bar')) $('area-bar').classList.add('hidden');   // selections belong to one level
@@ -771,7 +844,7 @@ function idAskCopy(p, others) {
     if (S.project !== p) return;   // (another level was opened meanwhile)
     if (copy) {   // a level of its own: new uuid (its enemies' follow), new id (the other keeps the old installs)
       p.forked_from = { uuid: p.uuid, name: others[0].slice(0, 80) };
-      p.uuid = uuidV4(); p.id = newId(); p.former_names = []; delete p.same_level_as;
+      newLevelUuid(p); p.id = newId(); p.former_names = []; delete p.same_level_as;
       identityFill(p);
       status(`${p.name} now has its own identity (a copy of ${others[0]}): save to keep it`);
     } else {   // one level in two files: never asked again for these files
@@ -797,11 +870,14 @@ async function saveAsCopy() {
   identityFill(p);
   const oldDraft = draftKey(p);   // (the original's kept changes go into the copy: its draft must not be offered back)
   p.forked_from = { uuid: p.uuid, name: String(p.title || p.name).replace(/\n/g, ' ').slice(0, 80) };
-  p.uuid = uuidV4(); p.id = newId(); p.former_names = []; delete p.same_level_as;
+  newLevelUuid(p); p.id = newId(); p.former_names = []; delete p.same_level_as;
   p.name = name;
+  for (const s of new Set([...S.undo, ...S.redo, S.histLast])) {   // (an undo step holds the name: the copy keeps its own)
+    if (s && s.settings) s.settings = JSON.stringify(Object.assign(JSON.parse(s.settings), { name }));
+  }
   identityFill(p);
-  S.savedAs = null; S.savedId = null;   // (a new file: the original is not renamed)
-  for (const k of new Set([oldDraft, S.draftOf])) if (k && k !== draftKey(p) && !(S.draftOffer && S.draftOffer.key === k)) localStorageRemove(k);
+  S.savedAs = null; S.savedId = null; S.savedStamp = '';   // (a new file: the original is not renamed)
+  for (const k of new Set([oldDraft, S.draftOf])) if (k && k !== draftKey(p) && !(S.draftOffer && S.draftOffer.key === k)) draftDrop(k);
   S.draftOf = null;
   touch(); fillLevelTab(); updateCounts();
   try { await save(); status(`Saved a copy as ${name}: this is the copy, the original keeps its last save`); }
@@ -831,9 +907,9 @@ async function saveWithAsk() {
     identityFill(p);
     const oldDraft = draftKey(p);
     p.forked_from = { uuid: p.uuid, name: String(p.title || p.name).replace(/\n/g, ' ').slice(0, 80) };
-    p.uuid = uuidV4(); p.id = newId(); p.former_names = []; delete p.same_level_as;
+    newLevelUuid(p); p.id = newId(); p.former_names = []; delete p.same_level_as;
     identityFill(p);   // (its enemies' uuids follow)
-    for (const k of new Set([oldDraft, S.draftOf])) if (k && k !== draftKey(p) && !(S.draftOffer && S.draftOffer.key === k)) localStorageRemove(k);
+    for (const k of new Set([oldDraft, S.draftOf])) if (k && k !== draftKey(p) && !(S.draftOffer && S.draftOffer.key === k)) draftDrop(k);
     S.draftOf = null;
     touch(); fillLevelTab(); updateCounts();
     await save();
@@ -858,8 +934,8 @@ async function loadFar() {
 
 // ---------------------------------------------------------------- undo
 const SETTINGS = ['name', 'title', 'titles', 'package', 'chapter', 'stage', 'far', 'far_image', 'far_rom', 'far_fit', 'bgm', 'bgm_boss', 'area', 'flag34', 'boss_room', 'boss_rooms_more',
-                  'custom_enemies', 'enemy_art', 'chest_pools', 'own_walls', 'collision_ext', 'oneway_stairs', 'collision_shapes', 'custom_time_limit', 'time_limit_minutes',
-                  'music_zones'];
+                  'custom_enemies', 'enemy_art', 'chest_pools', 'own_walls', 'collision_ext', 'oneway_stairs', 'collision_shapes', 'collision_shape_cells', 'custom_time_limit', 'time_limit_minutes', 'skeletons_go_on', 'pick_up_things', 'next_chapter',
+                  'music_zones', 'level_script', 'boss_rooms', 'missing_pieces'];
 // The Survival layer in an undo step: both blocks as JSON, or null without a layer.
 function survivalOf(p) { return p.survival ? JSON.stringify({ survival: p.survival, survival_hard: p.survival_hard }) : null; }
 function setSurvival(p, js) {
@@ -869,19 +945,86 @@ function setSurvival(p, js) {
   fillSurvival();
 }
 function settingsOf(p) { const o = {}; for (const k of SETTINGS) o[k] = p[k] === undefined ? null : p[k]; return JSON.stringify(o); }
+// A step keeps the whole level, but shares what did not change with the step next to it: each layer is a list of blocks
+// of 32 x 32 cells (a number: every cell holds it; else a Uint32Array, never written again), and the texts are shared
+// strings. What changed is found by comparing the level with the step it last equalled (S.histLast), so no edit has to
+// say what it touched. At most UNDO_STEPS steps and UNDO_BYTES of changes; past that the oldest go, but the nearest stays.
+const UNDO_STEPS = 60, UNDO_BYTES = 384 * 1048576, HIST_LAYERS = ['fg', 'bg', 'hit'], HIST_TEXTS = ['normal', 'hard', 'settings', 'prefabs', 'survival'];
+const histCount = (w, h) => Math.ceil(w / CHUNK) * Math.ceil(h / CHUNK);
+function histLayer(arr, w, h, was) { return histPart(arr, w, h, was, was ? null : new Array(histCount(w, h)), 0, histCount(w, h)) || was; }
+// Blocks from..to-1. `was`: the blocks of a step of the same size, or null. `out`: the list so far, null while nothing differs from `was`.
+function histPart(arr, w, h, was, out, from, to) {
+  const across = Math.ceil(w / CHUNK);
+  for (let k = from; k < to; k++) {
+    const x0 = (k % across) * CHUNK, y0 = Math.floor(k / across) * CHUNK, bw = Math.min(CHUNK, w - x0), bh = Math.min(CHUNK, h - y0);
+    const first = y0 * w + x0;
+    if (was) {
+      const b = was[k], one = typeof b === 'number';
+      let same = true;
+      for (let y = 0, i = first, j = 0; y < bh && same; y++, i += w) {
+        if (one) { for (let x = 0; x < bw; x++) if (arr[i + x] !== b) { same = false; break; } }
+        else for (let x = 0; x < bw; x++, j++) if (arr[i + x] !== b[j]) { same = false; break; }
+      }
+      if (same) continue;
+      if (!out) out = was.slice();
+    }
+    const v = arr[first];
+    let one = true;
+    for (let y = 0, i = first; y < bh && one; y++, i += w) for (let x = 0; x < bw; x++) if (arr[i + x] !== v) { one = false; break; }
+    if (one) { out[k] = v; continue; }
+    const b = new Uint32Array(bw * bh);
+    for (let y = 0, i = first, j = 0; y < bh; y++, i += w) for (let x = 0; x < bw; x++) b[j++] = arr[i + x];
+    out[k] = b;
+  }
+  return out;
+}
+function histWrite(arr, w, h, b, k) {   // block k of a layer back into the level
+  const across = Math.ceil(w / CHUNK), x0 = (k % across) * CHUNK, y0 = Math.floor(k / across) * CHUNK, bw = Math.min(CHUNK, w - x0), bh = Math.min(CHUNK, h - y0);
+  for (let y = 0, i = y0 * w + x0, j = 0; y < bh; y++, i += w) {
+    if (typeof b === 'number') arr.fill(b, i, i + bw);
+    else for (let x = 0; x < bw; x++) arr[i + x] = b[j++];
+  }
+}
+function histTake() {   // the level as it is now, as a step
+  const p = S.project, last = S.histLast, fits = last && last.w === p.width && last.h === p.height;
+  const s = { w: p.width, h: p.height, roomValue: S.roomValue, bytes: 0, normal: JSON.stringify(p.normal), hard: JSON.stringify(p.hard),
+              settings: settingsOf(p), prefabs: JSON.stringify(p.prefabs || []), survival: survivalOf(p) };
+  if (last) for (const k of HIST_TEXTS) if (s[k] === last[k]) s[k] = last[k];   // (one string in memory)
+  for (const k of HIST_LAYERS) s[k] = histLayer(p[k], s.w, s.h, fits ? last[k] : null);
+  S.histLast = s;
+  return s;
+}
+function histBytes(a, b) {   // what step a holds that its neighbour b does not
+  let n = 0;
+  for (const k of HIST_TEXTS) if (a[k] && a[k] !== b[k]) n += a[k].length;
+  for (const k of HIST_LAYERS) {
+    if (a[k] === b[k]) continue;
+    const near = a.w === b.w && a.h === b.h ? b[k] : [];
+    n += a[k].length * 8;   // (its own list of blocks)
+    for (let i = 0; i < a[k].length; i++) if (a[k][i] !== near[i] && typeof a[k][i] !== 'number') n += a[k][i].byteLength + 200;   // (200: the array object)
+  }
+  return n;
+}
+function histTrim() {
+  if (S.undo.length > UNDO_STEPS) S.undo.shift();
+  let n = 0;
+  for (const l of [S.undo, S.redo]) for (const s of l) n += s.bytes;
+  for (const l of [S.undo, S.redo]) while (n > UNDO_BYTES && l.length > 1) n -= l.shift().bytes;
+}
 // An edit inside an undo step that is already open (loot rows, nudges, drags): the level needs saving again.
 function touch() { S.dirty = true; S.edits = (S.edits || 0) + 1; $('btn-save').classList.add('dirty'); }
 function snapshot() {
   const p = S.project;
+  cellShapesPurge(p);   // (per-cell entries whose cell was painted over go before the step is kept)
   S.roomsUsed = null;   // room numbers in use, counted again by the next room piece
   S.lootSnapFor = null;   // commitLoot sets it again right after its own snapshot
   S.nudging = false; S.nudgeStart = null;   // an arrow-key nudge sets these again right after
   S.multi = [];   // (a multi-selection does not outlive another edit: its indices could move; its own edits set it again)
-  S.undo.push({ fg: p.fg.slice(), bg: p.bg.slice(), hit: p.hit.slice(), w: p.width, h: p.height, roomValue: S.roomValue,
-                normal: JSON.stringify(p.normal), hard: JSON.stringify(p.hard), settings: settingsOf(p), prefabs: JSON.stringify(p.prefabs || []),
-                survival: survivalOf(p) });
-  if (S.undo.length > 60) S.undo.shift();
+  const s = histTake(), before = S.undo[S.undo.length - 1];
+  if (before) before.bytes = histBytes(before, s);
+  S.undo.push(s);
   S.redo = [];
+  histTrim();
   S.dirty = true; S.edits = (S.edits || 0) + 1; $('btn-save').classList.add('dirty');
 }
 function restore(from, to) {
@@ -890,18 +1033,36 @@ function restore(from, to) {
   S.roomsUsed = null;
   S.reach = null; if ($('reach-panel')) $('reach-panel').classList.add('hidden');   // (worked out for the other state)
   S.nudging = false; clearTimeout(S.nudgeEnd);
-  to.push({ fg: p.fg, bg: p.bg, hit: p.hit, w: p.width, h: p.height, roomValue: S.roomValue, normal: JSON.stringify(p.normal),
-            hard: JSON.stringify(p.hard), settings: settingsOf(p), prefabs: JSON.stringify(p.prefabs || []), survival: survivalOf(p) });
+  const now = histTake();
+  now.bytes = histBytes(now, s);
+  to.push(now);
   if (s.roomValue !== undefined) S.roomValue = s.roomValue;   // (a room piece may have moved the room tool's "+ New room")
   // p.tilesets is append-only: brushes and cells keep referring to the same indices.
-  Object.assign(p, { fg: s.fg, bg: s.bg, hit: s.hit, width: s.w, height: s.h,
-                     normal: JSON.parse(s.normal), hard: JSON.parse(s.hard), prefabs: JSON.parse(s.prefabs || '[]') });
+  if (s.w !== p.width || s.h !== p.height) {
+    Object.assign(p, { width: s.w, height: s.h });
+    for (const k of HIST_LAYERS) { p[k] = new Uint32Array(s.w * s.h); s[k].forEach((b, i) => histWrite(p[k], s.w, s.h, b, i)); }
+    S.chunks.clear();
+  } else {   // only the blocks that differ (and only their map pieces are drawn again)
+    const across = Math.ceil(s.w / CHUNK);
+    for (const k of HIST_LAYERS) {
+      if (s[k] === now[k]) continue;
+      for (let i = 0; i < s[k].length; i++) {
+        if (s[k][i] === now[k][i]) continue;
+        histWrite(p[k], s.w, s.h, s[k][i], i);
+        const x = (i % across) * CHUNK, y = Math.floor(i / across) * CHUNK;
+        if (k !== 'hit') invalidate(x, y, x, y);
+      }
+    }
+  }
+  S.histLast = s;
+  histTrim();
+  Object.assign(p, { normal: JSON.parse(s.normal), hard: JSON.parse(s.hard), prefabs: JSON.parse(s.prefabs || '[]') });
   setSurvival(p, s.survival);
   S.tpSel = null; S.tpEdits = null;
   // null marks a setting the project did not have at that point.
   for (const [k, v] of Object.entries(JSON.parse(s.settings))) { if (v === null) delete p[k]; else p[k] = v; }
   const hadSlope = !!S.slopeFrom;
-  S.multi = []; S.sel = null; S.linkFrom = null; S.slopeFrom = null; S.chunks.clear(); S.dirty = true; S.edits = (S.edits || 0) + 1; S.roomsDirty = true;
+  S.multi = []; S.sel = null; S.linkFrom = null; S.slopeFrom = null; S.dirty = true; S.edits = (S.edits || 0) + 1; S.roomsDirty = true;
   if (hadSlope) status('Slope line: click the cell corner where the next slope starts');   // (the line's start went with the undo)
   if (S.area) { S.area = null; renderAreaBar(); }   // the level may have changed size
   fillLevelTab(); loadFar(); renderScript(); showProps(); collExtFollow(); draw();
@@ -923,13 +1084,30 @@ function toLevel(ev) {
   const r = view.getBoundingClientRect(), d = window.devicePixelRatio || 1;
   return { x: S.ox + (ev.clientX - r.left) * d / S.zoom, y: S.oy + (ev.clientY - r.top) * d / S.zoom };
 }
+// The drawn map pieces (S.chunks): canvases of 512 x 512 pixels, 1 MB each, at most PIECES_MAX; the one not shown for the
+// longest time makes room for a new one. A view that needs more than VIEW_PIECES (a large level, zoomed out) is drawn from
+// smaller pictures: detail k = 1-4 shows 2^k x 2^k as many cells a piece, at 8, 4, 2 or 1 pixels a cell.
+const VIEW_PIECES = 512, PIECES_MAX = VIEW_PIECES + 128, DETAIL_MAX = 4;   // (512: a whole level of 512 x 512 cells, both
+// layers, in full detail; the spare ones keep a scrolled view from dropping pieces it is about to draw)
+function pieceUse(key) {
+  const c = S.chunks.get(key);
+  if (c) { S.chunks.delete(key); S.chunks.set(key, c); }   // (the Map's order: the longest unused first)
+  return c;
+}
+function pieceNew(key) {
+  let c = null;
+  while (S.chunks.size >= PIECES_MAX) { const [old, oc] = S.chunks.entries().next().value; S.chunks.delete(old); c = oc; }
+  if (c) { c.stale = null; c.getContext('2d').clearRect(0, 0, c.width, c.height); }
+  else { c = document.createElement('canvas'); c.width = c.height = CHUNK * CELL; }
+  S.chunks.set(key, c);
+  return c;
+}
 function chunkCanvas(layer, cx, cy) {
   const key = `${layer}:${cx}:${cy}`;
-  let c = S.chunks.get(key);
+  let c = pieceUse(key);
   if (c) return c;
   const p = S.project, arr = layer === 'fg' ? p.fg : p.bg;
-  c = document.createElement('canvas');
-  c.width = c.height = CHUNK * CELL;
+  c = pieceNew(key);
   const ctx = c.getContext('2d');
   for (let y = 0; y < CHUNK; y++) {
     const gy = cy * CHUNK + y;
@@ -940,14 +1118,83 @@ function chunkCanvas(layer, cx, cy) {
       drawTile(ctx, arr[gy * p.width + gx], x * CELL, y * CELL, CELL);
     }
   }
-  S.chunks.set(key, c);
   return c;
 }
+// A tileset picture at detail k: each tile CELL >> k pixels wide, the mean of its pixels (tiles never mix).
+function smallTiles(a, isBg, k) {
+  const im = isBg ? a.bg : a.fg, kept = a.small || (a.small = new Map());
+  let l = kept.get(im);
+  if (!l) {
+    const c = document.createElement('canvas');
+    c.width = ATLAS_COLS * CELL; c.height = Math.ceil(im.height / CELL) * CELL;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(im, 0, 0);
+    let src = x.getImageData(0, 0, c.width, c.height).data, w = c.width, h = c.height;
+    l = [null];
+    for (let d = 1; d <= DETAIL_MAX; d++) {
+      const W = w >> 1, H = h >> 1, out = new Uint8ClampedArray(W * H * 4);
+      for (let y = 0, o = 0; y < H; y++) for (let x = 0; x < W; x++, o += 4) {
+        const i = (y * 2 * w + x * 2) * 4, j = i + w * 4, v0 = src[i + 3], v1 = src[i + 7], v2 = src[j + 3], v3 = src[j + 7], al = v0 + v1 + v2 + v3;
+        if (!al) continue;
+        for (let q = 0; q < 3; q++) out[o + q] = (src[i + q] * v0 + src[i + 4 + q] * v1 + src[j + q] * v2 + src[j + 4 + q] * v3) / al;
+        out[o + 3] = al / 4;
+      }
+      l.push(new Uint32Array(out.buffer)); src = out; w = W; h = H;
+    }
+    kept.set(im, l);
+  }
+  return l[k];
+}
+function smallPiece(layer, k, cx, cy) {
+  const key = `${layer}/${k}:${cx}:${cy}`, p = S.project;
+  let c = pieceUse(key);
+  if (c && !c.stale) return c;
+  const span = CHUNK << k, t = CELL >> k, x0 = cx * span, y0 = cy * span;
+  // (after an edit only the part around it, `stale`: cells x0, y0, x1, y1)
+  const part = c ? c.stale : [x0, y0, x0 + span, y0 + span];
+  if (!c) { c = pieceNew(key); S.smallPieces = true; }
+  c.stale = null;
+  const w = (part[2] - part[0]) * t, h = (part[3] - part[1]) * t, whole = w === CHUNK * CELL && h === w;
+  const img = whole && S.smallImage || new ImageData(w, h), to = new Uint32Array(img.data.buffer);
+  if (whole) { if (S.smallImage) to.fill(0); else S.smallImage = img; }   // (one picture for every whole piece: 1 MB each otherwise)
+  const arr = layer === 'fg' ? p.fg : p.bg, sets = new Map(), row = ATLAS_COLS * t;
+  for (let gy = part[1]; gy < Math.min(part[3], p.height); gy++) for (let gx = part[0]; gx < Math.min(part[2], p.width); gx++) {
+    const v = arr[gy * p.width + gx];
+    if (!v) continue;
+    const set = v >>> 23;
+    let px = sets.get(set);
+    if (px === undefined) {
+      const a = readyAtlas(p.tilesets[(v >>> 24) - 1]);
+      px = a ? smallTiles(a, (v & 0x800000) !== 0, k) : null;
+      sets.set(set, px);
+    }
+    if (!px) continue;
+    const tile = v & 0x7FFFFF, o = ((gy - part[1]) * w + gx - part[0]) * t, i = (Math.floor(tile / ATLAS_COLS) * row + tile % ATLAS_COLS) * t;
+    for (let y = 0; y < t; y++) for (let x = 0; x < t; x++) to[o + y * w + x] = px[i + y * row + x];
+  }
+  c.getContext('2d').putImageData(img, (part[0] - x0) * t, (part[1] - y0) * t);
+  return c;
+}
+// The detail for a view of these cells: 0 (full) unless that needs more pieces than are kept.
+function viewDetail(x0, y0, x1, y1) {
+  for (let k = 0; ; k++) {
+    const n = CHUNK << k, pieces = (Math.floor(x1 / n) - Math.floor(x0 / n) + 1) * (Math.floor(y1 / n) - Math.floor(y0 / n) + 1) * 2;
+    if (pieces <= VIEW_PIECES || k === DETAIL_MAX) return k;
+  }
+}
 function invalidate(x0, y0, x1, y1) {
-  for (let cy = Math.floor(y0 / CHUNK); cy <= Math.floor(y1 / CHUNK); cy++)
-    for (let cx = Math.floor(x0 / CHUNK); cx <= Math.floor(x1 / CHUNK); cx++) {
+  const a = Math.floor(x0 / CHUNK), b = Math.floor(y0 / CHUNK), c = Math.floor(x1 / CHUNK), d = Math.floor(y1 / CHUNK);
+  for (let cy = b; cy <= d; cy++)
+    for (let cx = a; cx <= c; cx++) {
       S.chunks.delete(`fg:${cx}:${cy}`); S.chunks.delete(`bg:${cx}:${cy}`);
     }
+  if (!S.smallPieces) return;   // (none drawn since the page opened)
+  for (let k = 1; k <= DETAIL_MAX; k++) for (let py = b >> k; py <= d >> k; py++) for (let px = a >> k; px <= c >> k; px++) for (const layer of ['fg', 'bg']) {
+    const q = S.chunks.get(`${layer}/${k}:${px}:${py}`);
+    if (!q) continue;
+    const u = [Math.max(a, px << k) * CHUNK, Math.max(b, py << k) * CHUNK, (Math.min(c, ((px + 1) << k) - 1) + 1) * CHUNK, (Math.min(d, ((py + 1) << k) - 1) + 1) * CHUNK], o = q.stale;
+    q.stale = o ? [Math.min(o[0], u[0]), Math.min(o[1], u[1]), Math.max(o[2], u[2]), Math.max(o[3], u[3])] : u;
+  }
 }
 function cameraBands(p) {   // [{axis, at}] lines where the camera jumps (none in a level at least as big as the view)
   const out = [];
@@ -997,27 +1244,19 @@ function drawNow() {
   const W = p.width * CELL, H = p.height * CELL;
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
-  if ($('show-far').checked && S.far) {
-    const own = S.project.far_rom || S.project.far_image;
-    if (own && S.project.far_fit !== 'cover') {
-      const tw = Math.max(1, Math.round(S.far.width * H / S.far.height));   // same as build_package.far_from_image
-      for (let x = 0; x < W; x += tw) ctx.drawImage(S.far, x, 0, tw, H);
-    } else if (own) {   // cover: same as build_package.far_from_image
-      const s = Math.max(W / S.far.width, H / S.far.height), dw = S.far.width * s, dh = S.far.height * s;
-      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
-      ctx.drawImage(S.far, (W - dw) / 2, (H - dh) / 2, dw, dh);
-      ctx.restore();
-    } else ctx.drawImage(S.far, 0, 0, W, H);
-  }
+  if ($('show-far').checked && S.far) drawFar(ctx, p, W, H);
   const vx0 = Math.max(0, Math.floor(S.ox / CELL)), vy0 = Math.max(0, Math.floor(S.oy / CELL));
   const vx1 = Math.min(p.width - 1, Math.floor((S.ox + view.width / z) / CELL));
   const vy1 = Math.min(p.height - 1, Math.floor((S.oy + view.height / z) / CELL));
+  const detail = viewDetail(vx0, vy0, vx1, vy1), span = CHUNK << detail;
   for (const layer of ['bg', 'fg']) {
     if (!$('show-' + layer).checked) continue;
     ctx.globalAlpha = S.opacity[layer];
-    for (let cy = Math.floor(vy0 / CHUNK); cy <= Math.floor(vy1 / CHUNK); cy++)
-      for (let cx = Math.floor(vx0 / CHUNK); cx <= Math.floor(vx1 / CHUNK); cx++)
-        ctx.drawImage(chunkCanvas(layer, cx, cy), cx * CHUNK * CELL, cy * CHUNK * CELL);
+    for (let cy = Math.floor(vy0 / span); cy <= Math.floor(vy1 / span); cy++)
+      for (let cx = Math.floor(vx0 / span); cx <= Math.floor(vx1 / span); cx++) {
+        if (detail) ctx.drawImage(smallPiece(layer, detail, cx, cy), cx * span * CELL, cy * span * CELL, span * CELL, span * CELL);
+        else ctx.drawImage(chunkCanvas(layer, cx, cy), cx * CHUNK * CELL, cy * CHUNK * CELL);
+      }
     ctx.globalAlpha = 1;
   }
   if ($('show-rooms').checked) {
@@ -1049,7 +1288,7 @@ function drawNow() {
     for (let y = vy0; y <= vy1; y++) for (let x = vx0; x <= vx1; x++) {
       const hv = p.hit[y * p.width + x], c = hv & 0xFF;
       if (!c) continue;
-      const sk = isShapeCode(c) && shapeKeyOfCell(p, hv);   // (a custom shape: drawn from its body, red when its mod is missing)
+      const sk = isShapeCode(c) && shapeKeyOfCell(p, hv, y * p.width + x);   // (a custom shape: drawn from its body, red when its mod is missing)
       if (sk) { drawShapeCell(ctx, sk, x * CELL, y * CELL, z); continue; }
       ctx.fillStyle = COLL_COLOR[c] || '#fff';
       const s = SLOPE[c];
@@ -1078,6 +1317,7 @@ function drawNow() {
   drawReach(ctx, z);
   drawCompare(ctx, z);
   drawZones(ctx, z);
+  drawMissing(ctx, z);
   drawPaths(ctx, z);
   if (typeof drawBossAreas === 'function') drawBossAreas(ctx, z);   // (bossareas.js: Enemies > Boss AI areas)
   drawEntities(ctx, z);
@@ -1089,12 +1329,12 @@ function drawNow() {
 function entities() {
   // Flat list of everything placeable for the current difficulty, with level-pixel bounds.
   const pl = place(), out = [];
-  pl.players.forEach((pp, i) => out.push({ kind: 'player', i, x: pp[0] >> 1, y: pp[1] & 0x3FFF, label: 'P' + (i + 1) }));
+  pl.players.forEach((pp, i) => out.push({ kind: 'player', i, x: xPx(pp[0]), y: Y(pp[1]), label: 'P' + (i + 1) }));
   // (a spawner's x1/x2 are plain pixels, unlike an enemy's x: the stages hold odd values, and Origins' fishman areas only
   // cover its water read that way; earlier editors halved them)
-  pl.spawners.forEach((s, i) => out.push({ kind: 'spawner', i, x: s.x1, y: s.y1 & 0x3FFF, x2: s.x2, y2: s.y2 & 0x3FFF, label: s.name, cond: s.y1 >> 14 }));
-  pl.enemies.forEach((e, i) => out.push({ kind: 'enemy', i, x: e.x >> 1, y: e.y & 0x3FFF, label: e.name, facing: e.x & 1, cond: e.y >> 14 }));
-  pl.gimmicks.forEach((g, i) => out.push({ kind: 'gimmick', i, x: g.x, y: GY(g.y), label: baseName(fullName(g)), cond: ((g.flags || 0) >> 14) & 3, tray: inTray(g) }));
+  pl.spawners.forEach((s, i) => out.push({ kind: 'spawner', i, x: s.x1, y: Y(s.y1), x2: s.x2, y2: Y(s.y2), label: s.name, cond: (s.y1 >> 14) & 3 }));
+  pl.enemies.forEach((e, i) => out.push({ kind: 'enemy', i, x: xPx(e.x), y: Y(e.y), label: e.name, facing: e.x & 1, cond: (e.y >> 14) & 3 }));
+  pl.gimmicks.forEach((g, i) => out.push({ kind: 'gimmick', i, x: GY(g.x), y: GY(g.y), label: baseName(fullName(g)), cond: ((g.flags || 0) >> 14) & 3, tray: inTray(g) }));
   return out.filter((e) => kindVisible(e.kind));
 }
 const KIND_COLOR = { player: '#5fd38a', spawner: '#f0965a', enemy: '#e5566d', gimmick: '#e8b84a' };
@@ -1278,7 +1518,7 @@ function gimmickPos(o) {
     if (n === 'sluice') return { x: 1360, y: 1568 };
     if (n === 'sluiceWater') return { x: (SLUICE_POOLS[0].x0 + SLUICE_POOLS[0].x1) / 2, y: SLUICE_POOLS[0].y1 };
   }
-  return { x: o.x, y: GY(o.y) };
+  return { x: GY(o.x), y: GY(o.y) };
 }
 // The game rounds some spots to the nearest 16 px (8 rounds down), e.g. a cell grid's corner.
 // A setting read as the game does: n or more (or negative, as it compares unsigned) acts as 0.
@@ -1355,7 +1595,7 @@ function ownWallSprite(kind, n) {
     OWNPIC[key] = null;   // loading
     const im = new Image();
     im.onload = () => { OWNPIC[key] = { im, w: im.width, h: im.height, origin: [0, 0], frames: 1, durations: [0], total: 0, image: 'own:' + key }; draw(); };
-    im.onerror = () => status(`The level's own wall picture ${key} can't be loaded (is it still in projects/assets?): Play and Install will stop at it`, true);
+    im.onerror = () => status(`The level's own wall picture ${key} can't be loaded (is it still in projects/assets?): a painted one is see-through in the game, Play and Install stop at another`, true);
     im.src = '/assets/' + encodeURIComponent(key);
   }
   return OWNPIC[key];
@@ -1639,7 +1879,9 @@ function drawEntities(ctx, z) {
   // Idle animations: one timer for the next frame change of any visible sprite (none when nothing animates).
   if (!offView) {
     clearTimeout(SPR.timer);
-    if (nextTick < Infinity) SPR.timer = setTimeout(draw, Math.max(16, nextTick + 1));
+    // (a view with thousands of enemies takes 100 ms a draw: its idle animations then wait 4 times as long as a draw takes,
+    // else they alone keep the page busy; any edit, scroll or mouse move still draws at once)
+    if (nextTick < Infinity) SPR.timer = setTimeout(draw, Math.max(16, nextTick + 1, 4 * (performance.now() - now)));
   }
   // setItem pickups sit at absolute positions in its params: show each one, tied to its object.
   for (const [gi, g] of layerVisible('gimmicks') ? place().gimmicks.entries() : []) {
@@ -1648,7 +1890,7 @@ function drawEntities(ctx, z) {
     for (let i = 0; i + 2 < w.length; i += 3) {
       const x = w[i] | 0, y = w[i + 1] | 0;
       ctx.strokeStyle = sel ? '#fff' : '#c9a24a88'; ctx.lineWidth = 1 / z;
-      ctx.beginPath(); ctx.moveTo(g.x, GY(g.y)); ctx.lineTo(x, y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(GY(g.x), GY(g.y)); ctx.lineTo(x, y); ctx.stroke();
       ctx.fillStyle = '#c9a24a'; ctx.strokeStyle = '#000';
       ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y); ctx.closePath();
       ctx.fill(); ctx.stroke();
@@ -1657,7 +1899,7 @@ function drawEntities(ctx, z) {
   // Dracula wakes when a player is in his room and within 192 px horizontally (form 1 intro check).
   const sel = S.sel && getObj(S.sel);
   if (sel && S.sel.kind === 'enemy' && baseOf(sel.name) === 'x1dr00') {   // (his copies too)
-    const p = S.project, x = sel.x >> 1, y = sel.y & 0x3FFF, cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+    const p = S.project, x = xPx(sel.x), y = Y(sel.y), cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
     const room = inBounds(cx, cy) ? p.hit[cy * p.width + cx] >> 8 : 0;
     ctx.fillStyle = 'rgba(229,86,109,.16)';
     for (let yy = 0; yy < p.height; yy++) for (let xx = Math.max(0, Math.floor((x - 192) / CELL)); xx <= Math.min(p.width - 1, Math.floor((x + 192) / CELL)); xx++) {
@@ -1666,9 +1908,10 @@ function drawEntities(ctx, z) {
     ctx.strokeStyle = 'rgba(229,86,109,.7)'; ctx.lineWidth = 1 / z; ctx.setLineDash([4 / z, 3 / z]);
     ctx.strokeRect(x - 192, 0, 384, p.height * CELL); ctx.setLineDash([]);
   }
+  drawBossRooms(ctx, z);
   if (S.linkFrom !== null) {
     const g = place().gimmicks[S.linkFrom];
-    if (g) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 / z; ctx.beginPath(); ctx.arc(g.x, GY(g.y), r * 1.8, 0, Math.PI * 2); ctx.stroke(); }
+    if (g) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 / z; ctx.beginPath(); ctx.arc(GY(g.x), GY(g.y), r * 1.8, 0, Math.PI * 2); ctx.stroke(); }
   }
 }
 let hover = null;
@@ -1772,13 +2015,11 @@ function applyBrushAt(cx, cy, clip) {
     const useHit = b.useHit && !S.locked.has('hit');
     if (!useHit && !rooms) continue;
     const newRoom = rooms ? (b.freshRoom ? room : b.hit[j] >> 8) : p.hit[i] >> 8;
-    const key = useHit ? brushShapeKey(b, j) : shapeKeyOfCell(p, p.hit[i]);
+    const key = useHit ? brushShapeKey(b, j) : shapeKeyOfCell(p, p.hit[i], i);
     if (key) {
-      const code = shapeAlloc(p, newRoom, key);
-      if (code < 0) { full = newRoom; continue; }
-      p.hit[i] = (newRoom << 8) | code;
+      if (!shapePut(p, i, newRoom, key)) { full = newRoom; continue; }   // (a full room on OpenHoD: a per-cell shape)
       if (useHit) shaped = true;
-    } else p.hit[i] = (newRoom << 8) | shapePlainCode(p, newRoom, useHit ? b.hit[j] & 0xFF : p.hit[i] & 0xFF);   // (a stray 0x1N stays plain)
+    } else { cellShapeDrop(p, i); p.hit[i] = (newRoom << 8) | shapePlainCode(p, newRoom, useHit ? b.hit[j] & 0xFF : p.hit[i] & 0xFF); }   // (a stray 0x1N stays plain)
   }
   if (full >= 0) shapeRoomFull(full);
   if (shaped && !p.collision_ext) { p.collision_ext = true; collExtFollow(); }
@@ -1787,9 +2028,56 @@ function applyBrushAt(cx, cy, clip) {
   if (b.prefab && (!into || into === b.prefab.layer)) tpRecord(cx, cy, clip);   // a whole tileset prefab: one piece from now on
   // (painted onto the other layer it is plain tiles: a piece belongs to its own layer)
 }
-// y fields: 14-bit pixels plus co-op/solo bits (0xC000) that must ride along unchanged.
-const Y = (v) => v & 0x3FFF, YC = (v) => v & 0xC000;
-const GY = (v) => (v << 16) >> 16;   // gimmick y: signed 16-bit pixels with no gate bits (falling rocks use -32)
+// Placement words <-> pixels, the only place that knows their form (the same as hodlib/stage.py's x_px, x_word, y_px,
+// y_word, g_px, g_word). Up to 0xFFFF a word is the game's own: a player's or an enemy's x = pixel << 1 | facing, y =
+// pixels with a sign in bit 13 and the co-op/solo bits (0xC000), a gimmick's x / y = signed 16-bit pixels. Past what that
+// holds (x 16383, y 8191, a gimmick's 32767: levels over 512 cells a side) the word goes on above 16 bits. A spawner's
+// x1 / x2 are plain pixels (its y1 / y2 are y words), patrol points and music zones too.
+const S16 = (v) => (v << 16) >> 16, wideWord = (v) => v > 0xFFFF;
+const xPx = (v) => (wideWord(v) ? (v >> 1) & 0xFFFF : S16(v) >> 1);
+const xWord = (px, face) => { const w = px * 2 + (face & 1); return px > 0x3FFF ? w + 0x20000 : w & 0xFFFF; };
+const Y = (v) => (wideWord(v) ? (v & 0x1FFF) | ((v >> 16) << 13) : (v & 0x1FFF) - (v & 0x2000)), YC = (v) => v & 0xC000;
+const yWord = (px, gate) => (px > 0x1FFF ? (px & 0x1FFF) | ((px >> 13) << 16) : px & 0x3FFF) | YC(gate);
+const yGate = (v, bits) => (v & ~0xC000) | bits;   // (the word with other co-op/solo bits)
+const GY = (v) => (wideWord(v) ? v & 0xFFFF : S16(v));   // a gimmick's x or y: no gate bits (falling rocks use -32)
+const gWord = (px) => (px > 0x7FFF ? px + 0x10000 : px & 0xFFFF);
+const markWord = (v) => (v < 0 ? v & 0xFFFF : v);   // (a word as boss rooms keep it: hodlib/bossrooms.py _marks)
+// A copied enemy's patrol path and a copied wall's own picture are numbers of the list they were copied from. copyMarks
+// notes what each number was; copyFits puts the copy on the same thing where it lands: that path when the list there has
+// it, else none; that picture, brought along when the level doesn't have it.
+function copyMarks(c, src, mode) {
+  const p = S.project;
+  if (!p) return c;   // (New: a copy of a stage, with no level open)
+  const from = `${p.uuid || p.id}/${mode}`, use = ownWallUse(c.name, c.params);
+  if (c.path !== undefined) {
+    const q = (Array.isArray(src.paths) ? src.paths : []).find((r) => r.id === c.path);
+    c.copy_of = { from, path: q ? JSON.stringify([q.points, q.mode, q.speed, q.pause, q.resume]) : '' };
+  } else if (use && ownWalls(use.kind)[use.n]) c.copy_of = { from, picture: clone(ownWalls(use.kind)[use.n]) };
+  return c;
+}
+function copyFits(c, dest, mode) {   // -> 'path' or 'picture' when the copy lost it, else ''
+  const p = S.project, m = c.copy_of, use = ownWallUse(c.name, c.params), here = `${p.uuid || p.id}/${mode}`;
+  delete c.copy_of;
+  if (c.path !== undefined) {
+    const qs = Array.isArray(dest.paths) ? dest.paths : [];
+    if (m && m.from === here && qs.some((q) => q.id === c.path)) return '';
+    const q = m && m.path && qs.find((r) => JSON.stringify([r.points, r.mode, r.speed, r.pause, r.resume]) === m.path);
+    if (q) { c.path = q.id; return ''; }
+    delete c.path;
+    return 'path';
+  }
+  if (!use || !m || !m.picture || m.from.split('/')[0] === here.split('/')[0]) return '';
+  const js = JSON.stringify(m.picture), w = hexWords(c.params);
+  let n = ownWalls(use.kind).findIndex((e) => JSON.stringify(e) === js);
+  if (n < 0 && ownWalls(use.kind).length < CAPS.own_wall_pictures) {
+    p.own_walls = Object.assign({ ewall: [], bwall: [] }, p.own_walls);
+    n = ownWalls(use.kind).length;
+    p.own_walls[use.kind] = ownWalls(use.kind).concat([clone(m.picture)]);
+  }
+  w[0] = n < 0 ? 0 : 0xFFFFFFFF; w[1] = Math.max(0, n);
+  c.params = wordsHex(w);
+  return n < 0 ? 'picture' : '';
+}
 function stampEntities(cx, cy, clip) {
   const b = S.brush;
   if (!b || !b.ents) return;
@@ -1799,14 +2087,19 @@ function stampEntities(cx, cy, clip) {
   const xMax = clip ? (clip.x1 + 1) * CELL : p.width * CELL, yMax = clip ? (clip.y1 + 1) * CELL : p.height * CELL;
   const inLevel = (x, y) => x >= 0 && y >= 0 && x < Math.min(xMax, p.width * CELL) && y < Math.min(yMax, p.height * CELL);
   const known = (o) => o.name[0] !== '@' || !!customOf(o.name);   // (from another level: its custom enemies are not here)
+  let offPath = 0;
   const unknown = (okE ? b.ents.enemies.concat(b.ents.spawners) : []).filter((o) => !known(o)).length;
   if (unknown) status(`${unknown} custom enem${unknown > 1 ? 'ies' : 'y'} from another level left out (make them in Custom enemies here)`, true);
   for (const e of okE ? b.ents.enemies.filter(known) : []) {
-    if (inLevel((e.x >> 1) + ox, Y(e.y) + oy)) pl.enemies.push(Object.assign(clone(e), { x: e.x + ox * 2, y: YC(e.y) | (Y(e.y) + oy) }));
+    if (!inLevel(xPx(e.x) + ox, Y(e.y) + oy)) continue;
+    const c = Object.assign(clone(e), { x: xWord(xPx(e.x) + ox, e.x), y: yWord(Y(e.y) + oy, e.y) });
+    if (copyFits(c, pl, S.mode)) offPath++;
+    pl.enemies.push(c);
   }
+  if (offPath) status(`${offPath} enem${offPath > 1 ? 'ies' : 'y'} came without the patrol path (it is not on this layer of this level)`);
   for (const s of okE ? b.ents.spawners.filter(known) : []) {
     if (inLevel(s.x1 + ox, Y(s.y1) + oy) && inLevel(s.x2 + ox, Y(s.y2) + oy)) {
-      pl.spawners.push(Object.assign(clone(s), { x1: s.x1 + ox, x2: s.x2 + ox, y1: YC(s.y1) | (Y(s.y1) + oy), y2: YC(s.y2) | (Y(s.y2) + oy) }));
+      pl.spawners.push(Object.assign(clone(s), { x1: s.x1 + ox, x2: s.x2 + ox, y1: yWord(Y(s.y1) + oy, s.y1), y2: yWord(Y(s.y2) + oy, s.y2) }));
     }
   }
   let skipDepth = -1, skippedWide = 0;
@@ -1820,9 +2113,9 @@ function stampEntities(cx, cy, clip) {
     const c = clone(g);
     delete c.absolute;
     if (!g.absolute) {
-      c.x = g.x + ox; c.y = (GY(g.y) + oy) & 0xFFFF;
+      c.x = gWord(GY(g.x) + ox); c.y = gWord(GY(g.y) + oy);
       if (!c.x && !c.y) c.x = 1;   // (0,0 is for stage-wide objects)
-      if (!inLevel(c.x, Math.max(0, GY(c.y)))) { skipDepth = d; continue; }   // (falling rocks start above the top)
+      if (!inLevel(GY(c.x), Math.max(0, GY(c.y)))) { skipDepth = d; continue; }   // (falling rocks start above the top)
     }
     if (g.absolute && baseName(c.name) === 'setItem') {
       const w = hexWords(shiftItemPositions(c, ox, oy, false)), keep = [];
@@ -1830,6 +2123,7 @@ function stampEntities(cx, cy, clip) {
       if (!keep.length) continue;
       c.params = wordsHex(keep);
     } else c.params = shiftItemPositions(c, ox, oy, true, true);
+    if (copyFits(c, pl, S.mode)) status('A wall came without its own picture: this level holds no more of them', true);
     pl.gimmicks.push(c);
   }
   if (skippedWide) status(`${skippedWide} stage-wide object(s) (moving floors and the like) were left out: they only fit when the copy is placed at the top-left corner`, true);
@@ -1841,13 +2135,16 @@ function stampEntities(cx, cy, clip) {
 // drag = also follows the object when only it is moved (its own path / item), not just when a group is shifted }.
 // warp destinations stay put when you drag the warp itself, but move along when copied with their surroundings.
 function paramPositions(g, w) {
-  switch (baseName(g.name || '')) {
+  switch (baseName(fullName(g))) {   // (the whole name: ceilingGuillotine is longer than the 16 letters g.name holds)
     case 'setItem': return { start: 0, step: 3, end: w.length - 2, drag: true };          // (x, y, item) triples
     case 'moveFloor': case 'moveFloor2': return { start: 5, step: 2, end: w.length - 1, drag: true };   // path points
     case 'magnetHook': return { start: 0, step: 2, end: w.length - 1, drag: true };                    // hook points
     case 'searchSwitch': return { start: 5, step: 2, end: Math.min(6, w.length - 1), drag: true };     // item spot
     case 'warpMirror': return { start: 0, step: 2, end: Math.min(1, w.length - 1), drag: false };      // mirror B
     case 'warpFrame': return { start: 2, step: 2, end: Math.min(3, w.length - 1), drag: false };       // destination
+    case 'ceilingEgypt': case 'ceilingGuillotine': case 'ceilingPocky':   // the zone that drops it (mode 2: two corners)
+      return w[0] === 2 ? { start: 1, step: 2, end: Math.min(4, w.length - 1), drag: false } : null;
+    case 'diffusionFloor': return { start: 1, step: 2, end: w.length - 1, drag: false, record: 5 };    // (kind, x1, y1, x2, y2) boxes
     default: return null;
   }
 }
@@ -1857,6 +2154,8 @@ function shiftItemPositions(g, dx, dy, clamp = true, force = false, drag = false
   const cl = (v, hi) => (clamp ? Math.max(0, Math.min(hi, v)) : v);
   // Brushes keep these positions relative to their corner (may be negative); placed objects are clamped.
   for (let i = pos.start; i < pos.end; i += pos.step) {
+    if (pos.record && i % pos.record === 0) i++;   // (the next record's own first word)
+    if (i >= pos.end) break;
     w[i] = cl((w[i] | 0) + dx, p.width * CELL - 1); w[i + 1] = cl((w[i + 1] | 0) + dy, p.height * CELL - 1);
   }
   return wordsHex(w);
@@ -1869,14 +2168,14 @@ function paintCell(tool, x, y) {
     if (S.locked.has(S.layer)) return;
     if (S.layer === 'fg') p.fg[i] = 0;
     else if (S.layer === 'bg') p.bg[i] = 0;
-    else if (S.layer === 'hit') p.hit[i] &= ~0xFF;
+    else if (S.layer === 'hit') { cellShapeDrop(p, i); p.hit[i] &= ~0xFF; }
     else if (S.layer === 'rooms' && !shapeMoveCell(p, i, 0)) return shapeRoomFull(0);   // (a shape keeps its shape in room 0)
   } else if (tool === 'collision') {
     if (S.locked.has('hit')) return;
     if (S.collShape) {   // a custom shape: the code it has in this cell's room (a new one when it has none there)
       if (!shapeSetCell(p, i, S.collShape)) return shapeRoomFull(p.hit[i] >> 8);
       if (!p.collision_ext) { p.collision_ext = true; collExtFollow(); }   // (the setting follows: kept for older levels)
-    } else p.hit[i] = (p.hit[i] & ~0xFF) | shapePlainCode(p, p.hit[i] >> 8, S.collValue);
+    } else { const v = shapePlainCode(p, p.hit[i] >> 8, S.collValue); cellShapeDrop(p, i); p.hit[i] = (p.hit[i] & ~0xFF) | v; }
   } else if (tool === 'room') {
     if (S.locked.has('rooms')) return;
     if (!shapeMoveCell(p, i, S.roomValue)) return shapeRoomFull(S.roomValue);
@@ -1886,7 +2185,8 @@ function paintCell(tool, x, y) {
 // A room has 16 custom shapes already: the cell is left as it was
 function shapeRoomFull(room) {
   status(`Room ${room} already has ${SHAPE_PER_ROOM} different custom shapes (codes 0x${hex(SHAPE_CODE_MIN)}-0x${hex(SHAPE_CODE_MAX)}): ` +
-         'a cell there can only take one of those. Use one of them, clear cells of a shape the room no longer needs, or split the room', true);
+         'a cell there can only take one of those. Use one of them, clear cells of a shape the room no longer needs, or split the room ' +
+         '(an OpenHoD build takes more shapes in a room: set the tools to OpenHoD in the Mod Loader)', true);
 }
 // ---------------------------------------------------------------- slope line
 // The slope code of piece `col` (from the left) of a slope over n cells.
@@ -1984,17 +2284,20 @@ function slopeClick(pt, clicks = 1) {   // (clicks: the mouse event's detail, 2 
   snapshot();
   let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
   const hitWas = opts.player ? p.hit.slice() : null, tableWas = opts.player ? JSON.stringify(p.collision_shapes || null) : null;
+  const cellsWas = opts.player ? JSON.stringify(p.collision_shape_cells || null) : null;
   for (const [cx, cy, v] of inside) {
     const i = cy * p.width + cx;
     if (opts.player) {   // (a room with 16 custom shapes already: nothing of the line is drawn)
       if (!shapeSetCell(p, i, slopePlayerKey(v))) {
         p.hit = hitWas; p.collision_shapes = JSON.parse(tableWas) || undefined;
         if (!p.collision_shapes) delete p.collision_shapes;
+        p.collision_shape_cells = JSON.parse(cellsWas) || undefined;
+        if (!p.collision_shape_cells) delete p.collision_shape_cells;
         S.undo.pop();
         shapeRoomFull(p.hit[i] >> 8);
         return;
       }
-    } else p.hit[i] = (p.hit[i] & ~0xFF) | v;
+    } else { cellShapeDrop(p, i); p.hit[i] = (p.hit[i] & ~0xFF) | v; }
     if (opts.oneway && !opts.player) p.oneway_stairs = true;   // (the level then needs Enhanced Level Editor Features: build_package)
     x0 = Math.min(x0, cx); y0 = Math.min(y0, cy); x1 = Math.max(x1, cx); y1 = Math.max(y1, cy);
   }
@@ -2043,24 +2346,21 @@ function getObj(sel) {
 }
 function moveObj(sel, nx, ny) {
   const o = getObj(sel), p = S.project;
-  // The game stores unsigned 16-bit positions: keep objects inside the level.
+  // Keep objects inside the level.
   nx = Math.max(0, Math.min(p.width * CELL - 1, Math.round(nx)));
   ny = Math.max(sel.kind === 'gimmick' ? Math.min(0, GY(o.y)) : 0, Math.min(p.height * CELL - 1, Math.round(ny)));   // (rocks: -32)
-  // Set-file positions: x = pixel << 1 | facing (players/enemies), y bits 14/15 = single/multiplayer-only
-  // (gimmicks: plain signed y, their gate bits are in the record's flags).
-  const keepY = (old, v) => (old & 0xC000) | v;
-  if (sel.kind === 'player') { o[0] = (nx << 1) | (o[0] & 1); o[1] = keepY(o[1], ny); }
-  else if (sel.kind === 'enemy') { o.x = (nx << 1) | (o.x & 1); o.y = keepY(o.y, ny); }
+  if (sel.kind === 'player') { o[0] = xWord(nx, o[0]); o[1] = yWord(ny, o[1]); }
+  else if (sel.kind === 'enemy') { o.x = xWord(nx, o.x); o.y = yWord(ny, o.y); }
   else if (sel.kind === 'gimmick') {
     // A stage-wide object (at 0,0) keeps whole-stage positions in its settings: it stays at the origin.
     if (!o.x && !o.y) { status('A stage-wide object stays at 0,0: edit the positions in its settings', true); return; }
     if (!nx && !ny) nx = 1;   // 0,0 means stage-wide to the editor: keep normal objects off it
-    o.params = shiftItemPositions(o, nx - o.x, ny - GY(o.y), true, false, true);
-    o.x = nx; o.y = ny & 0xFFFF;
+    o.params = shiftItemPositions(o, nx - GY(o.x), ny - GY(o.y), true, false, true);
+    o.x = gWord(nx); o.y = gWord(ny);
   } else if (sel.kind === 'spawner') {
-    const w = o.x2 - o.x1, h = (o.y2 & 0x3FFF) - (o.y1 & 0x3FFF);
+    const w = o.x2 - o.x1, h = Y(o.y2) - Y(o.y1);
     nx = Math.max(0, Math.min(nx, p.width * CELL - 1 - w)); ny = Math.max(0, Math.min(ny, p.height * CELL - 1 - h));
-    o.x1 = nx; o.x2 = nx + w; o.y1 = keepY(o.y1, ny); o.y2 = keepY(o.y2, ny + h);
+    o.x1 = nx; o.x2 = nx + w; o.y1 = yWord(ny, o.y1); o.y2 = yWord(ny + h, o.y2);
   }
 }
 function deleteSelected() {
@@ -2094,6 +2394,7 @@ view.addEventListener('mousedown', (e) => {
   if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();   // fires 'change' first
   const pt = toLevel(e), cx = Math.floor(pt.x / CELL), cy = Math.floor(pt.y / CELL);
   if (S.testArm && e.button === 0) { S.testArm = false; $('btn-test').classList.remove('active'); testFromHere(pt); return; }
+  if (S.brPick != null && e.button === 0 && brPickAt(pt)) return;
   if (WP.picking && e.button === 0 && wpPickAt(pt)) return;   // (the wall picture painter's "Copy from map")
   if (S.pickPos && e.button === 0 && pickPositionAt(pt)) return;
   if (e.button === 2 || e.button === 1 || S.tool === 'pan' || spaceDown) {
@@ -2138,14 +2439,14 @@ view.addEventListener('mousedown', (e) => {
     snapshot();
     const t = clone(S.pick.template), pl = place();
     if (S.pick.kind === 'spawner') {
-      const w = t.x2 - t.x1, h = (t.y2 & 0x3FFF) - (t.y1 & 0x3FFF), p = S.project;
+      const w = t.x2 - t.x1, h = Y(t.y2) - Y(t.y1), p = S.project;
       const x = Math.max(0, Math.min(Math.round(pt.x), p.width * CELL - 1 - w)), y = Math.max(0, Math.min(Math.round(pt.y), p.height * CELL - 1 - h));
-      Object.assign(t, { x1: x, y1: y, x2: x + w, y2: y + h });
+      Object.assign(t, { x1: x, y1: yWord(y, 0), x2: x + w, y2: yWord(y + h, 0) });
       pl.spawners.push(t); S.sel = { kind: 'spawner', i: pl.spawners.length - 1 };
     } else if (tool === 'enemy') {
       const px = Math.min(S.project.width * CELL - 1, Math.round(pt.x));
       const py = snapY('enemy', t.name, px, Math.min(S.project.height * CELL - 1, Math.round(pt.y)), e.altKey);   // feet on the floor (Alt: as clicked)
-      Object.assign(t, { x: (px << 1) | (t.x & 1), y: py });   // keeps the template's facing
+      Object.assign(t, { x: xWord(px, t.x), y: yWord(py, 0) });   // keeps the template's facing
       if (fixedBossForm(customOf(t.name))) { t.boss_tag = true; t.boss_need = true; }   // (the trio's boss rule: each one must be beaten)
       pl.enemies.push(t); S.sel = { kind: 'enemy', i: pl.enemies.length - 1 };
     } else {
@@ -2153,12 +2454,12 @@ view.addEventListener('mousedown', (e) => {
       setDepth(t, 0);
       const px = Math.min(S.project.width * CELL - 1, Math.round(pt.x));
       const py = snapY('gimmick', t.name, px, Math.min(S.project.height * CELL - 1, Math.round(pt.y)), e.altKey);   // (chests and boxes: on the floor)
-      Object.assign(t, { x: px || (py ? 0 : 1), y: py, flags: 0 });   // (0,0 is for stage-wide objects; spawns in every session)
+      Object.assign(t, { x: gWord(px || (py ? 0 : 1)), y: gWord(py), flags: 0 });   // (0,0 is for stage-wide objects; spawns in every session)
       // Hook points, partner mirrors, warp targets, item spots: the template's are in its own stage's coordinates.
       const tp = S.pick.template;
-      if (tp.x || tp.y) t.params = shiftItemPositions(t, t.x - tp.x, t.y - GY(tp.y), true, true);
+      if (tp.x || tp.y) t.params = shiftItemPositions(t, GY(t.x) - GY(tp.x), GY(t.y) - GY(tp.y), true, true);
       // The template's pickups belong to another stage: start with one pickup here instead.
-      if (t.name === 'setItem') t.params = wordsHex([t.x, t.y, (13 << 16) | 0]);
+      if (t.name === 'setItem') t.params = wordsHex([GY(t.x), GY(t.y), (13 << 16) | 0]);
       else if (!S.pick.template.x && !S.pick.template.y) {
         // Only ever shipped at the stage origin: its params hold absolute positions from another stage.
         Object.assign(t, { x: 0, y: 0 });
@@ -2220,8 +2521,8 @@ window.addEventListener('mousemove', (e) => {
   let info = `cell ${cx},${cy}  px ${Math.round(pt.x)},${Math.round(pt.y)}  screen ${Math.floor(cx / SCREEN_W)},${Math.floor(cy / SCREEN_H)}`;
   if (inBounds(cx, cy)) {
     const v = S.project.hit[cy * S.project.width + cx];
-    const sk = shapeKeyOfCell(S.project, v);   // (a custom shape: its name and mod, or that its mod is missing)
-    info += `  room ${v >> 8}  coll 0x${hex(v & 0xFF)}${sk ? ` (shape ${shapeLabel(sk)})` : v & 0xFF ? ` (${collName(v & 0xFF)})` : ''}`;
+    const sk = shapeKeyOfCell(S.project, v, cy * S.project.width + cx);   // (a custom shape: its name and mod, or that its mod is missing)
+    info += `  room ${v >> 8}  coll 0x${hex(v & 0xFF)}${sk ? ` (shape ${shapeLabel(sk)}${cellShapeLive(S.project, cy * S.project.width + cx) ? ', per cell' : ''})` : v & 0xFF ? ` (${collName(v & 0xFF)})` : ''}`;
     const tv_ = ['bg', 'fg'].includes(S.layer) ? S.project[S.layer][cy * S.project.width + cx] : 0;
     if (tv_) info += `  tile ${tv_ & 0x7FFFFF}`;
   }
@@ -2462,10 +2763,10 @@ function copyObjects(src, x0, y0, w, h, stageW, stageH) {
   const px0 = x0 * CELL, py0 = y0 * CELL, px1 = (x0 + w) * CELL, py1 = (y0 + h) * CELL;
   const inside = (x, y) => x >= px0 && x < px1 && y >= py0 && y < py1;
   const ents = {
-    enemies: src.enemies.filter((e) => inside(e.x >> 1, Y(e.y))).map((e) => Object.assign(clone(e), { x: e.x - px0 * 2, y: YC(e.y) | (Y(e.y) - py0) })),
+    enemies: src.enemies.filter((e) => inside(xPx(e.x), Y(e.y))).map((e) => copyMarks(Object.assign(clone(e), { x: xWord(xPx(e.x) - px0, e.x), y: yWord(Y(e.y) - py0, e.y) }), src, S.mode)),
     spawners: src.spawners.filter((e) => inside(e.x1, Y(e.y1))).map((e) => Object.assign(clone(e), {
-      x1: e.x1 - px0, x2: e.x2 - px0, y1: YC(e.y1) | (Y(e.y1) - py0), y2: YC(e.y2) | Math.max(0, Y(e.y2) - py0) })),
-    gimmicks: src.gimmicks.map((g, i) => [g, i]).filter(([g]) => inside(g.x, Math.max(0, GY(g.y))) || (!g.x && !g.y)).map(([g, i]) => {
+      x1: e.x1 - px0, x2: e.x2 - px0, y1: yWord(Y(e.y1) - py0, e.y1), y2: yWord(Math.max(0, Y(e.y2) - py0), e.y2) })),
+    gimmicks: src.gimmicks.map((g, i) => [g, i]).filter(([g]) => inside(GY(g.x), Math.max(0, GY(g.y))) || (!g.x && !g.y)).map(([g, i]) => {
       const c = clone(g);
       c.srcIndex = i;
       if (!g.x && !g.y) {                                      // origin objects keep absolute coordinates
@@ -2482,7 +2783,7 @@ function copyObjects(src, x0, y0, w, h, stageW, stageH) {
         return c;
       }
       c.params = shiftItemPositions(c, -px0, -py0, false);
-      return Object.assign(c, { x: g.x - px0, y: (GY(g.y) - py0) & 0xFFFF });
+      return copyMarks(Object.assign(c, { x: gWord(GY(g.x) - px0), y: gWord(GY(g.y) - py0) }), src, S.mode);
     }),
   };
   ents.gimmicks = ents.gimmicks.filter((g) => !g.drop);
@@ -2987,7 +3288,7 @@ function pickTileAt(cx, cy, keepTool) {
   if (!v) { status(`No ${layer === 'bg' ? 'background' : 'foreground'} tile at ${cx},${cy} to pick`, true); return; }
   const b = { w: 1, h: 1, fg: new Uint32Array(1), bg: new Uint32Array(1), hit: new Uint32Array(1), useFg: layer === 'fg', useBg: layer === 'bg',
               useHit: $('t-phys').checked, useRooms: false, ents: null, source: null, tilesets: p.tilesets.slice(), from: 'pick' };
-  b[layer][0] = v; b.hit[0] = p.hit[i] & 0xFF; b.shapes = brushShapesOf(p, [p.hit[i]]);
+  b[layer][0] = v; b.hit[0] = p.hit[i] & 0xFF; b.shapes = brushShapesOf(p, [p.hit[i]], [i]);
   S.brush = b; clearPickedPieces();
   const key = p.tilesets[(v >>> 24) - 1] || '?', sheet = (v & 0x800000) ? 'bg' : 'fg', t = v & 0x7FFFFF;
   $('brush-info').textContent = `Brush: tile ${t} (${key}, ${sheet === 'bg' ? 'background' : 'foreground'} sheet)`;
@@ -3132,7 +3433,7 @@ async function useImportedTileset(meta, name, what, fit) {
 }
 
 // ---------------------------------------------------------------- tiles and backgrounds from the player's own ROMs
-// (hodlib/romtiles.py: Dawn of Sorrow, Aria of Sorrow). A tileset made this way keeps only its recipe in a share pack
+// (hodlib/romtiles.py GAMES). A tileset made this way keeps only its recipe in a share pack
 // or chapter: each player's own ROM draws the tiles.
 const RT = { games: [], rooms: [] };
 function importSource() {
@@ -3188,7 +3489,8 @@ function romRecipe() {
            part: part === 'tiles' ? 'tiles' : 'layer', scale: +$('rt-scale').value };
 }
 function romPictureUrl(r, thumb) {
-  return `/api/romtiles/picture?game=${encodeURIComponent(r.game)}&sector=${r.sector}&room=${r.room}&layer=${r.layer}&part=${r.part}&scale=${r.scale || 1}` + (thumb ? '&thumb=' + thumb : '');
+  return `/api/romtiles/picture?game=${encodeURIComponent(r.game)}&sector=${r.sector}&room=${r.room}&layer=${r.layer}&part=${r.part}&scale=${r.scale || 1}` +
+    (r.sha256 ? '&sha256=' + encodeURIComponent(r.sha256) : '') + (thumb ? '&thumb=' + thumb : '');
 }
 async function romPreview() {
   const r = romRecipe();
@@ -3230,7 +3532,10 @@ async function importRom() {
     let name = ($('t-name').value.trim() || what).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 48);
     status('Importing ' + what + '…');
     let res = null, name2 = name;
+    // (a tileset this level uses that is gone, and nobody knows which picture it was: its name isn't given to another one)
+    const lost = (nm) => S.project.tilesets.includes('custom:' + nm) && !(S.project.rom_tilesets || {})['custom:' + nm];
     for (let n = 2; !res; n++) {
+      if (lost(name2) && n < 99) { name2 = `${name.slice(0, 44)}_${n}`; continue; }
       try {
         res = await api('/api/tileset/import_rom', { method: 'POST', body: JSON.stringify({ name: name2, recipe: r }) });
       } catch (e) {
@@ -3267,10 +3572,9 @@ async function uploadFarPicture() {
 }
 
 // ---------------------------------------------------------------- catalog
-// Enemies a patrol path can move (record name -> flyer; walkers follow the path's x only, on their floor). Keep in step
-// with hodlib/enemypaths.py CLASSES and tools/hodproxy/enemypaths.h kClasses.
-const PATH_CLASSES = { ya_skl: false, axe_am: false, succ: false, minoHD: false, grasha: false, sakyu: false, sf_bor: true, eye: true, harpy: true, fu_he: true, imp: true, majo: true,
-  DLL_FCbat: true, DLL_FCbigbat: true, DLL_FCcrow: true, DLL_PSgaibon: true, DLL_FuKetsugan: true };
+// Enemies a patrol path can move (/api/index "paths", hodlib/enemypaths.py): all {record name: flies; walkers follow the
+// path's x only, on their floor}, moved: those the game these tools are set to moves, why: what keeps a DLC enemy from it
+const pathInfo = () => (S.index && S.index.paths) || { all: {}, moved: [], why: {}, dlc_copies: false };
 // Common names from the Castlevania Wiki's Harmony of Despair bestiary, matched to the internal names by the chapters
 // each appears in (the stage data) and by look. Shown first, with the internal name beside it, and searchable.
 const ENEMY_NAMES = {
@@ -3451,33 +3755,44 @@ function modEntries() {
   return ((S.index && S.index.custom_enemy_bases) || []).filter((b) => b.modenemy).map((b) => ({ name: b.name, modenemy: b, packages: [], stages: [],
     flag_variants: {}, template: { name: b.name, x: 0, y: 0, flags: 0, params: '0000000000000000' } }));
 }
-// Picking a game mod enemy in the palette: the level's custom enemy made from it (the first one, or a new one), ready to
-// place.
-function modPick(b) {
-  if (!S.project) return;
-  if (!b.installed) { status(`${enemyName(b.name)}: ${b.why || 'its game mod is not made on this PC'} (turn the mod on in the Mod Loader's Game mods)`, true); return; }
+// The level's custom enemy made from a game mod's enemy: the first one, or a new one (null: said why not).
+function modCustom(b) {
+  if (!S.project) return null;
+  if (!b.installed) { status(`${enemyName(b.name)}: ${b.why || 'its game mod is not made on this PC'} (turn the mod on in the Mod Loader's Game mods)`, true); return null; }
   let c = ceList().find((x) => x.base === b.name);
   if (!c) {
     const lim = ceLimits();
-    if (ceList().length >= lim.per_level) { status(`A level can have ${lim.per_level} custom enemies (game mod enemies count too)`, true); return; }
+    if (ceList().length >= lim.per_level) { status(`A level can have ${lim.per_level} custom enemies (game mod enemies count too)`, true); return null; }
     snapshot();
     if (!S.project.custom_enemies) S.project.custom_enemies = [];
     c = ceFromBase(b.name);
     S.project.custom_enemies.push(c);
     touch();
   }
+  return c;
+}
+// Picking a game mod enemy in the palette: ready to place.
+function modPick(b) {
+  const c = modCustom(b);
+  if (!c) return;
   S.pick = { kind: 'enemy', name: '@' + c.id, template: { name: '@' + c.id, x: 0, y: 0, flags: 0, params: '0000000000000000' } };
   setTool('enemy');
   status(`Click on the map to place ${c.name} (from the game mod ${ceModTitle(b.name)})` + (b.boss ? ': a boss, one per stage' : '') + (b.ready ? '' : ` — ${b.why || 'not ready to install yet'}`));
   renderCatalog();
 }
+// Whether a recoloured variant of this base draws from sprite files of its own names in the game the tools are set to
+// (OpenHoD, customenemies.variant_colours_refused): then nothing else that loads the official files changes its colours.
+function ceOwnColours(base) { return (((S.index || {}).custom_enemy_limits || {}).own_colours || []).includes(base); }
 function ceArt(base) { return ((S.project && S.project.enemy_art) || {})[ceFolder(base)] || {}; }
 function ceArtEdited(a) {
   return !!(a && ((+a.hue || 0) || (a.sat !== undefined && +a.sat !== 100) || (a.light !== undefined && +a.light !== 100) || a.tint ||
     Object.keys(a.swap || {}).length || Object.keys(a.colors || {}).length || Object.keys(a.pages || {}).length));   // (repainted pages count too)
 }
 function ceKey(base) { return base + '|' + JSON.stringify(ceArt(base)); }
-function ceLimits() { return (S.index && S.index.custom_enemy_limits) || { per_level: 10, per_base: 5, packages: [9, 10, 17, 18, 19, 20], elements: [] }; }
+function ceLimits() {   // (per_base null from the server: no limit; JS takes any number for >= null)
+  const lim = (S.index && S.index.custom_enemy_limits) || { per_level: 10, per_base: 5, packages: [9, 10, 17, 18, 19, 20], elements: [] };
+  return lim.per_base === null ? { ...lim, per_base: Infinity } : lim;
+}
 // Catalog entries for the level's custom enemies (placed like the game's own types).
 function customEntries() {   // (placed like its base: the shipped stages' flags, parameters and facing for it)
   return ceList().map((c) => {
@@ -3511,7 +3826,7 @@ function ceOwnSprite(c) {
   if (!CE_OWN_SPR.busy[key] && !(CE_OWN_SPR.failed[key] && Date.now() - CE_OWN_SPR.failed[key] < 10000)) {
     CE_OWN_SPR.busy[key] = true;
     const fail = () => { CE_OWN_SPR.busy[key] = false; CE_OWN_SPR.failed[key] = Date.now(); };
-    api('/api/enemylib/own_sprite', { method: 'POST', body: JSON.stringify(have ? { name, version: have.version } : { name }) }).then((m) => {
+    api('/api/enemylib/own_sprite', { method: 'POST', body: JSON.stringify(Object.assign({ name }, have ? { version: have.version } : {}, c.own.def ? { def: c.own.def } : {})) }).then((m) => {
       if (m.same) { CE_OWN_SPR.checked[key] = Date.now(); CE_OWN_SPR.busy[key] = false; return; }
       const im = new Image();
       im.onload = () => {
@@ -3591,20 +3906,21 @@ function ceOpen(id) {
   if (!S.project) return;
   const groups = {};
   for (const b of S.index.custom_enemy_bases || []) (groups[b.dlc] = groups[b.dlc] || []).push(b);
-  const opts = Object.entries(groups).map(([dlc, list]) => `<optgroup label="${esc(dlc)}${list.some((b) => b.proxy) ? ' (needs the HoD proxy)' : ''}${list.some((b) => b.installed) ? '' : ' (not installed)'}">` +
+  const opts = Object.entries(groups).map(([dlc, list]) => `<optgroup label="${esc(dlc)}${list.some((b) => b.proxy) ? hostWords(' (needs the HoD proxy)') : ''}${list.some((b) => b.installed) ? '' : ' (not installed)'}">` +
     list.slice().sort((a, b) => (enemyName(a.name) || a.name).localeCompare(enemyName(b.name) || b.name)).map((b) =>
       `<option value="${esc(b.name)}"${b.installed ? '' : ' disabled'}>${esc(enemyName(b.name) || b.name)}${b.boss ? ' (boss)' : ''}</option>`).join('') + '</optgroup>').join('');
   $('ce-base').innerHTML = opts;
   $('ce-base-now').innerHTML = opts;
   const lim = ceLimits();
-  $('ce-limits').textContent = `Up to ${lim.per_level} per level, ${lim.per_base} made from the same enemy. They need the DLC they come from, ` +
-    `and the level goes into package ${lim.packages_text || lim.packages.slice().sort((a, b) => a - b).join(', ')} when installed (the mod loader picks one, ` +
-    `${(lim.packages || []).filter((n) => n <= (lim.kill_count_packages || 20)).sort((a, b) => b - a).join(', ')} first; above ${lim.kill_count_packages || 20}, the Monster Compendium always lists them as never defeated, without a name or kill count). ` +
-    `Base-game ones keep their original look and need the HoD proxy (dxgi.dll), which the editor and the Mod Loader put next to the game.`;
+  $('ce-limits').textContent = `Up to ${lim.per_level} per level, ${lim.per_base === Infinity ? 'any number of them' : lim.per_base} made from the same enemy. They need the DLC they come from` +
+    (lim.kill_count_packages === null ? '. ' : `, and the level goes into package ${lim.packages_text || lim.packages.slice().sort((a, b) => a - b).join(', ')} when installed (the mod loader picks one, ` +
+    `${(lim.packages || []).filter((n) => n <= (lim.kill_count_packages || 20)).sort((a, b) => b - a).join(', ')} first; above ${lim.kill_count_packages || 20}, the Monster Compendium always lists them as never defeated, without a name or kill count). `) +
+    hostWords('Base-game ones keep their original look and need the HoD proxy (dxgi.dll), which the editor and the Mod Loader put next to the game.');
   CE.sel = id || CE.sel;
   if (!ceCur()) CE.sel = ceList().length ? ceList()[0].id : null;
   ceRenderList(); ceRenderForm();
-  ceLoadLib();
+  ceLoadOthers();
+  ceLoadLib().then(() => { if (CE.lib && CE.lib.dlc_copies) ceMiniRender(), ceFixedRender(); });   // (their notes: nothing to build)
   ceMiniRender();
   ceFixedRender();
   if (!$('dlg-enemies').open) $('dlg-enemies').showModal();
@@ -3663,6 +3979,8 @@ async function ceLoadLib() {
 // BASE_GAME_DLC); Dracula's forms keep his own stats and still play the boss music.
 const MINI_BASE_GAME = ['fafni', 'puppet', 'last', 'brau', 'death', 'asyu', 'x1dr00'];
 const MINI_NOT = [];
+const ceBuildNote = () => (CE.lib && CE.lib.dlc_copies ? "Nothing to build: OpenHoD runs it on the official DLC. Players need that DLC." :
+  'Its module is built on this PC, as in the Enemy Maker.');
 function ceMiniRender() {
   const sel = $('ce-mini'), was = sel.value;
   const ins = new Set(((S.index && S.index.custom_enemy_bases) || []).filter((b) => b.installed !== false).map((b) => b.name));
@@ -3672,12 +3990,12 @@ function ceMiniRender() {
     MINI_NOT.map((b) => `<option value="${esc(b)}" disabled>${esc(enemyName(b) || b)} (base game: can't be copied)</option>`).join('');
   if (was && [...sel.options].some((o) => o.value === was && !o.disabled)) sel.value = was;
   const bg = MINI_BASE_GAME.includes(sel.value);
-  $('ce-mini-note').textContent = 'Fights like the boss, but beating it does not clear the stage, and a stage can have several. ' +
+  $('ce-mini-note').textContent = hostWords('Fights like the boss, but beating it does not clear the stage, and a stage can have several. ' +
     (bg ? 'A base-game copy: the HoD proxy runs it (nothing to build); it fights with the boss\'s own AI and colours.' + (sel.value === 'fafni' ? ' Gergoth keeps the floor: no stomp through a tower, so any room works.' : '') +
       (sel.value === 'x1dr00' ? ' Dracula keeps his own stats and drops, and his forms still play the boss music.' : '') +
       (sel.value === 'asyu' ? ' Astarte\'s data comes from the Pyramid Map Pack: this PC and players installing the level need that DLC.' : '') +
       (sel.value === 'puppet' ? ' ' + PUPPET_MINI_NOTE : '')
-      : 'Its module is built on this PC (clone building, as in the Enemy Maker).');
+      : ceBuildNote()));
 }
 $('ce-mini').onchange = () => ceMiniRender();
 $('ce-mini-add').onclick = async () => {
@@ -3701,10 +4019,40 @@ $('ce-mini-add').onclick = async () => {
     await ceBuildAdd(e, bg);
   } catch (err) { status('Mini-boss: ' + err.message, true); } finally { btn.disabled = false; }
 };
-// A library enemy into this level: its module built first when it is a clone without a current one (the Mini-boss and
+// The enemies of a level from another PC: no file carries their libraries, so they are built here (hodlib/levelmodules.py).
+// Before Play and Install: enemies an update of OpenHoD wants built again are named with the reason, and built on a yes.
+// -> whether the level is ready.
+async function ceReadyLevel() {
+  const proj = S.project, name = proj.name;
+  const ask = async () => (await api('/api/enemylib/level_needs', { method: 'POST', body: JSON.stringify({ project: serializeProject() }) })).needs;
+  const need = await ask();
+  if (!need || !need.again) return true;   // (whatever else is missing: Play and Install say it themselves)
+  await save();   // (the build reads the saved level)
+  await ceBuildLevel(name, need);
+  if (S.project !== proj) return false;
+  const left = await ask();
+  return !left || !left.again;
+}
+async function ceBuildLevel(name, need) {
+  const names = need.names.join(', ');
+  if (need.cannot) { status(`${name}: ${need.cannot}`, true); return; }
+  if (!confirm(`${name} has enemies that are built on your own PC: ${names}. ${need.again ? need.again + ' ' : ''}This takes a few minutes each. Build them now? (Until then the level can be edited, but not installed or played.)`)) return;
+  await api('/api/enemylib/build', { method: 'POST', body: JSON.stringify({ level: name }) });
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const st = await fetch('/api/enemylib/build_status', { cache: 'no-store' }).then((r) => r.json());
+    status(`Building ${names}… ${st.seconds} s` + (st.log.length ? ` (${st.log[st.log.length - 1]})` : ''));
+    if (st.running) continue;
+    await ceLoadLib();
+    if (st.error) status(`The enemies of ${name} could not be built: ${st.error}`, true);
+    else status(`The enemies of ${name} are built: it can be installed and played`);
+    return;
+  }
+}
+// A library enemy into this level: its module built first when it is a clone that needs one and has no current one (the Mini-boss and
 // Fixed Clone lists' "Make and add")
 async function ceBuildAdd(e, bg) {
-  if (!bg && (!(e.modules || []).length || (e.modules_old_engine || []).length)) {
+  if (!bg && !(CE.lib && CE.lib.dlc_copies && !e.own_build) && (!(e.modules || []).length || (e.modules_old_engine || []).length)) {
     await api('/api/enemylib/build', { method: 'POST', body: JSON.stringify({ id: e.id }) });
     for (;;) {
       await new Promise((r) => setTimeout(r, 1500));
@@ -3745,8 +4093,8 @@ function ceFixedRender() {
     'bosses at the Fuma stage\'s own positions, so they never act. A Fixed Clone waits for a player in its room and needs no partners; with ' +
     'other Fixed Clones of the trio in the level it fights alongside them and absorbs a beaten partner\'s head (souls, pillars, the sweep). ' +
     (boss ? 'Boss form: boss music when a player enters its room. Each one you place gets "Target tag" and "Must be beaten", so the stage ' +
-      'clears when the last of them is beaten, in any order (needs Enhanced Level Editor Features; mini-bosses do not count).' : 'Mini-boss form: fights the same, takes no boss slot, and never clears the stage.') +
-    ' Its module is built on this PC (clone building, as in the Enemy Maker).';
+      'clears when the last of them is beaten, in any order (' + elefNeed('needs Enhanced Level Editor Features; ') + 'mini-bosses do not count).' : 'Mini-boss form: fights the same, takes no boss slot, and never clears the stage.') +
+    ' ' + ceBuildNote();
 }
 $('ce-fixed').onchange = () => ceFixedRender();
 $('ce-fixed-add').onclick = async () => {
@@ -3769,6 +4117,43 @@ $('ce-fixed-add').onclick = async () => {
     await ceBuildAdd(e, false);
   } catch (err) { status('Fixed Clone: ' + err.message, true); } finally { btn.disabled = false; }
 };
+function ceLetsGo(e) {   // (the UUIDs of whom it lets go)
+  const own = (ceIsMod(e.base) ? ceBaseInfo(e.base) : (e.own && e.own.def && e.own.def.own) || (e.own && ceLibOf(e) || {}).own) || {};
+  return new Set((Array.isArray(own.lets_go) ? own.lets_go : []).map((r) => uuidOf((r || {}).enemy)).filter(Boolean));
+}
+// Those that the level doesn't have and the enemy library does -> Map(library enemy, the one that lets it go)
+function ceLetGoFromLib(parents) {
+  const by = new Map(), here = new Set(ceList().map(ceUuidIn));
+  for (const e of parents)
+    for (const u of ceLetsGo(e)) {
+      const lib = here.has(u) ? null : ((CE.lib || {}).enemies || []).find((x) => !x.error && uuidOf(x.uuid) === u &&
+        (['own', 'clone', 'basegame'].includes(x.kind) || !x.art));   // (another one with colours: the level's shared art, the build leaves it out)
+      if (lib && !by.has(lib)) by.set(lib, e);
+    }
+  return by;
+}
+// A boss or a thing (scriptenemies.never_let_go): a level's enemy or the library's
+function ceNeverLetGo(c) {
+  if (c.own) return ceThing(c) || !!c.own.object || c.own.boss === true;
+  if (ceIsBaseGame(c.base)) return BOSSES.has(c.base) || c.base === 'honeb' || c.boss === true;   // (its copies too, also with "boss" off)
+  const set = ceBossSet(c);
+  return set !== undefined ? set : BOSSES.has(c.base) || (ceIsMod(c.base) && !!(ceBaseInfo(c.base) || {}).boss);
+}
+function ceUuidIn(c) {
+  return ceIsMod(c.base) ? uuidOf((ceBaseInfo(c.base) || c.enemy || {}).enemy_uuid) || uuidOf((c.enemy || {}).uuid) :
+    uuidOf((c.library || {}).uuid) || uuidOf((ceLibOf(c) || {}).uuid);
+}
+// The level's own enemies that one of `parents` lets go: they go into the game without being placed (customenemies.placed_ids).
+// An enemy's lets_go stands in its description: the one the level carries, else the library's, or its mod's. -> Map(enemy, the one
+// that lets it go)
+function ceLetGoBy(parents) {
+  const by = new Map();
+  for (const e of parents) {
+    const names = ceLetsGo(e);
+    for (const c of names.size ? ceList() : []) if (names.has(ceUuidIn(c)) && !by.has(c)) by.set(c, e);
+  }
+  return by;
+}
 function ceLibOf(c) { return c && c.library && CE.lib ? (CE.lib.enemies || []).find((e) => ceLibIs(c, e) && !e.error) || null : null; }
 // A level enemy linked to this library enemy: by uuid (what it is) when both have one, else by its id (links from before uuids).
 function ceLibIs(c, e) {
@@ -3784,20 +4169,26 @@ function ceFromLib(e, keep) {
   for (const k of ['hp', 'attack', 'defense', 'defense2', 'points', 'common', 'rare', 'soul', 'soul_chance', 'common_chance', 'rare_chance']) if (e[k] !== undefined) c[k] = e[k];
   if (Array.isArray(e.resist)) c.resist = e.resist.slice();
   if (e.portrait) c.portrait = e.portrait;
+  if (keep && ceSameAs(keep)) c.same_as = ceSameAs(keep);   // (what it counts as is the level's choice, not the library's)
+  if (e.can_grab === 'yes' || e.can_grab === 'no') c.can_grab = e.can_grab;   // (its "Can be grabbed", as to_level; no key: the default)
   if (typeof e.gravity === 'number' && (e.kind === 'clone' || e.kind === 'basegame')) c.gravity = e.gravity;   // (its own gravity)
   if (Array.isArray(e.sounds) && e.sounds.length && ['own', 'clone', 'basegame'].includes(e.kind))   // (its own sounds, as to_level)
-    c.sounds = e.sounds.map((x) => (x.rom ? { name: x.name, rom: x.rom } : { name: x.name, file: x.file }));   // (a ROM sound: its source)
+    c.sounds = e.sounds.map((x) => Object.assign(x.rom ? { name: x.name, rom: x.rom } : { name: x.name, file: x.file },
+      x.heard === 'everywhere' ? { heard: 'everywhere' } : {}));   // (a ROM sound: its source)
   if (e.kind === 'own') {   // (made from scratch, as hodlib/enemylib.to_level: its name and address, its AI for "My AI")
-    c.own = { name: e.own.name, image_base: e.own.image_base };
+    c.own = { name: e.own.name };
+    if (e.own.image_base) c.own.image_base = e.own.image_base;
     const sh = ceOwnShots(e.own.shots);   // (its own projectiles' names, as enemylib._own_entry: its AI may shoot them)
     if (sh) c.own.shots = sh;
+    if (e.own.object) c.own.thing = true;   // (a thing to pick up, throw and break, as there)
     if (e.own.boss === true) c.own.boss = true;   // (a boss, as enemylib._own_entry)
     const think = ((e.own || {}).move || {}).think;
-    if (think === 'ai' && e.ai && e.ai.mode === 'replace' && !e.ai_error) c.ai = JSON.parse(JSON.stringify(e.ai));
+    if (think === 'ai' && e.ai && e.ai.mode === 'replace' && !e.ai_error && !e.ai_script_only) c.ai = JSON.parse(JSON.stringify(e.ai));
     else if (think === 'ai' && e.ai_error && keep && keep.ai) c.ai = JSON.parse(JSON.stringify(keep.ai));
   }
   if (e.kind === 'clone' || e.kind === 'basegame') {   // (a base-game one: its colours are its own sprite folder too)
-    if (e.kind === 'clone') c.clone = { name: e.clone.name, image_base: e.clone.image_base };
+    if (e.kind === 'clone') c.clone = { name: e.clone.name };
+    if (e.kind === 'clone' && e.clone.image_base) c.clone.image_base = e.clone.image_base;
     if (e.kind === 'clone' && typeof e.clone.boss === 'boolean') c.clone.boss = e.clone.boss;   // (the stage's boss or not, unlike its base)
     if (e.kind === 'basegame' && typeof e.boss === 'boolean') c.boss = e.boss;
     if (e.kind === 'basegame' && e.base === 'fafni' && e.floor_break === false) c.floor_break = false;
@@ -3823,12 +4214,12 @@ $('ce-lib-add').onclick = () => {
   if (e.kind === 'clone' && ceList().some((c) => c.clone && c.clone.name === e.clone.name)) { status(`${e.name} is in this level already`, true); return; }
   if (e.kind === 'own') {   // (made from scratch: one module, so once a level; Play and Install pack its current build)
     if (ceList().some((c) => c.own && c.own.name === e.own.name)) { status(`${e.name} is in this level already`, true); return; }
-    const st = e.build || {};
-    if (!st.built || !(e.modules || []).length) { status(`${e.name} is not built yet: press Build modules in the Enemy Maker first`, true); return; }
-    if (st.stale) { status(`${e.name}'s build is out of date (${st.why || 'changed since'}): Build modules again in the Enemy Maker first`, true); return; }
+    const st = e.build || {}, script = CE.lib.script_enemies;   // (script: the game runs it from its script, nothing to build)
+    if (!script && (!st.built || !(e.modules || []).length)) { status(`${e.name} is not built yet: press Build modules in the Enemy Maker first`, true); return; }
+    if (!script && st.stale) { status(`${e.name}'s build is out of date (${st.why || 'changed since'}): Build modules again in the Enemy Maker first`, true); return; }
   }
   if (e.kind !== 'clone' && e.kind !== 'own' && cePerBase(e.base) >= lim.per_base) { status(`A level can have ${lim.per_base} variants made from ${enemyName(e.base) || e.base}`, true); return; }
-  if (e.kind === 'clone' && !(e.modules || []).length) { status(`${e.name} has no built module yet: build it in the Enemy Maker first`, true); return; }
+  if (e.kind === 'clone' && !(CE.lib.dlc_copies && !e.own_build) && !(e.modules || []).length) { status(`${e.name} has no built module yet: build it in the Enemy Maker first`, true); return; }
   snapshot();
   if (!S.project.custom_enemies) S.project.custom_enemies = [];
   const c = ceFromLib(e);
@@ -3859,6 +4250,7 @@ $('ce-dup').onclick = () => {
   if (ceList().length >= lim.per_level || cePerBase(c.base) >= lim.per_base) { status('No room for another one (see the limits below the list)', true); return; }
   snapshot();
   const d = Object.assign(JSON.parse(JSON.stringify(c)), { id: ceNewId(), name: (c.name + ' 2').slice(0, 40) });
+  delete d.same_as;   // (one level can't hold one enemy twice)
   S.project.custom_enemies.push(d);
   CE.sel = d.id; ceEditDone(); ceRenderList(); ceRenderForm(); renderCatalog();
 };
@@ -3892,7 +4284,7 @@ function ceRenderForm() {
   $('ce-lib-text').textContent = (fromMod ? `From the game mod ${ceModTitle(c.base)}: its code, pictures and sounds are the mod's, made on this PC by the Mod Loader when the mod is on; the level holds its name, text, stats and drops, and needs the mod (the game starts only with it on). ` : '') +
     (c.clone ? `Own module ${c.clone.name}: its look is its own, changed in the Enemy Maker. ` : '') +
     (c.own ? `Made from scratch (${c.own.name}): its pictures, animations and behaviour are its own, made in the Enemy Maker; its build there goes into the level's package. ` : '') +
-    (bgame ? (c.ai || c.art ? `Made from a base-game enemy, with ${[c.ai && 'an AI', c.art && 'colours'].filter(Boolean).join(' and ')} of its own (made in the Enemy Maker; the HoD proxy runs them, no module), and it appears only with the HoD proxy next to the game. `
+    (bgame ? hostWords(c.ai || c.art ? `Made from a base-game enemy, with ${[c.ai && 'an AI', c.art && 'colours'].filter(Boolean).join(' and ')} of its own (made in the Enemy Maker; the HoD proxy runs them, no module), and it appears only with the HoD proxy next to the game. `
       : 'Made from a base-game enemy: it looks and moves exactly like it (no colours of its own), and it appears only with the HoD proxy next to the game. ') : '') +
     (c.library ? (lib ? (lib.version > c.library.version ? `Your library has a newer version (${lib.version}; this level has ${c.library.version}).` : `From your enemy library (version ${c.library.version}).`)
       : 'From an enemy library that is not here (stats and look are this level\'s copy).') : '');
@@ -3903,6 +4295,7 @@ function ceRenderForm() {
   $('ce-desc').value = c.desc || '';
   $('ce-base-now').value = c.base;
   $('ce-bestiary').checked = c.bestiary !== false;
+  ceSameRender();
   $('ce-portrait').innerHTML = `<option value="">the original's${bgame ? '' : ' (in your colours)'}</option>` + (c.portrait ? `<option value="${esc(c.portrait)}">${esc(c.portrait)}</option>` : '');
   $('ce-portrait').value = c.portrait || '';
   $('ce-pv-base-name').textContent = enemyName(c.base) || c.base;
@@ -3926,6 +4319,49 @@ $('ce-name').onchange = () => { ceEditDone(); ceRenderList(); renderCatalog(); }
 $('ce-desc').oninput = () => ceEdit($('ce-desc'), () => { ceCur().desc = $('ce-desc').value.slice(0, 120); });
 $('ce-desc').onchange = ceEditDone;
 $('ce-bestiary').onchange = () => { ceEdit($('ce-bestiary'), () => { ceCur().bestiary = $('ce-bestiary').checked; }); ceEditDone(); };
+// ---- "Counts as": an enemy of its own, or the same as one of another level (one kill count, one Compendium entry)
+// CE.others: the other levels' custom enemies as their files have them (/api/level_enemies), read when the dialog opens.
+async function ceLoadOthers() {
+  const p = S.project, tok = CE.othersTok = (CE.othersTok || 0) + 1;
+  let r = null;
+  try { r = await api('/api/level_enemies?name=' + encodeURIComponent(S.savedAs || p.name || '') + '&uuid=' + encodeURIComponent(p.uuid || '')); } catch (e) { /* none offered */ }
+  if (tok !== CE.othersTok || S.project !== p) return;
+  CE.others = (r && r.levels) || [];
+  if ($('dlg-enemies').open) ceSameRender();
+}
+const ceOthersFlat = () => (CE.others || []).flatMap((l) => l.enemies.map((e) => Object.assign({ level: l.level }, e)));
+// The enemy a "same as" means, as its own level has it now (one that is itself "the same as" comes last), or null.
+function ceOtherOf(uuid) { const l = ceOthersFlat().filter((e) => e.uuid === uuid); return l.find((e) => !e.same) || l[0] || null; }
+function ceSameRender() {
+  const c = ceCur(), sel = $('ce-same'), note = $('ce-same-note');
+  if (!c) return;
+  const same = ceSameAs(c), taken = new Set(ceList().filter((x) => x !== c).map((x) => ceUuid(S.project.uuid, x))), own = ceUuidOf(S.project.uuid, c.id);
+  const all = ceOthersFlat().filter((e, i, l) => e.uuid !== own && l.findIndex((x) => x.uuid === e.uuid && x.level === e.level) === i);
+  const lib = c.library && uuidOf(c.library.uuid), like = (e) => (lib && e.library === lib) || (e.base === c.base && e.name === c.name);
+  const opt = (e) => `<option value="${esc(e.uuid)}" data-name="${esc(e.name)}"${taken.has(e.uuid) ? ' disabled' : ''}>${esc(e.name)} in ${esc(e.level)}${taken.has(e.uuid) ? ' (another enemy of this level is it already)' : ''}</option>`;
+  const near = all.filter(like), far = all.filter((e) => !like(e));
+  sel.innerHTML = '<option value="">an enemy of its own (this level only)</option>' +
+    (same && !all.some((e) => e.uuid === same.uuid) ? `<option value="${esc(same.uuid)}" data-name="${esc(same.name)}">the same as ${esc(same.name || same.uuid.slice(0, 8))} (its level is not here)</option>` : '') +
+    (near.length ? `<optgroup label="The same as (likely)">${near.map(opt).join('')}</optgroup>` : '') +
+    (far.length ? `<optgroup label="The same as">${far.map(opt).join('')}</optgroup>` : '');
+  sel.value = same ? same.uuid : '';
+  note.classList.toggle('hidden', !same);
+  note.textContent = same ? 'One kill count for both levels, once both are installed. Install this level again after a change here.' : '';
+}
+$('ce-same').onchange = () => {
+  const c = ceCur(), sel = $('ce-same'), o = sel.selectedOptions[0];
+  if (!c || !o) return;
+  const own = ceUuidOf(S.project.uuid, c.id), before = ceUuid(S.project.uuid, c), to = uuidOf(sel.value);
+  const follow = to ? ceOthersFlat().filter((e) => e.same && e.uuid === own) : [];   // (enemies elsewhere that are the same as this one)
+  ceEdit(sel, () => {
+    if (to) c.same_as = { uuid: to, name: String(o.dataset.name || '').slice(0, 80) }; else delete c.same_as;
+    c.uuid = ceUuid(S.project.uuid, c);
+    scriptUuid(S.project, before, c.uuid);
+  });
+  ceEditDone(); ceSameRender(); fillLevelScript();
+  status(!to ? `${c.name} is an enemy of its own again` : `${c.name} counts as the same enemy as ${c.same_as.name}` +
+    (follow.length ? `. ${[...new Set(follow.map((e) => e.level))].join(', ')} still ${follow.length === 1 ? 'has an enemy that counts' : 'have enemies that count'} as this one's old self: choose there too` : ''), !!follow.length);
+};
 $('ce-base-now').onchange = () => {
   const c = ceCur(), to = $('ce-base-now').value;
   if (!c || to === c.base) return;
@@ -4079,7 +4515,7 @@ function ceHex(c5) { const top = ceHls.top || 31; return '#' + c5.map((x) => Mat
 function ce5(hex) { const top = ceHls.top || 31; return [1, 3, 5].map((o) => Math.floor(parseInt(hex.slice(o, o + 2), 16) * top / 255 + 0.5) / top); }   // ('#rrggbb' -> 0..1 in the bank's steps)
 async function ceRenderArt(quick) {
   const c = ceCur();
-  if (!c || ceIsBaseGame(c.base)) return;   // (no colours of its own)
+  if (!c || c.own || ceIsBaseGame(c.base)) return;   // (no colours of its own; one made from scratch: its section is hidden, and there is no base to ask for)
   const a = ceArt(c.base), folder = ceFolder(c.base);
   $('ce-hue').value = +a.hue || 0; $('ce-hue-v').textContent = `${+a.hue || 0}°`;
   $('ce-sat').value = a.sat ?? 100; $('ce-sat-v').textContent = `${a.sat ?? 100}%`;
@@ -4087,9 +4523,10 @@ async function ceRenderArt(quick) {
   const sharing = ceList().filter((x) => x.id !== c.id && ceFolder(x.base) === folder).map((x) => x.name);
   const originals = new Set(PLACE_MODES.flatMap((m) => ((S.project[m] || {}).enemies || []).map((e) => e.name)).filter((n) => n[0] !== '@' && ceFolder(n) === folder));
   $('ce-art-note').textContent = (sharing.length ? `Shared with ${sharing.join(', ')} (one set of sprite files). ` : '') +
-    (originals.size && ceArtEdited(a) ? `This level also places ${[...originals].map((n) => enemyName(n) || n).join(', ')}: in the game, whichever of them loads first decides the colours of both. ` : '') +
-    'Click a colour to set it by hand; right-click it to undo that. (The game keeps one copy of these sprites per stage: ' +
-    'if something else loads them first, such as the original enemy or a soul a player brings, those colours are used.)';
+    (originals.size && ceArtEdited(a) && !ceOwnColours(c.base) ? `This level also places ${[...originals].map((n) => enemyName(n) || n).join(', ')}: in the game, whichever of them loads first decides the colours of both. ` : '') +
+    'Click a colour to set it by hand; right-click it to undo that. ' + (ceOwnColours(c.base) ? '(Its shots keep the official colours.)' :
+    '(The game keeps one copy of these sprites per stage: ' +
+    'if something else loads them first, such as the original enemy or a soul a player brings, those colours are used.)');
   if (!CE.rows[c.base]) {
     $('ce-swatches').innerHTML = '<span class="muted small">Loading the colours…</span>';
     try { CE.rows[c.base] = await api('/api/custom_enemy/art', { method: 'POST', body: JSON.stringify({ base: c.base }) }); }
@@ -4135,37 +4572,40 @@ function ceAfterChange() {
 }
 // Level check: what the game and the install need of the level's custom enemies.
 function ceCheck(p) {
-  const out = [], add = (sev, msg) => out.push({ sev, msg }), lim = ceLimits(), list = p.custom_enemies || [];
+  const out = [], add = (sev, msg) => out.push({ sev, msg: hostWords(msg) }), lim = ceLimits(), list = p.custom_enemies || [];
   if (!list.length) return out;
+  const called = new Set(lsKinds(levelScriptOf(p)).map(uuidOf).filter(Boolean));   // (the level's script calls it in: customenemies.script_spawned_ids)
+  const placed = list.filter((c) => ceCountPlaced(c.id) || called.has(ceUuid(p.uuid, c))), letGo = ceLetGoBy(placed), direct = placed.slice();
+  const reaches = (c) => ceCountPlaced(c.id) || (placed.includes(c) || letGo.has(c) ? 1 : 0);   // (what of it must be right for the level to be built)
   const pk = lim.packages_text || lim.packages.slice().sort((a, b) => a - b).join(', ');
   if (list.length > lim.per_level) add('error', `The level has ${list.length} custom enemies: a level's package holds ${lim.per_level}`);
   const per = {};
   for (const c of list) {
     if (ceIsBaseGame(c.base)) {   // (data only: the exe's own class, found through the HoD proxy)
-      const hp = (S.index && S.index.hod_proxy) || {};
-      if (ceCountPlaced(c.id) && hp.built === false) add('warn', `${c.name} is made from a base-game enemy, which needs the HoD proxy, and tools/bin/hodproxy/dxgi.dll is missing here: it will not appear in the game (build it with tools/hodproxy/build.cmd)`);
-      else if (ceCountPlaced(c.id) && hp.game === false) add('warn', `${c.name} is made from a base-game enemy, which needs the HoD proxy, and the game in use is not a HarmonyRecomp the proxy works with: it will not appear in the game`);
+      const hp = (!onOpenHoD() && S.index && S.index.hod_proxy) || {};   // (OpenHoD runs them itself)
+      if (reaches(c) && hp.built === false) add('warn', `${c.name} is made from a base-game enemy, which needs the HoD proxy, and tools/bin/hodproxy/dxgi.dll is missing here: it will not appear in the game (build it with tools/hodproxy/build.cmd)`);
+      else if (reaches(c) && hp.game === false) add('warn', `${c.name} is made from a base-game enemy, which needs the HoD proxy, and the game in use is not a build the proxy works with: it will not appear in the game`);
       add('info', `${c.name} is made from ${enemyName(c.base) || c.base} (base game): ${c.ai || c.art ? 'the HoD proxy runs its own ' + [c.ai && 'AI', c.art && 'colours'].filter(Boolean).join(' and ') + ', and it' : 'it looks and moves like it and'} appears only with the HoD proxy (dxgi.dll) next to the game, which the editor and the Mod Loader put there; online, both players need the proxy`);
     } else if (c.own) {   // (made from scratch: its build in the module store goes into the package, ownkind.stage)
       const lib = ceLibOf(c), st = (lib && lib.build) || null, mods = (CE.lib && CE.lib.modules && CE.lib.modules[c.own.name]) || [], game = CE.lib && CE.lib.game_profile;
-      if (ceCountPlaced(c.id) && CE.lib) {
-        if (!mods.length) add('error', `${c.name} (made from scratch, ${c.own.name}) has no built module here: build it in the Enemy Maker (or import its .hodenemy)`);
+      if (reaches(c) && CE.lib) {
+        if (CE.lib.script_enemies || c.own.def) { /* (the game runs it from its script; the build says what one lacks) */ }
+        else if (!mods.length) add('error', `${c.name} (made from scratch, ${c.own.name}) has no built module here: build it in the Enemy Maker (or import its .hodenemy, or the level again)`);
         else {
           if (st && st.stale) add('warn', `${c.name}'s build in the Enemy Maker is out of date (${st.why || 'changed since'}): Build modules there, or the level gets the last build`);
           if (game && !mods.includes(game)) add('error', `${c.name}'s module is not built for the game in use: build it in the Enemy Maker`);
-          if (mods.length < 2) add('warn', `${c.name}'s module is built for ${mods.join(', ')} only: players of the other recomp cannot play this level`);
         }
       }
       const gf = lib && lib.own && lib.own.from, gb = gf && gf.game_art && (lib.own.frames || []).some((x) => 'game' in x) ? ceBaseInfo(gf.base) : null;
-      if (gb && ceCountPlaced(c.id)) {   // (game pictures are never shared: each player's own game files draw them, ownkind.needs_message)
+      if (gb && reaches(c)) {   // (game pictures are never shared: each player's own game files draw them, ownkind.needs_message)
         const need = gb.basegame ? 'the base game' : `the DLC ${gb.dlc || 'package ' + gb.package} (package ${gb.package})`;
         if (!gb.installed) add('error', `${c.name} uses ${enemyName(gf.base) || gf.base}'s pictures from the game, which need ${need} installed, and it is not found here: the level cannot be built`);
         else add('warn', `${c.name} uses ${enemyName(gf.base) || gf.base}'s pictures from the game: every player who installs this level needs ${need} installed (the pictures are not shared; each player's game files draw them)`);
       }
-      if (ceCountPlaced(c.id)) add('info', `${c.name} is made from scratch: players need the HoD proxy (dxgi.dll), which the editor and the Mod Loader put next to the game, and the level carries native code`);
+      if (reaches(c)) add('info', `${c.name} is made from scratch: in a file for others it is its pictures and its script, and players need an OpenHoD that runs such enemies`);
       continue;
     } else if (ceIsMod(c.base)) {   // (a game mod's enemy: its kit on this PC, made by the mod's build)
-      const b = ceBaseInfo(c.base), n = ceCountPlaced(c.id), mt = ceModTitle(c.base);
+      const b = ceBaseInfo(c.base), n = reaches(c), mt = ceModTitle(c.base);
       per[c.base] = (per[c.base] || 0) + 1;
       if (!b || !b.installed) {
         add(n ? 'error' : 'info', `${c.name} comes from the game mod ${mt}, which is not made on this PC${b && b.why ? ' (' + b.why + ')' : ''}: turn it on in the Mod Loader's Game mods` +
@@ -4174,21 +4614,25 @@ function ceCheck(p) {
       if (n) add('info', `${c.name} comes from the game mod ${mt}: the level needs that mod (the game starts only with it on)`);
       continue;
     } else if (!c.clone) per[c.base] = (per[c.base] || 0) + 1;
-    else if (ceCountPlaced(c.id)) {   // (its module: built in the Enemy Maker, carried by the level's package)
+    else if (reaches(c)) {   // (its module: built in the Enemy Maker, carried by the level's package)
       const mods = (CE.lib && CE.lib.modules && CE.lib.modules[c.clone.name]) || [], game = CE.lib && CE.lib.game_profile;
-      if (!CE.lib) { /* (library not loaded yet: the build checks again) */ }
-      else if (!mods.length) add('error', `${c.name} (own module ${c.clone.name}) has no built module here: build it in the Enemy Maker (or import its .hodenemy)`);
+      const own = `${c.name} is an own-module enemy: players need the HoD proxy (dxgi.dll), which the editor and the Mod Loader put next to the game, and every player builds its module on their own PC`;
+      if (!CE.lib) add('info', own);
+      else if (CE.lib.dlc_copies && !(CE.lib.enemies || []).some((x) => x.own_build && x.clone && x.clone.name === c.clone.name) && !(!CE.lib.big_bosses && SAME_SLOT_BOSSES.includes(c.base) &&
+               new Set(list.map((x) => (/^mod:/.test(x.base || '') ? (ceBaseInfo(x.base) || {}).template : x.base)).filter((b) => SAME_SLOT_BOSSES.includes(b))).size > 1)) {   // (it runs on the official module)
+        add('info', `${c.name} is a copy of a DLC enemy: players need that DLC, without it the enemy is left out of the level`);
+      }
+      else if (!mods.length) add('error', `${c.name} (own module ${c.clone.name}) has no built module here: build it in the Enemy Maker (or import the level again)`);
       else {
         if (game && !mods.includes(game)) add('error', `${c.name}'s module is not built for the game in use: build it in the Enemy Maker`);
-        if (mods.length < 2) add('warn', `${c.name}'s module is built for ${mods.join(', ')} only: players of the other recomp cannot play this level`);
+        add('info', own);
       }
-      add('info', `${c.name} is an own-module enemy: players need the HoD proxy (dxgi.dll), which the editor and the Mod Loader put next to the game, and the level carries native code`);
     }
     const b = ceBaseInfo(c.base);
     if (!b) add('error', `${c.name}: ${c.base} cannot be used as a base`);
     else if (!b.installed) {
-      add(ceCountPlaced(c.id) ? 'error' : 'info', `${c.name} moves like ${enemyName(c.base) || c.base}, ` + (b.basegame ? "whose record in the game's own data was not found here" : `from the ${b.dlc} DLC, which is not installed here`) +
-          (ceCountPlaced(c.id) ? ': the level cannot be built' : ' (not placed, so it does not stop the build)'));
+      add(reaches(c) ? 'error' : 'info', `${c.name} moves like ${enemyName(c.base) || c.base}, ` + (b.basegame ? "whose record in the game's own data was not found here" : `from the ${b.dlc} DLC, which is not installed here`) +
+          (reaches(c) ? ': the level cannot be built' : ' (not placed, so it does not stop the build)'));
     }
   }
   for (const c of list) {
@@ -4199,7 +4643,26 @@ function ceCheck(p) {
     if (c.bestiary !== false && !c.portrait && b && b.installed && b.picture === false) add('info', `${c.name}: ${enemyName(c.base) || c.base} has no bestiary picture in the game, so it is not listed in the Monster Compendium`);
   }
   for (const [b, n] of Object.entries(per)) if (n > lim.per_base) add('error', `${n} custom enemies are made from ${enemyName(b) || b}: at most ${lim.per_base} per level`);
-  const placed = list.filter((c) => ceCountPlaced(c.id));
+  const whose = new Map();   // (one level can't hold one enemy twice: customenemies.check_project refuses it too)
+  for (const c of list) {
+    const u = ceUuid(p.uuid, c), same = ceSameAs(c), twin = whose.get(u);
+    if (twin) add('error', `${twin.name} and ${c.name} would be one enemy to the game: choose another "Counts as" for one of them (Custom enemies)`);
+    else whose.set(u, c);
+    if (!same) continue;
+    const now = (ceOtherOf(u) || same).name || same.name;
+    if (now && now.toLowerCase() !== String(c.name || '').toLowerCase()) add('warn', `${c.name} counts as the same enemy as ${now} of another level, but has another name: the game tells players of an "ID conflict". Give both one name`);
+  }
+  for (const [c, e] of letGo) {
+    if (placed.includes(c)) continue;
+    placed.push(c);
+    if (ceNeverLetGo(c)) add('warn', `${c.name} is not placed, and ${e.name} is to let it go: the game lets no boss and no thing go, so it never comes`);
+    else add('info', `${c.name} is not placed, but ${e.name} lets it go: it goes into the game too`);
+  }
+  for (const [c, e] of direct.length ? ceLetGoFromLib(direct) : []) {   // (scriptenemies.with_let_go adds them to the build)
+    if (ceNeverLetGo(c)) { add('warn', `${c.name} of your enemy library is a boss or a thing, and ${e.name} is to let it go: the game lets no such one go, so it never comes`); continue; }
+    const b = ceBaseInfo(c.base), needs = [b && b.dlc && !b.basegame && `the ${b.dlc} DLC`, c.own && c.own.rom && 'your own ROM'].filter(Boolean);
+    add('info', `${c.name} of your enemy library comes along: ${e.name} lets it go` + (needs.length ? ` (it needs ${needs.join(' and ')})` : ''));
+  }
   for (const c of list) if (!placed.includes(c)) add('info', `${c.name} (custom enemy) is not placed: only placed ones go into the game`);
   if (placed.length) {
     const dlcs = [...new Set(placed.filter((c) => !ceIsBaseGame(c.base) && !ceIsMod(c.base)).map((c) => (ceBaseInfo(c.base) || {}).dlc).filter(Boolean))];
@@ -4209,7 +4672,7 @@ function ceCheck(p) {
     const q = p[mode] || {}, names = new Set((q.enemies || []).map((e) => e.name).concat((q.spawners || []).map((s) => s.name)));
     for (const folder of new Set(placed.filter((c) => !c.clone).map((c) => ceFolder(c.base)))) {   // (a clone has its own files)
       if (!ceArtEdited((p.enemy_art || {})[folder])) continue;
-      const mine = placed.filter((c) => !c.clone && ceFolder(c.base) === folder && names.has('@' + c.id));
+      const mine = placed.filter((c) => !c.clone && ceFolder(c.base) === folder && names.has('@' + c.id) && !ceOwnColours(c.base));
       const orig = [...names].filter((n) => n[0] !== '@' && ceBaseInfo(n) && ceFolder(n) === folder);
       if (mine.length && orig.length) {
         add('warn', `${mode === 'hard' ? 'Hard' : 'Normal'} mode places ${orig.map((n) => enemyName(n) || n).join(', ')} and ${mine.map((c) => c.name).join(', ')}, ` +
@@ -4268,10 +4731,10 @@ $('p-flag-variant').onchange = () => { $('p-flags').value = $('p-flag-variant').
 // The inspector shows plain pixels; facing (x bit 0) and co-op/solo spawning (y bits 14/15; a gimmick's flags)
 // have their own controls.
 function posOf(o, k) {
-  if (k === 'player') return { x: o[0] >> 1, y: o[1] & 0x3FFF };
-  if (k === 'spawner') return { x: o.x1, y: o.y1 & 0x3FFF, x2: o.x2, y2: o.y2 & 0x3FFF };
-  if (k === 'enemy') return { x: o.x >> 1, y: o.y & 0x3FFF };
-  return { x: o.x, y: GY(o.y) };
+  if (k === 'player') return { x: xPx(o[0]), y: Y(o[1]) };
+  if (k === 'spawner') return { x: o.x1, y: Y(o.y1), x2: o.x2, y2: Y(o.y2) };
+  if (k === 'enemy') return { x: xPx(o.x), y: Y(o.y) };
+  return { x: GY(o.x), y: GY(o.y) };
 }
 function showPosition() {   // cheap refresh while dragging (showProps rebuilds the loot tables)
   const o = S.sel && getObj(S.sel);
@@ -4318,7 +4781,7 @@ function showProps() {
 // setItem params: (x, y, item) triples. Weights are relative: chance = weight / sum.
 let itemOptionsHtml = null, itemOptionsFor = null;   // (made again when the index is: a game mod turned on adds items)
 // Where an item comes from, after its name: a DLC, or a game mod that is installed (hodlib/items.mod_items).
-function itemSource(it) { return it.mod ? ` (${esc(it.mod_title || it.mod)})` : it.package ? ' (DLC)' : ''; }   // (HTML)
+function itemSource(it) { return it.mod && (((S.index || {}).game_mods || {})[it.mod] || {}).built_in ? '' : it.mod ? ` (${esc(it.mod_title || it.mod)})` : it.package ? ' (DLC)' : ''; }   // (HTML)
 function itemOptions() {
   if (itemOptionsHtml && itemOptionsFor === S.index.items) return itemOptionsHtml;
   itemOptionsFor = S.index.items;
@@ -4434,7 +4897,7 @@ function commitLoot(o, isChest, add, removeIdx, typing = false) {
       w.push(cl(tr.querySelector('.set-x').value, S.project.width * CELL - 1), cl(tr.querySelector('.set-y').value, S.project.height * CELL - 1),
              +tr.querySelector('.loot-item').value >>> 0);
     });
-    if (add) w.push(o.x || 0, Math.max(0, GY(o.y || 0)), (13 << 16) | 0);
+    if (add) w.push(Math.max(0, GY(o.x || 0)), Math.max(0, GY(o.y || 0)), (13 << 16) | 0);
   }
   o.params = wordsHex(w);
   $('p-params').value = o.params.replace(/(.{8})/g, '$1 ').trim();
@@ -4565,7 +5028,7 @@ $('cp-main').addEventListener('change', (e) => {
     const add = (((S.index && S.index.item_pools) || {})[String(n)] || []).filter((id) => !c.items.includes(id));
     if (!add.length) { status(`The pool already has every item of the game's pool ${n}`); e.target.value = '-1'; return; }
     const room = CAPS.chest_pool_items - c.items.length;
-    if (room <= 0) { status(`The pool is full (${CAPS.chest_pool_items} items)`, true); e.target.value = '-1'; return; }
+    if (room <= 0) { status(`The pool is full (${CAPS.chest_pool_items} items on ${targetGame()})`, true); e.target.value = '-1'; return; }
     cpEdit(() => { const p = cpFind(c.id); p.items.push(...add.slice(0, room)); });
     if (add.length > room) status(`${add.length - room} item(s) of the game's pool ${n} did not fit: a pool holds ${CAPS.chest_pool_items}`, true);
   }
@@ -4630,21 +5093,21 @@ function applyProps(e) {
     if (name.length > most) { status(`Names are at most ${most} characters in the game files`, true); return; }
   }
   snapshot();
-  const [nx, ny, nx2, ny2] = nums, keepY = (old, v) => (old & 0xC000) | v;
-  if (k === 'player') { o[0] = (nx << 1) | (o[0] & 1); o[1] = keepY(o[1], ny); }
+  const [nx, ny, nx2, ny2] = nums;
+  if (k === 'player') { o[0] = xWord(nx, o[0]); o[1] = yWord(ny, o[1]); }
   else {
     if (k === 'gimmick') setFullName(o, name); else o.name = name;
     if (raw && o.pool && params.toLowerCase() !== String(o.params || '').toLowerCase()) delete o.pool;   // (raw params: no longer the pool's)
     o.params = params.toLowerCase();
     if (k === 'spawner') {   // corners in order: the game (and the drag code) expect x1 <= x2, y1 <= y2
-      Object.assign(o, { x1: Math.min(nx, nx2), y1: keepY(o.y1, Math.min(ny, ny2)), x2: Math.max(nx, nx2), y2: keepY(o.y2, Math.max(ny, ny2)) });
+      Object.assign(o, { x1: Math.min(nx, nx2), y1: yWord(Math.min(ny, ny2), o.y1), x2: Math.max(nx, nx2), y2: yWord(Math.max(ny, ny2), o.y2) });
     }
-    else if (k === 'enemy') { o.x = (nx << 1) | (o.x & 1); o.y = keepY(o.y, ny); o.flags = +$('p-flags').value >>> 0; }
+    else if (k === 'enemy') { o.x = xWord(nx, o.x); o.y = yWord(ny, o.y); o.flags = +$('p-flags').value >>> 0; }
     else if (!o.x && !o.y) {   // stage-wide: stays at the origin (see moveObj)
       if (nx || ny) status('A stage-wide object stays at 0,0: edit the positions in its settings', true);
     } else {
       const gx = !nx && !ny ? 1 : nx;   // (0,0 is for stage-wide objects)
-      o.params = shiftItemPositions(o, gx - o.x, ny - GY(o.y), true, false, true); o.x = gx; o.y = ny & 0xFFFF;
+      o.params = shiftItemPositions(o, gx - GY(o.x), ny - GY(o.y), true, false, true); o.x = gWord(gx); o.y = gWord(ny);
     }
   }
   renderScript(); showProps(); draw();
@@ -4653,8 +5116,8 @@ function duplicateOne(kind, o) {   // a copy 32 px to the right, added at the en
   const c = clone(o), maxX = S.project.width * CELL - 1, dx = 32;
   if (kind === 'spawner') {
     const sh = Math.max(0, Math.min(dx, maxX - c.x2)); c.x1 += sh; c.x2 += sh;
-  } else if (kind === 'enemy') c.x = (Math.min(maxX, (c.x >> 1) + dx) << 1) | (c.x & 1);
-  else if (c.x || c.y) { const nx = Math.min(maxX, c.x + dx); c.params = shiftItemPositions(c, nx - c.x, 0, true, false, true); c.x = nx; }
+  } else if (kind === 'enemy') c.x = xWord(Math.min(maxX, xPx(c.x) + dx), c.x);
+  else if (c.x || c.y) { const was = GY(c.x), nx = Math.min(maxX, was + dx); c.params = shiftItemPositions(c, nx - was, 0, true, false, true); c.x = gWord(nx); }
   // (stage-origin gimmicks stay at the origin: their params hold absolute positions)
   if (kind === 'gimmick') setDepth(c, 0);
   listOf(kind).push(c);
@@ -4766,12 +5229,12 @@ function renderScript() {
   place().gimmicks.forEach((g, i) => {
     const li = document.createElement('li');
     const d = depthOf(g.name);
-    li.innerHTML = `<span>${'&nbsp;&nbsp;&nbsp;'.repeat(d)}${d ? '└ ' : ''}${esc(baseName(fullName(g)))}</span><span class="tag">#${i} ${g.x | 0},${GY(g.y) | 0}</span>`;
+    li.innerHTML = `<span>${'&nbsp;&nbsp;&nbsp;'.repeat(d)}${d ? '└ ' : ''}${esc(baseName(fullName(g)))}</span><span class="tag">#${i} ${GY(g.x)},${GY(g.y)}</span>`;
     if (S.sel && S.sel.kind === 'gimmick' && S.sel.i === i) li.classList.add('active');
     li.onclick = () => {
       if (!kindEditable('gimmick')) { status('The Gimmicks layer is hidden or locked', true); return; }
       S.sel = { kind: 'gimmick', i };
-      if (g.x || g.y) { S.ox = g.x - view.width / S.zoom / 2; S.oy = GY(g.y) - view.height / S.zoom / 2; }
+      if (g.x || g.y) { S.ox = GY(g.x) - view.width / S.zoom / 2; S.oy = GY(g.y) - view.height / S.zoom / 2; }
       renderScript(); showProps(); draw();
     };
     ul.appendChild(li);
@@ -4790,11 +5253,13 @@ function fillLevelTab() {
   $('l-forked').title = p.forked_from ? `Made as a copy of the level ${p.forked_from.uuid}` : '';
   $('l-area').value = p.area; $('l-boss').value = p.boss_room;
   $('l-boss-more').value = (p.boss_rooms_more || []).join(', ');
-  $('l-w').value = p.width; $('l-h').value = p.height; $('l-far-fit').value = p.far_fit === 'cover' ? 'cover' : 'tile';
+  $('l-w').value = p.width; $('l-h').value = p.height; showSizeNote('l'); $('l-far-fit').value = p.far_fit === 'cover' ? 'cover' : 'tile';
   $('l-far-rom').textContent = p.far_rom ? `${(RT.games.find((g) => g.game === p.far_rom.game) || {}).short || p.far_rom.game} sector ${p.far_rom.sector} room ${p.far_rom.room} layer ${p.far_rom.layer} (used before the picture and parallax above)` : '(none)';
   fillStrength();
   $('l-collext').checked = !!p.collision_ext;
   fillTimeLimit();
+  fillLevelScript();
+  fillBossRooms();
   for (const [id, val] of [['l-bgm', p.bgm], ['l-bgm-boss', p.bgm_boss || ''], ['l-far', p.far], ['l-far-image', (p.far_image || '').split('/').pop()]]) {
     $(id).querySelectorAll('option[data-missing]').forEach((o) => o.remove());
     $(id).value = val;
@@ -4823,12 +5288,15 @@ function installsOf(p) {
 function stageCount() {   // chapter-list entries in the game now (base game + DLC + installed levels)
   return S.index.stages.length + Object.keys(S.index.editor_packages || {}).length + (S.index.loader_chapters || []).length;
 }
+// How many the game's Select a Chapter holds; 0: no end (an OpenHoD build with "chapters-any"; hodlib/toolcaps.max_stages)
+function maxStages() { return S.index.max_stages === undefined ? 32 : S.index.max_stages || 0; }
 function updateLevelInfo() {
+  hostWordsPage();
   const p = S.project, inst = installsOf(p);
   $('l-info').innerHTML = `${p.width | 0}×${p.height | 0} cells = ${p.width * CELL | 0}×${p.height * CELL | 0} px, ${p.tilesets.length | 0} tilesets.<br>` +
     (inst.length ? `Installed as ${inst.map((i) => `chapter ${i.chapter} (package ${i.package})`).join(', ')}.`
                  : 'Not installed: Install puts it in the first free chapter (the mod loader picks chapter and package).') +
-    `<br>${stageCount()} of 32 chapter-list slots used (base game + DLC + installed levels; chapter ${TEST_CHAPTER} is Play's).`;
+    `<br>${stageCount()}${maxStages() ? ` of ${maxStages()} chapter-list slots used` : ' chapters in the game now'} (base game + DLC + installed levels; chapter ${TEST_CHAPTER} is Play's).`;
 }
 function applyLevel() {
   const p = S.project;
@@ -4919,8 +5387,8 @@ $('l-collext').onchange = (e) => {
       e.target.checked = true; return;
     }
     snapshot();
-    for (let i = 0; i < p.hit.length; i++) if (shapeKeyOfCell(p, p.hit[i])) p.hit[i] = (p.hit[i] & ~0xFF) | 0x03;   // (the room number stays)
-    delete p.collision_ext; delete p.collision_shapes; delete p.oneway_stairs;   // (drawn stairs stay: plain floor slopes)
+    for (let i = 0; i < p.hit.length; i++) if (shapeKeyOfCell(p, p.hit[i], i)) p.hit[i] = (p.hit[i] & ~0xFF) | 0x03;   // (the room number stays)
+    delete p.collision_ext; delete p.collision_shapes; delete p.collision_shape_cells; delete p.oneway_stairs;   // (drawn stairs stay: plain floor slopes)
     S.collShape = null;
     S.chunks.clear(); S.roomsDirty = true;
     status(n ? `Extended collision off: ${n} cell${n === 1 ? '' : 's'} became solid blocks` : 'Extended collision off');
@@ -4933,6 +5401,9 @@ $('l-collext').onchange = (e) => {
 function timeLimitOf(p) { return p.time_limit_minutes === undefined ? TL_DEFAULT : p.time_limit_minutes; }
 function fillTimeLimit() {
   const p = S.project;
+  $('l-skeletons').checked = p.skeletons_go_on === true;
+  fillNextChapter();
+  $('l-things').checked = p.pick_up_things === true;
   $('l-timelimit').checked = !!p.custom_time_limit;
   $('l-timelimit-min').value = timeLimitOf(p);
   $('l-timelimit-min').disabled = !p.custom_time_limit;
@@ -4944,13 +5415,76 @@ $('l-timelimit').onchange = (e) => {
   if (e.target.checked) {
     p.custom_time_limit = true;
     if (p.time_limit_minutes === undefined) p.time_limit_minutes = TL_DEFAULT;
-    status(`Custom time limit on: ${timeLimitOf(p)}:00` + (timeLimitOf(p) === TL_DEFAULT ? " (the game's own: set other minutes; the level needs the Enhanced Level Editor Features game mod for it only then)"
-      : '. The level now needs the Enhanced Level Editor Features game mod (Mod Loader > Game mods)'));
+    status(`Custom time limit on: ${timeLimitOf(p)}:00` + (timeLimitOf(p) === TL_DEFAULT ? ` (the game's own: set other minutes${elefNeed('; the level needs the Enhanced Level Editor Features game mod for it only then')})`
+      : elefNeed('. The level now needs the Enhanced Level Editor Features game mod (Mod Loader > Game mods)')));
   } else {
     delete p.custom_time_limit;
     status("Custom time limit off: the stage has the game's own 30:00");
   }
   fillTimeLimit();
+};
+// Players can pick up things (hodlib/things.py). OpenHoD only.
+const thingsRun = () => !!(S.index && S.index.target && S.index.target.things);
+$('l-things').onchange = (e) => {
+  const p = S.project;
+  if (!p) return;
+  snapshot();
+  if (e.target.checked) p.pick_up_things = true; else delete p.pick_up_things;
+  status(!e.target.checked ? 'Players can\'t pick up things' : 'Players can pick up things: RT beside one, RT again throws it' + (thingsRun() ? '' : `. ${targetGame()} can't do that: the level needs a newer OpenHoD`));
+};
+// Skeletons fight on (hodlib/skeletons.py): the stage goes on when every player is a skeleton. OpenHoD only.
+const skeletonsRun = () => !!(S.index && S.index.target && S.index.target.skeletons);
+$('l-skeletons').onchange = (e) => {
+  const p = S.project;
+  if (!p) return;
+  snapshot();
+  if (e.target.checked) p.skeletons_go_on = true; else delete p.skeletons_go_on;
+  status(!e.target.checked ? 'Skeletons fight on is off: the stage ends when every player is dead or a skeleton'
+    : 'The stage goes on when every player is a skeleton' + (skeletonsRun() ? '' : `. ${targetGame()} can't do that: the level needs a newer OpenHoD`));
+};
+// Next chapter (hodlib/nextchapter.py): the chapter that starts once this level is cleared, by its UUID; the name is for people. OpenHoD only.
+function nextChapterOf(p) {
+  const v = (p || {}).next_chapter, u = v && typeof v === 'object' && typeof v.uuid === 'string' ? v.uuid.toLowerCase() : '';
+  return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(u) && /[1-9a-f]/.test(u) ? { uuid: u, name: typeof v.name === 'string' ? v.name.slice(0, 80) : '' } : null;
+}
+// A level becomes one of its own (a copy): a new uuid, and "This level again" stays this level, also in the undo steps.
+function newLevelUuid(p) {
+  const old = (p.uuid || '').toLowerCase();
+  p.uuid = uuidV4();
+  const move = (q) => { const n = nextChapterOf(q); if (!old || !n || n.uuid !== old) return false; q.next_chapter = { uuid: p.uuid, name: n.name }; return true; };
+  move(p);
+  if (S.project !== p) return;
+  for (const s of new Set([...S.undo, ...S.redo, S.histLast])) {
+    if (!s || !s.settings) continue;
+    const q = JSON.parse(s.settings);
+    if (move(q)) s.settings = JSON.stringify(q);
+  }
+}
+const nextChapterRuns = () => !!(S.index && S.index.target && S.index.target.next_chapter);
+function drawNextChapters() {
+  const p = S.project, now = nextChapterOf(p), list = S.nextChapters || [], groups = new Map();
+  const mine = (p.uuid || '').toLowerCase();
+  for (const c of list) if (c.uuid !== mine) groups.set(c.group, (groups.get(c.group) || []).concat(c));
+  const opt = (u, title) => `<option value="${esc(u)}">${esc(title)}</option>`;
+  let html = opt('', 'None (back to the menus)') + (mine ? opt(mine, 'This level again') : '');
+  for (const [g, cs] of groups) html += `<optgroup label="${esc(g)}">${cs.map((c) => opt(c.uuid, c.title)).join('')}</optgroup>`;
+  if (now && now.uuid !== mine && !list.some((c) => c.uuid === now.uuid)) html += opt(now.uuid, (now.name || now.uuid) + (S.nextChapters ? ' (not on this PC)' : ''));
+  $('l-next').innerHTML = html;
+  $('l-next').value = now ? now.uuid : '';
+}
+function fillNextChapter() {
+  drawNextChapters();
+  api('/api/next_chapters').then((r) => { S.nextChapters = r.chapters; if (S.project) drawNextChapters(); }).catch(() => {});   // (the list as it was)
+}
+$('l-next').onchange = (e) => {
+  const p = S.project;
+  if (!p) return;
+  snapshot();
+  const u = e.target.value, c = (S.nextChapters || []).find((x) => x.uuid === u), old = nextChapterOf(p);
+  const name = c ? c.title : old && old.uuid === u ? old.name : p.name || '';
+  if (u) p.next_chapter = { uuid: u, name }; else delete p.next_chapter;
+  status(!u ? 'No next chapter: the menus open after this level'
+    : `${name} starts when this level is cleared` + (nextChapterRuns() ? '' : `. ${targetGame()} can't do that: the menus open there. A newer OpenHoD does it`));
 };
 $('l-timelimit-min').onchange = (e) => {
   const p = S.project;
@@ -4964,6 +5498,413 @@ $('l-timelimit-min').onchange = (e) => {
   p.time_limit_minutes = v;
   status(`Time limit: ${v}:00` + (v < TL_SHORT ? " (short: the game's own stages give 30 minutes)" : ''));
 };
+// Level script (docs/research/OPENHOD_LEVEL_SCRIPTS.md, hodlib/levelscript.py): Lua text OpenHoD runs while a stage of
+// this level's chapter plays. "level_script" in the project, at most LS_MAX bytes; absent or blank means none.
+const LS_MAX = 1 << 20;
+function levelScriptOf(p) { return typeof p.level_script === 'string' ? p.level_script : ''; }
+// (the level's script names a custom enemy by its uuid: --@spawn, hod.spawn_enemy)
+function scriptUuid(p, before, after) {
+  const t = levelScriptOf(p);
+  if (t.toLowerCase().includes(before)) p.level_script = t.replace(new RegExp(before, 'gi'), after);
+}
+// Whether a script clears the stage (hod.clear_stage, called or handed on; not in a comment)
+function scriptClears(t) {
+  const code = t.replace(/(["'])(?:\\[\s\S]|(?!\1)[^\\\n])*\1|--\[(=*)\[[\s\S]*?\]\2\]|--[^\n]*|\[(=*)\[[\s\S]*?\]\3\]/g, (m) => (m.startsWith('--') || m[0] === '[' ? ' ' : m));
+  return /\bhod\s*(?:\.\s*clear_stage\b|\[\s*(["'])clear_stage\1\s*\])/.test(code);
+}
+function scriptBytes(t) { return new TextEncoder().encode(t).length; }
+function fillLevelScript() {
+  const p = S.project;
+  if (!p) return;
+  const t = levelScriptOf(p), n = t.trim() ? t.split('\n').length : 0;
+  $('l-script-info').textContent = n ? `${n} line${n === 1 ? '' : 's'}` : 'none';
+  $('l-script-clear').disabled = !n;
+}
+function setLevelScript(text, what) {
+  const p = S.project;
+  if (!p) return false;
+  if (text.includes('\0')) { status('The level script can not hold a NUL character', true); return false; }
+  if (scriptBytes(text) > LS_MAX) { status(`The level script is over ${LS_MAX >> 10} KB`, true); return false; }
+  if (text === levelScriptOf(p) || (!text.trim() && !levelScriptOf(p))) return true;
+  snapshot();
+  if (text.trim()) p.level_script = text; else delete p.level_script;
+  fillLevelScript();
+  status(text.trim() ? `Level script ${what}: ${$('l-script-info').textContent}` : 'Level script removed');
+  return true;
+}
+$('l-script-edit').onclick = () => {
+  if (!S.project) return;
+  $('l-script-text').value = levelScriptOf(S.project);
+  $('l-script-size').textContent = '';
+  $('dlg-script').showModal();
+  lsEditor();
+};
+// (the code editor, luaedit.js: made at the first opening; its words, examples and problems come from the server)
+const LS = { ed: null, words: null, tok: 0, wait: 0 };
+async function lsEditor() {
+  if (!LS.ed) LS.ed = LuaEdit($('l-script-text'), { kind: 'level' });
+  LS.ed.refresh();
+  lsSpawnFill();
+  lsCheck();
+  if (!LS.words) {
+    try { LS.words = await api('/api/enemylib/script_words', { method: 'POST', body: JSON.stringify({ kind: 'level' }) }); } catch (err) { return; }
+    LS.ed.words(LS.words);
+    $('l-script-example').innerHTML = '<option value="">Start from an example…</option>' + LS.words.examples.map((x) => `<option value="${esc(x.id)}" title="${esc(x.what)}">${esc(x.name)}</option>`).join('');
+  }
+}
+$('l-script-example').onchange = () => {
+  const x = LS.words.examples.find((e) => e.id === $('l-script-example').value), t = $('l-script-text');
+  $('l-script-example').value = '';
+  if (!x || (t.value.trim() && !confirm(`Start from "${x.name}"? This replaces the script in this window.`))) return;
+  t.value = x.lua;
+  LS.ed.refresh();
+  t.dispatchEvent(new Event('input', { bubbles: true }));
+};
+async function lsCheck() {   // (what is wrong is said, never refused: the script is saved as it is)
+  const lua = $('l-script-text').value, tok = ++LS.tok;
+  let r;
+  try { r = await api('/api/enemylib/level_script', { method: 'POST', body: JSON.stringify({ lua }) }); } catch (err) { return; }
+  if (tok !== LS.tok) return;
+  r.problems = r.problems.concat(lsSpawnProblems(lua), lsObjectProblems(lua)).sort((a, b) => a.line - b.line);
+  LS.ed.problems(r.problems);
+  $('l-script-list').innerHTML = r.problems.map((p) => `<li class="${p.level}" data-line="${p.line}"><b>${p.level === 'error' ? 'Mistake' : 'Look at this'}, line ${p.line}</b>${esc(p.text)}</li>`).join('') ||
+    (lua.trim() ? '<li class="good"><b>All right</b>Nothing wrong with how it is written.</li>' : '');
+}
+$('l-script-list').addEventListener('click', (e) => { const l = e.target.closest('li[data-line]'); if (l) LS.ed.go(+l.dataset.line); });
+$('l-script-text').oninput = () => {
+  const b = scriptBytes($('l-script-text').value);
+  $('l-script-size').textContent = b > LS_MAX ? `${(b / 1024) | 0} KB: over the ${LS_MAX >> 10} KB limit` : '';
+  clearTimeout(LS.wait);
+  if (LS.ed) { lsSpawnList(); LS.wait = setTimeout(lsCheck, 400); }
+};
+// ---- the enemies the script calls in: its `--@spawn <record name or uuid>` lines (hodlib/levelscript.py), as a list to pick from
+const LS_SPAWN = /^[ \t]*--@spawn[ \t]+(\S+)[ \t]*$/;
+// (never made while the stage runs, a copy of one neither: the game's own list, fork src/hod/spawn/spawn.cpp IsBossName)
+const LS_NOT = new Set(['fafni', 'puppet', 'last', 'brau', 'death', 'asyu', 'x1dr00', 'honeb', 'DLL_FCmedusa']);
+// (the game's own enemies: those the stages place, and those only their spawners make, as the Zombie)
+const lsGame = () => [...new Set(((S.index.enemies || []).concat(S.index.spawners || [])).map((e) => e.name))];
+const lsCanSpawn = (name) => !isBossName(name) && !LS_NOT.has(baseOf(name));
+function lsKinds(lua) { return [...new Set(lua.split('\n').map((l) => (LS_SPAWN.exec(l.replace(/\r$/, '')) || [])[1]).filter(Boolean))]; }
+// What a script calls an enemy -> its name in the palette ("@id" for the level's own), or '' when the editor knows none
+function lsNameOf(kind) {
+  const u = uuidOf(kind);
+  if (u) { const c = ceList().find((x) => ceUuid(S.project.uuid, x) === u); return c ? '@' + c.id : ''; }
+  return lsGame().includes(kind) ? kind : '';
+}
+const lsShown = (kind) => { const n = lsNameOf(kind); return n ? enemyName(n) || n : kind; };
+function lsSpawnFill() {
+  const by = (l) => l.sort((a, b) => a[1].localeCompare(b[1], undefined, { sensitivity: 'base' }));
+  const own = by(ceList().filter((c) => lsCanSpawn('@' + c.id)).map((c) => ['@' + c.id, c.name]));
+  const game = lsGame().filter(lsCanSpawn).map((n) => [n, enemyName(n) || n]);
+  const mods = by(modEntries().filter((m) => m.modenemy.installed && !m.modenemy.boss && !ceList().some((c) => c.base === m.name)).map((m) => [m.name, `${enemyName(m.name)} (${ceModTitle(m.name)})`]));
+  const group = (label, l) => (l.length ? `<optgroup label="${label}">${l.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}</optgroup>` : '');
+  $('l-script-objects').innerHTML = [...scriptObjects(S.project)].map(([v, l]) => `<button type="button" class="chip" data-name="${esc(v)}" title="${esc(l.join(', '))}: ${esc(l.map((b) => SCRIPT_WORKS[b] || 'a script can do nothing with it').join(' '))}">${esc(v)}</button>`).join('') ||
+    '<span class="muted">none has a name yet</span>';
+  $('l-script-spawn-add').innerHTML = '<option value="">Add an enemy…</option>' + group("This level's own", own) + group("The game's", by(game.filter((e) => !e[0].startsWith('DLL_')))) +
+    group('Downloaded content', by(game.filter((e) => e[0].startsWith('DLL_')))) + group('From game mods', mods);
+  lsSpawnList();
+}
+function lsSpawnList() {
+  const kinds = lsKinds($('l-script-text').value);
+  $('l-script-spawn').innerHTML = kinds.map((k) => `<span class="chip" data-kind="${esc(k)}"><button type="button" data-act="call" class="ghost" title="Write the line that makes one, under the cursor">${esc(lsShown(k))}</button>` +
+    `<button type="button" data-act="drop" class="ghost" title="Take it off the list" aria-label="Take ${esc(lsShown(k))} off the list">×</button></span>`).join('') || '<span class="muted">none</span>';
+}
+function lsSpawnAdd(name) {
+  if (ceIsMod(name)) { const c = modCustom(ceBaseInfo(name)); if (!c) return; name = '@' + c.id; renderCatalog(); }
+  const c = customOf(name), kind = c ? ceUuid(S.project.uuid, c) : name, ls = $('l-script-text').value.split('\n');
+  if (lsKinds(ls.join('\n')).some((k) => k.toLowerCase() === kind.toLowerCase())) return;
+  let at = ls.length - 1 - [...ls].reverse().findIndex((l) => LS_SPAWN.test(l));   // (under the last such line, else under the notes at the top)
+  if (at >= ls.length) for (at = -1; at + 1 < ls.length && /^\s*--/.test(ls[at + 1]); ) at++;
+  ls.splice(at + 1, 0, `--@spawn ${kind}`);
+  LS.ed.setText(ls.join('\n'));
+}
+$('l-script-spawn-add').onchange = () => {
+  const v = $('l-script-spawn-add').value;
+  $('l-script-spawn-add').value = '';
+  if (v) { lsSpawnAdd(v); lsSpawnFill(); }
+};
+$('l-script-spawn').onclick = (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const k = b.closest('[data-kind]').dataset.kind;
+  if (b.dataset.act === 'drop') { LS.ed.setText($('l-script-text').value.split('\n').filter((l) => (LS_SPAWN.exec(l) || [])[1] !== k).join('\n')); return; }
+  const s = ((S.project.normal || {}).players || [])[0], x = s ? xPx(s[0]) + 96 : 800, y = s ? Y(s[1]) : 400;   // (beside the first player start)
+  LS.ed.insertLine(`hod.spawn_enemy("${k}", ${x}, ${y})   -- ${lsShown(k).replace(/[^\x20-\x7e]/g, '?')} at x, y`);
+};
+$('l-script-objects').onclick = (e) => {
+  const b = e.target.closest('button[data-name]');
+  if (!b) return;
+  const v = b.dataset.name, l = scriptObjects(S.project).get(v) || [], q = JSON.stringify(v);
+  LS.ed.insertLine(l.length && l.every((x) => SCRIPT_READS.has(x)) ? `hod.on("switched", function(name, on)\n  if name == ${q} and on then\n    \n  end\nend)` : `hod.switch(${q}, true)`);
+};
+// The names of objects the script uses against the level's
+function lsObjectProblems(lua) {
+  const out = [], have = scriptObjects(S.project);
+  lua.split('\n').forEach((l, i) => {
+    if (/^\s*--/.test(l)) return;
+    const say = (text) => out.push({ line: i + 1, level: 'warning', text });
+    for (const m of l.matchAll(/\bhod\.(switch(?:ed)?)\s*\(\s*(["'])((?:(?!\2)[^\\\n])*)\2\s*(,\s*(?:true|false))?/g)) {
+      const l2 = have.get(m[3]);
+      if (!l2) say(`no object of this level is called "${m[3]}": give one that Name for the script in its settings`);
+      else if (m[1] === 'switch' && !l2.some((b) => SCRIPT_WORKS[b] && !SCRIPT_READS.has(b))) say(`"${m[3]}" (${l2.join(', ')}) can't be worked by a script, only read`);
+      else if (m[1] === 'switch' && /false/.test(m[4] || '') && l2.every((b) => b === 'eraseWall' || b.startsWith('ceiling'))) say(`"${m[3]}" (${l2.join(', ')}) can't be taken back: only true does something`);
+    }
+    const t = (S.index && S.index.target) || {};
+    if (/\bhod\.switch(ed)?\b/.test(l) && !t.stage_orders) say(`${targetGame()} can't work doors, switches and lifts from a script: a newer OpenHoD does`);
+    if (/\bend_survival\b/.test(l) && !t.survival_end) say(`${targetGame()} can't end a Survival round from a script: a newer OpenHoD does`);
+    if (/\b(copy|clear|restore)_blocks\b/.test(l) && !t.stage_blocks) say(`${targetGame()} can't change blocks: a newer OpenHoD does`);
+    if (/\bnext_chapter\b/.test(l) && !t.next_chapter) say(`${targetGame()} can't lead into another chapter: a newer OpenHoD does`);
+    if (/\bskeletons_go_on\b/.test(l) && !t.skeletons) say(`${targetGame()} can't let the stage go on with skeletons: a newer OpenHoD does`);
+  });
+  return out;
+}
+// What the script asks for and the stage can't make: a name nothing has, a boss, one neither placed nor listed
+function lsSpawnProblems(lua) {
+  const out = [], kinds = new Set(lsKinds(lua).map((k) => k.toLowerCase())), placed = new Set();
+  for (const m of placeModes(S.project)) for (const key of ['enemies', 'spawners']) for (const e of (S.project[m] || {})[key] || []) placed.add(e.name);
+  lua.split('\n').forEach((l, i) => {
+    const line = LS_SPAWN.exec(l.replace(/\r$/, '')), call = !/^\s*--/.test(l) && /\bhod\.spawn_enemy\s*\(\s*(["'])([^"']+)\1/.exec(l), k = line ? line[1] : call ? call[2] : '';
+    if (!k || /\.[x\d]+$/.test(k)) return;   // (a copy's name in the game: not the editor's to know)
+    const say = (text) => out.push({ line: i + 1, level: 'warning', text }), n = lsNameOf(k);
+    if (!n && uuidOf(k)) say('the editor knows no enemy with this UUID: it comes only when a mod of the player has it');
+    else if (!n) say(`the editor knows no enemy "${k}": pick one in the list above`);
+    else if (!lsCanSpawn(n)) say(`${enemyName(n) || n} can't be called in while the stage runs: the game makes it only when the stage starts`);
+    else if (call && !kinds.has(k.toLowerCase()) && !placed.has(n)) say(`${enemyName(n) || n} is neither placed in the level nor in the list above, so it won't come: add it there`);
+  });
+  return out;
+}
+$('l-script-apply').onclick = () => { if (setLevelScript($('l-script-text').value, 'saved')) $('dlg-script').close(); };
+$('l-script-load').onclick = () => $('l-script-file').click();
+$('l-script-file').onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  if (f.size > LS_MAX) { status(`${f.name} is over ${LS_MAX >> 10} KB`, true); return; }
+  try { setLevelScript(await f.text(), `loaded from ${f.name}`); } catch (err) { status(`Could not read ${f.name}`, true); }
+};
+$('l-script-clear').onclick = () => { setLevelScript('', ''); };
+// ---------------------------------------------------------------- boss rooms
+// Rooms that seal their doors (docs/research/OPENHOD_MODDING_GAPS.md §4a, tools/hodlib/bossrooms.py; OpenHoD only).
+// project.boss_rooms: [{room, end, camera, bar, label?, diff?, survival_camera?, doors: [{x, y, name}], bind: [{x, y, name}]}]; x, y are
+// the placement's record words. Boss and Must be beaten enemies in the room are bound by the game itself.
+const BR_DOORS = new Set(['bossDoor', 'shutterV', 'shutterH']), BR_LABEL = 63;
+function brInt(v) { return Number.isInteger(v); }
+function brLabel(t) {
+  let s = typeof t === 'string' ? t.replace(/[\x00-\x1f\x7f]/g, '').trim() : '';
+  while (new TextEncoder().encode(s).length > BR_LABEL) s = Array.from(s).slice(0, -1).join('');
+  return s.trim();
+}
+function brMarks(v, door) {
+  const out = [], seen = new Set();
+  for (const m of Array.isArray(v) ? v : []) {
+    if (!m || !brInt(m.x) || !brInt(m.y) || typeof m.name !== 'string') continue;
+    const name = door ? m.name.replace(/^\++/, '') : m.name[0] === '@' ? '*' : m.name;
+    if (door ? !BR_DOORS.has(name) : !/^[\x21-\x7e]{1,16}$/.test(name)) continue;
+    if (m.x < -32768 || m.x > (door ? 0x1FFFF : 0x3FFFF) || m.y < -32768 || m.y > (door ? 0x1FFFF : 0x7FFFF)) continue;   // (the words' ends: hodlib/stage.py)
+    const x = markWord(m.x), y = markWord(m.y), k = `${x},${y},${name}`;
+    if (!seen.has(k)) { seen.add(k); out.push({ x, y, name }); }
+  }
+  return out;
+}
+function cleanBossRooms(v) {
+  const out = [], taken = new Map();
+  for (const e of Array.isArray(v) ? v : []) {
+    if (!e || typeof e !== 'object') continue;
+    const room = e.room, end = e.end === undefined ? 'clear' : e.end, diff = e.diff || '';
+    if (!brInt(room) || room < 1 || room > 65535 || !['clear', 'none', 'chest'].includes(end) || !['', 'n', 'h'].includes(diff)) continue;
+    const have = taken.get(room) || new Set();
+    if ((!diff && have.size) || have.has('') || have.has(diff)) continue;
+    have.add(diff); taken.set(room, have);
+    const item = { room, end, camera: e.camera !== false, bar: e.bar !== false, doors: brMarks(e.doors, true), bind: brMarks(e.bind, false) };
+    const label = brLabel(e.label);
+    if (label) item.label = label;
+    if (diff) item.diff = diff;
+    if (e.survival_camera === true) item.survival_camera = true;
+    out.push(item);
+  }
+  return out;
+}
+function bossRoomsOf(p) { return Array.isArray(p && p.boss_rooms) ? p.boss_rooms : []; }
+function brSet(list) { if (list.length) S.project.boss_rooms = list; else delete S.project.boss_rooms; }
+function brRoomAt(px, py) {
+  const p = S.project, cx = Math.floor(px / CELL), cy = Math.floor(py / CELL);
+  return inBounds(cx, cy) ? p.hit[cy * p.width + cx] >> 8 : 0;
+}
+// the room's door placements (both layers; a linked "+" door counts) and its enemies, in this room
+function brDoorsIn(p, room) {
+  const out = [], seen = new Set();
+  for (const m of placeModes(p)) for (const g of p[m].gimmicks || []) {
+    const name = String(g.name || '').replace(/^\++/, '');
+    if (!BR_DOORS.has(name)) continue;
+    const x = markWord(g.x), y = markWord(g.y), k = `${x},${y},${name}`;
+    if (!seen.has(k)) { seen.add(k); out.push({ x, y, name, room: brRoomAt(GY(g.x), GY(g.y)) }); }
+  }
+  return out.sort((a, b) => (a.room !== room) - (b.room !== room));
+}
+function brEnemiesIn(p, room) {
+  const out = [], seen = new Set();
+  for (const m of placeModes(p)) for (const e of p[m].enemies || []) {
+    if (brRoomAt(xPx(e.x), Y(e.y) - 8) !== room) continue;
+    const name = String(e.name || '')[0] === '@' ? '*' : String(e.name || '');
+    const x = markWord(e.x), y = markWord(e.y), k = `${x},${y},${name}`;
+    if (!seen.has(k)) { seen.add(k); out.push({ x, y, name, own: e.boss === true || e.boss_need === true, raw: e.name }); }
+  }
+  return out;
+}
+function brHasMark(list, m) { return list.some((v) => v.x === m.x && v.y === m.y && v.name === m.name); }
+function brWhere(m, door) { return `${m.name} at ${door ? GY(m.x) : xPx(m.x)}, ${door ? GY(m.y) : Y(m.y)}`; }
+function brWarnings(p, e) {
+  const out = [], cells = p.hit.some((v) => (v >> 8) === e.room);
+  if (!cells) return [`room ${e.room} has no cells in this level`];
+  const doors = brDoorsIn(p, e.room);
+  for (const d of e.doors) {
+    const at = doors.find((v) => v.x === d.x && v.y === d.y && v.name === d.name);
+    if (!at) out.push(`its door ${brWhere(d, true)} is no longer placed`);
+    else if (at.room !== e.room) out.push(`its door ${brWhere(d, true)} is not in room ${e.room}`);
+  }
+  const foes = brEnemiesIn(p, e.room);
+  for (const b of e.bind) if (!brHasMark(foes, b)) out.push(`its enemy ${brWhere(b)} is not in room ${e.room} (or no longer placed)`);
+  if (!e.bind.some((b) => brHasMark(foes, b)) && !foes.some((f) => f.own)) out.push('nothing to fight: the room never seals');
+  return out;
+}
+function fillBossRooms() {
+  const p = S.project;
+  if (!p) return;
+  const n = bossRoomsOf(p).length;
+  $('l-brooms-info').textContent = n ? `${n} room${n === 1 ? '' : 's'}` : 'none';
+}
+function brChanged() { fillBossRooms(); renderBossRooms(); draw(); }
+function brEdit(i, fn) {
+  const list = bossRoomsOf(S.project).map((e) => Object.assign({}, e));
+  if (!list[i]) return;
+  snapshot();
+  fn(list[i]);
+  brSet(cleanBossRooms(list));
+  brChanged();
+}
+function renderBossRooms() {
+  const p = S.project, box = $('br-list');
+  if (!p || !$('dlg-brooms').open) return;
+  const h = (tag, attrs = {}, text) => { const el = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) el[k] = v; if (text !== undefined) el.textContent = text; return el; };
+  box.textContent = '';
+  bossRoomsOf(p).forEach((e, i) => {
+    const card = h('fieldset', { className: 'br-card' }); card.dataset.i = i;
+    card.append(h('legend', {}, `Room ${e.room}`));
+    const row = h('div', { className: 'pair' }); row.style.flexWrap = 'wrap';
+    const pick = h('button', { type: 'button', className: 'ghost br-pick' }, 'Pick cell…');
+    pick.onclick = () => brStartPick(i);
+    const end = h('select', { className: 'br-end', title: 'What happens when the room\'s enemies are beaten' });
+    for (const [v, t] of [['clear', 'Clear the stage'], ['chest', 'Boss chest'], ['none', 'Nothing']]) end.append(new Option(t, v));
+    end.value = e.end;
+    end.onchange = () => brEdit(i, (x) => { x.end = end.value; });
+    const diff = h('select', { className: 'br-diff', title: 'Which difficulty the room is for' });
+    for (const [v, t] of [['', 'Normal and Hard'], ['n', 'Normal only'], ['h', 'Hard only']]) diff.append(new Option(t, v));
+    diff.value = e.diff || '';
+    diff.onchange = () => {
+      const other = bossRoomsOf(p).some((x, j) => j !== i && x.room === e.room && (!x.diff || !diff.value || x.diff === diff.value));
+      if (other) { status(`Room ${e.room} already has a boss room for that difficulty`, true); diff.value = e.diff || ''; return; }
+      brEdit(i, (x) => { if (diff.value) x.diff = diff.value; else delete x.diff; });
+    };
+    const check = (key, text, title) => {
+      const l = h('label', { className: 'chk', title }), c = h('input', { type: 'checkbox', checked: e[key] !== false, className: `br-${key}` });
+      c.onchange = () => brEdit(i, (x) => { x[key] = c.checked; });
+      l.append(c, ` ${text}`);
+      return l;
+    };
+    const hold = h('label', { className: 'chk', title: 'Survival has no boss fights. With this the camera stays on this room there while you are in it: for a level that is one screen' });
+    const holds = h('input', { type: 'checkbox', checked: e.survival_camera === true, className: 'br-survival_camera' });
+    holds.onchange = () => brEdit(i, (x) => { if (holds.checked) x.survival_camera = true; else delete x.survival_camera; });
+    hold.append(holds, ' Hold the camera in Survival');
+    const label = h('input', { type: 'text', value: e.label || '', placeholder: 'HP bar label (optional)', className: 'br-label', title: 'A text key or the words themselves, up to 63 bytes' });
+    label.onchange = () => brEdit(i, (x) => { x.label = brLabel(label.value); });
+    const del = h('button', { type: 'button', className: 'ghost br-del' }, 'Remove');
+    del.onclick = () => { snapshot(); brSet(bossRoomsOf(p).filter((_, j) => j !== i)); brChanged(); };
+    row.append(pick, end, diff, check('camera', 'Lock the camera', 'The camera stays on this room while the fight runs'), hold,
+      check('bar', 'HP bar', 'Shows the bound enemies\' HP at the top of the screen'), label, del);
+    card.append(row);
+    const marks = (title, all, key, fixed) => {
+      const wrap = h('div', { className: `br-${key}` });
+      wrap.append(h('div', { className: 'muted small' }, title));
+      for (const m of all) {
+        const l = h('label', { className: 'chk' }), own = fixed && m.own;
+        const c = h('input', { type: 'checkbox', checked: own || brHasMark(e[key], m), disabled: own });
+        c.onchange = () => brEdit(i, (x) => {
+          x[key] = x[key].filter((v) => !(v.x === m.x && v.y === m.y && v.name === m.name));
+          if (c.checked) x[key].push({ x: m.x, y: m.y, name: m.name });
+        });
+        l.append(c, ` ${key === 'doors' ? `${m.name} at ${GY(m.x)}, ${GY(m.y)}${m.room === e.room ? '' : ` (in room ${m.room})`}` : `${enemyLabel(m.raw)} at ${xPx(m.x)}, ${Y(m.y)}${own ? ' (boss / must be beaten)' : ''}`}`);
+        wrap.append(l);
+      }
+      if (!all.length) wrap.append(h('div', { className: 'muted small' }, key === 'doors' ? 'No bossDoor or shutter placed.' : 'No enemy placed in this room.'));
+      return wrap;
+    };
+    const doors = brDoorsIn(p, e.room);
+    for (const d of e.doors) if (!brHasMark(doors, d)) doors.push(Object.assign({ room: 0 }, d));   // (a door that moved away: can still be unticked)
+    card.append(marks('Doors it shuts', doors, 'doors', false), marks('Enemies to beat', brEnemiesIn(p, e.room), 'bind', true));
+    for (const w of brWarnings(p, e)) card.append(h('div', { className: 'br-warn small' }, `⚠ ${w}`));
+    box.append(card);
+  });
+  if (!bossRoomsOf(p).length) box.append(h('p', { className: 'muted small' }, 'No boss rooms yet.'));
+}
+// Pick a cell on the map for entry i (i = the list's length: a new one); Escape cancels.
+function brStartPick(i) {
+  if (!S.project) return;
+  S.brPick = i;
+  $('dlg-brooms').close();
+  if ($('dlg-level').open) $('dlg-level').close();
+  view.style.cursor = 'crosshair';
+  status('Boss rooms: click a cell in the room (Escape cancels)');
+  draw();
+}
+function brEndPick() {
+  S.brPick = null;
+  view.style.cursor = '';
+  openBossRooms();
+  draw();
+}
+function brPickAt(pt) {
+  const room = brRoomAt(pt.x, pt.y), i = S.brPick;
+  if (!room) { status('That cell is outside every room: click a cell inside one', true); return true; }
+  const list = bossRoomsOf(S.project);
+  const old = list[i];
+  // (a new entry for a room that has one for a single difficulty is for the other difficulty)
+  const have = list.filter((e, j) => j !== i && e.room === room);
+  const other = !old && have.length === 1 && have[0].diff ? (have[0].diff === 'n' ? 'h' : 'n') : '';
+  const mine = old ? old.diff : other;
+  if (have.some((e) => !e.diff || !mine || e.diff === mine)) {
+    status(`Room ${room} is already a boss room`, true);
+    return true;
+  }
+  if (!old && list.length >= CAPS.boss_rooms) { status(`A level has at most ${CAPS.boss_rooms} boss rooms on ${targetGame()}`, true); brEndPick(); return true; }
+  snapshot();
+  const next = list.slice();
+  if (old) next[i] = Object.assign({}, old, { room, doors: [], bind: [] });
+  else next.push({ room, ...(other ? { diff: other } : {}), end: 'clear', camera: true, bar: true, doors: brDoorsIn(S.project, room).filter((d) => d.room === room).map((d) => ({ x: d.x, y: d.y, name: d.name })), bind: [] });
+  brSet(cleanBossRooms(next));
+  fillBossRooms();
+  brEndPick();
+  status(`Boss room: room ${room}`);
+  return true;
+}
+function openBossRooms() {
+  if (!S.project) return;
+  if (!$('dlg-brooms').open) $('dlg-brooms').showModal();
+  renderBossRooms();
+}
+$('l-brooms-edit').onclick = openBossRooms;
+$('br-add').onclick = () => brStartPick(bossRoomsOf(S.project).length);
+// The room under the pointer while picking, and the rooms that are already boss rooms, tinted on the map.
+function drawBossRooms(ctx, z) {
+  if (S.brPick == null) return;
+  const p = S.project, done = new Set(bossRoomsOf(p).map((e) => e.room));
+  const over = hover && S.hoverOnMap !== false ? brRoomAt(hover.x, hover.y) : 0;
+  for (let y = 0; y < p.height; y++) for (let x = 0; x < p.width; x++) {
+    const r = p.hit[y * p.width + x] >> 8;
+    if (!r || (r !== over && !done.has(r))) continue;
+    ctx.fillStyle = r === over ? 'rgba(255,190,40,.35)' : 'rgba(80,190,255,.22)';
+    ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
+  }
+}
 $('btn-make-hard').onclick = () => {
   const p = S.project;
   if (!p) return;
@@ -4986,7 +5927,7 @@ $('btn-make-hard').onclick = () => {
 // Starts for a Survival layer: the given ones without their solo/co-op gates (flags 0, as the game's own), repeated
 // until there are SURVIVAL_STARTS (several players may share a spot; the game's stage00_02 repeats its own).
 function survivalStarts(players) {
-  const out = (players || []).slice(0, SURVIVAL_STARTS).map((pp) => [pp[0], pp[1] & 0x3FFF]);
+  const out = (players || []).slice(0, SURVIVAL_STARTS).map((pp) => [pp[0], yGate(pp[1], 0)]);
   for (let i = 0; out.length && out.length < SURVIVAL_STARTS; i++) out.push(out[i].slice());
   return out;
 }
@@ -5000,7 +5941,7 @@ function survivalMake(from) {
     if (!confirm((had ? 'Replace the Survival layer with ' : 'Make a Survival layer from ') + 'a copy of this level\'s Normal and Hard placements?\n\n' +
                  `Survival is the game's battle mode: up to ${SURVIVAL_STARTS} players fight on this map until the timer runs out or one is left. ` +
                  `The copy gets ${SURVIVAL_STARTS} player starts (from the level's own) and leaves out bosses and boss chests (opening one would end the stage). ` +
-                 'Add survivalItem gimmicks for the pickups.\n\nThe installed chapter then also works as a Survival arena (the Survival arena game mod in the Mod Loader). Ctrl+Z undoes it.')) return false;
+                 'Add survivalItem gimmicks for the pickups.\n\nOnce the chapter is installed, you can choose it in the game\'s Survival mode: in Host Lobby, or in Preparations. (On an older OpenHoD, the game mod Survival arena plays it in place of the game\'s own stage.) Ctrl+Z undoes it.')) return false;
   } else if (had && !confirm('Replace the Survival layer with the game\'s own Survival placements? Ctrl+Z undoes it.')) return false;
   snapshot();
   if (from === 'layout') {
@@ -5036,7 +5977,7 @@ async function survivalOfficial() {
 }
 function survivalRemove() {
   const p = S.project;
-  if (!p || !p.survival || !confirm('Remove the Survival layer (both Survival and Survival (Hard))? The level is then no Survival arena. Ctrl+Z undoes it.')) return;
+  if (!p || !p.survival || !confirm('Remove the Survival layer (both Survival and Survival (Hard))? The level can then no longer be chosen in Survival. Ctrl+Z undoes it.')) return;
   snapshot();
   setSurvival(p, null);
   S.sel = null; S.multi = []; S.linkFrom = null;
@@ -5067,15 +6008,15 @@ function survivalNotes(p) {
                  `so place ${SURVIVAL_STARTS} (they may share spots)`, at: { mode: m } });
     }
     q.enemies.forEach((e, i) => {
-      if (e.boss === true || e.boss_tag || e.boss_need) out.push({ sev: 'warn', msg: `${modeWord(m)}: ${enemyLabel(e.name)} has Stage boss, Target tag or Must be beaten: in Survival these do nothing (the HoD proxy keeps the boss rules off there)`,
-                                                                 at: { x: e.x >> 1, y: e.y & 0x3FFF, mode: m, sel: { kind: 'enemy', i } } });
+      if (e.boss === true || e.boss_tag || e.boss_need) out.push({ sev: 'warn', msg: hostWords(`${modeWord(m)}: ${enemyLabel(e.name)} has Stage boss, Target tag or Must be beaten: in Survival these do nothing (the HoD proxy keeps the boss rules off there)`),
+                                                                 at: { x: xPx(e.x), y: Y(e.y), mode: m, sel: { kind: 'enemy', i } } });
       if (isBossName(e.name)) out.push({ sev: 'warn', msg: `${modeWord(m)} places a boss (${enemyLabel(e.name)}): Survival ends on its timer or when one player is left, and a beaten boss can end the stage`,
-                                         at: { x: e.x >> 1, y: e.y & 0x3FFF, mode: m, sel: { kind: 'enemy', i } } });
+                                         at: { x: xPx(e.x), y: Y(e.y), mode: m, sel: { kind: 'enemy', i } } });
     });
     q.gimmicks.forEach((g, i) => {
       if (baseName(fullName(g)) === 'treasureBox' && (hexWords(g.params || '')[0] | 0) === 4) {
         out.push({ sev: 'warn', msg: `${modeWord(m)} has a boss chest (a treasureBox of style 4): opening it clears the stage, which ends Survival`,
-                   at: { x: g.x, y: GY(g.y), mode: m, sel: { kind: 'gimmick', i } } });
+                   at: { x: GY(g.x), y: GY(g.y), mode: m, sel: { kind: 'gimmick', i } } });
       }
     });
   }
@@ -5090,7 +6031,7 @@ $('l-surv-remove').onclick = () => survivalRemove();
 // adds it there or takes it out there.
 const otherMode = () => pairMode(S.mode);
 function counterpartOf(o) {
-  const same = (e) => (e.x >> 1) === (o.x >> 1) && (e.y & 0x3FFF) === (o.y & 0x3FFF);
+  const same = (e) => xPx(e.x) === xPx(o.x) && Y(e.y) === Y(o.y);
   const list = (S.project[otherMode()] || {}).enemies || [], here = place().enemies.filter(same);
   const at = list.map((e, i) => [e, i]).filter(([e]) => same(e));
   // the same type first; else one whose type has no partner here (enemies stacked on one spot, such as Chapter 11's
@@ -5105,7 +6046,7 @@ function ceilingAbove(px, py) {
   const p = S.project, cx = Math.floor(px / CELL);
   if (cx < 0 || cx >= p.width) return null;
   for (let cy = Math.min(p.height - 1, Math.floor((py - 1) / CELL)); cy >= 0; cy--) {
-    const c = shapeCheckCode(p, p.hit[cy * p.width + cx]), box = COLL_BOX[c];   // (a custom shape as the block it is most like)
+    const c = shapeCheckCode(p, p.hit[cy * p.width + cx], cy * p.width + cx), box = COLL_BOX[c];   // (a custom shape as the block it is most like)
     if (SLOPE[c] && !SLOPE[c].ceil) continue;   // (a floor slope is no ceiling)
     if ((c & 0x02) || EXT_CODES_SET.has(c)) return cy * CELL + (box && box.part ? box.y1 : CELL);
   }
@@ -5116,13 +6057,13 @@ function snapToCeiling() {
   const o = S.sel && S.sel.kind === 'enemy' && getObj(S.sel);
   if (!o) return;
   if (S.locked.has('enemies')) { status('That layer is locked', true); return; }
-  const x = o.x >> 1, y = o.y & 0x3FFF, to = ceilingAbove(x, y);
+  const x = xPx(o.x), y = Y(o.y), to = ceilingAbove(x, y);
   if (to === null) { status('No ceiling above this enemy (up to the top of the level)', true); return; }
   const i = counterpartOf(o), other = i >= 0 ? S.project[otherMode()].enemies[i] : null;
   if (to === y) { status(`Already right under the ceiling (y ${y})`); return; }
   snapshot();
-  o.y = (o.y & 0xC000) | to;
-  if (other) other.y = (other.y & 0xC000) | to;
+  o.y = yWord(to, o.y);
+  if (other) other.y = yWord(to, other.y);
   status(`Moved to the ceiling's underside: y ${y} → ${to}` + (other ? ` (on ${modeWord(otherMode())} too)` : ''));
   showProps(); draw();
   if (S.compare) renderDiff();
@@ -5155,7 +6096,11 @@ $('p-other-name').addEventListener('change', () => {
   if (!name) { showOther(o, 'enemy'); return; }
   snapshot();
   if (i >= 0) list[i].name = name;
-  else list.push(Object.assign(clone(o), { name }));
+  else {
+    const c = copyMarks(Object.assign(clone(o), { name }), place(), S.mode);
+    copyFits(c, S.project[other], other);
+    list.push(c);
+  }
   status(`On ${modeWord(other)} this enemy is ${enemyName(name) || name}`);
   showProps(); updateCounts();
   if (S.compare) renderDiff();
@@ -5173,13 +6118,31 @@ $('p-other-act').onclick = () => {
     const name = $('p-other-name').value.trim() ? otherName() : o.name;
     if (!name) return;
     snapshot();
-    list.push(Object.assign(clone(o), { name }));
-    status(`Added to ${word} as ${enemyName(name) || name}`);
+    const c = copyMarks(Object.assign(clone(o), { name }), place(), S.mode), off = copyFits(c, S.project[other], other);
+    list.push(c);
+    status(`Added to ${word} as ${enemyName(name) || name}` + (off ? ` without its patrol path (${word} doesn't have that path)` : ''));
   }
   showProps(); updateCounts();
   if (S.compare) renderDiff();
   ceAfterChange();
 };
+// How large a level may be on the target game (CAPS.level_side a side, CAPS.level_cells in all), beside the New and
+// Resize fields with what is typed there. sizeOver: why a size is too large, or ''.
+const num3 = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ',');
+function sizeOver(w, h) {
+  if (Math.max(w, h) > CAPS.level_side) {
+    return `a level on ${targetGame()} is at most ${num3(CAPS.level_side)} cells a side` +
+      (CAPS.level_side <= 512 ? ' (a newer OpenHoD takes larger ones)' : '');
+  }
+  return w * h > CAPS.level_cells ? `a level has at most ${num3(CAPS.level_cells)} cells in all (${w}×${h} is ${num3(w * h)})` : '';
+}
+function showSizeNote(k) {   // k: 'l' (Level settings) or 'n' (New level)
+  const w = Math.round(+$(k + '-w').value) || 0, h = Math.round(+$(k + '-h').value) || 0, over = w > 0 && h > 0 && sizeOver(w, h);
+  for (const id of [k + '-w', k + '-h']) $(id).max = CAPS.level_side;
+  $(k + '-size').textContent = `${num3(w * h)} of ${num3(CAPS.level_cells)} cells, at most ${num3(CAPS.level_side)} a side`;
+  $(k + '-size').style.color = over ? 'var(--danger, #e5566d)' : '';
+}
+for (const k of ['l', 'n']) for (const f of ['-w', '-h']) $(k + f).addEventListener('input', () => showSizeNote(k));
 function clampInt(v, lo, hi) { return Math.max(lo, Math.min(hi, Math.round(+v) || lo)); }
 // Where Resize keeps the level: 0-8, rows of three from the top left (4 = the middle, chosen whenever the
 // settings open). Growing adds the new space on the other sides; shrinking cuts from them.
@@ -5189,9 +6152,12 @@ function setResizeAnchor(a) {
   document.querySelectorAll('#l-anchor button').forEach((b) => b.classList.toggle('on', +b.dataset.a === a));
 }
 function resizeLevel() {
-  const p = S.project, W = clampInt($('l-w').value, MIN_W, 512), H = clampInt($('l-h').value, MIN_H, 512);
+  const p = S.project, W = Math.max(MIN_W, Math.round(+$('l-w').value) || 0), H = Math.max(MIN_H, Math.round(+$('l-h').value) || 0);
+  // (a level already larger than this game takes may still shrink, a step at a time)
+  const over = sizeOver(W, H);
+  if (over && (W > p.width || H > p.height || (W === p.width && H === p.height))) { status(`Not resized: ${over}`, true); return; }
   const raised = W > +$('l-w').value || H > +$('l-h').value;
-  $('l-w').value = W; $('l-h').value = H;
+  $('l-w').value = W; $('l-h').value = H; showSizeNote('l');
   if (W === p.width && H === p.height) { if (raised) status(`Levels are at least ${MIN_W}×${MIN_H} cells (the game's view)`, true); return; }
   snapshot();
   // The old level's top-left corner in the new one, in cells (negative where a shrink cuts that side).
@@ -5199,11 +6165,15 @@ function resizeLevel() {
   const at = (a, size, old) => (a === 0 ? 0 : a === 1 ? Math.trunc((size - old) / 2) : size - old);   // (grow 3, shrink 3: back)
   const dx = at(ax, W, p.width), dy = at(ay, H, p.height);
   const n = W * H, fg = new Uint32Array(n), bg = new Uint32Array(n), hit = new Uint32Array(n);
+  const cellsWas = p.collision_shape_cells, cells = {};   // (per-cell shapes move with their cells)
   for (let y = Math.max(0, dy); y < Math.min(H, p.height + dy); y++) for (let x = Math.max(0, dx); x < Math.min(W, p.width + dx); x++) {
     const i = y * W + x, j = (y - dy) * p.width + (x - dx);
     fg[i] = p.fg[j]; bg[i] = p.bg[j]; hit[i] = p.hit[j];
+    if (cellsWas && cellsWas[j]) cells[i] = cellsWas[j];
   }
   Object.assign(p, { width: W, height: H, fg, bg, hit });
+  missingShift(p, dx, dy, W, H);
+  if (Object.keys(cells).length) p.collision_shape_cells = cells; else delete p.collision_shape_cells;
   tpShift(dx, dy);
   if (typeof areaClear === 'function') areaClear();   // a selection is in the old size's cells
   S.slopeFrom = null;   // (so is a slope line's start)
@@ -5213,22 +6183,30 @@ function resizeLevel() {
   let pulled = 0;
   const c = (v, hi) => { const r = Math.max(0, Math.min(hi, v)); if (r !== v) pulled++; return r; };
   for (const pl of placeModes(p).map((m) => p[m])) {   // (the Survival layer's too)
-    const cx2 = (v) => (c((v >> 1) + ox, mx) << 1) | (v & 1), cy = (v) => (v & 0xC000) | c((v & 0x3FFF) + oy, my);
+    const cx2 = (v) => xWord(c(xPx(v) + ox, mx), v), cy = (v) => yWord(c(Y(v) + oy, my), v);
     const cx = (v) => c(v + ox, mx);   // (spawner x: plain pixels)
     pl.players.forEach((pp) => { pp[0] = cx2(pp[0]); pp[1] = cy(pp[1]); });
     pl.enemies.forEach((e) => { e.x = cx2(e.x); e.y = cy(e.y); });
     pl.spawners.forEach((sp) => { sp.x1 = cx(sp.x1); sp.x2 = cx(sp.x2); sp.y1 = cy(sp.y1); sp.y2 = cy(sp.y2); });
     pl.gimmicks.forEach((g) => {
       // A gimmick at 0,0 works for the whole stage: it stays there, only the positions in its settings move.
-      if (!g.x && !GY(g.y)) { g.params = shiftItemPositions(g, ox, oy, true, true); return; }
+      if (!g.x && !g.y) { g.params = shiftItemPositions(g, ox, oy, true, true); return; }
       const y0 = GY(g.y), y1 = Math.max(Math.min(0, y0), Math.min(my, y0 + oy));   // (a falling rock may keep its start above the top)
       if (y1 !== y0 + oy) pulled++;
-      g.x = c(g.x + ox, mx);
-      g.y = y1 & 0xFFFF;
-      if (!g.x && !GY(g.y)) g.x = 1;   // (pulled into the corner: still a placed object, not a stage-wide one)
+      g.x = gWord(c(GY(g.x) + ox, mx));
+      g.y = gWord(y1);
+      if (!g.x && !g.y) g.x = 1;   // (pulled into the corner: still a placed object, not a stage-wide one)
       g.params = shiftItemPositions(g, ox, oy, true, true);
     });
     (pl.paths || []).forEach((q) => q.points.forEach((a) => { a[0] = c(a[0] + ox, mx); a[1] = c(a[1] + oy, my); }));   // (patrol path points: plain pixels)
+  }
+  if (bossRoomsOf(p).length) {   // (boss rooms keep their doors and enemies by placement: the same move and pull-back)
+    const cl = (v, hi) => Math.max(0, Math.min(hi, v));
+    brSet(bossRoomsOf(p).map((e) => Object.assign({}, e, {
+      doors: e.doors.map((d) => ({ name: d.name, x: gWord(cl(GY(d.x) + ox, mx)), y: gWord(Math.max(Math.min(0, GY(d.y)), Math.min(my, GY(d.y) + oy))) })),
+      bind: e.bind.map((b) => ({ name: b.name, x: xWord(cl(xPx(b.x) + ox, mx), b.x), y: yWord(cl(Y(b.y) + oy, my), b.y) })),
+    })));
+    fillBossRooms();
   }
   // Music zones (stage pixels, whole cells) move too; a shrink clips them to the level and drops any left with no area.
   let zonesLost = 0;
@@ -5250,6 +6228,31 @@ function resizeLevel() {
          (zonesLost ? `. ${zonesLost} music zone${zonesLost > 1 ? 's were' : ' was'} cut away` : '') +
          (bossLost ? '. The boss room was cut away: pick a new one in the pause map' : ''), !!(pulled || zonesLost || bossLost));
 }
+// The settings that name rooms, before the cells get the room numbers nr: each goes to the new room with most of the old
+// one's cells (a room with none is left out). -> whether anything changed
+function roomsFollow(p, nr) {
+  const named = [p.boss_room, ...(p.boss_rooms_more || []), ...bossRoomsOf(p).map((r) => r.room)].filter((r) => r > 0);
+  if (!named.length) return false;
+  const count = new Map(named.map((r) => [r, new Map()]));
+  for (let i = 0; i < nr.length; i++) { const c = count.get(p.hit[i] >> 8); if (c && nr[i]) c.set(nr[i], (c.get(nr[i]) || 0) + 1); }
+  const to = (r) => [...(count.get(r) || [])].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map((e) => e[0])[0] || 0;
+  const was = JSON.stringify([p.boss_room, p.boss_rooms_more, p.boss_rooms]);
+  if (p.boss_room > 0) p.boss_room = to(p.boss_room);
+  if (p.boss_rooms_more) { p.boss_rooms_more = [...new Set(p.boss_rooms_more.map(to).filter((r) => r))]; if (!p.boss_rooms_more.length) delete p.boss_rooms_more; }
+  if (bossRoomsOf(p).length) brSet(bossRoomsOf(p).map((r) => Object.assign({}, r, { room: to(r.room) })).filter((r) => r.room));
+  return was !== JSON.stringify([p.boss_room, p.boss_rooms_more, p.boss_rooms]);
+}
+// Rooms cut into screens (nr: every cell's new room): a floor whose cells came into the screen below goes to the room of
+// the players who stand on it, or its enemies would never notice them (floorOtherRoom). From the top down.
+function floorsFollowAir(p, nr) {
+  const W = p.width, code = (x, y) => shapeCheckCode(p, p.hit[y * W + x], y * W + x);
+  for (let y = 1; y < p.height; y++) for (let x = 0; x < W; x++) {
+    const c = code(x, y);
+    if (!STANDABLE(c)) continue;
+    const m = midRow(y, c, CELL / 2, (yy) => code(x, yy)), r = m < 0 ? 0 : nr[m * W + x];
+    if (r) for (let yy = m + 1; yy <= y; yy++) nr[yy * W + x] = r;
+  }
+}
 function autoRooms() {
   if (!S.project) return;
   if (S.locked.has('rooms')) { status('The Rooms layer is locked', true); return; }
@@ -5270,8 +6273,10 @@ function autoRooms() {
   if (id > ROOM_MAX) { status(`Auto rooms needs ${id} rooms but a level holds ${ROOM_MAX}: paint larger rooms with the Room tool`, true); return; }
   const nr = new Uint16Array(p.hit.length);
   for (let y = 0; y < p.height; y++) for (let x = 0; x < p.width; x++) nr[y * p.width + x] = rids[Math.floor(y / SCREEN_H) * sw + Math.floor(x / SCREEN_W)];
+  floorsFollowAir(p, nr);
   // (custom shapes take codes per room: a new room with more than 15 of them stops the whole change)
-  const probe = { hit: p.hit.slice(), collision_shapes: p.collision_shapes ? p.collision_shapes.map((r) => Object.assign({}, r)) : undefined };
+  const probe = { hit: p.hit.slice(), collision_shapes: p.collision_shapes ? p.collision_shapes.map((r) => Object.assign({}, r)) : undefined,
+                  collision_shape_cells: p.collision_shape_cells ? Object.assign({}, p.collision_shape_cells) : undefined };
   const over = shapesRenumberRooms(probe, nr);
   if (over.length) {
     status(`Auto rooms changed nothing: room${over.length > 1 ? 's' : ''} ${over.join(', ')} would hold more than ${SHAPE_PER_ROOM} different custom shapes ` +
@@ -5279,11 +6284,14 @@ function autoRooms() {
     return;
   }
   snapshot();
+  const moved = roomsFollow(p, nr);
   p.hit = probe.hit;
   if (probe.collision_shapes) p.collision_shapes = probe.collision_shapes; else delete p.collision_shapes;
+  if (probe.collision_shape_cells) p.collision_shape_cells = probe.collision_shape_cells; else delete p.collision_shape_cells;
   S.chunks.clear();
   $('show-rooms').checked = true;
-  status(`Auto rooms: ${id} rooms`);
+  fillLevelTab();
+  status(`Auto rooms: ${id} rooms` + (moved ? '. The boss room settings now name the new rooms that hold most of the old ones: check them' : ''), moved);
   draw();
 }
 
@@ -5305,14 +6313,14 @@ async function saveNow() {
   }
   // A rename keeps the level's id (so its install stays its own): the server moves its file to the new name.
   // (also a case-only rename of this level: "castle" → "Castle" replaces its own file)
-  const from = S.savedAs || '', fromId = S.savedAs ? S.savedId || '' : '';   // read once: another level may open meanwhile
+  const from = S.savedAs || '', fromId = S.savedAs ? S.savedId || '' : '', stamp = S.savedAs ? S.savedStamp || '' : '';   // read once: another level may open meanwhile
   const url = (overwrite) => '/api/project?name=' + encodeURIComponent(name) + '&from=' + encodeURIComponent(from) +
-                             '&from_id=' + encodeURIComponent(fromId) + (overwrite ? '&overwrite=1' : '');
+                             '&from_id=' + encodeURIComponent(fromId) + '&stamp=' + encodeURIComponent(stamp) + (overwrite ? '&overwrite=1' : '');
   if (S.savedAs && !own) proj.former_names = [...new Set([...(proj.former_names || []), S.savedAs])].slice(-8);
-  let body = JSON.stringify(serializeProject()), newIdentity = false;   // this level as it is now
+  let body = JSON.stringify(serializeProject()), newIdentity = false, newStamp = '';   // this level as it is now
   const edits = S.edits;
   // (the server makes the level's item map again, item-slot items by UUID as numbered now: C5; kept for the next save)
-  const sent = async (overwrite) => { const r = await api(url(overwrite), { method: 'POST', body }); if (r && r.item_slots && typeof r.item_slots === 'object') { if (Object.keys(r.item_slots).length) proj.item_slots = r.item_slots; else delete proj.item_slots; } };
+  const sent = async (overwrite) => { const r = await api(url(overwrite), { method: 'POST', body }); newStamp = (r && r.stamp) || ''; if (r && r.item_slots && typeof r.item_slots === 'object') { if (Object.keys(r.item_slots).length) proj.item_slots = r.item_slots; else delete proj.item_slots; } };
   const post = async (overwrite) => {
     try {
       await sent(overwrite);
@@ -5321,9 +6329,11 @@ async function saveNow() {
       proj.id = newId(); proj.former_names = [];   // a level of its own now: the other one keeps the old installs
       // (and an identity of its own: a copy of the other file's level)
       proj.forked_from = { uuid: uuidOf(proj.uuid) || uuidV4(), name: String(e.message || '').replace(/^id used by /, '').slice(0, 80) };
-      proj.uuid = uuidV4(); identityFill(proj);
+      newLevelUuid(proj); identityFill(proj);
       body = JSON.stringify(Object.assign(JSON.parse(body), { id: proj.id, former_names: [], uuid: proj.uuid, forked_from: proj.forked_from,
-                                                              custom_enemies: proj.custom_enemies || [] }));
+                                                              custom_enemies: proj.custom_enemies || [],
+                                                              ...(proj.level_script ? { level_script: proj.level_script } : {}),
+                                                              ...(nextChapterOf(proj) ? { next_chapter: proj.next_chapter } : {}) }));   // (it names them by uuid)
       newIdentity = true;
       await sent(overwrite);
     }
@@ -5331,16 +6341,18 @@ async function saveNow() {
   try {
     await post(clash && !own);
   } catch (e) {   // another tab saved a level with this name meanwhile: ask now
-    if (e.code !== 'case-clash' && e.code !== 'exists') throw e;
+    if (e.code !== 'case-clash' && e.code !== 'exists' && e.code !== 'changed') throw e;
     await refreshProjects();
     if (S.project !== proj) throw new Error('not saved: another level was opened meanwhile');
-    if (!confirm(`${e.message}. Replace it with this one?`)) throw new Error('not saved: rename the level in Level settings');
+    if (e.code === 'changed') {   // (this level's own file, saved in another tab since it was opened here)
+      if (!confirm(`${e.message}. Replace that version with this one?`)) throw new Error('not saved: open the level again to see the other version, or save this one under another name');
+    } else if (!confirm(`${e.message}. Replace it with this one?`)) throw new Error('not saved: rename the level in Level settings');
     await post(true);
   }
   if (S.project === proj) {
     if (S.edits === edits) { S.dirty = false; $('btn-save').classList.remove('dirty'); }   // edits made while saving still need a save
     if (!S.dirty) draftClear();
-    S.savedAs = name; S.savedId = proj.id;
+    S.savedAs = name; S.savedId = proj.id; S.savedStamp = newStamp;
     // (saved in this editor's format: the older-editor notes are done, except the spawner one, which stays until the
     // player says the spawners are checked: Play, Install and Share save first, so a save is no sign it was read)
     if ((proj.format | 0) <= levelFormat()) { proj.format = savedFormat(proj); S.compatNotes = S.compatNotes.filter((n) => n.spawnerX); }
@@ -5355,6 +6367,11 @@ async function saveNow() {
 // Limits the game itself enforces (read from its code). Per difficulty and per kind of session: objects gated
 // to co-op (0x4000) or solo (0x8000) only load in that kind of session.
 const ENEMY_LIST_MAX = 201;              // placed enemies + every spawner's pool + mimic chests; extras are dropped
+// (an OpenHoD build keeps more on a mod chapter, the server's enemy_list_max: T-recomp-fork-enemy-list-max)
+function enemyListMax() { return (S.index && S.index.enemy_list_max) || ENEMY_LIST_MAX; }
+// An OpenHoD build that makes enemies while it has memory for them: the MiB a stage's objects can take at most, else 0.
+// Online the limit above still holds on game API 25; from 26 on the PCs settle a number of their own (enemy_count_agreed)
+function enemyRoomMib() { return (S.index && S.index.enemy_room_mib) || 0; }
 // Layer textures: each side rounded up to 1024 px must stay within 8192×4096 px in all, or the game runs out of
 // texture memory while loading (measured on 12 sizes: 512×256 and 320×320 cells load, 352×352 and 460×260 crash).
 const TEX_PAD = 1024, TEX_MAX_PX = 8192 * 4096;
@@ -5380,7 +6397,6 @@ const RYUKOTSU_FORM3 = [(4055 - 3664) / 624, (4170 - 3664) / 624];
 // check C-proxy-boss-room-consts PASS 2026-12-07). The values are mapped from the stock room's edges, so a copy's room
 // should be at least the stock size [w, h] (h 0: no height need; Dracula's are mapped from the centre).
 const BOSS_COPY_ROOM = { last: [2592, 1328], brau: [672, 192], x1dr00: [512, 0] };
-const MENACE_FLOOR_MAX = 1984;   // (a Menace copy's target pick keeps the stock floor band's bottom, y 2000 (shared): right for floors at y <= 1984)
 // Puppet Master, stock or a copy (docs/research/ai_copies/puppet.md): his iron-maiden attack uses the ironMaiden
 // gimmicks that report to the stage's boss (the boss slot) every frame, picked at random among those with Boss uses it
 // on (below 3/4 health those with it off first), and starts only with one of the dolls at his side within 110 px of the
@@ -5409,20 +6425,20 @@ const BOSS_NEEDS = {
     'His second and third forms use x 320, the middle of his own stage\'s room (x 64-576): the second picks some moves only near it, and the third\'s three big attacks first walk to x 320 and fire only within 8 px of it, so in a room elsewhere they never fire. ' +
     'Put the stock Dracula\'s room at x 64-576. His copies made in the Enemy Maker use their own room instead (below).',
   DLL_Region: 'Legion: any room it floats in, with every side of it in reach (it has 9 breakable corpse parts; its core opens when the front one breaks). Its clones with "only my AI" need modules built by these tools (before, their parts never fell and the core never opened).',
-  DLL_PsBeel: 'Beelzebub: any room. Only one of Beelzebub, Legion, Ryukotsuki or R. The Count per stage (the stock ones share one code address; clones do not).',
+  DLL_PsBeel: 'Beelzebub: any room. Only one of Beelzebub, Legion, Ryukotsuki or R. The Count per stage, copies counted, unless the OpenHoD in use can move the second one: the level check says so.',
   DLL_FcDracula: 'R. The Count: measures his room by its floor and side walls, so it needs solid walls on both sides. His copies (such as OA Dracula) wander far from the player in a wide room: keep them in a small room, ' + DRACULA_ROOM_MAX + ' px wide at most (the room of Dracula himself is 512).',
   DLL_Ryukotsu: 'Ryukotsuki: vanishes to fixed spots, steps and drops his rocks only within x 3710-4180 (his own stage\'s room, x 3664-4288). The stock one and his variants need a room that covers it. ' +
     'His clones use the room they stand in instead (modules built since 2026-12-06): give them a room at least 624 px wide.',
 };
 // The same bosses' copies made in the Enemy Maker (the HoD proxy maps their stage-tied x/y to the room they stand in)
 const BOSS_COPY_NEEDS = {
-  last: `Menace (a copy): his walk limits, floor, aim points and the top of his floor target band follow the room he stands in, measured from its left edge and its bottom (his floor: the room's bottom row of cells), so he fights in a room of at least ${BOSS_COPY_ROOM.last[0]} x ${BOSS_COPY_ROOM.last[1]} px (his own stage's room) whose floor is at y ${MENACE_FLOOR_MAX} or less, no lower in the level: the band's bottom stays at y 2000 of his own stage, so with a lower floor he finds no player on it and aims at his default spot. ` +
-    'Still at his own stage\'s x: his move picks by how close his body is to x 700-3000, and his left-ledge and rooms-above target spots, so some move choices differ from his own stage.',
+  last: `Menace (a copy): his walk limits, floor, aim points, attack bands and floor target band follow the room he stands in, measured from its left edge and its bottom (his floor: the room's bottom row of cells), so he fights in a room of at least ${BOSS_COPY_ROOM.last[0]} x ${BOSS_COPY_ROOM.last[1]} px (his own stage's room) anywhere in the level. ` +
+    'Still at his own stage\'s x: two tests of whether he stands right of x 700, so left of it some move choices differ from his own stage. Online, his attack bands keep his own stage\'s x 700-3000 as well.',
   brau: `Brauner (a copy): his intro area, his arena's centre and his perches follow the room he is first found in, measured from its left edge and its bottom, so build that room ${BOSS_COPY_ROOM.brau[0]} x ${BOSS_COPY_ROOM.brau[1]} px (his own stage's fight room; a bigger one works, but only its bottom-left ${BOSS_COPY_ROOM.brau[0]} x ${BOSS_COPY_ROOM.brau[1]} px is his arena) with him and the players in it; his fight starts once the player he targets stands in that area, 16 px from its edges. ` +
     'His falling children still land at his own stage\'s height (y 624).',
   x1dr00: 'Dracula (a copy): he wakes when a player is in his room and within 192 px of him across (the shaded band when he is selected). ' +
     `His third form's three big attacks walk to the middle of the room he stands in and fire there; give him a room at least ${BOSS_COPY_ROOM.x1dr00[0]} px across (his own stage's room). ` +
-    'Still tied to x 320 of his own stage: his second form always picks from its "near a side" moves, and his third form\'s slide between attacks (toward the roomier side while more than 64 px from x 320) can run him into a wall.',
+    'His second form\'s move picks and his third form\'s slide between attacks go by the middle of that room too (online, the second form still picks as if near a side).',
 };
 // Oxocutioner, Chimyriad and Decapiclops (stock or as variants) only act in the Fuma DLC stage's own layout.
 const FUMA_TRIO = ['DLL_FuKyokotsu', 'DLL_FuRyukibi', 'DLL_FuDokugan'];
@@ -5436,13 +6452,13 @@ function bossNote(name) {
   if (set === false && BOSSES.has(b)) return [`A mini-boss: fights like ${enemyLabel(b)}, but is a normal enemy to the game (beating it does not clear the stage).`, miniNeed].filter(Boolean).join(' ');
   if (!isBossName(name)) return '';
   if (set === true && !BOSSES.has(b)) return `Made a boss in the Enemy Maker: if it is the first boss the stage creates, it gets the boss intro, and beating it clears the stage. ` +
-    (ceIsBaseGame(b) ? 'Needs the HoD proxy.' : 'Needs its module built again after a change.');
-  return [need, BOSS_FLAGS_NOTE].filter(Boolean).join(' ');
+    (ceIsBaseGame(b) ? hostWords('Needs the HoD proxy.') : 'Needs its module built again after a change.');
+  return [hostWords(need), BOSS_FLAGS_NOTE].filter(Boolean).join(' ');
 }
 function bossStageNotes(q, on, m) {
   const out = [], p = S.project, ens = q.enemies.filter((e) => on(e.y));
   const floors = q.gimmicks.filter((g) => on(g.flags || 0) && baseName(fullName(g)) === 'fafniFloor');
-  const roomOf = (e) => { const cx = Math.floor((e.x >> 1) / CELL), cy = Math.floor(((e.y & 0x3FFF) - 8) / CELL); return inBounds(cx, cy) ? p.hit[cy * p.width + cx] >> 8 : 0; };
+  const roomOf = (e) => { const cx = Math.floor(xPx(e.x) / CELL), cy = Math.floor((Y(e.y) - 8) / CELL); return inBounds(cx, cy) ? p.hit[cy * p.width + cx] >> 8 : 0; };
   const span = (r) => { let x0 = 1e9, x1 = -1; for (let i = 0; i < p.hit.length; i++) if ((p.hit[i] >> 8) === r) { const x = i % p.width; x0 = Math.min(x0, x); x1 = Math.max(x1, x); } return [x0 * CELL, (x1 + 1) * CELL]; };
   if (ens.some((e) => baseOf(e.name) === 'fafni' && (customOf(e.name) || {}).floor_break !== false)) {   // (a copy that keeps the floor: none)
     if (!floors.length) out.push(`${m} mode: Gergoth (fafni) has no fafniFloor under him. Below 75% HP he stomps to break the floor he stands on, and until he has fallen through it he can't drop below half HP: he can't be beaten (add his tower of fafniFloor, or use another boss)`);
@@ -5455,7 +6471,7 @@ function bossStageNotes(q, on, m) {
     // along his own row; the stock one and variants keep his stage's x)
     if ((customOf(e.name) || {}).clone) {
       if (!ryuClone && r && x1 - x0 < RYUKOTSU_W) { ryuClone = true; out.push(`${m} mode: ${enemyName(e.name)}'s room is ${x1 - x0} px wide: his vanish spots, steps and rocks span his own room's ${RYUKOTSU_W} px, so some may land outside it (make the room at least ${RYUKOTSU_W} px wide at his height)`); }
-      const share = r && x1 > x0 ? ((e.x >> 1) - x0) / (x1 - x0) : -1;
+      const share = r && x1 > x0 ? (xPx(e.x) - x0) / (x1 - x0) : -1;
       if (!ryuSide && r && (share < RYUKOTSU_FORM3[0] || share > RYUKOTSU_FORM3[1])) {
         const a = Math.round(x0 + RYUKOTSU_FORM3[0] * (x1 - x0)), b = Math.round(x0 + RYUKOTSU_FORM3[1] * (x1 - x0));
         ryuSide = true; out.push(`${m} mode: Ryukotsuki faces left in form 3 and reforms where he is placed: place ${enemyName(e.name)} in the right part of his room, at x ${a}-${b} px (his own stage places him 74% across his room); elsewhere his form-3 steps drift toward a wall`);
@@ -5469,7 +6485,7 @@ function bossStageNotes(q, on, m) {
   const copyRoomSeen = new Set();
   for (const e of ens.filter((x) => customOf(x.name) && BOSS_COPY_ROOM[baseOf(x.name)])) {
     const b = baseOf(e.name), [nw, nh] = BOSS_COPY_ROOM[b];
-    const cx = Math.floor((e.x >> 1) / CELL), cy = Math.floor(((e.y & 0x3FFF) - 8) / CELL);
+    const cx = Math.floor(xPx(e.x) / CELL), cy = Math.floor((Y(e.y) - 8) / CELL);
     if (copyRoomSeen.has(b) || !inBounds(cx, cy)) continue;
     const rm = (i, j) => p.hit[j * p.width + i] >> 8, r = rm(cx, cy);
     if (!r) continue;   // (outside every room: the room checks say so)
@@ -5479,10 +6495,8 @@ function bossStageNotes(q, on, m) {
     while (u > 0 && rm(cx, u - 1) === r) u--;
     while (d < p.height - 1 && rm(cx, d + 1) === r) d++;
     const w = (c - a + 1) * CELL, h = (d - u + 1) * CELL;
-    const lowFloor = b === 'last' && (d + 1) * CELL > MENACE_FLOOR_MAX;
-    if (w >= nw && h >= nh && !lowFloor) continue;
+    if (w >= nw && h >= nh) continue;
     copyRoomSeen.add(b);
-    if (w >= nw && h >= nh) { out.push(`${m} mode: ${enemyName(e.name)}'s room has its floor at y ${(d + 1) * CELL}: a Menace copy's floor target band still ends at y 2000 of his own stage, so with the floor below y ${MENACE_FLOOR_MAX} he finds no player on the floor (move the room up so its floor is at y ${MENACE_FLOOR_MAX} or less)`); continue; }
     out.push(`${m} mode: ${enemyName(e.name)}'s room is ${w} x ${h} px at his place: a copy of ${enemyLabel(b)} maps his own stage's spots onto the room he stands in, which needs ${nh ? `${nw} x ${nh} px` : `${nw} px across`} at least, so in a smaller room some of his moves aim outside it (make the room bigger)`);
   }
   let dracRoom = false;   // (one note: T-editor-dracula-small-room)
@@ -5514,7 +6528,7 @@ function bossStageNotes(q, on, m) {
     const usedBy = (g) => (hexWords(g.params || '')[1] | 0) !== 0;   // (w1: Boss uses it, +0xF4 = w1 != 0)
     const pmName = (e) => enemyName(e.name) || 'Puppet Master';
     for (const e of pms) {
-      const ex = e.x >> 1, ey = e.y & 0x3FFF;
+      const ex = xPx(e.x), ey = Y(e.y);
       if (e !== slot) {
         const why = isBossName(e.name) || e.boss === true ? `the first boss in the list is ${slot ? enemyName(slot.name) || slot.name : 'another'}` : 'a mini-boss';
         out.push(`${mt}: ${pmName(e)} at x ${ex}, y ${ey} is not the stage's boss (${why}): iron maidens serve only the stage's boss, so he never gets one, and after his first iron-maiden try (3 picks in 5) he stops attacking`);
@@ -5525,9 +6539,9 @@ function bossStageNotes(q, on, m) {
         out.push(`${mt}: ${pmName(e)} has no iron maiden with Boss uses it on: his iron-maiden attack (3 picks in 5) finds none, and after his first try he stops attacking ` +
                  '(put two ironMaiden gimmicks, kind trap, Boss uses it on, on the floor about 100 px to each side of him, as in Chapter 2)');
       }
-      const far = used.filter((g) => Math.hypot(g.x - ex, GY(g.y) - ey) > PUPPET_MAIDEN_REACH);
+      const far = used.filter((g) => Math.hypot(GY(g.x) - ex, GY(g.y) - ey) > PUPPET_MAIDEN_REACH);
       if (far.length) {
-        out.push(`${mt}: ${far.length} of ${pmName(e)}'s ${used.length} iron maidens with Boss uses it on stand more than ${PUPPET_MAIDEN_REACH} px from him (measured from his dolls' points to the maiden, not from the player; the first at x ${far[0].x}, y ${GY(far[0].y)}): ` +
+        out.push(`${mt}: ${far.length} of ${pmName(e)}'s ${used.length} iron maidens with Boss uses it on stand more than ${PUPPET_MAIDEN_REACH} px from him (measured from his dolls' points to the maiden, not from the player; the first at x ${GY(far[0].x)}, y ${GY(far[0].y)}): ` +
                  `above 3/4 health he does not move to them, so when he picks one of those he stops attacking until he is below 3/4 health (keep them within ${PUPPET_MAIDEN_REACH} px of him: Chapter 2's stand 100 px to each side, 60 px lower)`);
       }
       // (no note for iron maidens with Boss uses it off in other rooms: below 3/4 health he would pick those first and fly
@@ -5537,7 +6551,7 @@ function bossStageNotes(q, on, m) {
   }
   return out;
 }
-// These boss modules load at the same fixed address: a stage can hold only one of them.
+// These boss modules are built for the same address: a stage can hold only one of them, but on a game that moves the second (CE.lib.big_bosses).
 const SAME_SLOT_BOSSES = ['DLL_FcDracula', 'DLL_PsBeel', 'DLL_Region', 'DLL_Ryukotsu'];   // (all four DLLs are built for 0x8BF00000)
 function enemyBytes(name, flags) {
   const c = S.enemyCost;
@@ -5595,7 +6609,11 @@ function stageLimits(p) {
       const pools = q.spawners.reduce((n, s) => n + (parseInt((s.params || '').slice(2, 4), 16) || 0), 0);
       const mimics = q.gimmicks.filter((g) => on(g.flags || 0) && baseName(fullName(g)) === 'treasureBox' && (hexWords(g.params || '')[0] | 0) === 6).length;
       const total = enemies + pools + mimics;
-      if (S.enemyCost) {
+      if (S.enemyCost && enemyRoomMib() && objectBytes(q, on) > enemyRoomMib() * 1048576) {
+        out.push(`${m} mode (${sess}): its objects need about ${Math.round(objectBytes(q, on) / 1048576)} MiB, more than the ${enemyRoomMib()} MiB ` +
+                 `${targetGame()} can ever give them: it makes the bosses and the enemies the stage waits for, then others while there is room, and drops the rest`);
+      }
+      if (S.enemyCost && !(S.index && S.index.object_memory_grows)) {
         const bytes = objectBytes(q, on), free = S.enemyCost.free_after_empty_stage, mb = (v) => (v / 1e6).toFixed(1);
         if (bytes > free - OBJ_HEAP_HEADROOM) {
           const om = objMem() || { sizes: [], title: 'Bigger sound and object memory' }, sizes = om.sizes || [];
@@ -5615,30 +6633,142 @@ function stageLimits(p) {
           }
         }
       }
-      // (a variant runs the stock module; a clone has its module at a clone slot of its own: it never counts here)
-      const stockSlot = (n) => { const c = customOf(n); return !(c && (c.clone || c.own)) && SAME_SLOT_BOSSES.includes(baseOf(n)); };
+      // (a variant runs the stock module, and so does a copy where the game runs it there; else a clone has a module at a slot of its own)
+      const stockSlot = (n) => { const c = customOf(n); return !(c && (c.own || (c.clone && !(CE.lib && CE.lib.dlc_copies && !((CE.lib.modules || {})[c.clone.name] || []).length)))) && SAME_SLOT_BOSSES.includes(baseOf(n)); };
       const bosses = new Set(q.enemies.filter((e) => on(e.y) && stockSlot(e.name)).map((e) => baseOf(e.name)));
-      if (bosses.size > 1) out.push(`${m} mode has ${[...bosses].join(' and ')}: these DLC bosses load their code at the same address, so the game crashes (keep one; other bosses, and several of the same boss, are fine)`);
+      if (bosses.size > 1 && !(CE.lib && CE.lib.big_bosses)) out.push(`${m} mode has ${[...bosses].join(' and ')}: these DLC bosses load their code at the same address, so the game crashes (keep one; other bosses, and several of the same boss, are fine)`);
       // (a game mod's boss is the stage's boss: one placed per stage, CATACOMBS_PORT.md L3)
       const modBosses = q.enemies.filter((e) => on(e.y) && ceIsMod(baseOf(e.name)) && isBossName(e.name));
       if (modBosses.length > 1) out.push(`${m} mode places ${modBosses.length} bosses from game mods (${[...new Set(modBosses.map((e) => enemyName(e.name)))].join(', ')}): a stage has one such boss (keep one)`);
       out.push(...bossStageNotes(q, on, m));
-      if (total > ENEMY_LIST_MAX) {
+      // (with room for all offline, the limit is left for online play on game API 25 only: the co-op session's placements)
+      if (total > enemyListMax() && (!enemyRoomMib() || (sess === 'co-op' && !S.index.enemy_count_agreed))) {
         out.push(`${m} mode (${sess}) needs ${total} enemy slots (${enemies} placed + ${pools} spawner pool + ${mimics} mimics); ` +
-                 `the game keeps ${ENEMY_LIST_MAX} and silently drops the rest in file order, maybe the boss`);
+                 (enemyRoomMib() ? `online ${targetGame()} keeps ${enemyListMax()}, room for the bosses included, and drops the rest (offline it makes as many as its memory holds)`
+                   : `${targetGame()} keeps ${enemyListMax()} and silently drops the rest in file order, maybe the boss`));
       }
     }
   }
-  if (texturePixels(p.width, p.height) > TEX_MAX_PX) {
+  if (texturePixels(p.width, p.height) > TEX_MAX_PX && !onOpenHoD()) {   // (OpenHoD draws a big level from its tiles: hodlib/tilemap.py)
     out.push(`the level is ${p.width}×${p.height} cells: its layers don't fit in the console's texture memory and the game crashes while loading ` +
-             `(install will refuse; e.g. 512×256, 256×512 or 320×320 cells fit)`);
+             `(install will refuse on ${targetGame()}; e.g. 512×256, 256×512 or 320×320 cells fit). OpenHoD draws such a level from its tiles instead`);
   }
   // The same finding for solo and co-op play is one line.
   const twin = (t) => (t.includes(' (solo)') ? t.replace(' (solo)', ' (co-op)') : t.replace(' (co-op)', ' (solo)'));
   return [...new Set(out.map((t) => (twin(t) !== t && out.includes(twin(t)) ? t.replace(/ \((solo|co-op)\)/, '') : t)))];
 }
+// Parts of the game a shared level names that this PC didn't have when the level came (hodlib/gamepieces.py missing_pieces).
+const STAGE_FROM = { stage00_04: 'the DLC Pyramid Map Pack', stage00_03: 'the DLC One Who is Many', stage00_09: 'the DLC Lord of Flies', stage00_10: 'the DLC Origins', stage00_11: 'the DLC Legend of Fuma' };
+const stageFrom = (k) => STAGE_FROM[k] || `the game's own ${String(k).slice(0, 20)}`;
+function missingStages(p) {   // the stages it lacks parts of
+  const m = p && p.missing_pieces;
+  return m && Array.isArray(m.pieces) ? [...new Set(m.pieces.filter((q) => q && typeof q.stage === 'string' && Array.isArray(q.rect) && Array.isArray(q.at)).map((q) => q.stage))] : [];
+}
+function levelLacks(p, stages = missingStages(p)) {
+  const of = [...new Set(stages.map(stageFrom))];
+  return of.length ? 'The parts of ' + of.slice(0, 5).join(' and ') + (of.length > 5 ? ` and ${of.length - 5} more` : '') : '';
+}
+// The game's stages this PC doesn't have, by what the level uses of them itself: single tiles ({stage: cells}) and the far background
+// (gamepieces.py absent_tiles, absent_far).
+const stageListed = (k) => (S.index.stages || []).some((s) => s.key === k);
+function absentTiles(p) {   // {stage: {n, first: the first cell}}
+  const gone = (p.tilesets || []).map((k) => (/^stage\d\d_\d\d$/.test(k) && !(S.index.stages_here || []).includes(k) ? k : '')), out = {};
+  if (!gone.some(Boolean)) return out;
+  for (const l of ['fg', 'bg']) {
+    const a = p[l];
+    for (let i = 0; i < a.length; i++) {
+      const k = a[i] && gone[(a[i] >>> 24) - 1];
+      if (k) { if (!out[k]) out[k] = { n: 0, first: i }; out[k].n++; }
+    }
+  }
+  return out;
+}
+const absentFar = (p) => (!p.far_image && !p.far_rom && /^stage\d\d_\d\d$/.test(p.far || '') && !stageListed(p.far) ? p.far : '');
+function missingProblems(p) {   // [{msg, fix}] for the level check
+  const by = { absent: [], other: [], built: [] }, out = [];
+  for (const k of missingStages(p)) { const st = Object.entries(S.missingState || {}).find(([q]) => q === k); by[st && ['other', 'built'].includes(st[1]) ? st[1] : 'absent'].push(k); }
+  const leave = (stages) => ({ kind: 'leaveEmpty', spots: [], stages });   // (each line's button: only its own)
+  if (by.absent.length) out.push({ msg: `${levelLacks(p, by.absent)} are missing here: their places are empty. They come back by themselves when the level is opened after the editor was started again with it`, fix: leave(by.absent) });
+  if (by.other.length) out.push({ msg: `${levelLacks(p, by.other)} are missing here: this PC's copy isn't the one this level was made with, so their places are empty`, fix: leave(by.other) });
+  if (by.built.length) out.push({ msg: `${levelLacks(p, by.built)} are missing here: they could come back now, but something of yours stands in their places`, fix: { kind: 'fillParts', spots: [], stages: by.built } },
+    { msg: `To keep the level as it is now, without the parts of ${[...new Set(by.built.map(stageFrom))].join(' and ')}, leave their places as they are`, fix: leave(by.built) });
+  for (const [k, t] of Object.entries(absentTiles(p))) {
+    out.push({ msg: `${t.n} single tile${t.n === 1 ? '' : 's'} from ${stageFrom(k)} ${t.n === 1 ? 'is' : 'are'} missing here: nothing is seen there, in the game neither, until it's here`,
+      fix: { kind: 'dropTiles', spots: [], stages: [k] }, at: { x: (t.first % p.width) * CELL, y: Math.floor(t.first / p.width) * CELL } });
+  }
+  if (absentFar(p)) out.push({ msg: `The far background is from ${stageFrom(p.far)}, which is missing here: Play and Install refuse the level until it's here, or until you pick another one (Level settings)`, sev: 'error' });
+  const walls = PLACE_MODES.some((m) => p[m]) ? ['ewall', 'bwall'].flatMap((k) => ((p.own_walls || {})[k] || []).map((e, i) => (e && (S.undrawnWalls || []).includes(e.image) ? `${k === 'ewall' ? 'hidden' : 'breakable'} wall own ${i}` : '')).filter(Boolean)) : [];
+  if (walls.length) out.push({ msg: `Wall pictures are missing here, for want of the tiles they are painted with: ${walls.slice(0, 6).join(', ')}${walls.length > 6 ? ` and ${walls.length - 6} more` : ''}. Those walls are see-through in the game until then` });
+  return out;
+}
+async function missingFix(kind, stages) {
+  const p = S.project;
+  if (kind === 'leaveEmpty') {
+    snapshot();
+    const m = p.missing_pieces || {}, pieces = (Array.isArray(m.pieces) ? m.pieces : []).filter((q) => q && !stages.includes(q.stage));
+    if (pieces.length) p.missing_pieces = Object.assign({}, m, { pieces });
+    else delete p.missing_pieces;
+    status('The empty places stay as they are: nothing is filled in there any more (Undo brings that back)');
+  } else if (kind === 'dropTiles') {
+    const slots = new Set(p.tilesets.map((k, i) => (stages.includes(k) ? i + 1 : 0)).filter(Boolean));
+    const shut = ['fg', 'bg'].find((l) => S.locked.has(l) && p[l].some((v) => v && slots.has(v >>> 24)));
+    if (shut) { status(`The ${shut === 'fg' ? 'Foreground' : 'Background'} layer is locked`, true); return; }
+    snapshot();
+    let n = 0;
+    for (const l of ['fg', 'bg']) for (let i = 0; i < p[l].length; i++) if (p[l][i] && slots.has(p[l][i] >>> 24)) { p[l][i] = 0; n++; }
+    S.chunks.clear();
+    status(`${n} tile${n === 1 ? '' : 's'} taken out (Undo brings them back)`);
+  } else {
+    let r;
+    const edits = S.edits;
+    try { r = await api('/api/level/refill', { method: 'POST', body: JSON.stringify({ level: serializeProject(), stages }) }); } catch (e) { status('Not filled in: ' + e.message, true); return; }
+    if (S.project !== p) return;
+    if (S.edits !== edits) { status('The level was changed meanwhile: press the button again', true); return; }
+    S.missingState = r.state || null;
+    if (!r.filled) { renderCheck(); status('Nothing could be filled in', true); return; }
+    snapshot();
+    const n = p.width * p.height, l = r.level;
+    p.fg = typedFromB64(l.fg, Uint32Array, n); p.bg = typedFromB64(l.bg, Uint32Array, n); p.hit = hitFromSave(l, n);
+    Object.assign(p, { normal: l.normal || p.normal, hard: l.hard || p.hard });
+    if (l.missing_pieces) p.missing_pieces = l.missing_pieces; else delete p.missing_pieces;
+    S.sel = null; S.multi = []; S.chunks.clear(); S.roomsDirty = true;
+    status(`The parts of ${r.filled} are back, around what stood there`);
+  }
+  showProps(); renderCheck(); draw();
+}
+function drawMissing(ctx, z) {   // the empty places of what the level lacks: hatched, with the name once in each area
+  const m = S.project.missing_pieces;
+  if (!levelLacks(S.project)) return;
+  ctx.save();
+  ctx.strokeStyle = ctx.fillStyle = '#ff9f43'; ctx.lineWidth = 2 / z; ctx.font = `${13 / z}px sans-serif`;
+  const seen = new Set(), named = [];
+  const pieces = m.pieces.filter((q) => q && Array.isArray(q.rect) && Array.isArray(q.at)).sort((a, b) => b.rect[2] * b.rect[3] - a.rect[2] * a.rect[3]);
+  for (const q of pieces) {
+    const [x, y] = q.at, w = q.rect[2], h = q.rect[3], key = [x, y, w, h].join();
+    if (seen.has(key) || w * h < 12) continue;   // (the same place on another layer; crumbs)
+    seen.add(key);
+    ctx.globalAlpha = 0.12; ctx.fillRect(x * CELL, y * CELL, w * CELL, h * CELL);
+    ctx.globalAlpha = 0.9; ctx.strokeRect(x * CELL, y * CELL, w * CELL, h * CELL);
+    if (w * CELL * z < 160 || h * CELL * z < 24 || named.some(([nx, ny, nw, nh]) => x <= nx + nw + 2 && nx <= x + w + 2 && y <= ny + nh + 2 && ny <= y + h + 2)) continue;
+    named.push([x, y, w, h]);   // (the largest piece of an area says it)
+    ctx.fillText(`Empty: from ${stageFrom(q.stage)}, missing here`, x * CELL + 8 / z, (y + h / 2) * CELL);
+  }
+  ctx.restore();
+}
+function missingShift(p, dx, dy, W, H) {   // the level was resized: they move with it, cut to the new edges
+  const m = p.missing_pieces;
+  if (!m || !Array.isArray(m.pieces)) return;
+  const pieces = [];
+  for (const q of m.pieces) {
+    if (!q || !Array.isArray(q.rect) || !Array.isArray(q.at)) continue;
+    const x = q.at[0] + dx, y = q.at[1] + dy, x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(W, x + q.rect[2]), y1 = Math.min(H, y + q.rect[3]);
+    if (x1 > x0 && y1 > y0) pieces.push(Object.assign({}, q, { rect: [q.rect[0] + x0 - x, q.rect[1] + y0 - y, x1 - x0, y1 - y0], at: [x0, y0] }));
+  }
+  if (pieces.length) p.missing_pieces = Object.assign({}, m, { size: [W, H], pieces }); else delete p.missing_pieces;
+}
 function validate() {
   const p = S.project, problems = [];
+  problems.push(...missingProblems(p).map((q) => q.msg));
   if (!p.hit.some((v) => v >> 8)) problems.push('no rooms painted (Rooms layer → Auto rooms)');
   if (!p.hit.some((v) => (v & 0xFF) === 3)) problems.push('no solid collision');
   if (p.width < MIN_W || p.height < MIN_H) {
@@ -5647,6 +6777,8 @@ function validate() {
                   `and the picture jumps every frame while players stand about ${cameraBands(p).map((b) => `${b.at} px from the ${b.axis === 'y' ? 'top' : 'left'}`).join(' or ')} ` +
                   `(the red band on the map). Press Resize in Level settings to grow it; the added space can stay empty`);
   }
+  const over = p.test_size === true && onOpenHoD() ? '' : sizeOver(p.width, p.height);   // (a marked test level: build_package.py)
+  if (over) problems.push(`the level is ${p.width}×${p.height} cells, but ${over}: install will refuse it. Press Resize in Level settings to shrink it`);
   // Online, the game sends positions as tenths of a pixel in 16 bits, so past 6553.6 px (409.6 cells) they wrap
   // (B-online-wide-map-x-wrap, ONLINE_SYNC_AND_DESYNC.md §1.7). The HoD proxy's "wide-maps" fix, which Enhanced Level
   // Editor Features turns on (build_package.wide_level adds that need), unwraps players, the enemies' view of them and
@@ -5654,18 +6786,18 @@ function validate() {
   // Queen Medusa, Mummy Man, Hunchback, The Creature, Ryukotsuki) decode theirs in their own module code: the proxy's
   // late hub hooks cover the official modules (wmap::kModSites, tools/hodproxy/features.h) and Enemy Maker clones unwrap in
   // their own module (B-online-wide-map-host-points, enemyclone.WIDE_POINTS).
-  if (p.width > WRAP_CELLS || p.height > WRAP_CELLS) {
+  if ((p.width > WRAP_CELLS || p.height > WRAP_CELLS) && !onOpenHoD()) {   // (OpenHoD sends 32-bit positions)
     const axis = p.width > WRAP_CELLS && p.height > WRAP_CELLS ? 'wide and tall' : p.width > WRAP_CELLS ? 'wide' : 'tall';
     problems.push(`the level is ${p.width}×${p.height} cells: online, positions past cell ${WRAP_CELLS} (${axis}) only work with the game mod Enhanced Level Editor Features ` +
                   'on (the level now needs it) and HoD Tools\' game proxy from this release or newer for every player; without them other players show up at the ' +
-                  'wrong place and enemies and bosses there act on wrong positions');
+                  'wrong place and enemies and bosses there act on wrong positions. OpenHoD has no such limit');
   }
   const pl = place();
   for (const l of stageLimits(p)) problems.push(l);
   const other = pairMode(S.mode), count = (q) => q.enemies.length + q.spawners.length + q.gimmicks.length;
   const ext = extCells(p);
   if (ext && !p.collision_ext) problems.push(`${ext} cell${ext === 1 ? '' : 's'} use${ext === 1 ? 's' : ''} custom shapes (half or quarter blocks, or a mod's shapes), but Extended collision is off ` +
-                                             'in Level settings: Install, Play and Export chapter package refuse it; turn the setting on (the level then needs the game mods of its shapes) or paint other collision there');
+                                             'in Level settings: Install, Play and Export chapter package refuse it; turn the setting on (the level then needs the game mods whose shapes it uses) or paint other collision there');
   if (p.custom_time_limit) {
     const m = timeLimitOf(p);
     if (!(Number.isInteger(m) && m >= TL_MIN && m <= TL_MAX)) {
@@ -5690,7 +6822,7 @@ function shapeNotes(p) {
     if (m.missing.length) {
       let at = {};
       for (let i = 0; i < p.hit.length; i++) {
-        const k = shapeKeyOfCell(p, p.hit[i]);
+        const k = shapeKeyOfCell(p, p.hit[i], i);
         if (k && shapeKeySplit(k)[0] === m.uuid && !shapeDef(k)) { at = { x: (i % p.width) * CELL + CELL / 2, y: Math.floor(i / p.width) * CELL + CELL / 2 }; break; }
       }
       out.push({ sev: 'error', at, msg: `${m.missing.length} custom shape${m.missing.length > 1 ? 's' : ''} (${m.missing.join(', ')}) come${m.missing.length > 1 ? '' : 's'} from ` +
@@ -5702,10 +6834,10 @@ function shapeNotes(p) {
   }
   const rooms = new Map();
   for (const [k, e] of used) for (const r of e.rooms) { if (!rooms.has(r)) rooms.set(r, []); rooms.get(r).push(k); }
-  const mods = shapeMods(p).map((m) => m.title || m.uuid);
+  const mods = shapeMods(p).filter((m) => !(elefBuiltIn() && m.uuid === SHAPE_ELEF)).map((m) => m.title || m.uuid);
   const per = [...rooms].sort((a, b) => a[0] - b[0]).map(([r, ks]) => `room ${r}: ${ks.length} (${ks.map((k) => (shapeDef(k) || {}).name || shapeKeySplit(k)[1]).join(', ')})`);
-  out.push({ sev: 'info', msg: `Custom collision shapes need the game mod${mods.length > 1 ? 's' : ''} ${mods.join(', ')}; players need ${mods.length > 1 ? 'them' : 'it'} on to start the level. ` +
-    `Shapes per room (at most ${SHAPE_PER_ROOM}): ${per.slice(0, 12).join('; ')}${per.length > 12 ? '; …' : ''}` });
+  out.push({ sev: 'info', msg: (mods.length ? `Custom collision shapes need the game mod${mods.length > 1 ? 's' : ''} ${mods.join(', ')}; players need ${mods.length > 1 ? 'them' : 'it'} on to start the level. ` : '') +
+    `Shapes per room${shapeCellsOn() ? '' : ` (at most ${SHAPE_PER_ROOM})`}: ${per.slice(0, 12).join('; ')}${per.length > 12 ? '; …' : ''}` });
   return out;
 }
 // ---------------------------------------------------------------- level check
@@ -5735,26 +6867,161 @@ const SLUICE_POOLS = [{ name: 'upper pool', x0: 1104, y0: 1408, x1: 1392, y1: 15
 const TRIGGERS = new Set(['switch', 'footSwitch', 'enemySwitch', 'searchSwitch', 'attackSwitch', 'light', 'attackBreakWall']);
 function cellAt(px, py) {
   const p = S.project, cx = Math.floor(px / CELL), cy = Math.floor(py / CELL);
-  return inBounds(cx, cy) ? shapeCheckCell(p, p.hit[cy * p.width + cx]) : null;   // (a custom shape as the block it is most like)
+  return inBounds(cx, cy) ? shapeCheckCell(p, p.hit[cy * p.width + cx], cy * p.width + cx) : null;   // (a custom shape as the block it is most like)
+}
+// Lists longer than the game takes (or than the tools build for it): opening a level keeps them whole, so the check
+// says it. [{sev, msg}]
+function capNotes(p) {
+  const out = [], over = (sev, n, cap, what, then) => { if (n > cap) out.push({ sev, msg: `${what(n)}: at most ${cap} on ${targetGame()}${then}` }); };
+  const keep = ' (the level keeps them all)';
+  const pools = p.chest_pools || [], ow = p.own_walls || {}, zones = (p.music_zones || []).length;
+  over('warn', pools.length, CAPS.chest_pools, (n) => `${n} level pools`, keep);
+  for (const c of pools) over('warn', c.items.length, CAPS.chest_pool_items, (n) => `Level pool ${c.name} has ${n} items`, keep);
+  for (const [kind, what] of [['ewall', 'hidden walls'], ['bwall', 'breakable walls']]) {
+    over('error', (ow[kind] || []).length, CAPS.own_wall_pictures, (n) => `${n} own pictures for ${what}`, '; a wall that uses one past that is refused when the level is built');
+  }
+  over('error', zones, CAPS.music_zones, (n) => `${n} music zones`, '; the level is refused when it is built');
+  over('error', bossRoomsOf(p).length, CAPS.boss_rooms, (n) => `${n} boss rooms`, '; the rest are left out when the level is built');
+  for (const mode of placeModes(p)) {
+    const ps = ptPaths(mode);
+    over('warn', ps.length, CAPS.patrol_paths, (n) => `${n} patrol paths${modeTag(mode)}`, ' in a layer');
+    for (const q of ps) over('error', q.points.length, CAPS.path_points, (n) => `Patrol path ${ptLabel(q)}${modeTag(mode)} has ${n} points`, '; enemies on it stand still');
+  }
+  return out;
+}
+// ---- the floor under an enemy: its room, and a Zombie's floor one block thick
+// The game takes an enemy's room at its feet, and who stands on a floor has them in the floor's first cell; a player's
+// room is the one at the middle of the body, 20 px higher (0x823C3150 at both; test kit own_flights, 2026-12-25). So a floor
+// with another room number than the air over it hides the player from every enemy whose AI asks for its own room.
+const PLAYER_MID = 20;
+// Only enemies that stand on a floor with their own point in its first row AND ask for a player in their room (the point: a
+// collision box that ends at the point, hitbox bottom 0 in their sprite file, as the Zombie's and the b = 1 of
+// tools/enemyai/hodai_dlc_bases.inc; the question: docs/research/ai_copies). Not here: Disc Armor (his box ends 1 px lower, so he stands
+// 1 px higher, in the air's row) and Glasya Labolas (box not read): Chapters stage00_07 and stage00_02 stand them on such floors;
+// those whose point is at the body's middle, as a player's (Axe Knight, whose start lifts him 24 px, Nova Skeleton, Yorick,
+// Merman, Gurkha Master, Skeleton Gunman, Man-eating Plant, Slogra, Fish Head: the game's chapters stand Axe Knights on such floors), those
+// that never ask (Zombie, Gyropyre, ...), The Creature (a clear line of sight wakes it too), and Astarte, Puppet Master and
+// Dracula (their own rules, below).
+const ROOM_AT_FEET = new Set(['matan0', 'snip0', 'DLL_FCaxe', 'DLL_FCbonep', 'DLL_FCfishman', 'DLL_FCfranc', 'DLL_FClance',
+  'DLL_FCmummy', 'DLL_FCnomi', 'DLL_FCpanther', 'DLL_FCredskl', 'DLL_FCskl', 'DLL_FCzombi', 'DLL_FcDracula', 'DLL_FuFugubara', 'DLL_FuHisyouka',
+  'DLL_FuKyokotsu', 'DLL_FuSimon', 'DLL_PSanfauglir', 'DLL_Ryukotsu']);
+function asksRoom(name) {
+  const c = customOf(name), ai = c && c.ai && typeof c.ai === 'object' ? c.ai : {};
+  if (!(c && c.own) && !ROOM_AT_FEET.has(baseOf(name))) return false;
+  if (!c || (!c.own && ai.mode !== 'replace')) return true;
+  return ai.level === 'script' && /\broom\s*\(\s*player\s*\)/.test(String(ai.script || '').replace(/#.*$/gm, ''));   // (an AI all its own)
+}
+// (the Zombie and its copies that keep its walk)
+function zombieWalk(name) { const c = customOf(name); return baseOf(name) === 'zombi' && !(c && (c.own || (c.ai && c.ai.mode === 'replace'))); }
+function hitCode(cx, cy) { const p = S.project, i = cy * p.width + cx; return inBounds(cx, cy) ? shapeCheckCode(p, p.hit[i], i) : 0x03; }
+// The row whose room is a player's who stands on floor cell (cx, cy) of code c, at x px inside the cell; -1: no room to stand there.
+function midRow(cy, c, x, code) {
+  const s = SLOPE[c], top = cy * CELL + (s ? s.yl + (s.yr - s.yl) * x / CELL : floorDrop(c)), m = Math.floor((top - PLAYER_MID) / CELL);
+  for (let y = m; y < cy; y++) if (y < 0 || SOLID.has(code(y)) || (y === cy - 1 && STANDABLE(code(y)))) return -1;
+  return m;
+}
+// The floor cell an enemy placed at (x, y) comes to stand on: {cx, cy}, or null.
+function floorCell(x, y) {
+  const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+  if (!inBounds(cx, cy)) return null;
+  const f = floorTopAt(x, y);
+  return f === null ? null : { cx, cy: Math.floor((f + 1) / CELL) };
+}
+// The room a player on floor cell (cx, cy) is in when the floor's is another one; 0: they agree, or nobody can stand there.
+function floorOtherRoom(cx, cy) {
+  const p = S.project, c = hitCode(cx, cy);
+  if (!inBounds(cx, cy) || !STANDABLE(c)) return 0;
+  const m = midRow(cy, c, CELL / 2, (yy) => hitCode(cx, yy));
+  if (m < 0) return 0;
+  const r = p.hit[m * p.width + cx] >> 8;
+  return r !== p.hit[cy * p.width + cx] >> 8 ? r : 0;
+}
+// A Zombie looks for the floor ahead 16 px to its side, and to the right in the two rows UNDER its floor (0x8236EEF0,
+// docs/research/ai_copies/zombi.md): with nothing there it sinks after one frame. Any code with a floor or ceiling bit counts.
+function thinFloorAt(cx, cy) {
+  return inBounds(cx, cy + 2) && STANDABLE(hitCode(cx, cy)) && !(hitCode(cx, cy + 1) & 3) && !(hitCode(cx, cy + 2) & 3);
+}
+// (standing on column cx: the next one is the one looked at; an end of the floor or a wall there stops any walker)
+function zombieStuck(cx, cy) { return inBounds(cx + 1, cy) && !SOLID.has(hitCode(cx + 1, cy - 1)) && thinFloorAt(cx + 1, cy); }
+// The columns next to each other with cx in the middle for which test(column) holds, at most n to each side.
+function floorRun(cx, n, test) {
+  const out = test(cx) ? [cx] : [];
+  if (out.length) for (const d of [-1, 1]) for (let x = cx + d; Math.abs(x - cx) <= n && test(x); x += d) out.push(x);
+  return out;
+}
+// The cells that get a second row of floor for a Zombie: empty ones, with three free rows left under them (a player's
+// height) and nothing placed in them.
+function thickenCells(cx, cy) {
+  const p = S.project;
+  const taken = new Set();
+  for (const m of placeModes(p)) {
+    for (const e of p[m].enemies || []) taken.add(Math.floor(xPx(e.x) / CELL) + ',' + Math.floor(Y(e.y) / CELL));
+    for (const g of p[m].gimmicks || []) taken.add(Math.floor(GY(g.x) / CELL) + ',' + Math.floor(GY(g.y) / CELL));
+  }
+  return floorRun(cx, 40, (x) => thinFloorAt(x, cy) && !SLOPE[hitCode(x, cy)] && (p.hit[(cy + 1) * p.width + x] & 0xFF) === 0 && !taken.has(x + ',' + (cy + 1)) &&
+    [2, 3, 4].every((d) => !inBounds(x, cy + d) || !(SOLID.has(hitCode(x, cy + d)) || STANDABLE(hitCode(x, cy + d)))));
+}
+const FLOOR_ROOM_NOTE = ': the floor there has another room number than the space above it. The game takes an enemy\'s room from its feet and a player\'s from the body, so the enemy may never notice the players, and their hits may not count';
+const THIN_FLOOR_NOTE = ': the floor there is only one block thick. Zombies can\'t walk to the right on it: they sink into the ground at once. Two blocks are enough';
+// The level check's one-click mends: fix = {kind, spots: [{cx, cy}]}, the floor cells the problem is at.
+const CHECK_FIXES = {
+  leaveEmpty: { label: 'Leave them empty', title: 'Forget the parts of the game that are missing here: nothing is filled in there any more', run: missingFix },
+  dropTiles: { label: 'Take them out', title: 'Empty the cells painted with tiles that are missing here; collision stays', run: missingFix },
+  fillParts: { label: 'Fill in the rest', title: 'Bring them back in the cells that are still empty; what you built there stays', run: missingFix },
+  floorRoom: { label: 'Fix the room', title: 'Give the floor there the room number of the space above it, as in the game\'s own chapters', layer: 'rooms' },
+  thinFloor: { label: 'Make it thicker', title: 'Put a second row of blocks under the floor there, with the same tiles', layer: 'hit' },
+};
+function checkMend(fixes) {
+  const p = S.project, what = CHECK_FIXES[fixes[0].kind];
+  if (what.run) { what.run(fixes[0].kind, fixes.flatMap((f) => f.stages || [])); return; }
+  if (S.locked.has(what.layer)) { status(`The ${what.layer === 'rooms' ? 'Rooms' : 'Collision'} layer is locked`, true); return; }
+  snapshot();
+  let n = 0, full = -1;
+  for (const f of fixes) for (const { cx, cy } of f.spots) {
+    if (f.kind === 'floorRoom') {
+      for (const x of floorRun(cx, p.width, (q) => floorOtherRoom(q, cy) > 0)) {
+        const room = floorOtherRoom(x, cy);
+        for (let y = midRow(cy, hitCode(x, cy), CELL / 2, (yy) => hitCode(x, yy)) + 1; y <= cy; y++) {
+          const i = y * p.width + x;
+          if (p.hit[i] >> 8 === room) continue;
+          if (shapeMoveCell(p, i, room)) n++; else full = room;
+        }
+      }
+    } else for (const x of thickenCells(cx + 1, cy)) {
+      const i = cy * p.width + x, j = i + p.width, c = hitCode(x, cy);
+      cellShapeDrop(p, j);
+      p.hit[j] = ((p.hit[S.locked.has('rooms') ? j : i] >> 8) << 8) | (c & 2 ? 0x03 : isShapeCode(p.hit[i] & 0xFF) ? 0x01 : c);   // (a one-way floor stays one)
+      if (!p.fg[j] && !p.bg[j]) for (const l of ['fg', 'bg']) if (!S.locked.has(l)) p[l][j] = p[l][i];
+      n++;
+    }
+  }
+  S.chunks.clear(); S.roomsDirty = true;
+  if (S.layer === 'rooms') renderRoomList();
+  touch(); renderCheck(); draw();
+  if (full >= 0) shapeRoomFull(full);
+  else status(fixes[0].kind === 'floorRoom' ? `The floor has the room number of the space above it now (${n} cells). Ctrl+Z undoes it` : `The floor is two blocks thick now (${n} blocks added). Ctrl+Z undoes it`);
 }
 function checkLevel() {
   const p = S.project, out = [], add = (sev, msg, at = {}) => out.push(Object.assign({ sev, msg }, at));
   for (const n of S.compatNotes || []) add(n.sev, n.msg, n.spawnerX ? { spawnerX: true } : {});   // (saved by an older or newer editor)
-  for (const msg of validate()) add(/install will refuse|belongs to|drops the rest|crashes|under the minimum/.test(msg) ? 'error' : 'warn', msg);
+  const gaps = missingProblems(p);
+  const gapOf = (msg) => gaps.find((q) => q.msg === msg);
+  for (const msg of validate()) if (gapOf(msg)) add(gapOf(msg).sev || 'warn', msg, Object.assign({}, gapOf(msg).at, gapOf(msg).fix ? { fix: gapOf(msg).fix } : {})); else add(/install will refuse|belongs to|drops the rest|crashes|under the minimum/.test(msg) ? 'error' : 'warn', msg);
   for (const m of ceCheck(p)) add(m.sev, m.msg);
+  for (const m of capNotes(p)) add(m.sev, m.msg);
   for (const m of shapeNotes(p)) add(m.sev, m.msg, m.at || {});
   for (const n of survivalNotes(p)) add(n.sev, n.msg, n.at || {});
   // Boss rules (hodlib/bossrules.py problems(): the same rules) and Stage bosses (ANY_ENEMY_BOSS.md E2)
   {
-    let needs = 0, stage = 0;
+    let needs = 0, stage = 0, introOff = 0;
     for (const mode of placeModes(p)) {
       const own = [];   // (this layer's Stage bosses with boss music of their own)
       let sbs = 0;
       (p[mode].enemies || []).forEach((e, i) => {
-        const at = { x: e.x >> 1, y: e.y & 0x3FFF, mode, sel: { kind: 'enemy', i } }, need = e.boss === true || e.boss_need;
+        const at = { x: xPx(e.x), y: Y(e.y), mode, sel: { kind: 'enemy', i } }, need = e.boss === true || e.boss_need;
         if (!e.boss && !e.boss_tag && !e.boss_need) return;
         needs += need ? 1 : 0;
-        if (e.boss === true) { stage++; sbs++; if (ownBossMusic(e.name)) own.push(enemyLabel(e.name)); }
+        if (e.boss === true) { stage++; sbs++; if (!bossIntro(e)) introOff++; if (ownBossMusic(e.name)) own.push(enemyLabel(e.name)); }
         const gate = (e.y >>> 0) & 0xC000;   // 0x4000 co-op only, 0x8000 solo only, both = always
         if (need && (gate === 0x4000 || gate === 0x8000)) add('error', `${e.name}${modeTag(mode)} must be beaten but is placed only in ${gate === 0x4000 ? 'co-op' : 'solo'}: the stage would never clear in ${gate === 0x4000 ? 'solo' : 'co-op'}. Place it for both, or untick ${e.boss === true ? 'Stage boss' : 'Must be beaten'} (install will refuse it)`, at);
       });
@@ -5763,11 +7030,27 @@ function checkLevel() {
     for (const c of ceList()) if (Number(c.hp) > BIG_HP) add('warn', `${c.name} has ${Number(c.hp)} HP: the game keeps HP as a float, which above 16,777,216 loses whole points (damage may not show, and other code may misread it)`);
     const chest = placeModes(p).some((m) => (p[m].gimmicks || []).some((g) => baseName(fullName(g)) === 'treasureBox' && (hexWords(g.params || '')[0] | 0) === 4));
     if (needs && !chest) add('warn', 'Enemies must be beaten to clear the stage, but the level has no boss chest (a treasureBox of style 4): nothing comes when they die');
+    // (hod.clear_stage only sends the clear's message to that chest, as a beaten boss does; Survival has no clear)
+    if (scriptClears(levelScriptOf(p))) for (const mode of placeModes(p).filter((m) => !isSurvivalMode(m))) {
+      const chests = (p[mode].gimmicks || []).filter((g) => baseName(fullName(g)) === 'treasureBox' && (hexWords(g.params || '')[0] | 0) === 4);
+      const no = [['solo', 0x4000], ['co-op', 0x8000]].filter(([, skip]) => !chests.some((g) => ((g.flags || 0) & 0xC000) !== skip)).map(([w]) => w);
+      if (no.length) add('warn', `The level script clears the stage (hod.clear_stage), but ${modeWord(mode)} has no boss chest (a treasureBox of style 4)${no.length < 2 ? ` in ${no[0]} play` : ''}: the clear only makes that chest appear and opening it ends the stage, so without one the stage goes on until its time is up. Place one; a boss isn't needed`, { mode });
+    }
     for (const mode of placeModes(p)) (p[mode].enemies || []).forEach((e, i) => {
-      if (e.boss === true && selfVanishes(e.name) && !oneRoomLevel()) add('warn', `${enemyLabel(e.name)}${modeTag(mode)} is a Stage boss, but it vanishes for good when it leaves its start room and the stage would never clear: keep it in one room (every cell the same room number)`, { x: e.x >> 1, y: e.y & 0x3FFF, mode, sel: { kind: 'enemy', i } });
+      if (e.boss === true && selfVanishes(e.name) && !oneRoomLevel()) add('warn', `${enemyLabel(e.name)}${modeTag(mode)} is a Stage boss, but it vanishes for good when it leaves its start room and the stage would never clear: keep it in one room (every cell the same room number)`, { x: xPx(e.x), y: Y(e.y), mode, sel: { kind: 'enemy', i } });
     });
     if (stage && (!p.bgm_boss || p.bgm_boss === p.bgm)) add('warn', 'The level has a Stage boss but no boss music of its own (Boss music is empty or the stage\'s own): the music will not change when a player reaches the boss');
-    if (needs || placeModes(p).some((m) => (p[m].enemies || []).some((e) => e.boss_tag))) add('info', 'Stage bosses, boss tags and Must be beaten need the game mod Enhanced Level Editor Features (the level asks for it)');
+    if (introOff && !(S.index && S.index.target && S.index.target.boss_intro_off)) add('info', `${introOff === 1 ? 'A Stage boss has' : introOff + ' Stage bosses have'} Camera intro off, which needs an OpenHoD build that can do it: on ${targetGame()} the camera still visits ${introOff === 1 ? 'him' : 'them'} at the stage start`);
+    if (!elefBuiltIn() && (needs || placeModes(p).some((m) => (p[m].enemies || []).some((e) => e.boss_tag)))) add('info', 'Stage bosses, boss tags and Must be beaten need the game mod Enhanced Level Editor Features (the level asks for it)');
+  }
+  if (nextChapterOf(p) && !nextChapterRuns()) add('warn', `Next chapter needs a newer OpenHoD: with ${targetGame()} the menus open after this level`);
+  if (thingsUsed(p) && !thingsRun()) add('warn', `Things to pick up, throw or break need a newer OpenHoD: ${targetGame()} doesn't start with this level installed`);
+  if (p.pick_up_things !== true && (p.custom_enemies || []).some(ceThing)) add('info', 'It has objects, but nobody can pick them up: tick "Players can pick up things" in Level settings if they should');
+  if (p.skeletons_go_on === true && !skeletonsRun()) add('warn', `Skeletons fight on needs a newer OpenHoD: ${targetGame()} doesn't start with this level installed`);
+  if (bossRoomsOf(p).length) {   // boss rooms (OpenHoD only)
+    bossRoomsOf(p).forEach((e) => { for (const w of brWarnings(p, e)) add('warn', `Boss room ${e.room}: ${w}`); });
+    if (!(S.index.target && S.index.target.boss_rooms)) add('info', 'Boss rooms run only on an OpenHoD build with boss rooms: on any other game their doors stay shut');
+    if (bossRoomsOf(p).some((e) => e.survival_camera) && !(S.index.target && S.index.target.survival_camera)) add('info', `Hold the camera in Survival needs a newer OpenHoD: in ${targetGame()} the camera follows the player there`);
   }
   // Enemy-switch groups (ENEMY_GATES.md): each layer's switches and the enemies that list their group
   for (const mode of ['normal', 'hard'].filter((m) => p[m])) {
@@ -5778,12 +7061,12 @@ function checkLevel() {
         if (!en.has(g)) en.set(g, []);
         en.get(g).push(i);
         const only = (e.y >>> 0) & 0xC000;
-        if (only === 0x4000 || only === 0x8000) add('warn', `${e.name}${modeTag(mode)} is in switch group ${g} but placed only in ${only === 0x4000 ? 'co-op' : 'solo'}: in ${only === 0x4000 ? 'solo' : 'co-op'} the group never fires`, { x: e.x >> 1, y: e.y & 0x3FFF, mode, sel: { kind: 'enemy', i } });
+        if (only === 0x4000 || only === 0x8000) add('warn', `${e.name}${modeTag(mode)} is in switch group ${g} but placed only in ${only === 0x4000 ? 'co-op' : 'solo'}: in ${only === 0x4000 ? 'solo' : 'co-op'} the group never fires`, { x: xPx(e.x), y: Y(e.y), mode, sel: { kind: 'enemy', i } });
       }
     });
     for (const [g, list] of en) if (!sw.has(g)) add('warn', `Switch group ${g}${modeTag(mode)} has ${list.length} enem${list.length === 1 ? 'y' : 'ies'} but no enemy switch waits for it (set an enemySwitch's Waits for to group ${g})`, { mode, sel: { kind: 'enemy', i: list[0] } });
     for (const g of sw) if (!en.has(g)) add('warn', `An enemy switch${modeTag(mode)} waits for group ${g}, but no enemy is in it: in the game it watches the nearest enemy instead`);
-    if (sw.size || en.size) add('info', `Enemy switch groups${modeTag(mode)} need the game mod Enhanced Level Editor Features (the level asks for it)`);
+    if ((sw.size || en.size) && !elefBuiltIn()) add('info', `Enemy switch groups${modeTag(mode)} need the game mod Enhanced Level Editor Features (the level asks for it)`);
   }
   // Patrol paths (hodlib/enemypaths.py): each placement's link, its class and, for a walker, how far the path strays
   {
@@ -5792,29 +7075,30 @@ function checkLevel() {
       const ids = new Set(ptPaths(mode).map((q) => q.id));
       (p[mode].enemies || []).forEach((e, i) => {
         if (e.path === undefined) return;
-        const at = { x: e.x >> 1, y: e.y & 0x3FFF, mode, sel: { kind: 'enemy', i } }, tag = modeTag(mode);
+        const at = { x: xPx(e.x), y: Y(e.y), mode, sel: { kind: 'enemy', i } }, tag = modeTag(mode);
         if (!ids.has(e.path)) { add('error', `${e.name}${tag} is on patrol path ${e.path}, which does not exist`, at); return; }
         linked = true;
         const pc = ptClass(e.name);
         if (!pc.cls) { add('warn', `${e.name}${tag} has a patrol path, but ${pc.why}: it stands as the game places it`, at); return; }
+        if (pc.newer) { add('warn', `${e.name}${tag} has a patrol path, but ${pc.newer}: it stands as the game places it`, at); return; }
         moved++;
         const q = ptPaths(mode).find((r) => r.id === e.path);
         if (pc.by === 'ai' && !ptAiSaysPath(customOf(e.name))) add('warn', `${e.name}${tag} has a patrol path, but its AI never says "move path": it won't follow it`, at);
-        if (PATH_CLASSES[pc.cls] === false && q.points.some((a) => Math.abs(a[1] - (e.y & 0x3FFF)) > 64)) {
+        if (pathInfo().all[pc.cls] === false && q.points.some((a) => Math.abs(a[1] - Y(e.y)) > 64)) {
           add('warn', `${e.name}${tag}: patrol path ${e.path} has points more than 64 px above or below it; a walker follows the path's x only, on its floor`, at);
         }
       });
     }
     // (the game's tables hold 1024 paths and 4096 enemies on paths for every installed chapter together; the Mod Loader
     // leaves out a level that doesn't fit: hodlib/enemypaths.py LEVEL_ROWS)
-    if (moved > CAPS.patrol_links) add('warn', `${moved} enemies are on patrol paths: at most ${CAPS.patrol_links} per level, so that several chapters fit in the game's 4096 together; past that the Mod Loader may leave this level's paths out`);
-    if (linked) add('info', 'Patrol paths need the game mod Enhanced Level Editor Features (the level asks for it)');
+    if (moved > CAPS.patrol_links) add('warn', `${moved} enemies are on patrol paths: at most ${CAPS.patrol_links} per level, so that several chapters fit in the ${CAPS.all_path_links} ${targetGame()} holds together; past that the Mod Loader may leave this level's paths out`);
+    if (linked && !elefBuiltIn()) add('info', 'Patrol paths need the game mod Enhanced Level Editor Features (the level asks for it)');
   }
   for (const mode of placeModes(p)) {
     const pl = p[mode], tag = modeTag(mode);
     // Player starts: standing on something, inside a room, not inside a wall.
     pl.players.forEach((pp, i) => {
-      const x = pp[0] >> 1, y = pp[1] & 0x3FFF, here = cellAt(x, y - 1), at = { x, y, mode, sel: { kind: 'player', i } };
+      const x = xPx(pp[0]), y = Y(pp[1]), here = cellAt(x, y - 1), at = { x, y, mode, sel: { kind: 'player', i } };
       if (here === null) { add('error', `Player start ${i + 1}${tag} is outside the level`, at); return; }
       if (SOLID.has(here & 0xFF)) add('error', `Player start ${i + 1}${tag} is inside a wall`, at);
       // (in game a player who stops inside a 3-tall stack of top half blocks can't walk or jump out: tried 2026-11-15)
@@ -5832,20 +7116,20 @@ function checkLevel() {
     // The corner the player's HUD always covers (HUD_W): anything there can't be seen while the camera rests there.
     const underHud = (x, y) => x < HUD_W && y < HUD_H;
     pl.players.forEach((pp, i) => {
-      const x = pp[0] >> 1, y = pp[1] & 0x3FFF;
+      const x = xPx(pp[0]), y = Y(pp[1]);
       if (underHud(x, y - 24)) add('warn', `Player start ${i + 1}${tag} is under the player's HUD (the level's top-left ${HUD_W}×${HUD_H} px: the camera rests there and the portrait and bars cover it)`, { x, y, mode, sel: { kind: 'player', i } });
     });
     pl.enemies.forEach((e, i) => {
-      const x = e.x >> 1, y = e.y & 0x3FFF;
+      const x = xPx(e.x), y = Y(e.y);
       if (underHud(x, y - 8)) add('warn', `${e.name}${tag} is under the player's HUD (the level's top-left ${HUD_W}×${HUD_H} px): players can't see it there`, { x, y, mode, sel: { kind: 'enemy', i } });
     });
     pl.gimmicks.forEach((g, i) => {
-      const x = g.x, y = GY(g.y);
+      const x = GY(g.x), y = GY(g.y);
       if ((x || y) && y >= 0 && underHud(x, y)) add('warn', `${baseName(fullName(g))}${tag} is under the player's HUD (the level's top-left ${HUD_W}×${HUD_H} px): players can't see it there`, { x, y, mode, sel: { kind: 'gimmick', i } });
     });
     // Enemies: inside walls, outside rooms (the enemy-slot limit comes from validate()).
     pl.enemies.forEach((e, i) => {
-      const x = e.x >> 1, y = e.y & 0x3FFF, c = cellAt(x, y - 8), at = { x, y, mode, sel: { kind: 'enemy', i } };
+      const x = xPx(e.x), y = Y(e.y), c = cellAt(x, y - 8), at = { x, y, mode, sel: { kind: 'enemy', i } };
       if (c === null) { add('error', `${e.name}${tag} is outside the level`, at); return; }
       if (!(c >> 8)) add('warn', `${e.name}${tag} is outside every room: it never notices players`, at);
       // (game memory read 2026-12-03: these three call findNamedAt for their partners at fixed points of the Fuma DLC stage, every frame, and never leave setup without them; a clone has its own AI)
@@ -5885,6 +7169,14 @@ function checkLevel() {
               `she wakes only when a player is in the room of that floor, so she never wakes and can't be hit. Put the floor under her in room ${c >> 8}`, at);
         }
       }
+      const fl = asksRoom(e.name) || zombieWalk(e.name) ? floorCell(x, y) : null;
+      // (a Hunchback of Mode "rides an eagle" hangs in the air under it: not standing here)
+      if (fl && (c >> 8) && asksRoom(e.name) && !(baseOf(e.name) === 'DLL_FCnomi' && (e.flags & 1)) && floorOtherRoom(fl.cx, fl.cy)) {
+        add('warn', `${e.name}${tag}${FLOOR_ROOM_NOTE}`, Object.assign({ fix: { kind: 'floorRoom', spots: [fl] } }, at));
+      }
+      if (fl && zombieWalk(e.name) && zombieStuck(fl.cx, fl.cy)) {
+        add('warn', `${e.name}${tag}${THIN_FLOOR_NOTE}`, Object.assign(thickenCells(fl.cx + 1, fl.cy).length ? { fix: { kind: 'thinFloor', spots: [fl] } } : {}, at));
+      }
       if (ceIsMod(baseOf(e.name)) && isBossName(e.name) && (c >> 8) && (c >> 8) !== p.boss_room) {
         add('warn', `${enemyName(e.name)}${tag} is the stage's boss (game mod ${ceModTitle(baseOf(e.name))}) but stands in room ${c >> 8}, and the boss room is ` +
             `${p.boss_room ? 'room ' + p.boss_room : 'not set'}: set Boss room to ${c >> 8} in Level settings (the pause map marks it)`, at);
@@ -5896,22 +7188,36 @@ function checkLevel() {
       }
     });
     pl.spawners.forEach((s, i) => {
-      if (s.name[0] === '@' && !customOf(s.name)) add('error', `A spawner${tag} uses a custom enemy type the level does not have (${s.name}): delete it or pick another type`, { x: s.x1, y: s.y1 & 0x3FFF, mode, sel: { kind: 'spawner', i } });
-      const at = { x: s.x1, y: s.y1 & 0x3FFF, mode, sel: { kind: 'spawner', i } };
+      if (s.name[0] === '@' && !customOf(s.name)) add('error', `A spawner${tag} uses a custom enemy type the level does not have (${s.name}): delete it or pick another type`, { x: s.x1, y: Y(s.y1), mode, sel: { kind: 'spawner', i } });
+      const at = { x: s.x1, y: Y(s.y1), mode, sel: { kind: 'spawner', i } };
       if ((s.y1 | s.y2) & 0xC000) add('error', `Spawner ${s.name}${tag} is set to co-op or solo only: the game spawns nothing from such a spawner. Select it and press Always in the inspector`, at);
-      if (s.x2 < s.x1 || (s.y2 & 0x3FFF) < (s.y1 & 0x3FFF)) add('warn', `Spawner ${s.name}${tag} has a negative size`, at);
-      else if (s.x2 >= p.width * CELL || (s.y2 & 0x3FFF) >= p.height * CELL) {
+      if (s.x2 < s.x1 || Y(s.y2) < Y(s.y1)) add('warn', `Spawner ${s.name}${tag} has a negative size`, at);
+      else if (s.x2 >= p.width * CELL || Y(s.y2) >= p.height * CELL) {
         add('warn', `Spawner ${s.name}${tag} reaches past the level's ${s.x2 >= p.width * CELL ? 'right' : 'bottom'} edge` +
                     (S.compatNotes && S.compatNotes.some((n) => n.spawnerX) ? ' (placed with an earlier editor at twice its x? See the note about spawners)' : ''), at);
       }
       const lim = parseInt((s.params || '00').slice(0, 2), 16), alive = parseInt((s.params || '0000').slice(2, 4), 16);
       if (!alive) add('info', `Spawner ${s.name}${tag} allows 0 alive at once (spawns nothing?)`, at);
+      // (its enemies come up anywhere between its sides: a floor in another room counts at any spot, a thin one when all of it is thin)
+      if (asksRoom(s.name) || zombieWalk(s.name)) {
+        const spots = [];
+        for (let cx = Math.max(0, Math.floor(s.x1 / CELL)); cx <= Math.min(p.width - 1, Math.floor(s.x2 / CELL)); cx++) {
+          const f = floorCell(cx * CELL + CELL / 2, Y(s.y2));
+          if (f) spots.push(f);
+        }
+        const other = asksRoom(s.name) ? spots.filter((f) => floorOtherRoom(f.cx, f.cy)) : [];
+        if (other.length) add('warn', `Spawner ${s.name}${tag}${FLOOR_ROOM_NOTE}`, Object.assign({ fix: { kind: 'floorRoom', spots: other } }, at));
+        if (zombieWalk(s.name) && spots.every((f) => thinFloorAt(f.cx, f.cy)) && spots.some((f) => zombieStuck(f.cx, f.cy))) {
+          const can = spots.filter((f) => zombieStuck(f.cx, f.cy) && thickenCells(f.cx + 1, f.cy).length);
+          add('warn', `Spawner ${s.name}${tag}${THIN_FLOOR_NOTE}`, Object.assign(can.length ? { fix: { kind: 'thinFloor', spots: can } } : {}, at));
+        }
+      }
       if (lim && alive > lim) add('info', `Spawner ${s.name}${tag}: more alive at once than its total`, at);
     });
     // Gimmicks: doors without triggers, triggers without targets, pickups in walls.
     const g = pl.gimmicks;
     g.forEach((o, i) => {
-      const n = baseName(fullName(o)), d = depthOf(o.name), x = o.x, y = GY(o.y), at = { x, y, mode, sel: { kind: 'gimmick', i } };
+      const n = baseName(fullName(o)), d = depthOf(o.name), x = GY(o.x), y = GY(o.y), at = { x, y, mode, sel: { kind: 'gimmick', i } };
       if (o.name.length > 16) add('error', `${n}${tag}: names are at most 16 characters`, at);
       const gw = hexWords(o.params || '');
       if ((n === 'moveFloor' || n === 'moveFloor2') && gw.length < 5) add('error', `${n}${tag} has only ${gw.length} setting word(s): the game needs 5 and would count garbage path points (a crash)`, at);
@@ -5960,8 +7266,8 @@ function checkLevel() {
       }
       { const ow = ownWallUse(fullName(g[i]), g[i].params);   // (the level's own wall picture: built into its package)
         if (ow && !(ownWalls(ow.kind)[ow.n] || {}).image) add('error', `${n}${tag} uses the level's own picture ${ow.n}, which the level does not have: Install and Play stop there (pick another under Own picture)`, at); }
-      if (DOORS.has(n) && !hasSender(g, i) && !((TRIG_ACCEPTS[n] || []).includes(521) && hasHitSwitch(g, i))) add('warn', `${n}${tag} has no trigger: it never opens (link ${n === 'eraseWall' ? 'a trigger such as a floor plate' : 'a switch'} to it)`, at);
-      if (TRIGGERS.has(n) && n !== 'attackSwitch' && !childrenOf(g, i).length) add('info', `${n}${tag} drives nothing`, at);
+      if (DOORS.has(n) && !hasSender(g, i) && !scriptMoves(o) && !((TRIG_ACCEPTS[n] || []).includes(521) && hasHitSwitch(g, i))) add('warn', `${n}${tag} has no trigger: it never opens (link ${n === 'eraseWall' ? 'a trigger such as a floor plate' : 'a switch'} to it)`, at);
+      if (TRIGGERS.has(n) && n !== 'attackSwitch' && !childrenOf(g, i).length && !scriptMoves(o) && !scriptHearsIt(o)) add('info', `${n}${tag} drives nothing`, at);
       if (n === 'attackSwitch' && !d) add('info', `${n}${tag} drives nothing: it sends its trigger to the gimmick it is linked under`, at);
       if (n === 'setItem') {
         const w = hexWords(o.params || '');
@@ -6030,7 +7336,7 @@ function checkLevel() {
   // A column of 2 or more with open space (no floor or wall bits) beside it, in a gap a player fits through (with the
   // open cells above and below it, 3 cells or more); one entry per column run, the first 8 shown.
   const runs = [];
-  const halfAt = (x, y) => y >= 0 && y < p.height && TOP_HALF_BLOCKS.has(shapeCheckCode(p, p.hit[y * p.width + x]));
+  const halfAt = (x, y) => y >= 0 && y < p.height && TOP_HALF_BLOCKS.has(shapeCheckCode(p, p.hit[y * p.width + x], y * p.width + x));
   const airAt = (x, y) => x >= 0 && x < p.width && y >= 0 && y < p.height && !(p.hit[y * p.width + x] & 3);
   for (let x = 0; x < p.width; x++) {
     for (let y = 0; y < p.height; y++) {
@@ -6050,16 +7356,17 @@ function checkLevel() {
   if (runs.length > 8) add('warn', `… and ${runs.length - 8} more stacks of top half blocks used as walls`);
   const cues = new Set(S.index.music.concat((S.index.custom_music || []).map((t) => t.cue),
     (S.index.music_packs || []).map((t) => t.cue)));   // shipped + imported tracks + installed music packs
-  for (const k of ['bgm', 'bgm_boss']) if (p[k] && !cues.has(p[k])) add('warn', `Music cue ${p[k]} is not installed`);
+  const noCue = (c) => (/^BGM_0(0[1-9]|1[0-2])$/.test(c) ? "is the game's menu music and no level can play it: choose another (BGM_1_1 plays instead, for a boss the stage's music, in a zone nothing)" : 'is not installed');
+  for (const k of ['bgm', 'bgm_boss']) if (p[k] && !cues.has(p[k])) add('warn', `Music cue ${p[k]} ${noCue(p[k])}`);
   for (const k of ['bgm', 'bgm_boss']) {   // a track too large for the stock game's sound memory (hodlib/music.py heap_note)
     const t = p[k] && (S.index.custom_music || []).find((x) => x.cue === p[k]);
     if (t && /game mod/.test(t.warning || '')) add('warn', `${k === 'bgm' ? 'Stage' : 'Boss'} music "${t.title}": ${t.warning}`);
-    const big = p[k] && (S.index.music_big || {})[p[k]];   // (one of the game's own, e.g. BGM_007)
+    const big = p[k] && (S.index.music_big || {})[p[k]];   // (one of the game's own)
     if (big) add('warn', `${k === 'bgm' ? 'Stage' : 'Boss'} music ${p[k]}: ${big.note}`);
   }
   mzZones().forEach((q, i) => {   // music zones
     const at = { x: q.x + q.w / 2, y: q.y + q.h / 2 };
-    if (!cues.has(q.cue)) add('warn', `Music zone ${i + 1}: track ${q.cue} is not installed`, at);
+    if (!cues.has(q.cue)) add('warn', `Music zone ${i + 1}: track ${q.cue} ${noCue(q.cue)}`, at);
     if (q.x + q.w > p.width * CELL || q.y + q.h > p.height * CELL) add('warn', `Music zone ${i + 1} reaches past the edge of the level`, at);
   });
   for (const cue of new Set(mzZones().map((q) => q.cue))) {
@@ -6072,26 +7379,72 @@ function checkLevel() {
   const order = { error: 0, warn: 1, info: 2 };
   return out.sort((a, b) => order[a.sev] - order[b.sev]);
 }
+// One line per cause: the same problem at several places (six player starts without a floor, on Normal and Hard) is one
+// row with its places behind it. -> [{sev, msg, items: [index in list]}] in the list's order; a problem that is not at an
+// object of the level, or stands alone, keeps its own words.
+function checkCauses(list) {
+  const out = [], by = new Map();
+  list.forEach((it, k) => {
+    const [who, rest] = checkSubject(it), key = who && `${it.sev}|${it.sel.kind}|${rest}`;
+    const g = key && by.get(key);
+    if (g) { g.items.push(k); if (g.who !== who) g.who = { enemy: 'An enemy', gimmick: 'A gimmick', spawner: 'A spawner' }[it.sel.kind] || who; return; }
+    const c = { sev: it.sev, msg: it.msg, who, rest, items: [k] };
+    out.push(c);
+    if (key) by.set(key, c);
+  });
+  for (const c of out) if (c.items.length > 1) c.msg = c.who + c.rest;
+  return out;
+}
+// What a problem is about, and the rest of its words: ["A player start", " is outside every room (no camera)"].
+function checkSubject(it) {
+  const s = it.sel, pl = s && it.mode && S.project[it.mode];
+  if (!pl) return ['', it.msg];
+  const o = s.kind === 'enemy' ? (pl.enemies || [])[s.i] : s.kind === 'gimmick' ? (pl.gimmicks || [])[s.i] : s.kind === 'spawner' ? (pl.spawners || [])[s.i] : null;
+  const names = s.kind === 'player' ? [`Player start ${s.i + 1}`] : !o ? [] : s.kind === 'spawner' ? [`Spawner ${o.name}`]
+    : s.kind === 'gimmick' ? [baseName(fullName(o))] : [enemyLabel(o.name), enemyName(o.name), o.name];
+  const tag = modeTag(it.mode), n = names.find((x) => x && it.msg.startsWith(x + tag));
+  return n ? [s.kind === 'player' ? 'A player start' : n, it.msg.slice((n + tag).length)] : ['', it.msg];
+}
+function checkPlace(it) {   // a place in a cause's list: "Player start 3 · Hard"
+  const s = it.sel, pl = S.project[it.mode], o = s.kind === 'enemy' ? pl.enemies[s.i] : s.kind === 'gimmick' ? pl.gimmicks[s.i] : s.kind === 'spawner' ? pl.spawners[s.i] : null;
+  return `${s.kind === 'player' ? `Player start ${s.i + 1}` : s.kind === 'gimmick' ? baseName(fullName(o)) : enemyLabel(o.name)} · ${modeWord(it.mode)}`;
+}
+const checkOpen = new Set();   // (the causes whose places are shown, by their words)
 function renderCheck() {
   if (!S.project || !S.index) return;
-  const list = checkLevel(), n = { error: 0, warn: 0, info: 0 };
-  for (const it of list) n[it.sev]++;
+  const list = checkLevel(), causes = checkCauses(list), n = { error: 0, warn: 0, info: 0 };
+  for (const c of causes) n[c.sev]++;
   $('check-count').textContent = n.error + n.warn || '';
   $('check-count').classList.toggle('warn', !n.error && !!n.warn);
   $('check-summary').textContent = `${n.error} errors · ${n.warn} warnings · ${n.info} notes`;
   if ($('check-panel').classList.contains('hidden')) return;
-  $('check-list').innerHTML = list.length ? list.map((it, k) => `<li data-k="${k}"><span class="sev ${it.sev}"></span><span>${esc(it.msg)}</span>
+  const where = (it) => it.x !== undefined ? `<span class="where">${it.x},${it.y}</span>` : '';
+  $('check-list').innerHTML = list.length ? causes.map((c, i) => {
+    const it = list[c.items[0]], many = c.items.length > 1, open = many && checkOpen.has(c.sev + c.msg);
+    return `<li data-k="${c.items[0]}"${many ? ` data-c="${i}" class="cause" title="Click to ${open ? 'hide' : 'show'} the places"` : ''}><span class="sev ${c.sev}"></span><span>${esc(c.msg)}</span>
       ${it.spawnerX ? '<button type="button" class="spx-ok" title="Mark this level\'s spawners as checked: the note goes away, and the next save keeps that">Spawners checked</button>' : ''}
-      ${it.x !== undefined ? `<span class="where">${it.x},${it.y}</span>` : ''}</li>`).join('')
+      ${c.items.some((k) => list[k].fix) ? ((f) => `<button type="button" class="spx-ok chk-fix" data-fix="${i}" title="${esc(f.title)}">${esc(f.label)}</button>`)(CHECK_FIXES[c.items.map((k) => list[k].fix).find((f) => f).kind]) : ''}
+      ${many ? `<span class="where">${c.items.length} places ${open ? '▾' : '▸'}</span>` : where(it)}</li>` +
+      (open ? c.items.map((k) => `<li data-k="${k}" class="place"><span>${esc(checkPlace(list[k]))}</span>${where(list[k])}</li>`).join('') : '');
+  }).join('')
     : '<li><span class="sev info"></span><span>No problems found.</span></li>';
   $('check-list').onclick = (e) => {
-    if (e.target.closest('.spx-ok')) {   // the older-editor spawner note: the player has checked them
+    const mend = e.target.closest('.chk-fix');
+    if (mend) { checkMend(causes[+mend.dataset.fix].items.map((k) => list[k].fix).filter((f) => f)); return; }   // (every place of the line)
+    if (e.target.closest('.spx-ok:not(.chk-fix)')) {   // the older-editor spawner note: the player has checked them
       S.project.spawner_x = 'px'; S.compatNotes = S.compatNotes.filter((n) => !n.spawnerX);
       touch(); status('Spawners marked as checked: save the level to keep that'); renderCheck(); draw();
       return;
     }
     const li = e.target.closest('li[data-k]');
     if (!li) return;
+    if (li.dataset.c) {   // (a cause: its places open or close; opening also goes to the first one)
+      const c = causes[+li.dataset.c], key = c.sev + c.msg, was = checkOpen.delete(key);
+      if (!was) checkOpen.add(key);
+      const at = $('check-list').scrollTop;
+      renderCheck(); $('check-list').scrollTop = at;
+      if (was) return;
+    }
     const it = list[+li.dataset.k];
     S.multi = [];
     if (it.mode && it.mode !== S.mode) { S.mode = it.mode; $('sel-mode').value = it.mode; S.sel = null; S.linkFrom = null; renderScript(); }
@@ -6109,37 +7462,44 @@ function exportLevel(checked) {   // one install at a time: a second click waits
   }
   return exporting;
 }
-function confirmProblems() {
-  const problems = validate();
-  return !problems.length || confirm('Export anyway?\n\n- ' + problems.join('\n- '));
+// what: the button pressed ("Play anyway?"), so the question names what the player asked for. difficulty: Play's; on
+// Normal it leaves out what is only about Hard (the level check still lists it).
+function confirmProblems(what = 'Install', difficulty = '') {
+  const problems = validate().filter((t) => difficulty !== 'normal' || !/^hard mode has only |^Hard enemies are no stronger /.test(t)), more = problems.length - 12;
+  return !problems.length || confirm(what + ' anyway? The level check found:\n\n- ' + problems.slice(0, 12).join('\n- ') +
+    (more > 0 ? `\n- and ${more} more (✓ in the top bar lists them all)` : ''));
 }
 async function exportLevelOnce(checked) {
   if (!S.project) return false;
   if (!checked && !confirmProblems()) return false;
-  status('Exporting…');
+  status('Installing…');
   const proj = S.project;
   try {
     await save();
+    if (S.project !== proj) throw new Error('another level was opened meanwhile: install again');
+    if (!await ceReadyLevel()) return false;
     if (S.project !== proj) throw new Error('another level was opened meanwhile: install again');
     // Through the mod loader, which picks the chapter (the one it had, or the first free one) and package number.
     const r = await api('/api/install', { method: 'POST', body: JSON.stringify(serializeProject()) });
     const warn = r.result.warnings || [];
     status(`Installed as chapter ${r.result.chapter} (package ${r.result.package}); the mod loader lists it` +
-           ((r.result.needs_hodmods || []).some((h) => h === 'collision-shapes' || h === 'hidden-warp') ? ' (it needs the Enhanced Level Editor Features game mod: turn it on in the mod loader\'s Game mods)' : '') +
+           ((r.result.needs_hodmods || []).some((h) => h === 'collision-shapes' || h === 'hidden-warp') && !elefBuiltIn() ? ' (it needs the Enhanced Level Editor Features game mod: turn it on in the Mod Loader\'s Mods list)' : '') +
            (r.result.removed.length ? `; removed its earlier install ${r.result.removed.join(', ')}` : '') +
            (warn.length ? '. ' + warn.join(' ') : '') + (S.saveNote ? '. Note: ' + S.saveNote : ''), warn.length > 0 || !!S.saveNote);
     S.index = await api('/api/index');
     updateLevelInfo();
     return true;
-  } catch (e) { status('Export failed: ' + e.message, true); return false; }
+  } catch (e) { status('Install failed: ' + e.message, true); return false; }
 }
 let launching = false;
 async function play() {
-  if (!S.project || launching || exporting) return;
-  if (!confirmProblems()) return;   // asked before anything happens: "no" leaves a running game alone
+  if (!S.project) { status('No level is open: make one with New, or open one (Open…), first', true); return; }
+  if (launching || exporting) return;
+  if (!confirmProblems('Play', playOptions().difficulty)) return;   // asked before anything happens: "no" leaves a running game alone
   launching = true; $('btn-play').disabled = true;
   try {
     await save();   // may ask about replacing another level: answer before the game is closed
+    if (!await ceReadyLevel()) return;
     await playCopy({}, 'the level');
   } catch (e) { status('Play failed: ' + e.message, true); } finally { launching = false; $('btn-play').disabled = !!exporting; }
 }
@@ -6162,17 +7522,19 @@ async function refreshProjects() {
 }
 
 // ---------------------------------------------------------------- wiring
-const NO_DLC = 'Play, Test here and Install need at least one official DLC installed in the game (any of them; ' +
-  'they copy its package header): none was found. Building and saving levels works.';
+const NO_DLC = 'Play, Test here, Install and Export chapter need at least one official DLC installed in the game (any of them; ' +
+  'they copy its package header): none was found. Building and saving levels works, and so does Export share pack.';
+const noDlc = () => S.index.dlc_header_why || NO_DLC;   // (what the server says it needs: OpenHoD only wants its first start)
 async function init() {
   const tok0 = S.openToken || 0;   // a level opened or created while starting up wins over the last one
   S.index = await api('/api/index');
-  Object.assign(CAPS, S.index.caps || {});   // (the server's caps)
+  setCaps(S.index.caps);   // (an OpenHoD build's higher caps)
+  if (S.index.target && S.index.target.note) status(S.index.target.note, true);   // (the Mod Loader is set to another game)
   // (a Play's save the editor put back at its start: its last Play ended without that, the editor having closed)
   api('/api/play/status?notes=1', { method: 'POST', body: '{}' })
     .then((st) => { if (st && st.save_notes && st.save_notes.length) status(st.save_notes.join(' · '), true); }).catch(() => {});
   if (S.index.version && document.querySelector('#top .logo')) document.querySelector('#top .logo').title = 'HoD Map Editor ' + S.index.version;
-  if (S.index.dlc_header === false) for (const id of ['btn-play', 'btn-test', 'btn-export']) if ($(id)) $(id).title = NO_DLC;
+  if (S.index.dlc_header === false) for (const id of ['btn-play', 'btn-test', 'btn-export', 'btn-chapter-export']) if ($(id)) $(id).title = noDlc();
   loadSpriteIndex(); loadGimmickSprites();
   ceLoadLib();   // (the enemy library: the level check looks at its clones' modules)
   S.enemyCost = await fetch('/static/enemy_costs.json').then((r) => r.json()).catch(() => null);
@@ -6205,8 +7567,9 @@ async function init() {
     status('Create a level with New, or open a saved one');
     if (!localStorageGet('hod-seen-help')) { $('dlg-help').showModal(); localStorageSet('hod-seen-help', '1'); }
   }
-  if (S.index.dlc_header === false) status(NO_DLC, true);
+  if (S.index.dlc_header === false) status(noDlc(), true);
   if (S.index.prunes_dlc) status('Note: ' + S.index.prune_note + '.', /can't be written/.test(S.index.prune_note));
+  await draftList();
   draftOffer();
   S.ready = true;   // (the in-page tests wait for this)
 }
@@ -6215,25 +7578,29 @@ function localStorageSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {
 function localStorageRemove(k) { try { localStorage.removeItem(k); } catch (e) { /* private mode */ } }
 async function openNamed(name) {
   const token = (S.openToken || 0) + 1, edits0 = S.edits;
-  let fileId = '';
+  let fileId = '', stamp = '';
   S.openToken = token;
   try {
     const r = await fetch('/api/project?name=' + encodeURIComponent(name));
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!r.ok) throw new Error((r.status === 400 && (await r.json().catch(() => ({}))).error) || 'HTTP ' + r.status);
+    stamp = r.headers.get('X-Level-Stamp') || '';   // (the file as it is now: a save asks when it changed meanwhile)
     const json = await r.json();
     if (S.openToken !== token) return;   // another level was picked (or created) meanwhile
     if (S.edits !== edits0 && !confirmDiscard()) { $('sel-project').value = S.savedAs || ''; return; }   // edited while it was loading
     json.name = name;   // (a file copied in Explorer keeps the original's name inside: save to this file)
     fileId = json.id || '';   // the id in the file, before a copy gets a new one (a rename removes that file)
-    await openProject(json, { name, id: fileId });
+    await openProject(json, { name, id: fileId, stamp });
   } catch (e) {
     if (S.openToken === token) status(`Could not open ${name}: ${e.message}`, true);
     return;
   }
   if (S.openToken !== token) return;
-  S.savedAs = name; S.savedId = fileId;
   localStorageSet('hod-last-project', name);
   $('sel-project').value = name;
+  if (S.partsBack) {   // (filled in from the player's game just now: to be saved)
+    S.dirty = true; $('btn-save').classList.add('dirty');
+    status(`${name}: the parts of ${S.partsBack} are here now and were filled in. Save the level to keep them`);
+  } else if (levelLacks(S.project)) status(`${name}: ${levelLacks(S.project)} are missing here, their places are empty`, true);
 }
 
 // ---------------------------------------------------------------- music zones
@@ -6270,7 +7637,7 @@ function zoneDown(pt, e) {
     return;
   }
   if (pt.x < 0 || pt.y < 0 || pt.x >= p.width * CELL || pt.y >= p.height * CELL) { status('Draw music zones inside the level', true); return; }
-  if (zs.length >= CAPS.music_zones) { status(`A level has at most ${CAPS.music_zones} music zones`, true); return; }
+  if (zs.length >= CAPS.music_zones) { status(`A level has at most ${CAPS.music_zones} music zones on ${targetGame()}`, true); return; }
   const cue = $('mz-track').value;
   if (!cue) { status('Pick the track new zones play on the left first', true); return; }
   snapshot();
@@ -6376,29 +7743,40 @@ function renderZoneList() {
 
 // ---------------------------------------------------------------- patrol paths
 // Paths placed enemies walk or fly (tools/hodlib/enemypaths.py; docs/research/ENEMY_PATROL_PATHS.md). Each placement layer
-// (project.normal / project.hard) holds "paths": [{id 1-4999, name?, points [[x, y]...] (2-32, plain stage pixels), mode
+// (project.normal / project.hard) holds "paths": [{id from 1, name?, points [[x, y]...] (2 or more, plain stage pixels), mode
 // loop|pingpong|once, speed px/s 1-480, pause s 0-10, resume}] (the key is left out when empty); an enemy placement
 // holds "path": id (a path of the same layer). Drawn on the Paths layer (key 0) with the Patrol path tool.
-const PT_POINTS = 32, PT_ID_MAX = 4999;   // (per layer; per level, as hodlib/enemypaths.py)
+const PT_ID_MAX = 999999999;   // (as hodlib/enemypaths.py MAX_ID; a path's points: CAPS.path_points)
 S.ptSel = null;   // {id, k}: the selected path and its selected point (k null: the whole path)
 S.ptAdd = null;   // id of the path new clicks add points to
 // The class a path moves for a placement name (hodlib/enemypaths.py path_class and path_by): {cls, by} or {why}. by
-// "hook": a stock class of PATH_CLASSES, or an Enemy Maker copy "@<id>" of one whose AI keeps the class's own (the HoD
+// "hook": a stock class of pathInfo().all, or an Enemy Maker copy "@<id>" of one whose AI keeps the class's own (the HoD
 // proxy moves it while the class is idle); "ai": a copy of any base-game enemy (not a boss) with an AI, which follows
 // the path when its AI says `move path`; "script": a game mod's enemy ("mod:..."), whose script follows it with
-// hod.enemy_path. Never a module clone, an enemy made from scratch or a copy made a boss
+// hod.enemy_path. Never an enemy made from scratch or a copy made a boss; a copy of a DLC enemy the same way (a
+// boss's never). newer: what to say when these tools can, but the game they are set to can't
 function ptClass(name) {
-  const has = (n) => Object.prototype.hasOwnProperty.call(PATH_CLASSES, n);
-  const list = () => Object.keys(PATH_CLASSES).map((n) => ENEMY_NAMES[n] || n).join(', ');
-  if (has(name)) return { cls: name, by: 'hook' };
+  const info = pathInfo(), has = (n) => Object.prototype.hasOwnProperty.call(info.all, n);
+  const list = () => info.moved.map((n) => ENEMY_NAMES[n] || n).join(', ');
+  const hook = (cls, ok) => (ok ? { cls, by: 'hook' } : { cls, by: 'hook', newer: `${targetGame()} can't move this enemy along a path (a newer OpenHoD can)` });
+  if (has(name)) return hook(name, info.moved.includes(name));
+  if (info.why[name]) return { why: `a path can't move this enemy: ${info.why[name]}` };
   if (typeof name !== 'string' || !name.startsWith('@')) return { why: `a path can't move this enemy (only ${list()}; Enemy Maker copies of them; copies of base-game enemies whose AI says "move path"; game mods' scripted enemies)` };
   const ce = ((S.project && S.project.custom_enemies) || []).find((c) => c && '@' + c.id === name);
   if (!ce) return { why: "its Enemy Maker enemy isn't in this level" };
   const base = String(ce.base || '');
-  if (ce.boss === true) return { why: "this Enemy Maker copy is made a boss: bosses don't follow paths" };
+  if (ce.boss === true || (ce.clone && ce.clone.boss === true)) return { why: "this Enemy Maker copy is made a boss: bosses don't follow paths" };
   if (base.startsWith('mod:')) return { cls: '*', by: 'script' };
-  if (ce.clone || ce.own || base.startsWith('DLL_')) return { why: 'a path can\'t move this Enemy Maker enemy: enemies made from DLC enemies or from scratch run their AI in their own module, which has no paths' };
   const mode = ce.ai && typeof ce.ai === 'object' ? ce.ai.mode || 'original' : 'original';
+  if (base.startsWith('DLL_') && !ce.own) {
+    const scripted = mode === 'replace' || mode === 'extend';
+    if (!has(base) && (!scripted || !(info.scripts || []).includes(base))) return { why: `a path can't move this Enemy Maker copy: ${info.why[base] || 'it never leaves its place'}` };
+    if (!has(base) || mode === 'replace') {   // (its script follows the path)
+      return info.moved.includes('DLL_FCnomi') ? { cls: base, by: 'ai' } : { cls: base, by: 'ai', newer: `${targetGame()} can't move this enemy along a path (a newer OpenHoD can)` };
+    }
+    return hook(base, info.dlc_copies && info.moved.includes(base) && (mode === 'original' || info.moved.includes('DLL_PSanfauglir')));
+  }
+  if (ce.clone || ce.own) return { why: "a path can't move this Enemy Maker enemy: enemies made from scratch run their AI in their own module, which has no paths" };
   if (has(base) && mode !== 'replace') return { cls: base, by: 'hook' };
   if (ceIsBaseGame(base) && !MINI_BASE_GAME.includes(base) && (mode === 'replace' || mode === 'extend')) return { cls: base, by: 'ai' };
   return { why: `a path can't move this Enemy Maker copy: a copy of ${list()} follows a path by itself, a copy of another base-game enemy only with an AI that says "move path"` };
@@ -6408,10 +7786,11 @@ function ptAiSaysPath(ce) {
   const ai = ce && ce.ai;
   if (!ai || typeof ai !== 'object') return false;
   const lv = ai.level || 'rules';   // (only its active kind counts, as enemyai.check reads it)
+  if (lv === 'lua') return typeof ai.lua === 'string' && /\bme:follow_path\b/.test(ai.lua);
   if (lv === 'script') return typeof ai.script === 'string' && /^\s*move\s+path\b/m.test(ai.script);
   return /"mode":"path"/.test(JSON.stringify((lv === 'graph' ? ai.graph : lv === 'timeline' ? ai.timeline : ai.rules) || null));   // (timeline: a move block's mode "path")
 }
-const ptCan = (name) => !!ptClass(name).cls;
+const ptCan = (name) => { const c = ptClass(name); return !!c.cls && !c.newer; };
 function ptPaths(m) { const l = S.project && S.project[m || S.mode]; return l && Array.isArray(l.paths) ? l.paths : []; }
 function ptById(id, m) { return ptPaths(m).find((q) => q.id === id) || null; }
 // Does the level have an enemy linked to a path of its own layer (what makes it format 10)
@@ -6425,7 +7804,7 @@ function ptClean(m) {
   for (const q of Array.isArray(m.paths) ? m.paths : []) {
     if (!q || typeof q !== 'object' || !Number.isInteger(q.id) || q.id < 1 || q.id > PT_ID_MAX || seen.has(q.id)) continue;
     const pts = (Array.isArray(q.points) ? q.points : []).filter((a) => Array.isArray(a) && a.length === 2 && num(a[0]) && num(a[1]))
-      .map((a) => [Math.round(a[0]), Math.round(a[1])]).filter((a) => a[0] >= -4096 && a[0] <= 65535 && a[1] >= -4096 && a[1] <= 65535).slice(0, PT_POINTS);
+      .map((a) => [Math.round(a[0]), Math.round(a[1])]).filter((a) => a[0] >= -4096 && a[0] <= 65535 && a[1] >= -4096 && a[1] <= 65535);
     if (pts.length < 2) continue;
     seen.add(q.id);
     const o = { id: q.id };
@@ -6481,7 +7860,7 @@ function pathDown(pt, e) {
   if (S.ptAdd != null) {
     const q = ptById(S.ptAdd);
     if (!q) { S.ptAdd = null; return; }
-    if (q.points.length >= PT_POINTS) { status(`A path has at most ${PT_POINTS} points`, true); return; }
+    if (q.points.length >= CAPS.path_points) { status(`A path has at most ${CAPS.path_points} points on ${targetGame()}`, true); return; }
     snapshot();
     q.points.push(ptClamp(pt));
     S.ptSel = { id: q.id, k: q.points.length - 1 };
@@ -6491,7 +7870,7 @@ function pathDown(pt, e) {
   const hit = ptSegAt(pt);
   if (hit) { S.ptSel = { id: hit.id, k: null }; renderPathPanel(); draw(); return; }
   if (pt.x < 0 || pt.y < 0 || pt.x >= p.width * CELL || pt.y >= p.height * CELL) { status('Draw paths inside the level', true); return; }
-  if (ptPaths().length >= CAPS.patrol_paths) { status(`A layer has at most ${CAPS.patrol_paths} patrol paths`, true); return; }
+  if (ptPaths().length >= CAPS.patrol_paths) { status(`A layer has at most ${CAPS.patrol_paths} patrol paths on ${targetGame()}`, true); return; }
   snapshot();
   const q = { id: ptNextId(), points: [ptClamp(pt)], mode: 'pingpong', speed: 60, pause: 0.5, resume: true };
   const l = place(); if (!Array.isArray(l.paths)) l.paths = [];
@@ -6568,8 +7947,8 @@ function drawPaths(ctx, z) {
   if (layerVisible('enemies')) {
     ctx.globalAlpha = 0.75; ctx.strokeStyle = '#9be564'; ctx.lineWidth = 1 / z; ctx.setLineDash([3 / z, 3 / z]);
     for (const e of place().enemies) {
-      const q = e.path !== undefined && qs.find((r) => r.id === e.path), n = q && ptNearest(q, e.x >> 1, e.y & 0x3FFF);
-      if (n) { ctx.beginPath(); ctx.moveTo(e.x >> 1, e.y & 0x3FFF); ctx.lineTo(n.x, n.y); ctx.stroke(); }
+      const q = e.path !== undefined && qs.find((r) => r.id === e.path), n = q && ptNearest(q, xPx(e.x), Y(e.y));
+      if (n) { ctx.beginPath(); ctx.moveTo(xPx(e.x), Y(e.y)); ctx.lineTo(n.x, n.y); ctx.stroke(); }
     }
   }
   ctx.restore();
@@ -6581,11 +7960,21 @@ function ptFillSelect(o) {   // the enemy settings' Patrol path choice
   sel.value = o.path !== undefined ? String(o.path) : '';
   sel.disabled = !can;
   const note = $('pt-note'), pc = ptClass(o.name);
-  const info = !can ? pc.why.replace(/^./, (c) => c.toUpperCase())
+  const info = !can ? (pc.why || pc.newer).replace(/^./, (c) => c.toUpperCase())
     : pc.by === 'ai' ? 'Its own AI follows the path: give it "move path" (Enemy Maker, Behaviour); until then it acts as its AI says.'
     : pc.by === 'script' ? "Its game mod's script follows the path with hod.enemy_path, if the script does; else it acts as before."
     : pc.cls === 'sakyu' ? 'Only a Succubus placed with "No disguise" walks it; a disguised one waits as before (her disguise never moves in the game and has no walking picture).'
-    : pc.cls === 'grasha' ? 'Glasya Labolas has no walk: it hops along it with its own lunge (at its own speed, not the path\'s). Once it has lost the player for 3 s it goes back to it (with Resume on).' : '';
+    : pc.cls === 'grasha' ? 'Glasya Labolas has no walk: it hops along it with its own lunge (at its own speed, not the path\'s). Once it has lost the player for 3 s it goes back to it (with Resume on).'
+    : pc.cls === 'DLL_FCnomi' || pc.cls === 'DLL_FuHisyouka' ? 'It has no walk: it hops along the path, and the speed says how often. It lands on each point.'
+      + (pc.cls === 'DLL_FCnomi' ? ' One placed in Igor mode or on an eagle follows none.' : '')
+    : pc.cls === 'DLL_FCmedusa' ? 'She floats along the path until a player comes close. Then she stays awake for good: Resume does nothing for her.'
+    : pc.cls === 'DLL_FCpanther' ? 'It runs along the path until it notices a player. Then it stays awake for good (Resume does nothing), and it runs off the way it faces.'
+    : ['DLL_FCaltair', 'DLL_FuHiguruma', 'DLL_PSkillerf'].includes(pc.cls) ? 'It never notices a player: the path keeps it for life.' + (pc.cls === 'DLL_PSkillerf' ? ' It swims through the air as well, so keep the path in the water.' : '')
+    : pc.cls === 'DLL_PSukobach' ? 'It follows the path for life and throws fire every second while a player is in its room.'
+    : pc.cls === 'DLL_FCzombi' ? 'It rises when a player comes near and follows the path from then on, for life.'
+    : pc.cls === 'DLL_FuHannya' ? 'Only one placed with Travel 0 follows it. It dives when a player is above or below it.'
+    : ['DLL_FCmummy', 'DLL_FCfranc'].includes(pc.cls) ? 'It walks only while no player is in its room.'
+    : ['DLL_FCbat', 'DLL_FCbigbat', 'DLL_FCcrow', 'DLL_PSgaibon'].includes(pc.cls) ? 'Once it has noticed a player it stays awake for good: Resume does nothing for it.' : '';
   note.classList.toggle('hidden', !info);
   note.textContent = info;
 }
@@ -6632,7 +8021,7 @@ function renderPathPanel() {
     const e = enemies[+c.dataset.j];
     if (!e) return;
     setLayer('enemies'); S.sel = { kind: 'enemy', i: +c.dataset.j };
-    S.ox = (e.x >> 1) - view.width / S.zoom / 2; S.oy = (e.y & 0x3FFF) - view.height / S.zoom / 2;
+    S.ox = xPx(e.x) - view.width / S.zoom / 2; S.oy = Y(e.y) - view.height / S.zoom / 2;
     showProps(); draw();
   };
   $('cnt-paths').textContent = qs.length || '';
@@ -6755,12 +8144,12 @@ function renderCollisionList() {
   for (const { mod, shapes: all } of shapesSync()) {
     const shapes = all.filter((d) => !d.alias);   // (player-only stairs: drawn with the Slope line, not listed)
     if (!shapes.length) continue;
-    html += `<li class="grp" title="${esc(`Shapes from the game mod ${mod.title}${mod.on ? '' : ' (switched off in the Mod Loader: a level that uses them needs it on)'}`)}">` +
+    html += `<li class="grp" title="${esc(mod.built_in ? "OpenHoD's own shapes" : `Shapes from the game mod ${mod.title}${mod.on ? '' : ' (switched off in the Mod Loader: a level that uses them needs it on)'}`)}">` +
             `Shapes: ${esc(mod.title)}${mod.on ? '' : ' (off)'}</li>`;
     for (const d of shapes) {
       const tip = `${d.name}: ${{ solid: 'solid on its body (you stand on it; a wall and a ceiling there)', platform: 'a platform on its body (you stand on its tops and can drop or jump through)',
         hazard: 'its body hurts', 'hazard-platform': 'you stand on its tops; going into it from the side or below hurts' }[d.kind]}${d.water ? '; water in the rest of the cell' : ''}. ` +
-        `From ${mod.title}: the level needs that game mod. Up to ${SHAPE_PER_ROOM} different shapes per room`;
+        `${mod.built_in ? '' : `From ${mod.title}: the level needs that game mod. `}Up to ${SHAPE_PER_ROOM} different shapes per room`;
       html += `<li data-shape="${esc(d.key)}" class="${S.collShape === d.key ? 'active' : ''}" title="${esc(tip)}">` +
               `<span class="item">${shapeSwatch(d.key)}<span class="nm">${esc(d.name)}</span></span><span class="key">${esc(d.kind)}</span></li>`;
     }
@@ -6870,10 +8259,10 @@ function roomStats() {
   }
   const roomAt = (px, py) => { const cx = Math.floor(px / CELL), cy = Math.floor(py / CELL); return inBounds(cx, cy) ? p.hit[cy * W + cx] >> 8 : 0; };
   const pl = place();
-  for (const e of pl.enemies) { const r = roomAt(e.x >> 1, (e.y & 0x3FFF) - 8); if (r) { const s = get(r); s.enemies++; if (isBossName(e.name)) s.bosses.push(e.name); } }
-  for (const s of pl.spawners) { const r = roomAt(s.x1, s.y1 & 0x3FFF); if (r) get(r).spawners++; }
+  for (const e of pl.enemies) { const r = roomAt(xPx(e.x), Y(e.y) - 8); if (r) { const s = get(r); s.enemies++; if (isBossName(e.name)) s.bosses.push(e.name); } }
+  for (const s of pl.spawners) { const r = roomAt(s.x1, Y(s.y1)); if (r) get(r).spawners++; }
   const starts = new Set();
-  for (const pp of pl.players) { const r = roomAt(pp[0] >> 1, (pp[1] & 0x3FFF) - 1); if (r) { get(r).players++; starts.add(r); } }
+  for (const pp of pl.players) { const r = roomAt(xPx(pp[0]), Y(pp[1]) - 1); if (r) { get(r).players++; starts.add(r); } }
   const seen = new Set(starts), queue = [...starts];
   while (queue.length) for (const q of rooms.get(queue.pop()).adj) if (!seen.has(q)) { seen.add(q); queue.push(q); }
   for (const [r, s] of rooms) s.connected = seen.has(r);
@@ -6920,7 +8309,8 @@ function updateCounts() {
   $('cnt-music').textContent = mzZones().length || '';
   $('cnt-paths').textContent = ptPaths().length || '';
   if (S.roomsDirty !== false) {   // recount rooms only after room edits
-    const r = new Set(); for (const v of S.project.hit) if (v >> 8) r.add(v >> 8);
+    const r = new Set(), hit = S.project.hit;
+    for (let i = 0, was = 0; i < hit.length; i++) { const v = hit[i] >> 8; if (v !== was) { was = v; if (v) r.add(v); } }   // (cells of a room lie together)
     $('cnt-rooms').textContent = r.size || ''; S.roomsDirty = false;
   }
   $('btn-save').classList.toggle('dirty', !!S.dirty);
@@ -7076,8 +8466,8 @@ function renderInspectorExtras(o, k) {
   }
   document.querySelectorAll('.rect-f').forEach((el) => el.classList.toggle('hidden', k !== 'spawner'));
   // home room
-  const p = S.project, px = k === 'player' ? o[0] >> 1 : k === 'spawner' ? o.x1 : k === 'enemy' ? o.x >> 1 : o.x;
-  const py = k === 'gimmick' ? GY(o.y) : yField(o, k) & 0x3FFF, cx = Math.floor(px / CELL), cy = Math.floor(py / CELL);
+  const p = S.project, px = k === 'player' ? xPx(o[0]) : k === 'spawner' ? o.x1 : k === 'enemy' ? xPx(o.x) : GY(o.x);
+  const py = k === 'gimmick' ? GY(o.y) : Y(yField(o, k)), cx = Math.floor(px / CELL), cy = Math.floor(py / CELL);
   const room = inBounds(cx, cy) ? p.hit[cy * p.width + cx] >> 8 : 0;
   let txt = room ? `In room ${room}.` : 'Outside every room.';
   if (k === 'enemy') {
@@ -7094,12 +8484,16 @@ function renderInspectorExtras(o, k) {
     $('br-boss-note').classList.toggle('hidden', !nb && !sv);
     $('br-boss-note').textContent = (nb ? `The boss byte doesn't apply to ${enemyLabel(o.name)}'s class: normal HP (tag, clear and music still apply).` : '') +
       (sv ? `${nb ? ' ' : ''}${enemyLabel(o.name)} vanishes for good when it leaves the room it started in, and the stage then never clears: keep it in one room (every cell the same room number).` : '');
-    $('br-tag').checked = sb || o.boss_tag === true;
+    document.querySelectorAll('.br-intro-row').forEach((el) => el.classList.toggle('hidden', !sb));
+    $('br-intro').checked = bossIntro(o);
+    $('br-tag').checked = sb ? bossIntro(o) : o.boss_tag === true;
     $('br-need').checked = sb || o.boss_need === true;
     $('br-tag').disabled = sb;
     $('br-need').disabled = sb;
     $('br-gates').value = Array.isArray(o.gates) ? o.gates.join(', ') : '';
   }
+  $('p-grab').classList.toggle('hidden', k !== 'enemy');   // (OpenHoD's enemy grab switch of this placement: hodlib/enemygrab.py)
+  if (k === 'enemy') $('pg-grab').value = o.grab === 'yes' || o.grab === 'no' ? o.grab : '';
   $('p-patrol').classList.toggle('hidden', k !== 'enemy');
   if (k === 'enemy') ptFillSelect(o);
   // spawner params: total, at once, floor snap, child flags
@@ -7110,6 +8504,13 @@ function renderInspectorExtras(o, k) {
     $('sp-alive').value = parseInt(b.slice(2, 4), 16);
     $('sp-floor').checked = parseInt(b.slice(4, 6), 16) !== 0;
     $('sp-flags').value = parseInt(b.slice(8, 16), 16) >>> 0;
+  }
+  // what the level's script calls it (hodlib/levelscript.py project_objects)
+  const works = k === 'gimmick' && SCRIPT_WORKS[baseName(fullName(o))];
+  $('p-script-name').classList.toggle('hidden', !works && !(k === 'gimmick' && o.script_name));
+  if (k === 'gimmick') {
+    $('sn-name').value = o.script_name || '';
+    $('sn-note').textContent = works || 'A script can do nothing with this one: the name does nothing.';
   }
   // links
   $('p-links').classList.toggle('hidden', k !== 'gimmick');
@@ -7131,7 +8532,7 @@ function renderLinks(i) {
     if (!c || !kindEditable('gimmick')) return;
     const g = list[+c.dataset.j];
     S.sel = { kind: 'gimmick', i: +c.dataset.j };
-    S.ox = g.x - view.width / S.zoom / 2; S.oy = GY(g.y) - view.height / S.zoom / 2;
+    S.ox = GY(g.x) - view.width / S.zoom / 2; S.oy = GY(g.y) - view.height / S.zoom / 2;
     showProps(); draw();
   };
 }
@@ -7147,9 +8548,9 @@ $('p-cond').addEventListener('click', (e) => {
   if (!b || !o) return;
   snapshot();
   const bits = COND_BITS[+b.dataset.cond];
-  if (S.sel.kind === 'spawner') { o.y1 = (o.y1 & 0x3FFF) | bits; o.y2 = (o.y2 & 0x3FFF) | bits; }
+  if (S.sel.kind === 'spawner') { o.y1 = yGate(o.y1, bits); o.y2 = yGate(o.y2, bits); }
   else if (S.sel.kind === 'gimmick') o.flags = bits;   // a gimmick's gate is in its record's length word, not y
-  else o.y = (o.y & 0x3FFF) | bits;
+  else o.y = yGate(o.y, bits);
   showProps(); draw();
 });
 ['sp-limit', 'sp-alive', 'sp-floor', 'sp-flags'].forEach((id) => $(id).addEventListener('change', () => {
@@ -7184,6 +8585,7 @@ function bossByteApplies(name) {
   const base = baseOf(name), c = customOf(name), list = (S.index && S.index.boss_byte_classes) || null;
   if (!list) return true;   // (an older server: no note)
   if (list.includes(base) || BOSSES.has(base)) return true;
+  if (onOpenHoD() && !(c && (c.own || c.boss === false)) && !base.startsWith('DLL_') && !ceIsMod(base)) return true;   // (it scales any class of the base game, copies too: levelrules.cpp BeforeHpSetter)
   if (c && c.clone && c.clone.boss === true) return true;   // (its module's boss-flag getter)
   if (c && c.own && c.own.boss === true) return true;   // (made from scratch: built into its module)
   if (ceIsMod(base)) { const b = ceBaseInfo(base); return !!(b && b.boss); }
@@ -7193,14 +8595,71 @@ $('br-boss').addEventListener('change', () => {
   const o = S.sel && S.sel.kind === 'enemy' && getObj(S.sel);
   if (!o) return;
   snapshot();
-  if ($('br-boss').checked) o.boss = true; else delete o.boss;
+  if ($('br-boss').checked) o.boss = true; else { delete o.boss; delete o.boss_intro; }
   showProps(); draw();
 });
-// Enemy-switch groups: the placement's "gates" (1-255, each once; none: the key goes)
+// A Stage boss's camera intro: on unless the placement says "boss_intro": false (kept only then)
+function bossIntro(e) { return e.boss_intro !== false; }
+$('br-intro').addEventListener('change', () => {
+  const o = S.sel && S.sel.kind === 'enemy' && getObj(S.sel);
+  if (!o || o.boss !== true) return;
+  snapshot();
+  if ($('br-intro').checked) delete o.boss_intro; else o.boss_intro = false;
+  showProps(); draw();
+});
+// Can be grabbed: the placement's "grab" ("yes" | "no"; default: the key goes), the build turns it into enemy_grab.txt rows
+$('pg-grab').addEventListener('change', () => {
+  const o = S.sel && S.sel.kind === 'enemy' && getObj(S.sel);
+  if (!o) return;
+  const v = $('pg-grab').value;
+  snapshot();
+  if (v === 'yes' || v === 'no') o.grab = v; else delete o.grab;
+  showProps(); draw();
+});
+// Doors, switches, lifts: what a level's script may do with each (fork src/hod/stageorder/stageorder.cpp ClassOf), once it has a name
+const SCRIPT_WORKS = Object.assign(Object.create(null), {
+  bossDoor: 'on opens it, off shuts it.', shutterV: 'on moves it, off moves it back.', shutterH: 'on moves it, off moves it back.',
+  moveFloor: 'on starts it, off stops it at the next point of its path.', moveFloor2: 'on starts it, off stops it at the next point of its path.',
+  light: 'on lights it, off puts it out.', firePillar: 'on and off do what its own switch setting says.',
+  ceilingEgypt: 'on lets it fall once.', ceilingGuillotine: 'on lets it fall once.', ceilingPocky: 'on lets it fall once.', eraseWall: 'on takes it away for good.',
+  switch: 'The script can pull it, and hears when a player does.', footSwitch: 'The script hears when somebody steps on it or leaves.',
+  searchSwitch: 'The script hears when it has been found.', enemySwitch: 'The script hears when its enemies are beaten.' });
+const SCRIPT_HEARS = new Set(['switch', 'footSwitch', 'searchSwitch', 'enemySwitch']), SCRIPT_READS = new Set(['footSwitch', 'searchSwitch', 'enemySwitch']);
+const scriptName = (v) => [...String(v || '').replace(/[\x00-\x1f\x7f\u2028\u2029]/g, ' ').trim()].slice(0, 40).join('').trim();   // (levelscript.object_name)
+$('sn-name').addEventListener('change', () => {
+  const o = S.sel && S.sel.kind === 'gimmick' && place().gimmicks[S.sel.i];
+  if (!o) return;
+  const v = scriptName($('sn-name').value);
+  $('sn-name').value = v;
+  if (v === (o.script_name || '')) return;
+  snapshot();
+  if (v) o.script_name = v; else delete o.script_name;
+  status(v ? `The level's script calls it "${v}": hod.switch(${JSON.stringify(v)}, true)` : 'It has no name for the script now');
+});
+// Does the level's script work this one (it is named, and hod.switch is called with its name or with one the script makes up)? Does it listen to it?
+const scriptCode = () => levelScriptOf(S.project).replace(/--.*/g, '');
+function scriptMoves(o) {
+  const v = scriptName(o.script_name), b = baseName(fullName(o));
+  if (!v || !SCRIPT_WORKS[b] || SCRIPT_READS.has(b)) return false;
+  return [...scriptCode().matchAll(/\bhod\.switch\s*\(\s*(?:"([^"]*)"\s*[,)]|'([^']*)'\s*[,)]|\S)/g)].some((m) => { const s = m[1] ?? m[2]; return s === undefined || s === v; });
+}
+function scriptHearsIt(o) {
+  return !!scriptName(o.script_name) && SCRIPT_HEARS.has(baseName(fullName(o))) && /\bhod\.switched\b|["']switched["']/.test(scriptCode());
+}
+// The named objects of the level, over its layers: name -> [gimmick class]
+function scriptObjects(p) {
+  const out = new Map();
+  for (const m of placeModes(p)) for (const g of p[m].gimmicks || []) {
+    const v = scriptName(g.script_name), b = baseName(fullName(g));
+    if (v) out.set(v, [...new Set([...(out.get(v) || []), b])]);
+  }
+  return out;
+}
+// Enemy-switch groups: the placement's "gates" (from 1, each once; none: the key goes)
 $('br-gates').addEventListener('change', () => {
   const o = S.sel && S.sel.kind === 'enemy' && getObj(S.sel);
   if (!o) return;
-  const v = [...new Set(($('br-gates').value.match(/\d+/g) || []).map(Number).filter((n) => n >= 1 && n <= GATE_MAX))];
+  const v = [...new Set(($('br-gates').value.match(/\d+/g) || []).map(Number).filter((n) => n >= 1 && n <= CAPS.gate_id))];
   snapshot();
   if (v.length) o.gates = v; else delete o.gates;
   showProps(); draw();
@@ -7279,7 +8738,8 @@ $('check-rerun').onclick = renderCheck;
 $('check-close').onclick = () => $('check-panel').classList.add('hidden');
 // Dialog ✕ buttons close their own dialog; forms never submit implicitly (Enter in a field must not close them).
 document.querySelectorAll('dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
-document.querySelectorAll('#dlg-level form, #dlg-import form, #dlg-sf form, #dlg-source form').forEach((f) =>
+// (Listeners, not onsubmit="": the page policy, hodlib/webguard.py, runs no script inside the HTML.)
+document.querySelectorAll('#props, #dlg-level form, #dlg-import form, #dlg-sf form, #dlg-source form, #dlg-idcopy form, #dlg-keepuuid form, #dlg-name form').forEach((f) =>
   f.addEventListener('submit', (e) => e.preventDefault()));
 $('btn-level').onclick = () => { if (S.project) { fillLevelTab(); fillTitles(); setResizeAnchor(4); $('dlg-level').showModal(); drawMinimap(); } };
 $('btn-source').onclick = () => {
@@ -7322,7 +8782,7 @@ $('btn-fit').onclick = fit;
 $('btn-grid').onclick = () => { S.grid = !S.grid; $('btn-grid').classList.toggle('active', S.grid); draw(); };
 $('btn-undo').onclick = () => restore(S.undo, S.redo);
 $('btn-redo').onclick = () => restore(S.redo, S.undo);
-$('btn-save').onclick = () => saveWithAsk().catch((e) => status('Save failed: ' + e.message, true));
+$('btn-save').onclick = () => !S.project ? status('No level is open: make one with New, or open one (Open…), first', true) : saveWithAsk().catch((e) => status('Save failed: ' + e.message, true));
 $('btn-save-copy').onclick = () => saveAsCopy().catch((e) => status('Save as copy failed: ' + e.message, true));
 $('l-uuid-copy').onclick = async () => {
   const u = S.project && S.project.uuid;
@@ -7330,9 +8790,9 @@ $('l-uuid-copy').onclick = async () => {
   try { await navigator.clipboard.writeText(u); status('Copied the level\'s uuid: ' + u); }
   catch (e) { prompt('The level\'s uuid (copy it):', u); }
 };
-$('btn-export').onclick = () => exportLevel(false);   // (never pass the click event as "checked")
+$('btn-export').onclick = () => { if (!S.project) status('No level is open: make one with New, or open one (Open…), first', true); else exportLevel(false); };   // (never pass the click event as "checked")
 $('btn-play').onclick = play;
-$('btn-play-opts').onclick = (e) => { e.stopPropagation(); fillPlayOptions(); $('play-opts').classList.toggle('hidden'); };
+$('btn-play-opts').onclick = (e) => { e.stopPropagation(); openPlayOptions(); $('play-opts').classList.toggle('hidden'); };
 $('play-opts').addEventListener('click', (e) => e.stopPropagation());
 document.addEventListener('click', () => $('play-opts').classList.add('hidden'));
 for (const id of ['po-character', 'po-difficulty']) $(id).addEventListener('change', savePlayOptions);
@@ -7362,13 +8822,15 @@ function cleanName(v) { return v.trim().replace(/[^A-Za-z0-9_\-() ]/g, '_').repl
 function confirmDiscard() {
   if (!S.dirty) return true;
   if (!confirm('You have unsaved changes. Discard them?')) return false;
-  if (S.draftOf) { localStorageRemove(S.draftOf); S.draftOf = null; }   // (discarded: not offered back at the next start)
+  for (const k of [S.draftOf, S.draftFrom]) if (k) draftDrop(k);   // (discarded: not offered back at the next start)
+  S.draftOf = S.draftFrom = null;
   return true;
 }
 $('btn-new').onclick = () => {
   if (!confirmDiscard()) return;
   $('dlg-new').returnValue = '';
   newFromChanged();
+  showSizeNote('n');
   $('dlg-new').showModal();
 };
 // New level from a copy of a game stage: its size comes with it (and its name and title are offered).
@@ -7378,6 +8840,7 @@ function newFromChanged() {
   $('n-w').disabled = $('n-h').disabled = !!st;
   if (st) {
     $('n-w').value = st.width; $('n-h').value = st.height;
+    showSizeNote('n');
     $('n-name').value = cleanName(key + '_copy'); $('n-title').value = `${stageLabel(st)} (copy)`;
     $('n-note').textContent = `A copy of the whole stage: its size (${st.width}×${st.height} cells), tiles, collision and ` +
       'rooms, its enemies, spawners and gimmicks on Normal and Hard, its player starts, music and background. Change ' +
@@ -7414,7 +8877,7 @@ async function stageCopy(key, name, title) {
   // The boss room (the pause map marks it): the room the stage's boss stands in, as the level check finds it.
   const boss = p.normal.enemies.find((e) => BOSSES.has(e.name));
   if (boss) {
-    const cx = Math.floor((boss.x >> 1) / CELL), cy = Math.floor(((boss.y & 0x3FFF) - 8) / CELL);
+    const cx = Math.floor(xPx(boss.x) / CELL), cy = Math.floor((Y(boss.y) - 8) / CELL);
     if (cx >= 0 && cy >= 0 && cx < W && cy < H) p.boss_room = p.hit[cy * W + cx] >> 8;
   }
   return p;
@@ -7423,20 +8886,23 @@ async function stageCopy(key, name, title) {
 document.querySelector('#dlg-new button[value=ok]').addEventListener('click', async (e) => {
   e.preventDefault();
   if (!$('n-name').value.trim()) { $('n-name').focus(); return; }
+  const clamp = (v, lo) => Math.max(lo, Math.round(+v || lo)), from = $('n-from').value;
+  const W = clamp($('n-w').value, MIN_W), H = clamp($('n-h').value, MIN_H);
+  if (!from && sizeOver(W, H)) { showSizeNote('n'); status(`No new level made: ${sizeOver(W, H)}`, true); return; }   // (the dialog stays open, its size in red)
   $('dlg-new').close('ok');
   S.openToken = (S.openToken || 0) + 1;   // a level still opening must not replace this one
   const name = cleanName($('n-name').value) || 'my_level';
-  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(+v || lo)));
-  const from = $('n-from').value;
   if (from) {
     status(`Copying ${from}…`);
+    const tok = S.openToken, edits = S.edits;
     let p;
     try { p = await stageCopy(from, name, $('n-title').value); } catch (er) { status(`Could not copy ${from}: ${er.message}`, true); return; }
+    if (S.openToken !== tok) { status(`The copy of ${from} was dropped: another level was opened meanwhile`, true); return; }
+    if (S.edits !== edits && !confirmDiscard()) { status(`The copy of ${from} was dropped`); return; }
     await openProject(p);
     S.dirty = true; $('btn-save').classList.add('dirty');   // (a copy not saved yet)
   } else {
-    await openProject(newProject({ name, title: $('n-title').value, width: clamp($('n-w').value, MIN_W, 512),
-                                   height: clamp($('n-h').value, MIN_H, 512) }));
+    await openProject(newProject({ name, title: $('n-title').value, width: W, height: H }));
   }
   $('sel-project').value = '';
   setLayer('fg');
@@ -7456,19 +8922,29 @@ $('s-out').onclick = () => scriptMove('out');
   .forEach((id) => $(id).addEventListener('change', () => { if (S.project) { applyLevel(); updateCounts(); } }));
 $('l-resize').onclick = resizeLevel;
 $('l-anchor').addEventListener('click', (e) => { const b = e.target.closest('button[data-a]'); if (b) setResizeAnchor(+b.dataset.a); });
+// Before a level is shared: why it can't be, or a question about its copies of DLC enemies (hodlib/levelmodules.py). true: go on.
+async function shareAsk() {
+  const r = await api('/api/share/ask', { method: 'POST', body: JSON.stringify({ level: serializeProject() }) });
+  if (r.refused) { status('Not exported: ' + r.refused, true); return false; }
+  if (r.ask && !confirm(`${r.ask}.\n\nExport it anyway?`)) { status('Not exported'); return false; }
+  return true;
+}
 $('btn-chapter-export').onclick = async () => {
   if (!S.project) return;
-  const problems = validate().filter((t) => /crash|refuse|drops the rest/.test(t));
-  if (problems.length && !confirm('Export anyway?\n\n- ' + problems.join('\n- '))) return;
+  try { if (!await shareAsk()) return; } catch (e) { status('Chapter export failed: ' + e.message, true); return; }
+  const problems = validate().filter((t) => /crash|refuse|drops the rest|(are|is) missing here/.test(t));
+  if (problems.length && !confirm('Export the chapter package anyway? The level check found:\n\n- ' + problems.join('\n- '))) return;
   status('Building the chapter package…');
+  const proj = S.project;
   try {
     await save();   // (the package carries the saved level too, so the editor can open it again)
+    if (S.project !== proj) throw new Error('another level was opened meanwhile: export again');
     const r = await api('/api/chapter/export', { method: 'POST', body: JSON.stringify(serializeProject()) });
     const a = document.createElement('a');
     a.href = r.url; a.download = ''; document.body.appendChild(a); a.click(); a.remove();
     const warn = r.warnings || [];
     status(`Chapter package ready (${(r.bytes / 1e6).toFixed(1)} MB): open it with the Mod Loader` +
-           ((r.needs_hodmods || []).some((h) => h === 'collision-shapes' || h === 'hidden-warp') ? ' (it needs the Enhanced Level Editor Features game mod, Wrexxial v0.6.0)' : '') +
+           ((r.needs_hodmods || []).some((h) => h === 'collision-shapes' || h === 'hidden-warp') && !elefBuiltIn() ? ' (it needs the Enhanced Level Editor Features game mod)' : '') +
            (warn.length ? '. ' + warn.join(' ') : ''), warn.length > 0);
   } catch (e) { status('Chapter export failed: ' + e.message, true); }
 };
@@ -7594,7 +9070,9 @@ async function refreshMusic() {
 $('btn-music').onclick = () => { $('dlg-music').showModal(); refreshMusic().catch((e) => { $('mu-msg').textContent = e.message; }); };
 $('mu-file').onchange = () => {
   const f = $('mu-file').files[0];
-  if (f && !$('mu-title').value) $('mu-title').value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+  if (f && (!$('mu-title').value || $('mu-title').value === S.muAutoTitle)) {   // (a title typed by hand stays)
+    S.muAutoTitle = $('mu-title').value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+  }
   const midi = f && /\.midi?$/i.test(f.name);
   document.querySelectorAll('.mu-sf-f').forEach((el) => el.classList.toggle('hidden', !midi));
 };
@@ -7617,7 +9095,7 @@ $('mu-list').addEventListener('click', async (e) => {
     fillLevelTab(); fillMusicSelects();
     $('mu-msg').textContent = `${cue} is now the ${b.dataset.act} music`;
   }
-  if (b.dataset.act === 'rm' && confirm(`Remove ${cue} from your music library? Levels that use it must pick other music before they can be installed.`)) {
+  if (b.dataset.act === 'rm' && confirm(`Remove ${cue} from your music library? Levels that use it must pick other music before they can be installed, and music packs made in the Music tab that use it can't be exported without it.`)) {
     try {
       await api('/api/music/remove', { method: 'POST', body: JSON.stringify({ cue }) });
       if (S.project && (S.project.bgm === cue || S.project.bgm_boss === cue)) {
@@ -7745,11 +9223,12 @@ function areaBrush() {
   const b = { w: r.w, h: r.h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint32Array(n),
               useFg: parts.has('fg'), useBg: parts.has('bg'), useHit: parts.has('hit'), useRooms: parts.has('rooms'), ents: null, source: null,
               tilesets: p.tilesets.slice(), from: 'area' };
+  const idx = new Array(n);
   for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
     const i = (r.y0 + y) * p.width + r.x0 + x, j = y * r.w + x;
-    b.fg[j] = p.fg[i]; b.bg[j] = p.bg[i]; b.hit[j] = p.hit[i];
+    b.fg[j] = p.fg[i]; b.bg[j] = p.bg[i]; b.hit[j] = p.hit[i]; idx[j] = i;
   }
-  b.shapes = brushShapesOf(p, b.hit);   // (custom shapes go by identity: a paste gives them codes in the rooms they land in)
+  b.shapes = brushShapesOf(p, b.hit, idx);   // (custom shapes go by identity: a paste gives them codes in the rooms they land in)
   if (parts.has('enemies') || parts.has('gimmicks')) {
     b.ents = copyObjects(place(), r.x0, r.y0, r.w, r.h, p.width, p.height);
     if (!parts.has('enemies')) { b.ents.enemies = []; b.ents.spawners = []; }
@@ -7773,7 +9252,7 @@ function areaWipe() {
     const pl = place(), px0 = r.x0 * CELL, py0 = r.y0 * CELL, px1 = (r.x0 + r.w) * CELL, py1 = (r.y0 + r.h) * CELL;
     const inside = (x, y) => x >= px0 && x < px1 && y >= py0 && y < py1;
     if (parts.has('enemies') && !S.locked.has('enemies')) {
-      pl.enemies = pl.enemies.filter((e) => !inside(e.x >> 1, Y(e.y)));
+      pl.enemies = pl.enemies.filter((e) => !inside(xPx(e.x), Y(e.y)));
       pl.spawners = pl.spawners.filter((e) => !inside(e.x1, Y(e.y1)));
     }
     if (parts.has('gimmicks') && !S.locked.has('gimmicks')) {
@@ -7785,7 +9264,7 @@ function areaWipe() {
         while (stack.length && stack[stack.length - 1][0] >= d) stack.pop();
         let parentNew = -1;
         for (let k = stack.length - 1; k >= 0; k--) if (stack[k][1] >= 0) { parentNew = stack[k][1]; break; }
-        if ((g.x || g.y) && inside(g.x, Math.max(0, GY(g.y)))) { stack.push([d, -1]); continue; }
+        if ((g.x || g.y) && inside(GY(g.x), Math.max(0, GY(g.y)))) { stack.push([d, -1]); continue; }
         const nd = d ? parentNew + 1 : 0;
         if (nd !== d) setDepth(g, nd);
         stack.push([d, nd]);
@@ -8531,6 +10010,7 @@ function downloadUrl(url, name) {
 $('btn-pack-export').onclick = async () => {
   if (!S.project) return;
   try {
+    if (!await shareAsk()) return;
     if (S.dirty || S.savedAs !== S.project.name) await save();
     const r = await api('/api/share/export', { method: 'POST', body: JSON.stringify({ name: S.project.name }) });
     downloadUrl(r.url, S.project.name + '.hodlevel.zip');
@@ -8544,22 +10024,42 @@ $('pack-file').onchange = async () => {
   $('pack-file').value = '';
   if (!f) return;
   status('Importing ' + f.name + '…');
+  const edits = S.edits, proj = S.project;
   try {
     const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(f); });
-    let r = await api('/api/share/import', { method: 'POST', body: JSON.stringify({ data }) });
-    if (r.needs_native) {   // enemy modules are native code: nothing is written until the person agrees
-      if (!confirm('This level brings enemy modules (' + r.needs_native.join(', ') + '): native code that runs in the ' +
-          'game when you play it. Import it only if you trust where it comes from. Go on?')) { status('Import cancelled'); return; }
-      r = await api('/api/share/import', { method: 'POST', body: JSON.stringify({ data, allow_native: true }) });
-    }
+    const r = await api('/api/share/import', { method: 'POST', body: JSON.stringify({ data }) });
     await refreshProjects(); await refreshCustomTilesets();
     S.index = await api('/api/index');
+    const empty = r.result.skipped.filter((s) => s.startsWith('the parts of '));   // (the level has empty places here: always said, and last)
+    if ((S.edits !== edits || S.project !== proj) && !confirmDiscard()) {   // (edited while the pack was read)
+      status(`Imported ${r.result.project}` + (empty.length ? ' without ' + empty.join('; ') : '') + ': open it from the level list', empty.length > 0); return;
+    }
     await openNamed(r.result.project);
     const notes = (r.result.notes || []).concat(r.result.renamed, r.result.skipped.map((s) => 'skipped ' + s));   // (notes: a .hodchapter's game files unused)
     const noUuid = (r.result.no_uuid || []).map((n) => '⚠ ' + n);   // (a pack made before uuids: legacy, user 2026-12-06)
-    status(`Imported ${r.result.project}` + (notes.length || noUuid.length ? ' — ' + noUuid.concat(notes).join('; ') : ''), noUuid.length > 0);
+    status(`Imported ${r.result.project}` + (notes.length || noUuid.length ? ' — ' + noUuid.concat(notes).join('; ') : ''), noUuid.length > 0 || (r.result.code_left_out || []).length > 0);
+    // (an enemy whose code was left out: the line above says it; nothing to build until it is out of the level)
+    if (r.result.to_build && !(r.result.to_build.cannot && (r.result.code_left_out || []).length)) await ceBuildLevel(r.result.project, r.result.to_build);
+    if (empty.length && !$('status').textContent.includes(empty[0])) status(`${$('status').textContent} — imported without ` + empty.join('; '), true);
   } catch (e) { status('Import failed: ' + e.message, true); }
 };
+// The far background over the whole map (W x H px), as build_package.far_from_image makes it: a picture of the level's own at
+// far_size, then stretched like the game stretches it over the screen (a level over 512 cells a side: 1920 x 1080 for any size).
+function drawFar(ctx, p, W, H) {
+  if (!p.far_rom && !p.far_image) { ctx.drawImage(S.far, 0, 0, W, H); return; }
+  const [w, h] = Math.max(p.width, p.height) > 512 ? [1920, 1080] : [W, H];
+  ctx.save();
+  ctx.scale(W / w, H / h);
+  ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip();
+  if (p.far_fit !== 'cover') {
+    const tw = Math.max(1, Math.round(S.far.width * h / S.far.height));
+    for (let x = 0; x < w; x += tw) ctx.drawImage(S.far, x, 0, tw, h);
+  } else {
+    const s = Math.max(w / S.far.width, h / S.far.height), dw = S.far.width * s, dh = S.far.height * s;
+    ctx.drawImage(S.far, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  }
+  ctx.restore();
+}
 // The whole level as one picture: parallax, background, foreground and object markers at 1 px per pixel.
 async function levelImage(withObjects = true) {
   const p = S.project, W = p.width * CELL, H = p.height * CELL, c = document.createElement('canvas');
@@ -8568,12 +10068,7 @@ async function levelImage(withObjects = true) {
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   await Promise.all(p.tilesets.map((k) => ensureAtlas(k).catch(() => {})));
-  if (S.far && layerVisible('far')) {
-    if (p.far_image && p.far_fit !== 'cover') {
-      const tw = Math.max(1, Math.round(S.far.width * H / S.far.height));
-      for (let x = 0; x < W; x += tw) ctx.drawImage(S.far, x, 0, tw, H);
-    } else ctx.drawImage(S.far, 0, 0, W, H);
-  }
+  if (S.far && layerVisible('far')) drawFar(ctx, p, W, H);
   for (const layer of ['bg', 'fg']) {
     if (!layerVisible(layer)) continue;
     for (let cy = 0; cy * CHUNK < p.height; cy++) for (let cx = 0; cx * CHUNK < p.width; cx++)
@@ -8667,7 +10162,7 @@ function floorEdge(coll, x, y, side) {
 // block higher than your floor is a wall you jump onto.
 function stepUp(coll, x, y, dx) { return floorEdge(coll, x + dx, y - 1, -dx) >= floorEdge(coll, x, y, dx); }
 function computeReach() {
-  const p = S.project, W = p.width, Hh = p.height, coll = (x, y) => (x < 0 || y < 0 || x >= W || y >= Hh ? 0x03 : shapeCheckCode(p, p.hit[y * W + x]));   // (custom shapes: shapes.js)
+  const p = S.project, W = p.width, Hh = p.height, coll = (x, y) => (x < 0 || y < 0 || x >= W || y >= Hh ? 0x03 : shapeCheckCode(p, p.hit[y * W + x], y * W + x));   // (custom shapes: shapes.js)
   const H = REACH.height, J = REACH.jump + (REACH.double ? REACH.jump - 1 : 0), G = REACH.gap + (REACH.double ? 2 : 0);
   const free = (x, y) => { for (let k = 0; k < H; k++) if (reachSolid(coll(x, y - k))) return false; return y - H + 1 >= 0 && x >= 0 && x < W; };
   const stand = (x, y) => free(x, y) && y + 1 < Hh && reachFloor(coll(x, y + 1)) && !reachSolid(coll(x, y));
@@ -8713,7 +10208,7 @@ function computeReach() {
   const mark = (x, y) => { for (let k = 0; k < H; k++) if (y - k >= 0) air[(y - k) * W + x] = 1; };
   const push = (x, y) => { if (y >= 0 && !seen[y * W + x]) { seen[y * W + x] = 1; mark(x, y); queue.push(x, y); } };
   for (const pp of place().players) {
-    const fy = (pp[1] & 0x3FFF) - 1, x = Math.floor((pp[0] >> 1) / CELL);
+    const fy = Y(pp[1]) - 1, x = Math.floor(xPx(pp[0]) / CELL);
     let y = Math.floor(fy / CELL);
     const c = coll(x, y);   // (feet on a bottom-half floor are inside its cell, in its open top half: stand on it)
     if (STANDABLE(c) && floorDrop(c) && fy - y * CELL < floorDrop(c)) y--;
@@ -8853,14 +10348,14 @@ function reachProblems(r) {
     }
     return false;
   };
-  place().enemies.forEach((e) => { if (!ok(e.x >> 1, (e.y & 0x3FFF) - 8)) out.push(`${e.name} at ${e.x >> 1},${e.y & 0x3FFF} looks unreachable`); });
+  place().enemies.forEach((e) => { if (!ok(xPx(e.x), Y(e.y) - 8)) out.push(`${e.name} at ${xPx(e.x)},${Y(e.y)} looks unreachable`); });
   place().gimmicks.forEach((g) => {
     const n = baseName(g.name);
     if (n === 'setItem') {
       const w = hexWords(g.params || '');
       for (let k = 0; k + 2 < w.length; k += 3) if (!ok(w[k] | 0, (w[k + 1] | 0) - 4)) out.push(`placed item at ${w[k] | 0},${w[k + 1] | 0} looks unreachable`);
-    } else if ((g.x || g.y) && /treasureBox|switch|footSwitch|searchSwitch|light|warp/i.test(n) && !ok(g.x, GY(g.y) - 4)) {
-      out.push(`${n} at ${g.x},${GY(g.y)} looks unreachable`);
+    } else if ((g.x || g.y) && /treasureBox|switch|footSwitch|searchSwitch|light|warp/i.test(n) && !ok(GY(g.x), GY(g.y) - 4)) {
+      out.push(`${n} at ${GY(g.x)},${GY(g.y)} looks unreachable`);
     }
   });
   return out;
@@ -8917,6 +10412,7 @@ function copyToMode(kind, o, mode) {
   const list = S.project[mode][LISTS[kind]], c = clone(o);
   if (kind === 'gimmick') setDepth(c, 0);
   if (kind === 'player') { if (list.length >= 6) return false; }
+  if (kind === 'enemy') { const from = pairMode(mode); copyFits(copyMarks(c, S.project[from], from), S.project[mode], mode); }
   list.push(c);
   return true;
 }
@@ -8982,32 +10478,45 @@ $('diff-close').onclick = () => { if (S.compare) $('btn-compare').click(); };
 // install (Install) is never touched.
 S.testArm = false;
 const TEST_NAME = '__playtest__', TEST_CHAPTER = 32;
-// Character numbers in the game's lobby (tools/dev_unlock_lib.py).
-const PLAY_CHARACTERS = [[0, 'Soma'], [1, 'Alucard'], [2, 'Jonathan'], [6, 'Charlotte'], [5, 'Shanoa'],
-  [3, 'Julius', 11], [7, 'Yoko', 14], [4, 'Richter', 13], [8, 'Maria', 12], [9, 'Simon', 15], [10, 'Getsu Fuma', 16]];
-// (pack = the official character pack's package number: folder names differ between installs)
-function playCharacters() {   // the characters this game has (the base five and the installed character packs)
-  const used = S.index.packages_used || {}, official = (n) => used[n] && !/^(HoDEditor|HoDMod_|hodmod_)/i.test(used[n]);
-  return PLAY_CHARACTERS.filter(([, , pack]) => !pack || official(String(pack)));
+// The characters this game has, from the server: [{uuid, name, lobby}] (null: not asked yet). Play sends the UUID.
+let playChars = null;
+async function loadPlayCharacters() {   // (anew each time: a game mod may have gone on or off in the Mod Loader)
+  try { playChars = (await api('/api/play/characters')).characters; } catch (e) { /* the last list; Play itself says what's wrong */ }
 }
+function storedPlayOptions() {
+  try { return JSON.parse(localStorageGet('hod-play-options') || '{}') || {}; } catch (e) { return {}; }
+}
+// {character: {uuid, name} or null (the game's own choice from its save), gone: the name of a chosen one that isn't there, difficulty}
 function playOptions() {
-  let o = {};
-  try { o = JSON.parse(localStorageGet('hod-play-options') || '{}'); } catch (e) { /* defaults */ }
-  const chars = playCharacters();
-  if (!chars.some(([n]) => n === o.character)) o.character = null;   // (the game's own choice from its save)
-  if (o.difficulty !== 'hard') o.difficulty = 'normal';
-  return o;
+  const o = storedPlayOptions(), c = o.character;   // (a number: chosen before the list had UUIDs, the lobby's)
+  const has = c !== null && c !== undefined, kept = typeof c === 'string' ? { uuid: c, name: o.name || c } : null;
+  const found = !has ? null : playChars ? playChars.find((x) => (typeof c === 'number' ? x.lobby : x.uuid) === c) || null : kept;
+  return { character: found, gone: has && !found ? (kept ? kept.name : 'The chosen character') : '',
+           difficulty: o.difficulty === 'hard' ? 'hard' : 'normal' };
 }
 function fillPlayOptions() {
-  const o = playOptions();
+  const o = playOptions(), list = playChars || (o.character ? [o.character] : []);
   $('po-character').innerHTML = '<option value="">As last played</option>' +
-    playCharacters().map(([n, name]) => `<option value="${n}">${esc(name)}</option>`).join('');
-  $('po-character').value = o.character === null ? '' : String(o.character);
+    (o.gone ? `<option value="gone">${esc(o.gone)} (not in the game now)</option>` : '') +
+    list.map((c) => `<option value="${esc(c.uuid)}">${esc(c.name)}</option>`).join('');
+  $('po-character').value = o.character ? o.character.uuid : o.gone ? 'gone' : '';
   $('po-difficulty').value = o.difficulty;
 }
-function savePlayOptions() {
-  const c = $('po-character').value;
-  localStorageSet('hod-play-options', JSON.stringify({ character: c === '' ? null : +c, difficulty: $('po-difficulty').value }));
+async function openPlayOptions() {
+  fillPlayOptions();
+  const before = JSON.stringify(playChars);
+  await loadPlayCharacters();
+  if (JSON.stringify(playChars) !== before) fillPlayOptions();
+}
+function savePlayOptions(e) {
+  const o = storedPlayOptions(), uuid = $('po-character').value;
+  if (e && e.target === $('po-character')) {   // (another choice leaves a character alone that isn't there right now)
+    const c = (playChars || []).find((x) => x.uuid === uuid);
+    if (uuid && !c) return;
+    o.character = c ? c.uuid : null; o.name = c ? c.name : '';
+  }
+  o.difficulty = $('po-difficulty').value;
+  localStorageSet('hod-play-options', JSON.stringify(o));
 }
 async function playCopy(changes, what) {
   if (playCopy.busy || exporting) { status('Play is already starting the game', true); return; }
@@ -9016,24 +10525,26 @@ async function playCopy(changes, what) {
   const test = Object.assign({}, serializeProject(), { name: TEST_NAME, id: TEST_NAME, former_names: [], package: pkg, chapter: TEST_CHAPTER,
                                                       stage: `stage${String(pkg).padStart(2, '0')}_99`,
                                                       title: (S.project.title || S.project.name) + ' (test)' }, changes);
-  const o = playOptions(), who = o.character === null ? '' : ', ' + PLAY_CHARACTERS.find(([n]) => n === o.character)[1];
   const ceOn = ceList().some((c) => ceCountPlaced(c.id));   // (the server puts such a level in a package that can hold enemy records)
   status(`Installing ${what} as chapter ${TEST_CHAPTER} (${ceOn ? 'in a package that can hold its custom enemies' : 'package ' + pkg})…`);
   $('btn-test').disabled = $('btn-play').disabled = true;
   playCopy.busy = true;
   try {
-    try { await api('/api/game/stop', { method: 'POST', body: '{}' }); } catch (e) { /* not running */ }
-    const r = await api('/api/export', { method: 'POST', body: JSON.stringify(test) });
+    await loadPlayCharacters();
+    const o = playOptions(), who = o.character ? ', ' + o.character.name : '';
+    // (replay=1: the server closes the running game first, unless it can show the level by restarting its stage)
+    const r = await api('/api/export?replay=1', { method: 'POST', body: JSON.stringify(test) });
     S.index = await api('/api/index');
     const p = await api(`/api/play?stage=${encodeURIComponent(r.result.stage)}&difficulty=${o.difficulty}` +
-                        (o.character === null ? '' : `&character=${o.character}`) +
+                        (o.character ? `&character=${o.character.uuid}` : '') +
                         ((r.result.needs_hodmods || []).includes('collision-shapes') ? '&collision=1' : ''),   // (half and quarter blocks: the HoD proxy runs them)
                         { method: 'POST', body: '{}' });
     const pw = (p && p.warnings) || [];   // (Play's own say the build's sync error again, with more words: once)
     const warn = [...new Set([...(r.result.warnings || []).filter((w) => !pw.some((x) => x.includes(w))), ...pw])];
-    const note = (S.saveNote ? ' Note: ' + S.saveNote : '') + (warn.length ? ' ' + warn.join(' ') : '');
-    status(`Starting ${what} as chapter ${TEST_CHAPTER} (${o.difficulty}${who}): the game opens straight into it in about 11-13 s. ` +
-           `Leave the game window alone until the stage loads.` + note, !!note);
+    const note = (S.saveNote ? ' Note: ' + S.saveNote : '') +
+      (o.gone ? ` ${o.gone} is not in this game now (its character pack or game mod is missing, off or still being made): Play used the character last played.` : '') + (warn.length ? ' ' + warn.join(' ') : '');
+    if (p && p.replay) status(`Restarting the stage with ${what} in the running game (${o.difficulty}${who}): switch to the game window.` + note, !!note);
+    else status(`Starting ${what} as chapter ${TEST_CHAPTER} (${o.difficulty}${who}): the game opens straight into it${p && p.direct ? '.' : ' in about 11-13 s. Leave the game window alone until the stage loads.'}` + note, !!note);
     // Follow the run: the game is driven by a script on the server, which reports how it went.
     let done = false;
     for (let i = 0; i < 400 && !done; i++) {   // (until the script ends: it gives up by itself well before 10 minutes)
@@ -9057,7 +10568,7 @@ function testPackage() {
 function floorBelow(px, py) {
   const p = S.project, cx = Math.max(0, Math.min(p.width - 1, Math.floor(px / CELL)));
   for (let cy = Math.max(0, Math.floor(py / CELL)); cy < p.height; cy++) {
-    const c = shapeCheckCode(p, p.hit[cy * p.width + cx]);
+    const c = shapeCheckCode(p, p.hit[cy * p.width + cx], cy * p.width + cx);
     if (STANDABLE(c)) return cy * CELL + floorDrop(c) - 1;   // feet on its top (a bottom-half floor: 8 px lower)
   }
   return null;
@@ -9067,12 +10578,12 @@ async function testFromHere(pt) {
   if (footY === null) { status('No floor below that spot: click above something players can stand on', true); return; }
   const x0 = Math.round(pt.x), maxX = S.project.width * CELL - 1;
   const at = (pl) => Object.assign(clone(pl), { players: Array.from({ length: Math.max(1, pl.players.length) }, (_, i) =>
-    [(Math.max(0, Math.min(maxX, x0 + (i - 2) * 12)) << 1) | 1, footY]) });
-  try { await playCopy({ normal: at(S.project.normal), hard: at(S.project.hard) }, `the level from ${x0},${footY}`); }
+    [xWord(Math.max(0, Math.min(maxX, x0 + (i - 2) * 12)), 1), yWord(footY, 0)]) });
+  try { if (!await ceReadyLevel()) return; await playCopy({ normal: at(S.project.normal), hard: at(S.project.hard) }, `the level from ${x0},${footY}`); }
   catch (e) { status('Test failed: ' + e.message, true); }
 }
 $('btn-test').onclick = () => {
-  if (!S.project) return;
+  if (!S.project) { status('No level is open: make one with New, or open one (Open…), first', true); return; }
   S.testArm = !S.testArm;
   $('btn-test').classList.toggle('active', S.testArm);
   status(S.testArm ? 'Click the map where the players should start the test (Esc cancels)' : '');
@@ -9113,9 +10624,9 @@ const HIDDEN_WARP_MAGIC = 0x48494445;   // (warpMirror word 3 "HIDE": the HoD pr
 const HIDDEN_WARP_AUTO = 0x4155544F, HIDDEN_WARP_DOOR = 0x444F4F52;   // ("AUTO", "DOOR": build_package's _AUTO, _DOOR)
 const HIDDEN_WARP_SWON = 0x53574F4E;   // ("SWON": off until the gimmick it is linked under sends on; ENEMY_GATES.md)
 const HIDDEN_WARP_LABELS = { [HIDDEN_WARP_MAGIC]: 'hidden mirror', [HIDDEN_WARP_AUTO]: 'auto warp', [HIDDEN_WARP_DOOR]: 'Enter door' };
-// Enemy-switch groups (hodlib/bossrules.py, ENEMY_GATES.md): an enemySwitch's word 1 = GATE_MAGIC | group (1-255) makes it
+// Enemy-switch groups (hodlib/bossrules.py, ENEMY_GATES.md): an enemySwitch's word 1 = GATE_MAGIC | group (16 bits; what the game takes: CAPS.gate_id) makes it
 // wait until every enemy placement listing that group in its "gates" is beaten (the HoD proxy's boss-rules rows).
-const GATE_MAGIC = 0x45470000, GATE_MAX = 255, GATE_MENU = 20;
+const GATE_MAGIC = 0x45470000, GATE_MAX = 65535, GATE_MENU = 20;
 const switchGroup = (o) => { const v = hexWords(o.params || '')[1] >>> 0; return (v & 0xFFFF0000) >>> 0 === GATE_MAGIC && (v & 0xFFFF) >= 1 && (v & 0xFFFF) <= GATE_MAX ? v & 0xFFFF : 0; };
 const GATE_OPTIONS = Object.fromEntries([[0, 'the nearest enemy in its room (the game\'s own)'],
   ...Array.from({ length: GATE_MENU }, (_, k) => [GATE_MAGIC + k + 1, `every enemy of group ${k + 1}`])]);
@@ -9135,7 +10646,7 @@ const GIMMICK_SPECS = {
     { w: 3, label: 'Behaviour', kind: 'enum', options: { 0: 'normal: both mirrors drawn', [HIDDEN_WARP_MAGIC]: 'hidden: neither mirror drawn',
       [HIDDEN_WARP_AUTO]: 'hidden, automatic (teleport on entry)', [HIDDEN_WARP_DOOR]: 'hidden "Enter" door',
       [HIDDEN_WARP_SWON]: 'off until switched on (link it under a switch that sends on)' },
-      tip: 'Hidden: the mirrors still warp (stand in one, RT at the prompt) but are not drawn: custom doors and teleporters. Automatic: warps as soon as the player stands in this end, no prompt, one way (only this end; set Mode to one way). "Enter" door: the prompt reads "Enter" instead of "Enter mirror". Off until switched on: neither mirror is drawn or usable until the gimmick it is linked under sends "on" (an enemy switch set to send on: the mirror appears when its enemies are beaten); "off" hides it again. Needs the game mod Enhanced Level Editor Features (the HoD proxy runs them); without it they are normal mirrors' }],
+      tip: 'Hidden: the mirrors still warp (stand in one, RT at the prompt) but are not drawn: custom doors and teleporters. Automatic: warps as soon as the player stands in this end, no prompt, one way (only this end; set Mode to one way). "Enter" door: the prompt reads "Enter" instead of "Enter mirror". Off until switched on: neither mirror is drawn or usable until the gimmick it is linked under sends "on" (an enemy switch set to send on: the mirror appears when its enemies are beaten); "off" hides it again. In a game other than OpenHoD they need the game mod Enhanced Level Editor Features; without it they are normal mirrors' }],
   moveFloor: MOVE_FLOOR,
   moveFloor2: MOVE_FLOOR,
   turnFloor: [{ w: 0, label: 'Flip delay', kind: 'float', unit: 's', tip: 'Time after someone steps on it before it flips; 0 or less = 0.15 s' }],
@@ -9154,7 +10665,7 @@ const GIMMICK_SPECS = {
   enemySwitch: [{ w: 0, label: 'When its enemy dies', kind: 'enum', options: { 0: 'send a trigger', 1: 'send on', 2: 'send off' },
                   tip: 'Watches the nearest enemy in its room (shipped: placed on a boss); with none there it fires after about 10 s. 3+ acts as 0' },
                 { w: 1, label: 'Waits for', kind: 'enum', options: GATE_OPTIONS,
-                  tip: 'A group: it fires once every enemy placed with that group (an enemy\'s "Opens switch groups") is beaten, in any order, wherever they are; nothing happens before that (no 10 s give-up). Needs the game mod Enhanced Level Editor Features. Doors (bossDoor, shutters) and switched mirrors need "send on"; an eraseWall needs "send a trigger"' }],
+                  tip: 'A group: it fires once every enemy placed with that group (an enemy\'s "Opens switch groups") is beaten, in any order, wherever they are; nothing happens before that (no 10 s give-up). In a game other than OpenHoD it needs the game mod Enhanced Level Editor Features. Doors (bossDoor, shutters) and switched mirrors need "send on"; an eraseWall needs "send a trigger"' }],
   searchSwitch: [
     { w: 0, label: 'Zone width', kind: 'int', unit: 'px', min: 0, tip: 'Centred on it; 0 = 16 (negative: the zone ends up far away and never fires)' },
     { w: 1, label: 'Zone height', kind: 'int', unit: 'px', min: 0, tip: 'Centred on it; 0 = 16' },
@@ -9358,7 +10869,7 @@ function hasHitSwitch(list, i) {
 // A moving floor that ever moves: no trigger wait, or something to start it (the move loop returns early otherwise).
 function moveFloorRuns(list, i) {
   const w = hexWords(list[i].params || '');
-  return (w[4] | 0) === 0 || hasSender(list, i) || hasHitSwitch(list, i);
+  return (w[4] | 0) === 0 || hasSender(list, i) || hasHitSwitch(list, i) || scriptMoves(list[i]);
 }
 function triggerNotes(list, i) {
   const o = list[i], n = baseName(fullName(o)), w = hexWords(o.params || ''), par = parentIndex(list, i), out = [];
@@ -9372,6 +10883,8 @@ function triggerNotes(list, i) {
       out.push(`⚠ ${pn} sends ${send.map((m) => TRIG_NAME[m]).join('/')}, but ${n} only reacts to ${acc.map((m) => TRIG_NAME[m]).join('/')}: it will never respond.` +
                (pn === 'footSwitch' ? (acc.includes(522) ? ' Set the plate to send on/off.' : ' Set the plate to send a trigger.') : ''));
     }
+  } else if (scriptMoves(o)) {
+    // (nothing is missing: the level's script works it)
   } else if (['shutterV', 'shutterH', 'bossDoor'].includes(n)) {
     out.push('⚠ No trigger: link a switch to it, or it never opens.');
   } else if (n === 'eraseWall' && !hasHitSwitch(list, i)) {
@@ -9385,9 +10898,9 @@ function triggerNotes(list, i) {
       if (k >= 2 || (k === 1 && (lw[0] | 0) !== 1)) out.push('⚠ Its light never reaches it: a light places its first frame, and a second one only with Warp frames set to two (the blocks of a cellController linked before it count as frames too).');
     }
   }
-  if ((n === 'moveFloor' || n === 'moveFloor2') && (w[4] | 0) !== 0 && !src && !hasHitSwitch(list, i)) out.push('⚠ Waits for a trigger but has none: it never moves.');
+  if ((n === 'moveFloor' || n === 'moveFloor2') && (w[4] | 0) !== 0 && !src && !hasHitSwitch(list, i) && !scriptMoves(o)) out.push('⚠ Waits for a trigger but has none: it never moves.');
   if ((n === 'moveFloor' || n === 'moveFloor2') && moveFloorRuns(list, i)) { const bad = moveFloorRouteProblem(w); if (bad) out.push('⚠ ' + bad); }
-  if (['ceilingEgypt', 'ceilingGuillotine', 'ceilingPocky'].includes(n) && !((w[0] | 0) === 1 || (w[0] | 0) === 2) && !src && !hasHitSwitch(list, i)) out.push('⚠ Drops when its trigger fires, but it has none: it never drops.');
+  if (['ceilingEgypt', 'ceilingGuillotine', 'ceilingPocky'].includes(n) && !((w[0] | 0) === 1 || (w[0] | 0) === 2) && !src && !hasHitSwitch(list, i) && !scriptMoves(o)) out.push('⚠ Drops when its trigger fires, but it has none: it never drops.');
   if (n === 'firePillar' && par >= 0 && inRange(w[2], 4) === 0) out.push('Burns on a cycle: it ignores its trigger (pick another mode to use the switch).');
   if (n === 'attackSwitch' && par >= 0) {
     const pn = baseName(fullName(list[par])), acc = TRIG_ACCEPTS[pn];
@@ -9429,7 +10942,7 @@ function renderGimmickFields(i) {
   let html = '';
   for (const f of spec) {
     if (!fieldShown(f, w)) continue;
-    html += `<label class="fl"${f.tip ? ` title="${esc(f.tip)}"` : ''}>${esc(f.label)}</label>` + fieldHtml(f, f.w, w);
+    html += `<label class="fl"${f.tip ? ` title="${esc(hostWords(f.tip))}"` : ''}>${esc(f.label)}</label>` + fieldHtml(f, f.w, w);
   }
   $('p-gfields').innerHTML = html;
   $('p-gfields').querySelectorAll('select[data-k="item"]').forEach((s) => setItemSelect(s, +s.dataset.v));
@@ -9545,9 +11058,9 @@ function padWords(o, w, n) {
   const spec = gimmickSpec(o) || [];
   while (w.length < n) {
     const k = w.length, here = spec.find((s) => s.here && s.kind === 'pos' && (k === s.w || k === s.w + 1));
-    if (here) { w.push(k === here.w ? o.x | 0 : GY(o.y)); continue; }   // (a spot the game reads: start at the gimmick, not at 0,0)
+    if (here) { w.push(GY(k === here.w ? o.x : o.y)); continue; }   // (a spot the game reads: start at the gimmick, not at 0,0)
     const zone = spec.find((s) => s.here && s.kind === 'rect' && k >= s.w && k < s.w + 4 && fieldShown(s, w));
-    if (zone) { const x = o.x | 0, y = GY(o.y); w.push([Math.max(0, x - 64), Math.max(0, y), x + 64, y + 160][k - zone.w]); continue; }   // (a zone under the trap)
+    if (zone) { const x = GY(o.x), y = GY(o.y); w.push([Math.max(0, x - 64), Math.max(0, y), x + 64, y + 160][k - zone.w]); continue; }   // (a zone under the trap)
     const f = spec.find((s) => s.w === k && s.def !== undefined);
     w.push(!f ? 0 : f.kind === 'float' ? floatWord(f.def) : f.def >>> 0);
   }
@@ -9578,7 +11091,7 @@ $('p-gfields').addEventListener('click', (e) => {
       else {
         const rec = new Array(n).fill(0), spec = gimmickSpec(o) || [], f = spec.find((s) => s.w === start && s.kind === 'records');
         const box = f && f.fields.find((ff) => ff.kind === 'rect');
-        if (box) { const x = o.x | 0, y = GY(o.y); rec.splice(box.o, 4, Math.max(0, x - 64), Math.max(0, y - 64), x + 64, y + 16); }
+        if (box) { const x = GY(o.x), y = GY(o.y); rec.splice(box.o, 4, Math.max(0, x - 64), Math.max(0, y - 64), x + 64, y + 16); }
         w.push(...rec);
       }
     });
@@ -9587,7 +11100,7 @@ $('p-gfields').addEventListener('click', (e) => {
     setGimmickWords(o, (w) => {
       while (w.length < start) w.push(0);
       const n = w.length - start;
-      if (n >= 2) w.push(w[w.length - 2] + 32, w[w.length - 1]); else w.push(o.x, GY(o.y));
+      if (n >= 2) w.push(w[w.length - 2] + 32, w[w.length - 1]); else w.push(GY(o.x), GY(o.y));
     });
   }
 });
@@ -9706,7 +11219,7 @@ async function wpSave() {
   for (const layer of ['bg', 'fg']) for (let i = 0; i < WP.w * WP.h; i++) drawTile(ctx, WP[layer][i], (i % WP.w) * CELL, Math.floor(i / WP.w) * CELL, CELL);
   const list = ownWalls(WP.kind);
   let idx = WP.idx === null ? list.length : WP.idx;
-  if (idx >= CAPS.own_wall_pictures) { status(`A level holds at most ${CAPS.own_wall_pictures} own pictures of each kind`, true); return; }
+  if (idx >= CAPS.own_wall_pictures) { status(`A level holds at most ${CAPS.own_wall_pictures} own pictures of each kind on ${targetGame()}`, true); return; }
   const stem = (S.project.name || 'level').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40);
   let r;
   try { r = await api('/api/asset', { method: 'POST', body: JSON.stringify({ name: `${stem}_${WP.kind}${idx}.png`, image: cv.toDataURL('image/png') }) }); }
@@ -9714,7 +11227,7 @@ async function wpSave() {
   o = wpWall();   // (checked again: the upload took a moment)
   if (!o) { status('That wall is gone (deleted, or the other difficulty is shown): select it and press Save picture again (the painting stays here)', true); return; }
   idx = WP.idx === null ? ownWalls(WP.kind).length : Math.min(idx, ownWalls(WP.kind).length);   // (a picture added meanwhile keeps its number; never a hole)
-  if (idx >= CAPS.own_wall_pictures) { status(`A level holds at most ${CAPS.own_wall_pictures} own pictures of each kind`, true); return; }
+  if (idx >= CAPS.own_wall_pictures) { status(`A level holds at most ${CAPS.own_wall_pictures} own pictures of each kind on ${targetGame()}`, true); return; }
   snapshot();
   const own = S.project.own_walls = Object.assign({ ewall: [], bwall: [] }, S.project.own_walls || {});
   own[WP.kind] = ownWalls(WP.kind).slice();
@@ -9737,14 +11250,14 @@ async function ownWallUpload(o, kind) {
       const file = await readFile(inp);
       const im = await loadImage(file.data);
       if (im.width > OWN_WALL_CELLS * CELL || im.height > OWN_WALL_CELLS * CELL) throw new Error(`the picture is ${im.width} × ${im.height} px: at most ${OWN_WALL_CELLS * CELL} × ${OWN_WALL_CELLS * CELL}`);
-      if (ownWalls(kind).length >= CAPS.own_wall_pictures) throw new Error(`a level holds at most ${CAPS.own_wall_pictures} own pictures of each kind`);
+      if (ownWalls(kind).length >= CAPS.own_wall_pictures) throw new Error(`a level holds at most ${CAPS.own_wall_pictures} own pictures of each kind on ${targetGame()}`);
       const m = file.name.match(/^(.*?)(\.[A-Za-z]+)?$/);
       const name = (m[1].replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 50) || 'wall') + (m[2] || '.png').toLowerCase();
       const r = await api('/api/asset', { method: 'POST', body: JSON.stringify({ name, image: file.data }) });
       o = sameWall(o, mode);
       if (!o) throw new Error('that wall is gone (deleted, or the other difficulty is shown)');
       const list = ownWalls(kind), idx = list.length;   // (read after the upload: a picture saved meanwhile stays)
-      if (idx >= CAPS.own_wall_pictures) throw new Error(`a level holds at most ${CAPS.own_wall_pictures} own pictures of each kind`);
+      if (idx >= CAPS.own_wall_pictures) throw new Error(`a level holds at most ${CAPS.own_wall_pictures} own pictures of each kind on ${targetGame()}`);
       snapshot();
       const own = S.project.own_walls = Object.assign({ ewall: [], bwall: [] }, S.project.own_walls || {});
       own[kind] = list.concat([{ image: r.name }]);
@@ -9812,7 +11325,7 @@ function drawGimmickGuides(ctx, z) {
       pts.forEach(([x, y]) => ctx.fillRect(x - 3 / z, y - 3 / z, 6 / z, 6 / z));
     }
     if (!on) return;
-    const ox = o.x, oy = GY(o.y), spec = gimmickSpec(o) || [];
+    const ox = GY(o.x), oy = GY(o.y), spec = gimmickSpec(o) || [];
     ctx.strokeStyle = '#e8b84a'; ctx.fillStyle = '#e8b84a'; ctx.font = `${11 / z}px sans-serif`;
     // (positions, zones and boxes of these are drawn for every one of them, by drawSettingGuides)
     const shown = ['warpFrame', 'warpMirror', 'searchSwitch', 'diffusionFloor', 'ceilingEgypt', 'ceilingGuillotine', 'ceilingPocky', 'snow', 'attackBreakWall'].includes(n);
@@ -9889,6 +11402,7 @@ window.addEventListener('keydown', (e) => {
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && S.layer === 'music' && S.mzSel != null && mzZones()[S.mzSel]) { mzDelete(S.mzSel); return; }
   if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelected(); return; }
+  if (e.key === 'Escape' && S.brPick != null) { e.preventDefault(); brEndPick(); return; }
   if (e.key === 'Escape' && S.layer === 'music' && S.mzSel != null) { S.mzSel = null; renderZoneList(); draw(); return; }
   if (e.key === 'Escape' && S.slopeFrom) { S.slopeFrom = null; status('Slope line: click the cell corner where the next slope starts'); draw(); return; }
   if (e.key === 'Escape') { S.linkFrom = null; S.sel = null; S.multi = []; S.tpSel = null; areaClear(); S.testArm = false; $('btn-test').classList.remove('active'); S.pickPos = null; WP.picking = null; view.style.cursor = ''; showProps(); draw(); return; }
@@ -9908,8 +11422,8 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     const o = getObj(S.sel), step = e.shiftKey ? 16 : 1, kind = S.sel.kind;
     if (kind === 'gimmick' && !o.x && !o.y) { status('A stage-wide object stays at 0,0: edit the positions in its settings', true); return; }
-    const x = kind === 'player' ? o[0] >> 1 : kind === 'spawner' ? o.x1 : kind === 'enemy' ? o.x >> 1 : o.x;
-    const y = kind === 'gimmick' ? GY(o.y) : yField(o, kind) & 0x3FFF;
+    const x = kind === 'player' ? xPx(o[0]) : kind === 'spawner' ? o.x1 : kind === 'enemy' ? xPx(o.x) : GY(o.x);
+    const y = kind === 'gimmick' ? GY(o.y) : Y(yField(o, kind));
     const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
     const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
     if (!S.nudging || !S.nudgeStart || S.nudgeStart.ref !== o) {   // (the same object, not just the same index)
@@ -9954,15 +11468,15 @@ function olEntries() {
   const pl = place(), p = S.project, out = [];
   const room = (x, y) => { const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL); return inBounds(cx, cy) ? p.hit[cy * p.width + cx] >> 8 : 0; };
   if (S.layer === 'enemies') {
-    pl.enemies.forEach((e, i) => { const x = e.x >> 1, y = e.y & 0x3FFF; out.push({ kind: 'enemy', i, name: e.name, x, y, room: room(x, y), cond: e.y >> 14, face: e.x & 1 }); });
+    pl.enemies.forEach((e, i) => { const x = xPx(e.x), y = Y(e.y); out.push({ kind: 'enemy', i, name: e.name, x, y, room: room(x, y), cond: (e.y >> 14) & 3, face: e.x & 1 }); });
     pl.spawners.forEach((s, i) => {
-      const x = s.x1, y = s.y1 & 0x3FFF, mx = (x + s.x2) >> 1, my = (y + (s.y2 & 0x3FFF)) >> 1;   // (room: the area's middle)
-      out.push({ kind: 'spawner', i, name: s.name, x, y, room: room(mx, my), cond: s.y1 >> 14 });
+      const x = s.x1, y = Y(s.y1), mx = (x + s.x2) >> 1, my = (y + Y(s.y2)) >> 1;   // (room: the area's middle)
+      out.push({ kind: 'spawner', i, name: s.name, x, y, room: room(mx, my), cond: (s.y1 >> 14) & 3 });
     });
   } else {
     pl.gimmicks.forEach((g, i) => {
-      const y = GY(g.y), wide = !g.x && !g.y;
-      out.push({ kind: 'gimmick', i, name: baseName(fullName(g)), x: g.x, y, room: wide ? -1 : room(g.x, y), cond: ((g.flags || 0) >> 14) & 3, depth: depthOf(g.name) });
+      const x = GY(g.x), y = GY(g.y), wide = !g.x && !g.y;
+      out.push({ kind: 'gimmick', i, name: baseName(fullName(g)), x, y, room: wide ? -1 : room(x, y), cond: ((g.flags || 0) >> 14) & 3, depth: depthOf(g.name) });
     });
   }
   return out;
@@ -10199,8 +11713,8 @@ function floorTopAt(px, py) {   // where feet go on the floor at or under (px, p
   const p = S.project, cx = Math.floor(px / CELL);
   if (!p || cx < 0 || cx >= p.width) return null;
   let cy = Math.max(0, Math.min(p.height - 1, Math.floor(py / CELL)));
-  const at = (y) => isFloorColl(shapeCheckCode(p, p.hit[y * p.width + cx]));
-  const feet = (y) => Math.max(0, y * CELL + floorDrop(shapeCheckCode(p, p.hit[y * p.width + cx])) - 1);   // (a bottom-half floor: 8 px lower)
+  const at = (y) => isFloorColl(shapeCheckCode(p, p.hit[y * p.width + cx], y * p.width + cx));
+  const feet = (y) => Math.max(0, y * CELL + floorDrop(shapeCheckCode(p, p.hit[y * p.width + cx], y * p.width + cx)) - 1);   // (a bottom-half floor: 8 px lower)
   if (at(cy)) {   // inside a floor: stand on its top (not more than 8 cells up: a solid column is no floor)
     for (let up = 0; up < 8 && cy > 0 && at(cy - 1); up++) cy--;
     return cy === 0 || at(cy - 1) ? null : feet(cy);   // (a solid run up to the top edge is the level's border)
@@ -10226,9 +11740,9 @@ function drawPlacementPreview(ctx, z) {
   const x = Math.max(0, Math.min(p.width * CELL - 1, Math.round(hover.x))), y0 = Math.max(0, Math.min(p.height * CELL - 1, Math.round(hover.y)));
   ctx.save(); ctx.globalAlpha = 0.55;
   if (kind === 'spawner') {
-    const w = t.x2 - t.x1, h = Math.max(4, (t.y2 & 0x3FFF) - (t.y1 & 0x3FFF));
+    const w = t.x2 - t.x1, h = Math.max(4, Y(t.y2) - Y(t.y1));
     // (where placing puts it: pulled inside the level as a whole)
-    const sx = Math.max(0, Math.min(x, p.width * CELL - 1 - w)), sy = Math.max(0, Math.min(y0, p.height * CELL - 1 - ((t.y2 & 0x3FFF) - (t.y1 & 0x3FFF))));
+    const sx = Math.max(0, Math.min(x, p.width * CELL - 1 - w)), sy = Math.max(0, Math.min(y0, p.height * CELL - 1 - (Y(t.y2) - Y(t.y1))));
     ctx.fillStyle = KIND_COLOR.spawner + '44'; ctx.strokeStyle = KIND_COLOR.spawner; ctx.lineWidth = 1.5 / z;
     ctx.fillRect(sx, sy, w, h); ctx.strokeRect(sx, sy, w, h);
     ctx.restore();
@@ -10368,8 +11882,8 @@ $('p-multi').addEventListener('click', (e) => {
       if (s.kind === 'player') o[0] = (o[0] & ~1) | +b.dataset.mface; else if (s.kind === 'enemy') o.x = (o.x & ~1) | +b.dataset.mface;
     } else if (b.dataset.mcond !== undefined) {
       const bits = COND_BITS[+b.dataset.mcond];
-      if (s.kind === 'spawner') { if (!bits) { o.y1 &= 0x3FFF; o.y2 &= 0x3FFF; } } else if (s.kind === 'gimmick') o.flags = bits;
-      else if (s.kind === 'enemy') o.y = (o.y & 0x3FFF) | bits;
+      if (s.kind === 'spawner') { if (!bits) { o.y1 = yGate(o.y1, 0); o.y2 = yGate(o.y2, 0); } } else if (s.kind === 'gimmick') o.flags = bits;
+      else if (s.kind === 'enemy') o.y = yGate(o.y, bits);
     }
   }
   showProps(); draw();
@@ -10388,34 +11902,170 @@ function draftKeys() {
   return out;
 }
 function draftRead(key) { try { const d = JSON.parse(localStorageGet(key) || 'null'); return d && d.project ? Object.assign(d, { key }) : null; } catch (e) { return null; } }
-function draftTick() {
-  if (!S.project) return;
+// A level too large for that (the browser keeps 5 million characters, about 380,000 cells), or one it has no room left for,
+// is kept by the editor's own server as a file (hodlib/drafts.py). S.serverDrafts: what the server has, key -> {key, name, id, time}.
+S.serverDrafts = new Map(); S.draftJob = null; S.draftSent = null; S.draftMoving = null;
+async function draftTick(closing = false) {   // true: the changes are kept
+  if (!S.project) return false;
   const key = draftKey(S.project);
-  if (!S.dirty) { if (S.draftOf === key) { localStorageRemove(key); S.draftOf = null; } return; }
-  if (S.draftOffer && S.draftOffer.key === key) return;   // (it could not be moved aside: it waits for an answer, as it is)
-  try {
-    localStorage.setItem(key, JSON.stringify({ v: 1, name: S.savedAs || S.project.name, id: S.project.id, time: Date.now(), project: serializeProject(true) }));
-    S.draftOf = key;
-  } catch (e) { /* storage full or blocked: the leave-page warning still guards */ }
+  if (!S.dirty) { if (S.draftOf === key) { draftDrop(key); S.draftOf = null; } return false; }
+  if (S.draftOffer && S.draftOffer.key === key) return false;   // (it could not be moved aside: it waits for an answer, as it is)
+  if (S.project.width * S.project.height * 13 <= 6e6) {
+    try {
+      localStorage.setItem(key, JSON.stringify({ v: 1, name: S.savedAs || S.project.name, id: S.project.id, time: Date.now(), project: serializeProject(true) }));
+      S.draftOf = key;
+      draftDropServer(key);   // (an older one, from when there was no room)
+      return true;
+    } catch (e) { /* storage full or blocked: the server's turn */ }
+  }
+  return closing || S.draftJob ? false : draftToServer(key);   // (a closing page can't send that much: the last minute's is what there is)
 }
+function draftTime() { return (S.draftClock = Math.max(Date.now(), (S.draftClock || 0) + 1)); }   // (never the same twice: the server tells old from new)
+// The level's cells as an undo step's blocks (they are shared with the steps and never written again), taken in pieces of
+// a few ms between which the page goes on. An edit meanwhile starts it over, so no half of one gets in; when edits never
+// leave it the time, it is taken in one go. null: stopped.
+const DRAFT_PART_MS = 8, DRAFT_TRIES = 20;
+async function draftTake(job, pause) {
+  const p = S.project, busy = () => !!drag && !drag.pan;
+  for (let tries = 1; ; tries++) {
+    const whole = tries > DRAFT_TRIES;
+    if (!whole && busy()) { await new Promise((r) => setTimeout(r, 300)); if (job.stop.signal.aborted || S.project !== p) return null; continue; }
+    const last = S.histLast, fits = last && last.w === p.width && last.h === p.height, edits = S.edits, s = { w: p.width, h: p.height, rows: new Map() };
+    const blocks = histCount(s.w, s.h);
+    let t = performance.now(), moved = false;
+    const go = async (n, size, part) => {
+      for (let i = 0; i < n && !moved; i += size) {
+        part(i, Math.min(n, i + size));
+        if (whole || performance.now() - t < DRAFT_PART_MS) continue;
+        await pause(); t = performance.now();
+        moved = job.stop.signal.aborted || S.project !== p || S.edits !== edits || busy();
+      }
+    };
+    for (const k of HIST_LAYERS) {
+      const was = fits ? last[k] : null;
+      let out = was ? null : new Array(blocks);
+      await go(blocks, 64, (a, b) => { out = histPart(p[k], s.w, s.h, was, out, a, b); });
+      s[k] = out || was;
+    }
+    await go(s.w * s.h, 65536, (a, b) => shapeRowsFrom(p, s.rows, a, b));
+    if (job.stop.signal.aborted || S.project !== p) return null;
+    if (moved) { await new Promise((r) => setTimeout(r, 300)); if (job.stop.signal.aborted || S.project !== p) return null; continue; }
+    if (S.histLast === last) S.histLast = Object.assign({}, last, { w: s.w, h: s.h, fg: s.fg, bg: s.bg, hit: s.hit });   // (the next undo step shares them)
+    s.project = JSON.stringify(serializeProject(true, s.rows));   // (no pause since the last look: it fits the cells)
+    s.name = S.savedAs || p.name; s.id = p.id; s.time = draftTime();
+    return s;
+  }
+}
+// Sends the level as it is now, in small steps between which the page goes on.
+async function draftToServer(key) {
+  const job = S.draftJob = { key, stop: new AbortController() };
+  S.draftOf = key;
+  const run = async () => {
+    if (!S.project || draftKey(S.project) !== key) return false;   // (another level was opened meanwhile)
+    const channel = new MessageChannel(), message = () => new Promise((r) => { channel.port1.onmessage = r; channel.port2.postMessage(0); });
+    // (drawing and input go first; neither is slowed in a hidden tab, as a timer is)
+    const pause = window.scheduler && scheduler.postTask ? () => scheduler.postTask(() => {}, { priority: 'background' }) : message;
+    try { return await send(pause); } finally { channel.port1.close(); }
+  };
+  const send = async (pause) => {
+    const s = await draftTake(job, pause), was = S.draftSent;
+    if (!s) return false;
+    const project = s.project;
+    if (was && was.key === key && was.project === project && HIST_LAYERS.every((k) => was[k] === s[k])) return true;   // (kept already)
+    const head = { key, name: s.name, id: s.id, time: s.time };
+    const enc = new TextEncoder(), text = enc.encode(project), parts = [Uint32Array.of(s.w, s.h, text.length), text];
+    for (const k of HIST_LAYERS) {   // per layer: [is a list, value] for each block, then the lists
+      parts.push(Uint32Array.from({ length: s[k].length * 2 }, (_, i) => { const b = s[k][i >> 1], one = typeof b === 'number'; return i & 1 ? (one ? b : 0) : one ? 0 : 1; }));
+      await pause();
+      const lists = s[k].filter((b) => typeof b !== 'number');
+      for (let i = 0; i < lists.length; i += 256) { parts.push(new Blob(lists.slice(i, i + 256))); await pause(); }   // (1 MB)
+    }
+    if (job.stop.signal.aborted) return false;
+    const h = enc.encode(JSON.stringify(head));
+    const r = await api('/api/draft', { method: 'POST', body: new Blob([Uint32Array.of(h.length), h, ...parts]), signal: job.stop.signal });
+    if (!r.kept || job.stop.signal.aborted) return false;
+    S.serverDrafts.set(key, head);
+    S.draftSent = { key, project, fg: s.fg, bg: s.bg, hit: s.hit };
+    localStorageRemove(key);   // (an older one, from when the level was smaller)
+    S.draftWarned = false;
+    return true;
+  };
+  job.done = (async () => {
+    try { await S.draftMoving; return await run(); }
+    catch (e) {
+      if (!job.stop.signal.aborted && !S.draftWarned) {   // (said once, until it works again)
+        S.draftWarned = true;
+        status(`Unsaved changes to this level can't be kept for a crash right now (${e.message}): save it often`, true);
+      }
+      return false;
+    } finally { if (S.draftJob === job) S.draftJob = null; }
+  })();
+  return job.done;
+}
+async function draftFetch(d) {   // a draft the server keeps, as the level openProject takes
+  await S.draftMoving;
+  const r = await fetch('/api/draft?key=' + encodeURIComponent(d.key), { cache: 'no-store' });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
+  const buf = await r.arrayBuffer(), u32 = (at, n) => new Uint32Array(buf.slice(at, at + n * 4));
+  const [w, h, len] = u32(0, 3), project = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 12, len)));
+  let at = 12 + len;
+  for (const k of HIST_LAYERS) {
+    const across = Math.ceil(w / CHUNK), n = across * Math.ceil(h / CHUNK), index = u32(at, n * 2), arr = project[k] = new Uint32Array(w * h);
+    at += n * 8;
+    for (let i = 0; i < n; i++) {
+      if (!index[i * 2]) { histWrite(arr, w, h, index[i * 2 + 1], i); continue; }
+      const cells = Math.min(CHUNK, w - (i % across) * CHUNK) * Math.min(CHUNK, h - Math.floor(i / across) * CHUNK);
+      histWrite(arr, w, h, u32(at, cells), i); at += cells * 4;
+    }
+  }
+  if (at !== buf.byteLength || project.width !== w || project.height !== h) throw new Error('the kept file is damaged');
+  return project;
+}
+async function draftList() {
+  try { S.serverDrafts = new Map((await api('/api/drafts')).drafts.map((d) => [d.key, d])); } catch (e) { /* none to offer */ }
+}
+function draftDropServer(k) {
+  const job = S.draftJob && S.draftJob.key === k;
+  if (job) S.draftJob.stop.abort();
+  if (S.draftSent && S.draftSent.key === k) S.draftSent = null;
+  if (!S.serverDrafts.delete(k) && !job) return;
+  const body = JSON.stringify({ key: k, time: draftTime() });   // (one still on its way is older than this: the server lets it go)
+  const send = () => api('/api/draft/drop', { method: 'POST', body, keepalive: true }).catch(() => {});
+  if (S.draftMoving) S.draftMoving.then(send); else send();
+}
+function draftDrop(k) { localStorageRemove(k); draftDropServer(k); }
 function draftClear() {   // saved: this level's drafts go, also one kept under an id it had before (an offered one stays: the bar decides)
   const offered = S.draftOffer && S.draftOffer.key;
-  for (const k of new Set([S.project && draftKey(S.project), S.draftOf])) if (k && k !== offered) localStorageRemove(k);
-  S.draftOf = null;
+  for (const k of new Set([S.project && draftKey(S.project), S.draftOf, S.draftFrom])) {
+    if (!k || k === offered) continue;
+    draftDrop(k);
+    // (files of this level put aside after earlier crashes: only the newest still waits for an answer)
+    const aside = [...S.serverDrafts.values()].filter((d) => d.key.startsWith(k + '@') && d.key !== offered).sort((a, b) => b.time - a.time);
+    for (const d of aside.slice(offered && offered.startsWith(k + '@') ? 0 : 1)) draftDrop(d.key);
+  }
+  S.draftOf = S.draftFrom = null;
 }
 // The offered draft moves to a key of its own while it waits for an answer, so this session's drafts of that level
 // are kept meanwhile under the level's key (after another crash both are offered, newest first).
 function draftAside(d) {
   if (/@\d+$/.test(d.key)) return d;
-  const key = (d.key.startsWith(DRAFT_PREFIX) ? d.key : DRAFT_PREFIX + 'old') + '@' + d.time, raw = localStorageGet(d.key);
+  const key = (d.key.startsWith(DRAFT_PREFIX) ? d.key : DRAFT_PREFIX + 'old') + '@' + d.time;
+  if (d.server) {
+    const from = d.key, rename = (a, b) => { const m = S.serverDrafts.get(a); S.serverDrafts.delete(a); S.serverDrafts.set(b, Object.assign({}, m, { key: b })); d.key = b; };
+    rename(from, key);
+    const moving = S.draftMoving = api('/api/draft/move', { method: 'POST', body: JSON.stringify({ key: from, to: key }) })
+      .catch(() => { if (S.serverDrafts.has(key)) rename(key, from); }).then(() => { if (S.draftMoving === moving) S.draftMoving = null; });
+    return d;
+  }
+  const raw = localStorageGet(d.key);
   if (raw === null) return d;
   try { localStorage.setItem(key, raw); } catch (e) { return d; }   // (no room: it stays where it is)
   localStorageRemove(d.key);
   return Object.assign(d, { key });
 }
 function draftOffer() {
-  const all = draftKeys().map(draftRead).filter(Boolean), now = Date.now();
-  for (const d of all) if (now - d.time > 14 * 864e5) localStorageRemove(d.key);   // two weeks old: let it go
+  const all = draftKeys().map(draftRead).filter(Boolean).concat([...S.serverDrafts.values()].map((d) => Object.assign({ server: true }, d))), now = Date.now();
+  for (const d of all) if (now - d.time > 14 * 864e5) draftDrop(d.key);   // two weeks old: let it go
   const fresh = all.filter((d) => now - d.time <= 14 * 864e5 && d.key !== S.draftOf).sort((a, b) => b.time - a.time);
   S.draftOffer = fresh[0] ? draftAside(fresh[0]) : null; S.draftMore = Math.max(0, fresh.length - 1);
   $('draft-bar').classList.toggle('hidden', !fresh.length);
@@ -10436,6 +12086,14 @@ $('draft-restore').addEventListener('click', async () => {
   if (!d) { $('draft-bar').classList.add('hidden'); return; }
   if (draftNewer(d) && !confirm(`“${d.name}” was saved after these changes were kept. Restore the older changes anyway? ` +
                                 '(Saving them then replaces the newer level.)')) return;
+  if (d.server && !d.project) {
+    if (d.loading) return;
+    d.loading = true;
+    try { status(`Reading the kept changes to “${d.name}”…`); d.project = await draftFetch(d); }
+    catch (e) { status(`The kept changes to “${d.name}” can't be read: ${e.message}`, true); return; }
+    finally { d.loading = false; }
+    if (S.draftOffer !== d) return;   // (discarded meanwhile)
+  }
   if (S.dirty && !confirmDiscard()) return;
   $('draft-bar').classList.add('hidden');
   S.draftOffer = null;
@@ -10450,20 +12108,21 @@ $('draft-restore').addEventListener('click', async () => {
   } catch (e) { /* the check is skipped: the level opens as before */ }
   await openProject(d.project, known ? { name: d.name, id: d.id } : null);
   if (known) $('sel-project').value = d.name;
-  if (d.key !== draftKey(S.project)) localStorageRemove(d.key);   // (it is kept again under the level's own key)
   S.dirty = true; $('btn-save').classList.add('dirty');
   status(`Restored the unsaved changes to “${d.name}”: save to keep them`);
-  draftTick();
+  S.draftFrom = d.key === draftKey(S.project) ? null : d.key;
+  if (S.draftJob) await S.draftJob.done;
+  if (S.draftFrom === d.key && await draftTick() && S.draftFrom === d.key) { draftDrop(d.key); S.draftFrom = null; }   // (kept again under the level's own key; until then the old one stays)
 });
 $('draft-discard').addEventListener('click', () => {
   if (S.draftOffer && !confirm(`Discard the kept changes to “${S.draftOffer.name}”? They can't be brought back.`)) return;
-  if (S.draftOffer) localStorageRemove(S.draftOffer.key);
+  if (S.draftOffer) draftDrop(S.draftOffer.key);
   S.draftOffer = null;
   status('Discarded the kept changes');
   draftOffer();   // (another level's, if any)
 });
-setInterval(draftTick, 60000);
-window.addEventListener('pagehide', () => { try { draftTick(); } catch (e) { /* storage blocked */ } });   // (closing keeps the last minute too)
+setInterval(() => draftTick(), 60000);
+window.addEventListener('pagehide', () => { draftTick(true).catch(() => {}); });   // (closing keeps the last minute too)
 
 // ---- recent brushes: the last ones you painted with, one click away
 S.recent = [];

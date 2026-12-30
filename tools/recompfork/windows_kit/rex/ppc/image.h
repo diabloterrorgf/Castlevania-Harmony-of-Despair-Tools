@@ -1,0 +1,195 @@
+#pragma once
+// The SDK's rex/ppc/image.h without what needs a C++ library
+#include <openhod_std.h>
+#include <rex/types.h>
+#include <rex/ppc/recompiled_code.h>
+namespace rex::kernel { class IModuleRegistry; }
+namespace rex::ppc {
+
+/**
+ * Registers the recompiled libraries of a project with several binaries.
+ *
+ * @param modules The module registry of the runtime being launched.
+ */
+using RegisterModulesFunc = void (*)(kernel::IModuleRegistry& modules);
+
+/** Returns the recompiled code that codegen generated for an image. */
+using RecompiledCodeFunc = std::span<const u8> (*)();
+
+/** Codegen options that change how the generated code treats registers and state. */
+struct PPCCodegenFlags {
+  /** Omits the `ctx.lr` store and `mflr` read between guest functions. Imports store it. */
+  bool skip_lr = false;
+  /** Keeps CTR in a local variable instead of `ctx.ctr`. Config key `ctr_as_local`. */
+  bool ctr_as_local = false;
+  /** Keeps XER in a local variable instead of `ctx.xer`. Config key `xer_as_local`. */
+  bool xer_as_local = false;
+  /** Keeps the reservation register in a local variable instead of `ctx.reserved`. */
+  bool reserved_as_local = false;
+  /**
+   * Omits the MSR read at mfmsr, and the MSR update and the interrupt enable bit change at
+   * mtmsrd. Config key `skip_msr`.
+   */
+  bool skip_msr = false;
+  /** Keeps the CR fields in local variables instead of `ctx.cr0` to `ctx.cr7`. */
+  bool cr_as_local = false;
+  /** Keeps r0, r11, r12, f0 and v32 to v63 in local variables. */
+  bool non_argument_as_local = false;
+  /** Keeps r14 and above, f14 and above and the high vector registers in locals. */
+  bool non_volatile_as_local = false;
+};
+
+/**
+ * Formats a section digest as upper case hex text.
+ *
+ * @param digest The digest bytes.
+ * @return 40 hex digits.
+ */
+
+/** The argument registers a recompiled function reads at its entry. */
+struct PPCCallUsage {
+  u32 address;
+  u8 gpr_mask;  /**< Bit n is set when the function reads r(3 + n), r3 to r10. */
+  u16 fpr_mask; /**< Bit n is set when the function reads f(1 + n), f1 to f13. */
+};
+
+/** A guest address with a name, set from the selected variant when Load installs the image. */
+struct NamedAddress {
+  std::atomic<u32> value; /**< The address, 0 before Load. */
+  const char* name;       /**< The name in the [addresses] table. */
+};
+
+/**
+ * Stops the process for a named address that host code read before Load.
+ *
+ * @param name The name of the address.
+ */
+[[noreturn]] REX_PPC_API void ReportUnsetAddress(const char* name);
+
+/**
+ * Returns the guest address of a name from the [addresses] table, for host code. A project without
+ * variant tables has a constant for each name, and the first overload takes it.
+ *
+ * @param address The constant of a name.
+ * @return The address.
+ *
+ * @code
+ * const u32 address = rex::ppc::AddressOf(kCounterAddress);
+ * @endcode
+ */
+constexpr u32 AddressOf(u32 address) {
+  return address;
+}
+
+/**
+ * Returns the guest address of a name in a project with variant tables. Stops the process when
+ * Load has not installed a variant.
+ *
+ * @param address The named address of a name.
+ * @return The address of the selected variant.
+ */
+inline u32 AddressOf(const NamedAddress& address) {
+  const u32 value = address.value.load(std::memory_order_relaxed);
+  if (value == 0) {
+    ReportUnsetAddress(address.name);
+  }
+  return value;
+}
+
+/**
+ * PPC image layout that codegen writes for each binary. The recompiled module of the entrypoint
+ * holds the one of the entrypoint.
+ */
+struct PPCImage {
+  u32 code_base; /**< First guest address of the generated code, given to the function table. */
+  u32 code_size;
+  u32 image_base;
+  u32 image_size;
+  /** Guest address of the indirect call table, 0 for image_base + image_size. */
+  u32 function_table_base = 0;
+  /** Guest address and host function pairs registered at startup, ended by guest address 0. */
+  const PPCFuncMapping* func_mappings;
+  bool shim_heap = false; /**< Set by codegen when [shim] holds the heap functions. */
+  RegisterModulesFunc register_modules = nullptr; /**< Set by codegen for multi binary projects. */
+  PPCCodegenFlags codegen_flags{};                /**< Set by codegen from the config flags. */
+  RecompiledCodeFunc recompiled_code =
+      nullptr; /**< Set by codegen to the generated recompiled code. */
+  /** Set by codegen to the argument registers each function reads, ended by address 0. */
+  const PPCCallUsage* call_usage = nullptr;
+  /** Set by codegen to the section digest of the executable it was built from. All 0 when it has
+   * none. */
+  std::array<u8, 0x14> section_digest{};
+  /** Set by codegen to the variant name of this tree, null for a project without variant tables. */
+  const char* variant = nullptr;
+  /** Set by codegen with variant tables to the functions of this tree in slot order. */
+  PPCFunc* const* slot_functions = nullptr;
+  /** Set by codegen with variant tables to the slots that host calls by name go through. */
+  std::atomic<PPCFunc*>* slots = nullptr;
+  /** Set by codegen with variant tables to the functions that call through each slot. */
+  PPCFunc* const* slot_callers = nullptr;
+  /** Set by codegen with variant tables to the count of slots, and of entries in slot_functions. */
+  u32 slot_count = 0;
+  /** Set by codegen with variant tables to the function that every slot holds before Load. */
+  PPCFunc* unbound_call = nullptr;
+  /** Set by codegen with variant tables to this tree's address of each name. */
+  const u32* address_values = nullptr;
+  /** Set by codegen with variant tables to the named addresses that host code reads. */
+  NamedAddress* const* addresses = nullptr;
+  /** Set by codegen with variant tables to the count of names in address_values and addresses. */
+  u32 address_count = 0;
+};
+
+/**
+ * A recompiled library whose module runs at any 64 KiB aligned image base. The library returns it
+ * from the optional export ReXGetRelocatableImage, and the module registry then picks the base at
+ * every load. Both functions are called only while no function of the module is registered.
+ */
+struct PPCRelocatableImage {
+  /**
+   * The layout version this header describes, also of the PPCImage that ReXGetModuleImage of the
+   * library returns: raise it when either changes. 2: PPCImage has section_digest and the variant
+   * fields (0.15), so a library built for version 1 is refused before its shorter PPCImage is read.
+   */
+  static constexpr u32 kVersion = 2;
+
+  u32 version = kVersion;
+  u32 image_bytes = 0; /**< Guest bytes the loaded image takes from its base. */
+  /**
+   * Changes the bytes of the module file so its image loads at image_base.
+   *
+   * @return False when the file is not the one the library was built for.
+   */
+  bool (*move_file)(u8* file, u64 size, u32 image_base) = nullptr;
+  /**
+   * Makes the library run at image_base with its function table at table_base. ReXGetModuleImage
+   * and ReXRegisterModule then give the addresses of that base.
+   */
+  bool (*place)(u32 image_base, u32 table_base) = nullptr;
+};
+
+/**
+ * A recompiled library whose module has an image base of its own and can also run at another one. The
+ * library returns it from the optional export ReXGetMovableImage. The module registry loads the module
+ * where its file says while that memory is free, and moves it like a relocatable module when another
+ * module is there. The functions are called only while no function of the module is registered.
+ */
+struct PPCMovableImage {
+  /** The layout version this header describes. Raise it when the layout or PPCImage changes. */
+  static constexpr u32 kVersion = 1;
+
+  u32 version = kVersion;
+  u32 image_bytes = 0; /**< Guest bytes the loaded image takes from its base. */
+  u32 image_base = 0;  /**< Where the file loads the image. */
+  u32 table_base = 0;  /**< Where the function table lies while the image is there. */
+  /**
+   * Changes the unpacked image so it runs at image_base. The SDK moves the headers of the file.
+   *
+   * @return False when the image is not the one the library was built for.
+   */
+  bool (*move_image)(u8* image, u64 size, u32 image_base) = nullptr;
+  /** As PPCRelocatableImage::place. Called before every load, also with the module's own bases. */
+  bool (*place)(u32 image_base, u32 table_base) = nullptr;
+};
+
+/** An embedded metadata asset found by path. */
+}  // namespace rex::ppc

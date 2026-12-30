@@ -8,6 +8,8 @@ homebrew community, GBATEK's DS sound chapter, and the behaviour the 2SF players
 update, the 240-unit tempo accumulator, the dB-scaled volume and envelope model), not from any player's source.
 
   Sdat(data)                       the archive: sequences(), seq(i), bank(i), wave_archive(i), index("seq", name)
+  render_effect(sdat, archive, i, rate=32000)   -> (float32 mono array, does it end by itself): sequence i of a sequence archive (SSAR),
+                                   the games' sound effects
   render(sdat, seq, rate=32000, max_seconds=300.0, loop_tail=None)   -> (float32 stereo array (n, 2), report)
 
 The report has "seconds", "ended", "notes", "warnings" and, with loop_tail (sequencer updates), "loop_marks":
@@ -34,6 +36,7 @@ import struct
 MASTER_CLOCK = 33513982
 UPDATE_HZ = MASTER_CLOCK / (64 * 2728)          # 191.955... sequencer updates a second
 MAX_SECONDS = 300.0
+EFFECT_LONGEST, EFFECT_LOOP, EFFECT_FADE = 20.0, 2.0, 0.1   # (seconds: of a sound effect; of one that never ends; its fade)
 MAX_TRACKS = 16
 MAX_CHANNELS = 16
 MAX_COMMANDS_PER_TICK = 10000
@@ -133,6 +136,60 @@ class Sdat:
         off, size = struct.unpack_from("<II", self.d, self.fat + 12 + 16 * fid)
         _need(off + size <= len(self.d), "%s: its file is outside the SDAT" % what)
         return self.d[off:off + size]
+
+    def archive_names(self):
+        """[name or None] of the sequence archives; each has the list of its sequences' names beside its own."""
+        return [n for n, _ in self._archives()]
+
+    def _archives(self):
+        if not self.symb:
+            return [(None, 0)] * self._record(self.info, TYPES["seqarc"])[1]
+        off = struct.unpack_from("<I", self.d, self.symb + 8 + 4 * TYPES["seqarc"])[0]
+        _need(self.symb + off + 4 <= len(self.d), "damaged SDAT record")
+        n = struct.unpack_from("<I", self.d, self.symb + off)[0]
+        at = self.symb + off + 4
+        _need(n <= 65535 and at + 8 * n <= len(self.d), "damaged SDAT record")
+        return [(self._name(p), q) for p, q in (struct.unpack_from("<II", self.d, at + 8 * i) for i in range(n))]
+
+    def _name(self, p):
+        e = self.d.find(b"\0", self.symb + p, self.symb + p + 128) if p and self.symb + p < len(self.d) else -1
+        return self.d[self.symb + p:e].decode("ascii", "replace") if e > 0 else None
+
+    def effect_name(self, archive, i):
+        """The name of sequence i of sequence archive number `archive`, None when it has none."""
+        every = self._archives()
+        at = self.symb + every[archive][1] if self.symb and 0 <= archive < len(every) and every[archive][1] else 0
+        if not at or at + 4 > len(self.d) or not 0 <= i < struct.unpack_from("<I", self.d, at)[0] or at + 8 + 4 * i > len(self.d):
+            return None
+        return self._name(struct.unpack_from("<I", self.d, at + 4 + 4 * i)[0])
+
+    def archive(self, name):
+        """A sequence archive by its name or number: (its bytes, where its sequences' offsets count from, how many it has)."""
+        i = name
+        if not isinstance(name, int):
+            names = self.archive_names()
+            _need(name in names, "the SDAT has no sequence archive named %s" % name)
+            i = names.index(name)
+        raw = self._file(struct.unpack_from("<H", self.d, self._info("seqarc", i, 4))[0], "sequence archive %s" % name)
+        _need(raw[:4] == b"SSAR" and len(raw) >= 0x20, "sequence archive %s is no SSAR" % name)
+        base, n = struct.unpack_from("<II", raw, 0x18)
+        _need(0x20 + 12 * n <= len(raw) and base <= len(raw), "sequence archive %s is damaged" % name)
+        return raw, base, n
+
+    def _most(self, kind, player):
+        """How many sounds a player plays at once (a sequence's), of the archive's list `kind`."""
+        return max(1, self.d[self._info(kind, player, 1)])
+
+    def effect_player(self, archive, i):
+        """(its player, how many that one plays at once) of sequence i of a sequence archive: one more ends the oldest."""
+        raw, _, n = self.archive(archive)
+        _need(0 <= i < n, "sequence archive %s has %d sequences (no number %d)" % (archive, n, i))
+        player = raw[0x20 + 12 * i + 9]
+        return player, self._most("player", player)
+
+    def stream_player(self, name):
+        """The same of a stream: its player plays one."""
+        return self.d[self._info("strm", self.index("strm", name), 7) + 6], 1
 
     def seq_info(self, i):
         at = self._info("seq", i, 10)
@@ -293,6 +350,7 @@ class _Track:
         self.mod_c, self.mod_delay_c = 0, 0
         self.attack = self.decay = self.sustain = self.release = 0xFF
         self.note_wait, self.tie = True, False
+        self.until = None                        # (the channel whose end the track waits for: a sound effect's note without a length)
         self.porta, self.porta_key, self.porta_time = False, 60, 0
         self.sweep = 0
         self.calls, self.loops = [], []
@@ -312,6 +370,7 @@ class _Player:
         self.master = 127
         self.vars = [0] * 32
         self.rnd = rnd_seed & 0xFFFFFFFF
+        self.middle = False                     # (a sound effect: a value by chance is the middle of its range, a note without a length holds its track until it has sounded)
         self.update = 0
         self.notes = self.commands = 0
         self.warnings = []
@@ -353,7 +412,7 @@ class _Player:
         """The command's last argument: normal, random (0xA0: s16 min, s16 max) or a variable's (0xA1: u8 var)."""
         if mode == "rnd":
             lo, hi = struct.unpack("<hh", bytes(self.u8(tr) for _ in range(4)))
-            return lo + self.random() % max(1, hi - lo + 1)
+            return (lo + hi) // 2 if self.middle else lo + self.random() % max(1, hi - lo + 1)
         if mode == "var":
             return self.vars[self.u8(tr) & 31]
         if kind == "u8":
@@ -391,6 +450,8 @@ class _Player:
                 self.note(tr, cmd + tr.transpose, vel & 0x7F, dur)
                 if tr.note_wait:
                     tr.wait = dur
+                    if self.middle and not dur:
+                        tr.until = next((c for c in reversed(tr.chans) if c.on and c.age == self.age), None)
             return
         if cmd == 0x80:
             v = self.arg(tr, "var", mode)
@@ -626,8 +687,12 @@ class _Player:
                         self.release(c)
                 if c.on and c.sweep_c < c.sweep_len:
                     c.sweep_c += 1
+            if tr.until is not None:
+                if tr.until.on and tr.until.track is tr:
+                    continue
+                tr.until = None
             n = 0
-            while tr.enabled and tr.wait == 0:
+            while tr.enabled and tr.wait == 0 and tr.until is None:
                 n += 1
                 _need(n <= MAX_COMMANDS_PER_TICK, "track %d runs %d commands without waiting (an endless loop)"
                       % (tr.index, MAX_COMMANDS_PER_TICK))
@@ -791,3 +856,32 @@ def render(sdat, seq, rate=32000, max_seconds=MAX_SECONDS, loop_tail=None):
         report["loop_marks"] = list(p.marks["jumps"])
         report["update_samples"] = rate / UPDATE_HZ
     return pcm, report
+
+
+def render_effect(sdat, archive, i, rate=32000):
+    """Sequence i of the sequence archive `archive` (its name or number), a sound effect, as float32 mono at `rate` in the scale of 16-bit samples, and whether it ends by itself.
+    The same each time: a value by chance is the middle of its range. Left and right are put together (a game pans an effect by where it happens).
+    One that never ends (it loops, or a note without an end plays a wave that loops) is cut after EFFECT_LOOP seconds, with a short fade."""
+    global _NOISE
+    if _NOISE is None:
+        _NOISE = _noise_table()
+    _need(8000 <= rate <= 48000, "rate 8000 to 48000 Hz")
+    raw, base, n = sdat.archive(archive)
+    _need(0 <= i < n, "sequence archive %s has %d sequences (no number %d)" % (archive, n, i))
+    off, bank, vol = struct.unpack_from("<IHB", raw, 0x20 + 12 * i)
+    _need(base + off < len(raw), "sequence %d of %s is damaged" % (i, archive))
+
+    def played(seconds):
+        p = _Player(sdat, raw, base, {"bank": bank, "volume": vol}, rate)
+        p.tracks, p.middle = [_Track(0, base + off)], True
+        return p.run(int(seconds * UPDATE_HZ)) + (p.notes,)
+    pcm, ended, notes = played(EFFECT_LOOP)
+    if not ended:                                # (longer than that, or without an end?)
+        longer, ended, notes = played(EFFECT_LONGEST)
+        pcm = longer if ended else pcm
+    _need(notes and len(pcm) and abs(pcm).max() >= 1, "sequence %d of %s plays no note" % (i, archive))
+    out = pcm.sum(axis=1)
+    if not ended:
+        k = min(len(out), int(EFFECT_FADE * rate))
+        out[len(out) - k:] *= [1 - j / k for j in range(k)]
+    return out, ended

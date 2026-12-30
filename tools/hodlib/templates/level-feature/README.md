@@ -6,8 +6,7 @@ reference (Enhanced Level Editor Features is the worked example).
 
 | File | What it is |
 | --- | --- |
-| `hodmod.json` | The manifest; `behaviour.collision_shapes` lists three shapes (a half block, a one-way ledge, a pool edge). Keys starting with `_` are notes. |
-| `files/behaviour/main.lua` | A script that only logs; replace it when you want behaviour. |
+| `hodmod.json` | The manifest (format 2); `levels.collision_shapes` lists three shapes (a half block, a one-way ledge, a pool edge). Keys starting with `_` are notes. |
 | `luals/hod_api.lua`, `.luarc.json` | Editor autocomplete for `hod.*` (below). |
 
 ## Make it a mod and use it
@@ -17,10 +16,15 @@ hodtools pack {{id}}
 hodtools check {{id}}/{{id}}.hodmod
 ```
 
-Add the `.hodmod` in the Mod Loader and turn it on. The Level Editor's collision list then shows a "Shapes: {{title}}"
+`hodtools` is `HoD Editor Files\tools\hodtools.exe` in the unzipped HoD Tools package.
+
+In the Mod Loader's **Mods** list click **Add…** and pick the `.hodmod`, then **◀** and **Install**.
+The Level Editor's collision list then shows a "Shapes: {{title}}"
 group. A level that paints one of the shapes needs this mod (by `uuid`) to start: keep the `uuid` and the shape ids
 once levels use them. Change `rects` (or use a `mask` of 16 strings) to draw other bodies; the Mod Loader's rules
-(a body within 4 rows of a half, 64 shapes, ids unique) are in 10.5. Needs a HoD proxy with `hodkinds`.
+(a body within 4 rows of a half, ids unique) are in 10.5. It runs on OpenHoD.
+
+Want a script too? Add `"scripts": [{"id": "main", "lua": "files/main.lua"}]` and the file.
 
 ## Autocomplete (VS Code)
 

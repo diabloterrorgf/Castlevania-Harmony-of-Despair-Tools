@@ -51,10 +51,10 @@ def stage_list(name=None):
         mgr = r32(STAGE_MANAGER)
         begin, end = r32(mgr + 0xCC), r32(mgr + 0xD0)
         out = []
-        for i in range(min((end - begin) // 4, 128)):
-            e = r32(begin + 4 * i)
-            name = read_guest(k32, h, r32(e + 0x10), 32).split(b"\0")[0].decode("latin-1")
-            out.append((r32(e), name))
+        for a in range(begin, end if begin else 0, 4):   # (as many as the game lists)
+            e = r32(a)
+            name = read_guest(k32, h, r32(e + 0x10), 32).split(b"\0")[0].decode("latin-1") if e else ""
+            out.append((r32(e) if e else 0, name))
         return out
     finally:
         k32.CloseHandle(h)
@@ -66,6 +66,9 @@ def select_stage(stage=None, chapter=None):
     entries = stage_list()
     for i, (ch, name) in enumerate(entries):
         if (stage and name == stage) or (not stage and ch == chapter):
+            if i > 255:
+                raise SystemExit("stage %s is at position %d of the list: the lobby's choice is one byte (OpenHoD: "
+                                 "stage.play of the game API starts it)" % (name, i))
             write_guest(SELECTED_STAGE, bytes([i]))
             return i, ch
     raise SystemExit("stage %s / chapter %s is not installed: %s" % (stage, chapter, entries))
@@ -114,7 +117,7 @@ MSGBOX = 0x8291D8EC   # *(MSGBOX) + 40 == -2 while a message box is open (the sa
 
 
 def msgbox_open(read=None):
-    """True while a game message box is open (the "create save" box on a profile-less copy is one). `read` is a
+    """True while a game message box is open (the "create save" box on a profile-less fork copy is one). `read` is a
     test seam: read(guest, length) -> bytes; by default the running game's memory."""
     if read is None:
         def read(guest, length):
@@ -142,17 +145,22 @@ CHARACTER_RECORD = 808
 
 
 def character_ids():
-    """The character ids the running game lists, in its order; None when the list can't be read (not built yet)."""
+    """The character ids the running game lists, in its order; None when the list can't be read (not built yet). Any
+    count and any id: an OpenHoD build lists every installed character, mod characters from id 0x120 up."""
     k32, h = open_process(find_pid())
     try:
         r32 = lambda a: int.from_bytes(read_guest(k32, h, a, 4), "big")  # noqa: E731
         obj = r32(CHARACTER_TABLE)
         begin, end = r32(obj + 4), r32(obj + 8)
-        n, rest = divmod(end - begin, CHARACTER_RECORD)
-        if not obj or rest or not 1 <= n <= 32:
+        if not obj or not 0 < begin < end or (end - begin) % CHARACTER_RECORD:
             return None
-        ids = [r32(begin + CHARACTER_RECORD * i) for i in range(n)]
-        return ids if all(1 <= i <= 64 for i in ids) else None
+        ids = {}   # (in order; an empty or a repeated record: not built yet)
+        for a in range(begin, end, CHARACTER_RECORD):
+            cid = r32(a)
+            if not cid or cid in ids:
+                return None
+            ids[cid] = True
+        return list(ids)
     except (OSError, ValueError, TypeError):
         return None
     finally:
@@ -175,6 +183,9 @@ def set_character(number):
     if cid not in ids:
         raise CharacterMissing("%s is not in this game (that character's pack is not installed)" % CHARACTERS[number])
     pos = ids.index(cid)
+    if pos > 255:
+        raise CharacterMissing("%s is at position %d of the game's list: the lobby's choice is one byte (OpenHoD: "
+                               "stage.play of the game API starts it)" % (CHARACTERS[number], pos))
     write_guest(CHARACTER, bytes([pos, cid]))
     write_guest(PLAYER_CHARACTER, bytes([cid]))
 

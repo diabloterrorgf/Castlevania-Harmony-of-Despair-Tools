@@ -1,0 +1,6 @@
+# Stretches of the game's bytes in files we publish that were looked at and are no copy of its work: BYTES FILE   why (gamescan.py, publish_snapshot.py).
+# A longer stretch in the same file is refused again.
+1025 recomps/hodfork/rexglue-sdk/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp   the Unicode table of capital letters (from Xenia); every Xbox program has it
+256 recomps/hodfork/HarmonyRecomp-sdk/src/hod/tests/test_dlcnet_death_dokugan.cpp   64 numbers (speeds, times) the test needs beside the port
+146 recomps/hodfork/HarmonyRecomp-sdk/src/hod/tests/test_scriptenemy_shotgame.cpp   addresses of 36 of the game's functions, in the order of its table
+195 examples/levels/Long Rampart Example.json   counting by eights (256, 264, 272 ...), the places of its walls; a sound of the game has the same row

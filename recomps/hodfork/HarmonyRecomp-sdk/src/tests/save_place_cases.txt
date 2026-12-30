@@ -1,0 +1,71 @@
+# Where the saves go (src/save_place.h). Run by src/tests/test_save_place.cpp and by HoD Tools' tools/hodlib/test_saveplace.py,
+# which has the same rule: a change here goes into both repositories.
+#   harmony.save_location ("-": not in the file) | what is there | the folder | why
+# What is there: own / old: a save of OpenHoD / of another build; dlc: an installed package; junk: any other file; empty: an
+# empty folder; file: a file in the folder's place, so nothing can be written there. "user" is <exe folder>/user, "docs" the
+# folder in Documents (OpenHoD Saves), "middocs" the one of the test builds of December 2026 (OpenHoD), "olddocs" the one under its name up to 2026-12 (src/names.h SaveFolderIn: used while only it holds something; the
+# game then copies it to the new name). ran: this copy was started before. nodocs: this PC has no Documents folder.
+# The folder: user, docs, olddocs, or a path from the exe's folder.
+-         |                             | user      | beside
+-         | docs:old                    | user      | beside
+-         | docs:dlc                    | user      | beside
+-         | docs:own                    | docs      | kept
+-         | docs:own user:empty         | docs      | kept
+-         | docs:own user:junk          | user      | beside
+-         | docs:own user:own           | user      | beside
+-         | docs:old user:old           | user      | beside
+-         | docs:old ran                | docs      | kept
+-         | docs:dlc ran                | docs      | kept
+-         | docs:junk ran               | user      | beside
+-         | ran                         | user      | beside
+-         | nodocs                      | user      | beside
+-         | user:file                   | docs      | notwritable
+-         | user:file docs:old          | docs      | notwritable
+-         | user:file nodocs            | user      | beside
+install   |                             | user      | named
+install   | docs:own ran                | user      | named
+install   | user:file                   | docs      | notwritable
+install   | user:file nodocs            | user      | named
+-         | olddocs:own                 | olddocs   | kept
+-         | olddocs:own docs:own        | docs      | kept
+-         | olddocs:own docs:empty      | olddocs   | kept
+-         | olddocs:own docs:junk       | olddocs   | kept
+documents | olddocs:own docs:junk       | olddocs   | named
+-         | middocs:own                 | middocs   | kept
+documents | middocs:own olddocs:own     | middocs   | named
+documents | middocs:own docs:own        | docs      | named
+documents | middocs:junk olddocs:own    | olddocs   | named
+documents | middocs:junk                | docs      | named
+-         | olddocs:own docs:old        | user      | beside
+-         | olddocs:old                 | user      | beside
+-         | olddocs:dlc ran             | olddocs   | kept
+-         | olddocs:old user:file       | olddocs   | notwritable
+-         | olddocs:own user:own        | user      | beside
+install   | olddocs:own ran             | user      | named
+install   | olddocs:old olddocs:note    | olddocs   | kept
+documents | olddocs:old                 | olddocs   | named
+documents | olddocs:empty               | docs      | named
+documents |                             | docs      | named
+documents | user:own                    | docs      | named
+documents | nodocs                      | user      | named
+saves     | docs:own                    | saves     | named
+user      | user:file                   | docs      | notwritable
+..        | docs:own                    | ..        | named
+# note: the game's note in Documents that this copy could not write beside itself (its folder was moved since); othernote: the
+# same from another copy that is still there and can be written now; lockednote: from one that still can't be written.
+-         | docs:old docs:note          | docs      | kept
+install   | docs:old docs:note          | docs      | kept
+install   | docs:own docs:note          | docs      | kept
+install   | docs:old docs:note user:old | user      | named
+install   | docs:old docs:note user:dlc  | docs      | kept
+-         | docs:own user:dlc           | docs      | kept
+-         | docs:old user:dlc           | user      | beside
+-         | docs:old user:dlc ran       | user      | beside
+-         | olddocs:old user:dlc ran    | user      | beside
+install   | docs:note                   | user      | named
+install   | docs:old docs:othernote     | user      | named
+install   | docs:old docs:note user:file | docs     | notwritable
+Install   | docs:own                    | user      | named
+Documents |                             | docs      | named
+install   | docs:old docs:lockednote    | docs      | kept
+install   | docs:old docs:lockednote user:old | user | named

@@ -4,17 +4,17 @@
 
 Nuitka turns the Python into C and builds it with this machine's compiler (Visual Studio's on Windows, gcc on
 Linux); numpy, Pillow, pefile and Tk come along, so a player needs no Python. The program downloads nothing by itself:
-only the Enemy Maker's "Set up clone building" (Wrexxial's release assets, Microsoft's C++ components) and the level
-editor's SoundFonts for MIDI music (from a fixed catalogue, each checked against its SHA-256) fetch files, each after
-the player asked for it or said yes. Those downloads use urllib over HTTPS: Nuitka follows urllib's import of ssl, so
+what it can fetch (the level editor's SoundFonts for MIDI music, FFmpeg, Microsoft's XACT, Steamless, updates of mods) comes only
+after the player asked for it. Those downloads use urllib over HTTPS: Nuitka follows urllib's import of ssl, so
 _ssl.pyd and OpenSSL's libssl/libcrypto come along, and ssl.create_default_context() checks certificates against the
 Windows certificate store (no certifi needed; checked 2026-11-14 with a program built with these options). Nuitka is
 not allowed to download anything either: a missing compiler stops the build with a message.
 
 The result is <out>/tools/: hodtools(.exe), its libraries and the two pages. make_package.py puts it into
 "HoD Editor Files\\tools", where every path the tools use works as in this checkout (the library, projects and
-loader data are found from there). The Windows build is also the one Proton/Wine runs on Linux; a native Linux build
-is made the same way on a Linux machine.
+loader data are found from there). The Windows build is also the one Proton/Wine runs on Linux. A native Linux build
+is made the same way on a Linux machine (tools/recompfork/linux_build.sh package, then tools/make_linux_package.py),
+without what only works on Windows: Game-sense, the HoD proxy, the mod test programs.
 """
 import argparse
 import json
@@ -31,7 +31,7 @@ ROOT = os.path.dirname(TOOLS)
 # Game-sense (tools/hodsense, command "hodsense"): plain top-level modules that import each other by name. They are found
 # through PYTHONPATH below; their data folder ships as files (DATA) and vgamepad (the pad daemon's ViGEm client) with its
 # ViGEmClient.dll. hodsense.local.json (this PC's settings), shots/, runs/ and the item-name cache never ship.
-HODSENSE_MODULES = ["hodsense", "ctrlmem", "winshot", "paddaemon", "hs_act", "hs_hits", "hs_menu", "hs_multi", "hs_nav", "hs_run",
+HODSENSE_MODULES = ["hodsense", "ctrlmem", "winshot", "paddaemon", "softpad", "hs_act", "hs_hits", "hs_menu", "hs_multi", "hs_nav", "hs_run",
                     "hs_save", "hs_scene", "hs_setup", "hs_sound", "hs_status", "hs_stage", "hs_play", "hs_audio", "hs_ride", "hs_shots", "hs_pixels"]
 HODSENSE_LOCAL = ("hodsense.local.json", "item_names.json", "selftest_overlay.png", ".last_menu_press")   # (+ shots/, runs/)
 MODULES = ["start", "play_chapter", "extract_library", "extract_portraits", "extract_sprites", "extract_gimmick_sprites",
@@ -43,10 +43,12 @@ PACKAGES = ["hodlib", "editor", "modloader", "charhost"]   # (charhost: characte
 # Dana's ported mods' compiled module code (tools/nathanmodule, tools/cotmmodule: proxyrelease.DANA_PACKAGES) is never
 # compiled in or shipped (user, 2026-12-01: no compiled Dana mods in a release). Nuitka is told not to follow them (the
 # hodlib test modules import them), and the build's module list is checked (main(), and make_package.py again).
+sys.path.insert(0, TOOLS)   # (python -I leaves the script's folder out)
 from hodlib.proxyrelease import DANA_PACKAGES as LEFT_OUT  # noqa: E402
 DATA = [("editor/static", "editor/static"), ("modloader/static", "modloader/static"), ("modloader/mods", "modloader/mods"),
         ("enemyai", "enemyai"),   # (the AI engine's sources: compiled into clone modules when they are built)
         ("hodlib/ai_originals", "hodlib/ai_originals"),   # (the official enemies' AI written down, read by aioriginals.py)
+        ("hodlib/enemy_examples", "hodlib/enemy_examples"), ("hodlib/level_examples", "hodlib/level_examples"),   # (scriptwords.py)
         ("hodlib/ai_placement", "hodlib/ai_placement"),   # (the base-game AI placement settings, enemyai.placement_table)
         ("hodlib/fsb5", "hodlib/fsb5"),   # (FMOD's Vorbis setup headers, python-fsb5's MIT table: fsb5vorbis.py)
         ("hodlib/rom_art", "hodlib/rom_art"),   # (the canned ROM recipes' tables, resrecipes.canned: built-in mods' art;
@@ -55,17 +57,26 @@ DATA = [("editor/static", "editor/static"), ("modloader/static", "modloader/stat
         ("charhost/moves", "charhost/moves"),   # (Build a character's scripted move library, charhost/movelib.py; its
         #                                        offline/ test bench is left out below)
         ("hodlib/rom_enemies", "hodlib/rom_enemies"),   # (the Enemy Maker's "From a ROM..." enemy tables, enemymaker.py)
+        ("hodlib/enemy_import", "hodlib/enemy_import"),   # (Enemy Import's behaviours and where their numbers stand, enemyimport.py)
         ("hodsense/data", "hodsense/data"),   # (Game-sense's learned menus and reach: tracked files only, NO_DATA)
         ("hodlib/templates", "hodlib/templates"),   # (hodtools new: the mod skeletons, hodlib/modnew.py; _common/luarc.json
         #                                           is written out as .luarc.json)
         ("hodlib/luals", "hodlib/luals"),   # (hod.* editor autocomplete, made by hodlib/luals_gen.py; copied into new mods)
         ("enemyhost", "enemyhost")]   # (the enemy module template catalogue, read by hodlib/behaviourmod.py: spec v0.30)
-DATA_FILES = [("hodlib/game_sound_ids.txt", "hodlib/game_sound_ids.txt"),   # (single data files: gamesounds.IDS_FILE,
+DATA_FILES = [("hodlib/game_sound_marks.txt", "hodlib/game_sound_marks.txt"),   # (single data files: soundnames.MARKS_FILE,
               ("hodlib/charviewer_states.json", "hodlib/charviewer_states.json"),   # charviewer.STATES_FILE,
               ("charhost/romchar_roles.json", "charhost/romchar_roles.json"),   # romchar.ROLES_FILE,
               ("hodlib/hod_names.json", "hodlib/hod_names.json"),   # luanames.NAMES_FILE (the hod.* typo check),
+              ("hodlib/game_names.json", "hodlib/game_names.json"),   # gamenames.FILE (the game: names of mods),
+              ("hodlib/enemy_calls.json", "hodlib/enemy_calls.json"),   # luaenemy.CALLS_FILE (a script enemy's calls),
+              ("hodlib/things.lua", "hodlib/things.lua"),   # things.SCRIPT (a level's own things),
+              ("hodlib/game_pictures.json", "hodlib/game_pictures.json"),   # gamelinks.ORIGINALS (the game's stage pictures),
+              ("hodlib/dlc_opds.json", "hodlib/dlc_opds.json"),   # dlccopies.OPDS (copies of DLC enemies),
+              ("hodlib/ai_animations.json", "hodlib/ai_animations.json"),   # enemylua.ANIMS_FILE,
+              ("hodlib/game_texts.json", "hodlib/game_texts.json"),   # gamenames.TEXT_FILE (their game:text/ names),
               ("hodlib/fsb5/vorbis_headers.bin", "hodlib/fsb5/vorbis_headers.bin"),
-              ("hodsense/README.md", "hodsense/README.md"), ("hodsense/KITS.md", "hodsense/KITS.md")]   # fsb5vorbis.TABLE_FILE: a
+              ("hodsense/README.md", "hodsense/README.md"), ("hodsense/KITS.md", "hodsense/KITS.md"),
+              ("hodsense/KIT_GUIDE.md", "hodsense/KIT_GUIDE.md")]   # fsb5vorbis.TABLE_FILE: a
 #   .bin, which Nuitka's --include-data-dir leaves out by itself, so it is named here)
 NO_DATA = ["editor/static/tests/*", "hodlib/rom_art/*.png", "charhost/moves/offline/*"] + [
     "hodsense/data/" + f for f in ("item_names.json", "selftest_overlay.png", ".last_menu_press")] + [
@@ -267,6 +278,63 @@ def compiled_modules(report):
     return names
 
 
+def build_helpers(a):
+    """Windows' native helper programs into tools/bin (a: main's arguments)."""
+    # Native helpers (Nuitka leaves exe/dll files out of data dirs): the XEX unpacker and the HoD proxy for cloned
+    # enemies (hodlib/enemyclone.py, hodlib/enemyproxy.py look for them in tools/bin), built fresh from their sources.
+    if subprocess.call(["cmd", "/c", os.path.join(TOOLS, "hodxex", "build.cmd")], cwd=TOOLS, stdin=subprocess.DEVNULL):
+        raise SystemExit("tools/hodxex/build.cmd failed")
+    build_proxy(a.rebuild_proxy)
+    build_wamr_tools(a.wamrc)   # (the compiled WASM tier's tools: tools/bin/wamr, next to the proxy that loads their .aot)
+    from hodlib import helperprog, modtest
+    try:   # (each with the hash of its sources beside it)
+        helperprog.build(os.path.join(TOOLS, "bin", "luacheck", "hodluac.exe"), helperprog.luacheck(),
+                         ["cmd", "/c", os.path.join(TOOLS, "luacheck", "build.cmd")], cwd=TOOLS)
+    except helperprog.BuildError as e:
+        raise SystemExit("tools/luacheck/build.cmd failed: %s" % e)   # (tools/bin/luacheck/hodluac.exe: the Lua check at Add)
+    try:
+        helperprog.build(modtest.RUNNER, modtest.sources(1), ["cmd", "/c", modtest.BUILD], cwd=TOOLS)
+    except helperprog.BuildError as e:
+        raise SystemExit("tools/hodmodtest/build.cmd failed: %s" % e)   # (tools/bin/hodmodtest/hodmod_test.exe: hodtools test)
+    # hodmod_test2.exe: hodtools test for behaviour API 2, from the OpenHoD checkout
+    if not os.path.isdir(os.path.join(modtest.FORK_TREE, "src", "hod", "behaviour")):   # (no checkout: api 1 only)
+        print("warning: no OpenHoD checkout at %s: the release has no hodmod_test2.exe (hodtools test for behaviour"
+              " API 2)" % modtest.FORK_TREE)
+        if os.path.isfile(modtest.RUNNER2):   # (an older one from another day: not shipped as if current)
+            os.remove(modtest.RUNNER2)
+    else:
+        try:
+            helperprog.build(modtest.RUNNER2, modtest.sources(2),
+                             ["cmd", "/c", "call", modtest.BUILD, os.path.dirname(modtest.RUNNER2), modtest.FORK_TREE], cwd=TOOLS)
+        except helperprog.BuildError as e:
+            raise SystemExit("tools/hodmodtest/build.cmd with OpenHoD's engine (%s) failed: %s" % (modtest.FORK_TREE, e))
+    from hodlib import enemyrun   # (hodenemy_run.exe: a script enemy's preview, with the engine OpenHoD is built from)
+    if not os.path.isdir(os.path.join(enemyrun.FORK_TREE, "src", "hod", "behaviour")):
+        print("warning: no OpenHoD checkout at %s: the release has no hodenemy_run.exe (the preview of enemies' Lua scripts)" % enemyrun.FORK_TREE)
+        if os.path.isfile(enemyrun.EXE):
+            os.remove(enemyrun.EXE)
+    else:
+        try:
+            helperprog.build(enemyrun.EXE, enemyrun.sources(enemyrun.FORK_TREE),
+                             ["cmd", "/c", "call", enemyrun.BUILD, enemyrun.FORK_TREE, os.path.dirname(enemyrun.EXE)], cwd=TOOLS)
+        except helperprog.BuildError as e:
+            raise SystemExit("tools/enemyrun/build.cmd with OpenHoD's headers (%s) failed: %s" % (enemyrun.FORK_TREE, e))
+
+
+def capstone_library():
+    """(capstone's native library, its file name in capstone/lib): Nuitka leaves it behind; capstone looks for it there."""
+    import capstone
+    here = os.path.join(os.path.dirname(capstone.__file__), "lib")
+    if os.name == "nt":
+        return os.path.join(here, "capstone.dll"), "capstone.dll"
+    import glob   # (a pip package brings its own; Ubuntu's package uses the system's)
+    for pattern in (os.path.join(here, "libcapstone.so*"), "/usr/lib/*/libcapstone.so.[0-9]*"):
+        found = sorted(glob.glob(pattern))
+        if found:
+            return os.path.realpath(found[0]), os.path.basename(found[0])
+    raise SystemExit("capstone's library was not found (apt package python3-capstone)")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(ROOT, "work", "exe"))
@@ -278,7 +346,8 @@ def main():
     ap.add_argument("--wamrc", help="the wamrc.exe to ship in tools/bin/wamr (default: work/wamr_build_%s/wamrc.exe, "
                     "built by tools/hodproxy/behaviour/wamr/build_wamrc.cmd)" % WAMR_VERSION)
     a = ap.parse_args()
-    if not find_wamrc(a.wamrc) or not os.path.isfile(find_wamrc(a.wamrc)):   # (before the long compile; checked fully later)
+    windows = os.name == "nt"
+    if windows and (not find_wamrc(a.wamrc) or not os.path.isfile(find_wamrc(a.wamrc))):   # (before the long compile; checked fully later)
         raise SystemExit("wamrc.exe not found (work/wamr_build_%s/wamrc.exe): build it with "
                          "tools/hodproxy/behaviour/wamr/build_wamrc.cmd, or pass --wamrc <path>" % WAMR_VERSION)
     build = os.path.join(a.out, "build")
@@ -287,7 +356,6 @@ def main():
            "--jobs=%d" % a.jobs, "--nofollow-import-to=tkinter", "--report=" + os.path.join(build, REPORT),
            "--nofollow-import-to=*.tests", "--python-flag=no_site"] + ["--noinclude-data-files=" + p for p in NO_DATA] + [
            "--nofollow-import-to=" + p for p in LEFT_OUT]   # (hodlib.scratch, enemies made from scratch: shipped since 0.3.0)
-    sys.path.insert(0, TOOLS)
     from hodlib.version import NAME, NUMERIC, VERSION
     if os.name == "nt":
         cmd += ["--msvc=latest", "--windows-console-mode=force", "--company-name=HoD Map Editor",
@@ -300,22 +368,26 @@ def main():
     # capstone (and its capstone.dll in capstone/lib): enemies made from scratch check their compiled code with it
     # (hodlib/scratch/ppcasm.check_subset imports it inside a function, which Nuitka does not follow by itself)
     cmd.append("--include-package=capstone")
-    import vgamepad   # (Game-sense's pad daemon: the ViGEm client and its x64 library, which Nuitka leaves behind)
-    vg_dir = os.path.dirname(vgamepad.__file__)
-    # (never the ViGEmBus driver installers in vgamepad/win/vigem/install: players install the driver themselves)
-    cmd += ["--include-package=vgamepad", "--noinclude-data-files=vgamepad/win/vigem/install/*", "--include-data-files=%s=vgamepad/win/vigem/client/x64/ViGEmClient.dll" %
-            os.path.join(vg_dir, "win", "vigem", "client", "x64", "ViGEmClient.dll"),
-            "--include-data-files=%s=hodsense/vgamepad-LICENSE.txt" % os.path.join(
-                os.path.dirname(vg_dir), "vgamepad-%s.dist-info" % vgamepad_version(), "licenses", "LICENSE")]
-    import capstone   # (its native library, which Nuitka leaves behind: put where capstone looks, capstone/lib)
-    cmd.append("--include-data-files=%s=capstone/lib/capstone.dll" % os.path.join(os.path.dirname(capstone.__file__), "lib", "capstone.dll"))
+    if windows:
+        import vgamepad   # (Game-sense's pad daemon: the ViGEm client and its x64 library, which Nuitka leaves behind)
+        vg_dir = os.path.dirname(vgamepad.__file__)
+        # (never the ViGEmBus driver installers in vgamepad/win/vigem/install: players install the driver themselves)
+        cmd += ["--include-package=vgamepad", "--noinclude-data-files=vgamepad/win/vigem/install/*", "--include-data-files=%s=vgamepad/win/vigem/client/x64/ViGEmClient.dll" %
+                os.path.join(vg_dir, "win", "vigem", "client", "x64", "ViGEmClient.dll"),
+                "--include-data-files=%s=hodsense/vgamepad-LICENSE.txt" % os.path.join(
+                    os.path.dirname(vg_dir), "vgamepad-%s.dist-info" % vgamepad_version(), "licenses", "LICENSE")]
+    cmd.append("--include-data-files=%s=capstone/lib/%s" % capstone_library())
     for m in MODULES:
-        cmd.append("--include-module=" + m)
+        if windows or m not in HODSENSE_MODULES:
+            cmd.append("--include-module=" + m)
     for src, dst in DATA:
-        if os.path.isdir(os.path.join(TOOLS, *src.split("/"))):
+        if (windows or not src.startswith("hodsense/")) and os.path.isdir(os.path.join(TOOLS, *src.split("/"))):
             cmd.append("--include-data-dir=%s=%s" % (os.path.join(TOOLS, *src.split("/")), dst))
     for src, dst in DATA_FILES:
-        cmd.append("--include-data-files=%s=%s" % (os.path.join(TOOLS, *src.split("/")), dst))
+        if windows or not src.startswith("hodsense/"):
+            cmd.append("--include-data-files=%s=%s" % (os.path.join(TOOLS, *src.split("/")), dst))
+    if not windows:   # (Game-sense drives the Windows game; hodtools.py says so)
+        cmd += ["--nofollow-import-to=" + m for m in HODSENSE_MODULES]
     cmd.append(os.path.join(TOOLS, "hodtools.py"))
     print(" ".join('"%s"' % c if " " in c else c for c in cmd), flush=True)
     from hodlib import resrecipes
@@ -324,7 +396,7 @@ def main():
     t0 = time.time()
     # (no "yes" to download prompts: stdin is closed, so a download Nuitka would want stops the build instead)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(
-        [os.path.join(TOOLS, "hodsense")] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])))
+        ([os.path.join(TOOLS, "hodsense")] if windows else []) + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])))
     r = subprocess.call(cmd, cwd=TOOLS, stdin=subprocess.DEVNULL, env=env)   # (PYTHONPATH: Game-sense's modules)
     if r:
         raise SystemExit("Nuitka failed (exit %d)" % r)
@@ -342,17 +414,11 @@ def main():
     if os.path.isdir(out):
         shutil.rmtree(out)
     shutil.move(dist, out)
-    # Native helpers (Nuitka leaves exe/dll files out of data dirs): the XEX unpacker and the HoD proxy for cloned
-    # enemies (hodlib/enemyclone.py, hodlib/enemyproxy.py look for them in tools/bin), built fresh from their sources.
-    if subprocess.call(["cmd", "/c", os.path.join(TOOLS, "hodxex", "build.cmd")], cwd=TOOLS, stdin=subprocess.DEVNULL):
-        raise SystemExit("tools/hodxex/build.cmd failed")
-    build_proxy(a.rebuild_proxy)
-    build_wamr_tools(a.wamrc)   # (the compiled WASM tier's tools: tools/bin/wamr, next to the proxy that loads their .aot)
-    if subprocess.call(["cmd", "/c", os.path.join(TOOLS, "luacheck", "build.cmd")], cwd=TOOLS, stdin=subprocess.DEVNULL):
-        raise SystemExit("tools/luacheck/build.cmd failed")   # (tools/bin/luacheck/hodluac.exe: the Lua check at Add)
-    if subprocess.call(["cmd", "/c", os.path.join(TOOLS, "hodmodtest", "build.cmd")], cwd=TOOLS, stdin=subprocess.DEVNULL):
-        raise SystemExit("tools/hodmodtest/build.cmd failed")   # (tools/bin/hodmodtest/hodmod_test.exe: hodtools test)
-    shutil.copytree(os.path.join(TOOLS, "bin"), os.path.join(out, "bin"), ignore=shutil.ignore_patterns(PROXY_STAMP))
+    if windows:
+        build_helpers(a)
+    elif subprocess.call(["bash", os.path.join(TOOLS, "build_linux_helpers.sh")], cwd=TOOLS, stdin=subprocess.DEVNULL):
+        raise SystemExit("tools/build_linux_helpers.sh failed")
+    shutil.copytree(os.path.join(TOOLS, "bin"), os.path.join(out, "bin"), ignore=shutil.ignore_patterns("*.sources", "*.lock", "hsrec"))   # (hsrec: Game-sense's recorder, ours)
     with open(os.path.join(out, STAMP), "w") as f:
         json.dump(stamp, f)
     with open(os.path.join(out, resrecipes.CODE_HASH_FILE), "w") as f:   # (shipped: resrecipes.code_hash reads it)

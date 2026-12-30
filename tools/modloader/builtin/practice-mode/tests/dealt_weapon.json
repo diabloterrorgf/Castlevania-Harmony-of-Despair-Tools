@@ -1,0 +1,18 @@
+{
+ "name": "dealt: a weapon's hit counts, another's hit doesn't",
+ "steps": [
+  {"event": "update"},
+  {"event": "hurt", "of": 1, "by": 1, "amount": 25},
+  {"event": "hurt", "of": 2, "amount": 7},
+  {"event": "hit", "of": 1, "hp_lost": 25},
+  {"event": "hit", "of": 2, "hp_lost": 7},
+  {"event": "update", "expect": {"log": ["dealt\t25"], "no_log": ["dealt\t7"]}},
+  {"event": "hit", "of": 3, "hp_lost": 12, "direct": 1},
+  {"event": "update", "expect": {"log": ["dealt\t12"]}},
+  {"event": "hurt", "of": 1, "by": 1, "amount": 9},
+  {"event": "update", "repeat": 4},
+  {"event": "hurt", "of": 1, "amount": 5},
+  {"event": "hit", "of": 1, "hp_lost": 5},
+  {"event": "update", "expect": {"no_log": ["dealt"]}}
+ ]
+}

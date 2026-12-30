@@ -15,7 +15,7 @@ holds them; "layer" "normal" or "hard" when the row is for one difficulty only, 
 made from scratch, whose record name is given at install: the row then matches by position). A level with rows needs Enhanced Level Editor Features (MOD_ID), which turns the engine kinds on; at each Start
 the Mod Loader writes HOD_FEATURE_DATA\\kinds\\boss_rules.txt from the installed chapters (text()).
 
-Enemy-switch groups (docs/research/ENEMY_GATES.md): "gates": [1-255, ...] on an enemy placement puts it in those groups;
+Enemy-switch groups (docs/research/ENEMY_GATES.md): "gates": [1, ...] (toolcaps "gate_id" the highest) on an enemy placement puts it in those groups;
 an enemySwitch gimmick whose params word 1 is GATE_MAGIC | id (the editor's "Watches: group id") fires the gimmicks
 linked under it once every placement of its group is beaten, instead of watching the nearest enemy. Rows
 {"kind": "gate", "x", "y", "name", "gate": id, "layer"?}; a file with them starts "kinds 2" and needs a proxy with
@@ -26,23 +26,31 @@ makes it the stage's boss whatever enemy it is: a Target tag, must be beaten, an
 its HP is set (boss HP and attack scaling, the boss slot) plus the boss music when a player reaches it, faded when every
 stage boss is beaten. Rows {"kind": "boss", "x", "y", "name", "layer"?}; a file with them starts "kinds 3" and needs a
 proxy with BOSS_MARK (text(..., boss=False) writes them as a tag row and a need row for an older proxy).
+
+Camera intro off (MULTI_BOSS.md §5 "Camera intro off"): "boss_intro": false on a Stage boss (the editor's "Camera intro"
+box, on unless it says false) takes his Target and his camera pan at the stage start away and nothing else. His row
+carries "intro": False and goes out as "bossnopan" for an OpenHoD build whose stamp lists INTRO_FEATURE; any other game
+gets the plain boss row, so its camera still visits him.
 """
 import json
 import os
 import re
 
+from . import toolcaps
+from .stage import MAX_X_WORD, MAX_Y_WORD, y_px
+
 MOD_ID = "collision-shapes"   # (Enhanced Level Editor Features: its engine kinds; the proxy row "boss-rules")
 HUB_ID = "boss-rules"
 FILE = "boss_rules.txt"
-MAX_ROWS = 256                # (the proxy's table, all stages together)
 NAME_RE = re.compile(r"^[\x21-\x7e]{1,16}\Z")   # (an enemy record's 16-byte name, no spaces; "*" any name)
 LAYERS = {"normal": ":n", "hard": ":h"}   # (a row for one difficulty: the kind file's kind suffix)
 STAGE_RE = re.compile(r"^[A-Za-z0-9_]{1,31}\Z")
-GATE_MAGIC = 0x45470000       # (enemySwitch params word 1: "EG" << 16 | group id 1-255; bossrules.h kGateMagic)
-MAX_GATE = 255
+GATE_MAGIC = 0x45470000       # (enemySwitch params word 1: "EG" << 16 | group id; bossrules.h kGateMagic)
+MAX_GATE = 0xFFFF             # (the id's 16 bits; a game may take fewer: toolcaps "gate_id", text())
 GATES_MARK = b"hodgates 1"    # (a proxy that runs gate rows and switched mirror tags: bossrules.h kGatesMark)
 BOSS_MARK = b"hodboss 1"      # (a proxy that runs boss rows, "kinds 3": bossrules.h kBossMark; also kinds.BOSS_MARK)
 KINDS = ("tag", "need", "gate", "boss")
+INTRO_FEATURE = "boss-intro-off"   # (an OpenHoD stamp's feature: "bossnopan" rows, levelrules/intropan.h)
 BIG_HP = 16777216             # (the game keeps HP as a float: above this it loses whole points)
 
 
@@ -51,27 +59,30 @@ def _int(v):
 
 
 def clean_rows(v):
-    """Rows cleaned: [{"kind", "x", "y", "name", "layer"?}], each once, at most MAX_ROWS; bad rows left out."""
-    out, seen = [], set()
+    """Rows cleaned: [{"kind", "x", "y", "name", "layer"?, "intro"?}], each once; bad rows left out, none for their
+    number (the game's table: text()). "intro": False only on a boss row; of two rows for one placement the camera's
+    visit stays."""
+    out, seen = [], {}
     for r in v if isinstance(v, list) else []:
         if not isinstance(r, dict) or r.get("kind") not in KINDS or not NAME_RE.match(str(r.get("name") or "")):
             continue
         gate = r.get("gate") if r["kind"] == "gate" else None
         if r["kind"] == "gate" and not (_int(gate) and 1 <= gate <= MAX_GATE):
             continue
-        if not (_int(r.get("x")) and _int(r.get("y")) and 0 <= r["x"] <= 0xFFFF and 0 <= r["y"] <= 0xFFFF):
+        if not (_int(r.get("x")) and _int(r.get("y")) and 0 <= r["x"] <= MAX_X_WORD and 0 <= r["y"] <= MAX_Y_WORD):
             continue
         layer = r.get("layer")
         if layer is not None and layer not in LAYERS:
             continue
         k = (r["kind"], r["x"], r["y"], r["name"], layer, gate)
+        off = r["kind"] == "boss" and r.get("intro") is False
         if k in seen:
+            if not off:
+                seen[k].pop("intro", None)
             continue
-        seen.add(k)
-        out.append(dict({"kind": r["kind"], "x": r["x"], "y": r["y"], "name": r["name"]}, **({"gate": gate} if gate else {}),
-                        **({"layer": layer} if layer else {})))
-        if len(out) >= MAX_ROWS:
-            break
+        seen[k] = dict({"kind": r["kind"], "x": r["x"], "y": r["y"], "name": r["name"]}, **({"gate": gate} if gate else {}),
+                       **({"layer": layer} if layer else {}), **({"intro": False} if off else {}))
+        out.append(seen[k])
     return out
 
 
@@ -84,7 +95,8 @@ def _layer_rows(layer):
         if isinstance(name, str) and name.startswith("@"):   # (made from scratch: named at install, matched by position)
             name = "*"
         if e.get("boss") is True:   # (the "Stage boss" box: tag + need + music + the boss byte, one row)
-            rows.append({"kind": "boss", "x": e.get("x"), "y": e.get("y"), "name": name})
+            rows.append(dict({"kind": "boss", "x": e.get("x"), "y": e.get("y"), "name": name},
+                             **({"intro": False} if e.get("boss_intro") is False else {})))
         else:
             for flag, kind in (("boss_tag", "tag"), ("boss_need", "need")):
                 if e.get(flag) is True:
@@ -143,7 +155,7 @@ def gated_needs(project):
             need = isinstance(e, dict) and (e.get("boss_need") or e.get("boss") is True)
             if need and _int(e.get("y")) and (e["y"] & 0xC000) in (0x4000, 0x8000):
                 out.append("%s at (%s, %s) must be beaten but is placed only in %s: the stage would never clear in %s"
-                           % (e.get("name"), e.get("x"), e.get("y") & 0x3FFF,
+                           % (e.get("name"), e.get("x"), y_px(e["y"]),
                               *(("co-op", "solo") if e["y"] & 0xC000 == 0x4000 else ("solo", "co-op"))))
     return out
 
@@ -169,6 +181,24 @@ def problems(project):
     return out
 
 
+def package_note(folder):
+    """The file that holds an installed package's rows: a chapter's mod.json (HoDMod_NN), the level as built of an
+    editor install or Play copy (HoDEditor_NN, editor_project.json); None for any other folder."""
+    d = os.path.basename(os.path.normpath(folder))
+    name = "mod.json" if d.startswith("HoDMod_") else "editor_project.json" if d.startswith("HoDEditor_") else None
+    return os.path.join(folder, name) if name else None
+
+
+def note_rows(path):
+    """The rows of a package_note() file; [] for none, a missing or a damaged one."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+        return clean_rows(v.get("boss_rules")) if os.path.basename(path) == "mod.json" else project_rows(v)
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+        return []
+
+
 def rows_from_content(content_dir):
     """{stage name: rows} for the installed packages in content_dir: chapters installed by the Mod Loader (HoDMod_NN,
     mod.json "boss_rules") and the level editor's installs and Play copies (HoDEditor_NN, editor_project.json)."""
@@ -182,16 +212,8 @@ def rows_from_content(content_dir):
         full = os.path.join(content_dir, d)
         if d.endswith(".old") or not os.path.isdir(full):
             continue
-        rows = []
-        try:
-            if d.startswith("HoDMod_"):
-                with open(os.path.join(full, "mod.json"), encoding="utf-8") as f:
-                    rows = clean_rows(json.load(f).get("boss_rules"))
-            elif d.startswith("HoDEditor_"):
-                with open(os.path.join(full, "editor_project.json"), encoding="utf-8") as f:
-                    rows = project_rows(json.load(f))
-        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
-            rows = []
+        note = package_note(full)
+        rows = note_rows(note) if note else []
         if rows:
             stage = _stage_of(full)
             if stage and STAGE_RE.match(stage):
@@ -203,20 +225,31 @@ def downgrade(rows):
     """Rows for a proxy without BOSS_MARK: each boss row as a tag row and a need row (no boss music, no boss byte)."""
     out = []
     for r in clean_rows(rows):
-        out += [dict(r, kind="tag"), dict(r, kind="need")] if r["kind"] == "boss" else [r]
+        out += [dict(r, kind="tag"), dict(r, kind="need")] if r["kind"] == "boss" else [r]   # (clean_rows: no "intro")
     return clean_rows(out)
 
 
-def text(stage_rows, boss=True):
-    """The kind file's text for {stage: rows}, or "" with no rows (at most MAX_ROWS in all: the rest left out). With a
+def intro_off(stage_rows):
+    """How many boss rows of {stage: rows} have the camera intro off."""
+    return sum(r.get("intro") is False for rows in stage_rows.values() for r in clean_rows(rows))
+
+
+def text(stage_rows, boss=True, dropped=None, caps=toolcaps.WREX, intro=False):
+    """The kind file's text for {stage: rows}, or "" with no rows (caps: toolcaps.limits of the game: at most its
+    "boss_rows" in all and no group past its "gate_id"; the rest left out and counted in dropped, a dict: {stage:
+    rows}). With a
     gate row it starts "kinds 2" (a proxy without GATES_MARK refuses it), with a boss row "kinds 3" (a proxy without
-    BOSS_MARK refuses it). boss=False: boss rows go out as tag + need rows (downgrade())."""
+    BOSS_MARK refuses it). boss=False: boss rows go out as tag + need rows (downgrade()). intro: the game's build lists
+    INTRO_FEATURE, so a boss row with "intro": False goes out as "bossnopan"; else as any boss row."""
     lines, n = ["kinds 1"], 0
     for stage in sorted(stage_rows):
         for r in (clean_rows if boss else downgrade)(stage_rows[stage]):
-            if n >= MAX_ROWS:
-                break
-            lines.append("%s%s %s %d %d %s%s" % (r["kind"], LAYERS.get(r.get("layer"), ""), stage, r["x"], r["y"], r["name"],
+            if toolcaps.over(n + 1, caps["boss_rows"]) or toolcaps.over(r.get("gate") or 0, caps["gate_id"]):
+                if dropped is not None:
+                    dropped[stage] = dropped.get(stage, 0) + 1
+                continue
+            kind = "bossnopan" if intro and r["kind"] == "boss" and r.get("intro") is False else r["kind"]
+            lines.append("%s%s %s %d %d %s%s" % (kind, LAYERS.get(r.get("layer"), ""), stage, r["x"], r["y"], r["name"],
                                                  " %d" % r["gate"] if r["kind"] == "gate" else ""))
             n += 1
     if any(ln.startswith("boss") for ln in lines[1:]):

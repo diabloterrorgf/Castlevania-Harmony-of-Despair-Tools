@@ -14,6 +14,11 @@ def sections(d):
     return [struct.unpack_from(">II", d, 0x24 + 8 * i) for i in range(n)]
 
 
+def _keys(record, at=0):
+    """How many steps an animation record has (a u16)."""
+    return struct.unpack_from(">H", record, at + 33)[0]
+
+
 def records(d, kind):
     """The frame ("frame") or animation ("anim") records, as bytes."""
     o, s = sections(d)[3 if kind == "frame" else 4]
@@ -24,7 +29,7 @@ def records(d, kind):
         if kind == "frame":
             p += 45 + 8 * d[p + 40] + 22 * struct.unpack_from(">H", d, p + 41)[0]
         else:
-            p += 39 + 21 * d[p + 34]
+            p += 39 + 21 * _keys(d, p)
         out.append(d[start:p])
     if p != o + s:
         raise ValueError("unexpected %s section layout" % kind)
@@ -51,6 +56,25 @@ def append(d, frames, anims):
     return bytes(out)
 
 
+def with_boxes(d, boxes):
+    """The file with other hit boxes in some frames: {frame number: [[x, y, w, h], ...]} from the sprite's origin. The other
+    frames, the animations and everything else stay. ValueError for a frame it hasn't."""
+    frames = records(d, "frame")
+    late = [n for n in boxes if not 0 <= n < len(frames)]
+    if late:
+        raise ValueError("it has no frame %d (its %d frames are counted from 0)" % (min(late), len(frames)))
+    secs = sections(d)
+    (fo, fs), (ao, asz) = secs[3], secs[4]
+    if len(secs) != 5 or fo + fs != ao or ao + asz != len(d) or struct.unpack_from(">I", d, 0x20)[0] != len(d):
+        raise ValueError("unexpected sprite file layout")
+    new = b"".join(frame_with_boxes(f, boxes[n]) if n in boxes else f for n, f in enumerate(frames))
+    out = bytearray(d[:fo + 16] + new + d[ao:])
+    struct.pack_into(">II", out, 0x24 + 8 * 3, fo, 16 + len(new))
+    struct.pack_into(">II", out, 0x24 + 8 * 4, fo + 16 + len(new), asz)
+    struct.pack_into(">I", out, 0x20, len(out))
+    return bytes(out)
+
+
 def frame_with_boxes(rec, boxes):
     """A copy of a frame record with these hitboxes ([x, y, w, h] relative to the pivot) instead of its own."""
     nh = rec[40]
@@ -60,7 +84,7 @@ def frame_with_boxes(rec, boxes):
 def anim_like(template, keys):
     """An animation record shaped like `template` (its head and key tails copied) with these (frame, ticks) keys."""
     tail = template[39 + 4:39 + 21]
-    return template[:34] + bytes([len(keys)]) + template[35:39] + b"".join(struct.pack(">HH", f, t) + tail for f, t in keys)
+    return template[:33] + struct.pack(">H", len(keys)) + template[35:39] + b"".join(struct.pack(">HH", f, t) + tail for f, t in keys)
 
 
 def build(src, recipe, read_game_file):
@@ -94,16 +118,16 @@ def build(src, recipe, read_game_file):
         new_frames.append(frame_with_boxes(frames[f["copy"]], f["boxes"]))
     new_anims = []
     for a in recipe["anims"]:
-        if not 0 <= a["like"] < na or anims[a["like"]][34] < 1:
+        if not 0 <= a["like"] < na or _keys(anims[a["like"]]) < 1:
             raise ValueError("animation %d to copy: not in the file, or without keys" % a["like"])
         if "keys" in a:
             keys = [(fref(f), t) for f, t in a["keys"]]
         else:
             other = records(read_game_file(a["timing_from"]["file"]), "anim")
             k = a["timing_from"]["anim"]
-            if not 0 <= k < len(other) or other[k][34] < 1:
+            if not 0 <= k < len(other) or _keys(other[k]) < 1:
                 raise ValueError("animation %d of %s: not there, or without keys" % (k, a["timing_from"]["file"]))
-            durs = [struct.unpack_from(">H", other[k], 39 + 21 * j + 2)[0] for j in range(other[k][34])]
+            durs = [struct.unpack_from(">H", other[k], 39 + 21 * j + 2)[0] for j in range(_keys(other[k]))]
             keys = [(fref(a["frames"][j % len(a["frames"])]), t) for j, t in enumerate(durs)]
         if not 1 <= len(keys) <= 255:
             raise ValueError("an animation has 1 to 255 keys")

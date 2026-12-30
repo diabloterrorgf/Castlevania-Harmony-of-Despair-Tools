@@ -5,6 +5,10 @@
 // room holds up to 16 different shapes. Levels made before tables (Extended collision, codes 0x11-0x16, no table) keep
 // working: a code without a row in the table is Enhanced Level Editor Features' shape with that default_code (what
 // the Mod Loader writes for them), and a level whose shapes are all such defaults saves no table at all.
+// On an OpenHoD build (CAPS.cell_shapes) a room may hold more: the cells past its codes are per-cell shapes
+// (OPENHOD_LIMITS.md §5.3): code 0x10 and an entry p.collision_shape_cells {cell index: "mod/shape"} (saved as
+// [[index, mod, shape]], level format 13). A room with such cells gives 0x10 to no room shape (its codes are 0x11-0x1F),
+// so a 0x10 cell there with no entry is a stray (plain 0x00). An entry counts only while its cell's code is 0x10.
 // Loaded before editor.js; pure functions over a level (p) and the catalogue the server sends (index.collision_shapes).
 'use strict';
 const SHAPE_ELEF = '0269e513-dc78-5ec0-896b-21ec5404af07';   // (Enhanced Level Editor Features, mod id collision-shapes)
@@ -90,9 +94,9 @@ function shapesSetCatalogue(list) {
   }
   for (const m of mods) {
     if (!m || !SHAPE_UUID_RE.test(String(m.uuid || '')) || !Array.isArray(m.shapes) || !m.shapes.length) continue;
-    const mod = { uuid: m.uuid, id: String(m.id || ''), title: String(m.title || m.id || m.uuid).slice(0, 80), on: m.on !== false, builtin: !!m.builtin };
+    const mod = { uuid: m.uuid, id: String(m.id || ''), title: m.built_in ? 'OpenHoD' : String(m.title || m.id || m.uuid).slice(0, 80), built_in: !!m.built_in, on: m.on !== false, builtin: !!m.builtin };
     const shapes = [];
-    for (const s of m.shapes.slice(0, 64)) {
+    for (const s of m.shapes) {
       if (!s || !SHAPE_ID_RE.test(String(s.id || '')) || !SHAPE_KINDS[s.kind]) continue;
       // (pure: a cell_height function makes the body at the start, which the editor can't run: a hatched placeholder)
       const pure = typeof s.pure === 'string' && SHAPE_ID_RE.test(s.pure) ? s.pure : '';
@@ -150,11 +154,81 @@ function shapeKeyAt(p, room, code) {
   for (const r of p.collision_shapes || []) if (r.room === room && r.code === code) return shapeKey(r.mod, r.shape);
   return shapeLegacyKey(code);
 }
-const shapeKeyOfCell = (p, v) => shapeKeyAt(p, v >> 8, v & 0xFF);
-// Which codes cells of a room use (bits by code): what the room's own cells hold
+// ---------------------------------------------------------------- per-cell shapes (OpenHoD)
+const CELL_SHAPE_CODE = 0x10;
+const shapeCellsOn = () => typeof CAPS !== 'undefined' && !!CAPS.cell_shapes;
+// The shape of cell i (its value v): its per-cell entry when v's code is 0x10 and it has one, else its room's row.
+// Without i (a brush's or another level's values) only the room table answers.
+function shapeKeyOfCell(p, v, i) {
+  if ((v & 0xFF) === CELL_SHAPE_CODE && i !== undefined && i !== null && p.collision_shape_cells) {
+    const k = p.collision_shape_cells[i];
+    if (k) return k;
+  }
+  return shapeKeyAt(p, v >> 8, v & 0xFF);
+}
+const cellShapeLive = (p, i) => !!(p.collision_shape_cells && p.collision_shape_cells[i] && (p.hit[i] & 0xFF) === CELL_SHAPE_CODE);
+function cellShapeDrop(p, i) { if (p.collision_shape_cells) delete p.collision_shape_cells[i]; }
+function cellShapeSet(p, i, room, key) {
+  if (!p.collision_shape_cells) p.collision_shape_cells = {};
+  p.collision_shape_cells[i] = key;
+  p.hit[i] = (room << 8) | CELL_SHAPE_CODE;
+}
+// Entries whose cell no longer holds 0x10 (painted over) go; none left: no field
+function cellShapesPurge(p) {
+  const m = p.collision_shape_cells;
+  if (!m) return;
+  for (const k of Object.keys(m)) if (!(+k < p.hit.length) || (p.hit[+k] & 0xFF) !== CELL_SHAPE_CODE || !m[k]) delete m[k];
+  if (!Object.keys(m).length) delete p.collision_shape_cells;
+}
+function roomHasCellShapes(p, room) {
+  const m = p.collision_shape_cells;
+  if (!m) return false;
+  for (const k of Object.keys(m)) { const v = p.hit[+k]; if (v !== undefined && (v >> 8) === room && (v & 0xFF) === CELL_SHAPE_CODE) return true; }
+  return false;
+}
+// A full room's 0x10 row becomes per-cell shapes (its cells get entries, the row goes): 0x10 is the marker from now on
+function shapeRoomToCells(p, room) {
+  const rows = p.collision_shapes || [], r = rows.find((e) => e.room === room && e.code === CELL_SHAPE_CODE);
+  if (!r) return;
+  const key = shapeKey(r.mod, r.shape), v0 = (room << 8) | CELL_SHAPE_CODE;
+  if (!p.collision_shape_cells) p.collision_shape_cells = {};
+  for (let j = 0; j < p.hit.length; j++) if (p.hit[j] === v0) p.collision_shape_cells[j] = key;   // (stale entries there: overwritten)
+  p.collision_shapes = rows.filter((e) => e !== r);
+  if (!p.collision_shapes.length) delete p.collision_shapes;
+}
+// The level's entries for its file: [[index, mod, shape]] by index, or null
+function cellShapesForSave(p) {
+  const m = p && p.collision_shape_cells;
+  if (!m) return null;
+  const out = [];
+  for (const k of Object.keys(m)) {
+    const i = +k;
+    if (Number.isInteger(i) && i >= 0 && i < p.hit.length && (p.hit[i] & 0xFF) === CELL_SHAPE_CODE && m[k]) { const [mod, shape] = shapeKeySplit(m[k]); out.push([i, mod, shape]); }
+  }
+  return out.length ? out.sort((a, b) => a[0] - b[0]) : null;
+}
+// A file's list, cleaned, as the in-memory map (n: the level's cells); undefined for none
+function cellShapesClean(v, n) {
+  if (!Array.isArray(v)) return undefined;
+  const out = {};
+  let any = false;
+  for (const r of v.slice(0, n)) {
+    if (!Array.isArray(r) || r.length !== 3) continue;
+    const i = r[0], mod = String(r[1] || '').toLowerCase(), shape = String(r[2] || '');
+    if (!Number.isInteger(i) || i < 0 || i >= n || !SHAPE_UUID_RE.test(mod) || !SHAPE_ID_RE.test(shape) || out[i]) continue;
+    out[i] = shapeKey(mod, shape); any = true;
+  }
+  return any ? out : undefined;
+}
+// Which codes cells of a room use (bits by code): what the room's own cells hold (per-cell shapes take none)
 function shapeRoomCodes(p, room) {
-  const used = new Set();
-  for (const v of p.hit) if ((v >> 8) === room && isShapeCode(v & 0xFF)) used.add(v & 0xFF);
+  const used = new Set(), m = p.collision_shape_cells;
+  for (let i = 0; i < p.hit.length; i++) {
+    const v = p.hit[i];
+    if ((v >> 8) !== room || !isShapeCode(v & 0xFF)) continue;
+    if ((v & 0xFF) === CELL_SHAPE_CODE && m && m[i]) continue;
+    used.add(v & 0xFF);
+  }
   return used;
 }
 // The code shape `key` has in `room`: the one it has there already, else a free one (its default code if free, else
@@ -164,13 +238,15 @@ function shapeAlloc(p, room, key) {
   for (const r of rows) if (r.room === room && shapeKey(r.mod, r.shape) === key) return r.code;
   const d = shapeDef(key), [mod, shape] = shapeKeySplit(key);
   const pref = d ? d.default_code : (mod === SHAPE_ELEF ? +Object.keys(SHAPE_LEGACY_ID).find((c) => SHAPE_LEGACY_ID[c] === shape) || 0 : 0);
+  const cellRoom = roomHasCellShapes(p, room);   // (0x10 is its per-cell marker: no room shape gets it)
   for (let pass = 0; pass < 2; pass++) {
     const used = shapeRoomCodes(p, room), taken = new Set(rows.filter((r) => r.room === room).map((r) => r.code));
     // (a legacy cell's code with no row means that default shape: the same shape may share it, no other)
     if (pref && used.has(pref) && !taken.has(pref) && shapeLegacyKey(pref) === key) return pref;
-    const free = (c) => !used.has(c) && !taken.has(c);
+    const free = (c) => !used.has(c) && !taken.has(c) && !(cellRoom && c === CELL_SHAPE_CODE);
     let code = pref && free(pref) ? pref : 0;
     for (const c of SHAPE_ALLOC) if (!code && free(c)) code = c;
+    if (code === CELL_SHAPE_CODE) cellShapesPurge(p);   // (no stale entry may come back on a cell of this row)
     if (code) {
       if (!p.collision_shapes) p.collision_shapes = [];
       p.collision_shapes.push({ room, code, mod, shape });
@@ -188,75 +264,105 @@ function shapeAlloc(p, room, key) {
 // gives to a shape becomes that plain 0x0N, so it never turns into the shape.
 function shapePlainCode(p, room, code) {
   if (!isShapeCode(code)) return code;
+  if (code === CELL_SHAPE_CODE && roomHasCellShapes(p, room)) return 0x00;   // (the room's per-cell marker)
   for (const r of p.collision_shapes || []) if (r.room === room && r.code === code) return code & 0x0F;
   return code;
 }
+// Put shape `key` into cell i in room `room`: the room's code for it, else (a full room, OpenHoD) a per-cell shape.
+// false: the room is full (Wrex), and the cell is as it was.
+function shapePut(p, i, room, key) {
+  const code = shapeAlloc(p, room, key);
+  if (code >= 0) { cellShapeDrop(p, i); p.hit[i] = (room << 8) | code; return true; }
+  if (!shapeCellsOn()) return false;
+  shapeRoomToCells(p, room);
+  cellShapeSet(p, i, room, key);
+  return true;
+}
 // Move cell i into another room, keeping its shape (its code is the new room's code for it). false: that room is full.
 function shapeMoveCell(p, i, room) {
-  const v = p.hit[i], key = shapeKeyOfCell(p, v);
-  if (!key) { p.hit[i] = (room << 8) | shapePlainCode(p, room, v & 0xFF); return true; }
+  const v = p.hit[i], key = shapeKeyOfCell(p, v, i);
+  if (!key) { cellShapeDrop(p, i); p.hit[i] = (room << 8) | shapePlainCode(p, room, v & 0xFF); return true; }
   if ((v >> 8) === room) return true;
-  const code = shapeAlloc(p, room, key);
-  if (code < 0) return false;
-  p.hit[i] = (room << 8) | code;
-  return true;
+  return shapePut(p, i, room, key);
 }
 // Put shape `key` into cell i (its room stays). false: the room is full.
 function shapeSetCell(p, i, key) {
-  const code = shapeAlloc(p, p.hit[i] >> 8, key);
-  if (code < 0) return false;
-  p.hit[i] = (p.hit[i] & ~0xFF) | code;
-  return true;
+  if (shapeKeyOfCell(p, p.hit[i], i) === key) return true;
+  return shapePut(p, i, p.hit[i] >> 8, key);
 }
 // Give every cell a new room at once (Auto rooms: rooms[i] is cell i's new room). The table is made again from the
-// cells' shapes. Returns the rooms that would get more than 16 shapes (then nothing changes), else [] (done).
+// cells' shapes. Returns the rooms that would get more than 16 shapes (then nothing changes), else [] (done). On an
+// OpenHoD build such a room keeps its 15 most-used shapes as codes and the rest become per-cell shapes.
 function shapesRenumberRooms(p, rooms) {
   const keys = new Array(p.hit.length), per = new Map();
   for (let i = 0; i < p.hit.length; i++) {
-    const v = p.hit[i], k = isShapeCode(v & 0xFF) ? shapeKeyOfCell(p, v) : null;
+    const v = p.hit[i], k = isShapeCode(v & 0xFF) ? shapeKeyOfCell(p, v, i) : null;
     keys[i] = k;
     if (!k) continue;
     if (!per.has(rooms[i])) per.set(rooms[i], new Map());
-    per.get(rooms[i]).set(k, 0);
+    const m = per.get(rooms[i]);
+    m.set(k, (m.get(k) || 0) + 1);
   }
   const over = [...per].filter(([, m]) => m.size > SHAPE_PER_ROOM).map(([r]) => r).sort((a, b) => a - b);
-  if (over.length) return over;
-  const table = [];
+  if (over.length && !shapeCellsOn()) return over;
+  const table = [], cellRooms = new Set(over), code = new Map();   // (room -> Map key -> code, 0: a per-cell shape)
   for (const [room, m] of per) {
-    const taken = new Set(), later = [];
-    for (const k of m.keys()) {   // (default codes first, then the lowest free code)
+    const cr = cellRooms.has(room), alloc = cr ? SHAPE_ALLOC.filter((c) => c !== CELL_SHAPE_CODE) : SHAPE_ALLOC;
+    const ks = [...m.keys()].sort((a, b) => m.get(b) - m.get(a)), keep = ks.slice(0, alloc.length);   // (most-used first)
+    const taken = new Set(), later = [], got = new Map();
+    for (const k of keep) {   // (default codes first, then the lowest free code)
       const d = shapeDef(k), [mod, shape] = shapeKeySplit(k);
       const pref = d ? d.default_code : mod === SHAPE_ELEF ? +Object.keys(SHAPE_LEGACY_ID).find((c) => SHAPE_LEGACY_ID[c] === shape) || 0 : 0;
-      if (pref && !taken.has(pref)) { taken.add(pref); m.set(k, pref); } else later.push(k);
+      if (pref && alloc.includes(pref) && !taken.has(pref)) { taken.add(pref); got.set(k, pref); } else later.push(k);
     }
-    for (const k of later) { const c = SHAPE_ALLOC.find((x) => !taken.has(x)); taken.add(c); m.set(k, c); }
-    for (const [k, c] of m) { const [mod, shape] = shapeKeySplit(k); table.push({ room, code: c, mod, shape }); }
+    for (const k of later) { const c = alloc.find((x) => !taken.has(x)); taken.add(c); got.set(k, c); }
+    for (const k of ks.slice(alloc.length)) got.set(k, 0);
+    for (const [k, c] of got) if (c) { const [mod, shape] = shapeKeySplit(k); table.push({ room, code: c, mod, shape }); }
+    code.set(room, got);
   }
   if (table.length) p.collision_shapes = table; else delete p.collision_shapes;
-  for (let i = 0; i < p.hit.length; i++) p.hit[i] = (rooms[i] << 8) | (keys[i] ? per.get(rooms[i]).get(keys[i]) : shapePlainCode(p, rooms[i], p.hit[i] & 0xFF));
+  const rowAt = new Set(table.map((r) => r.room * 256 + r.code)), cells = {};
+  let anyCell = false;
+  for (let i = 0; i < p.hit.length; i++) {
+    const room = rooms[i], k = keys[i];
+    if (k) {
+      const c = code.get(room).get(k);
+      if (c) p.hit[i] = (room << 8) | c; else { p.hit[i] = (room << 8) | CELL_SHAPE_CODE; cells[i] = k; anyCell = true; }
+      continue;
+    }
+    let c = p.hit[i] & 0xFF;   // (a stray 0x1N: plain where the new room gives that code to a shape, 0x00 for its marker)
+    if (isShapeCode(c) && (rowAt.has(room * 256 + c) || (c === CELL_SHAPE_CODE && cellRooms.has(room)))) c = c === CELL_SHAPE_CODE ? 0 : c & 0x0F;
+    p.hit[i] = (room << 8) | c;
+  }
+  if (anyCell) p.collision_shape_cells = cells; else delete p.collision_shape_cells;
   return [];
 }
 // The table a save writes: a row for each (room, code) cells use. null when there is no custom shape, or when every
 // shape is Enhanced Level Editor Features' at its default code (a level as before tables: no table, nothing changes).
-function shapesForSave(p) {
-  const rows = new Map();
-  for (const v of (p && p.hit) || []) {
-    const c = v & 0xFF;
-    if (!isShapeCode(c)) continue;
+function shapesForSave(p) { return shapeRowsDone(shapeRowsFrom(p, new Map(), 0, ((p && p.hit) || []).length)); }
+// (in two parts, so a crash draft can go through a large level a piece at a time: the rows cells from..to-1 add, the table)
+function shapeRowsFrom(p, rows, from, to) {
+  const hit = p && p.hit, m = p && p.collision_shape_cells;
+  for (let i = from; i < to; i++) {
+    const v = hit[i], c = v & 0xFF;
+    if (!isShapeCode(c) || (c === CELL_SHAPE_CODE && m && m[i])) continue;   // (a per-cell shape: cellShapesForSave)
     const k = (v >> 8) * 256 + c;
     if (rows.has(k)) continue;
     const key = shapeKeyAt(p, v >> 8, c);
     if (key) { const [mod, shape] = shapeKeySplit(key); rows.set(k, { room: v >> 8, code: c, mod, shape }); }
   }
+  return rows;
+}
+function shapeRowsDone(rows) {
   const out = [...rows.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]);
   if (out.every((r) => r.mod === SHAPE_ELEF && SHAPE_LEGACY_ID[r.code] === r.shape)) return null;
   return out;
 }
 // Cells holding a custom shape, by shape: Map key -> {n, rooms: Set}
 function shapesUsed(p) {
-  const out = new Map();
-  for (const v of (p && p.hit) || []) {
-    const key = isShapeCode(v & 0xFF) ? shapeKeyOfCell(p, v) : null;
+  const out = new Map(), hit = (p && p.hit) || [];
+  for (let i = 0; i < hit.length; i++) {
+    const v = hit[i], key = isShapeCode(v & 0xFF) ? shapeKeyOfCell(p, v, i) : null;
     if (!key) continue;
     const e = out.get(key) || { n: 0, rooms: new Set() };
     e.n++; e.rooms.add(v >> 8); out.set(key, e);
@@ -279,10 +385,10 @@ function shapeMods(p) {
 // (whatever code the room gave them); another solid shape as one of those blocks by where its body lies (top and
 // bottom: 0x11, top only: 0x13, bottom only: 0x15), a platform as 0x21 (body from row 0) or 0x31, a hazard as 0x04,
 // a hazard you stand on as 0x05; a shape whose mod is missing as empty. Plain cells as they are. Returns the low byte.
-function shapeCheckCode(p, v) {
+function shapeCheckCode(p, v, i) {
   const c = v & 0xFF;
   if (!isShapeCode(c)) return c;
-  const key = shapeKeyOfCell(p, v);
+  const key = shapeKeyOfCell(p, v, i);
   if (!key) return c;
   const d = shapeDef(key);
   if (!d) return 0;
@@ -296,16 +402,16 @@ function shapeCheckCode(p, v) {
   }
   return d.check;
 }
-const shapeCheckCell = (p, v) => (v & ~0xFF) | shapeCheckCode(p, v);
+const shapeCheckCell = (p, v, i) => (v & ~0xFF) | shapeCheckCode(p, v, i);
 // Brush cells: the shape each one carries (null: a plain code). A brush from this or another level carries keys
 // (b.shapes); one saved before shapes (or from tiles) has only codes: 0x11-0x16 are the default shapes.
 function brushShapeKey(b, j) {
   if (b.shapes) return b.shapes[j] || null;
   return shapeLegacyKey(b.hit[j] & 0xFF);
 }
-function brushShapesOf(p, hit) {   // keys for cells copied from level p (hit: their u16 values)
+function brushShapesOf(p, hit, idx) {   // keys for cells copied from level p (hit: their values; idx: their cell indices)
   let any = false;
-  const out = Array.from(hit, (v) => { const k = isShapeCode(v & 0xFF) ? shapeKeyOfCell(p, v) : null; if (k) any = true; return k; });
+  const out = Array.from(hit, (v, j) => { const k = isShapeCode(v & 0xFF) ? shapeKeyOfCell(p, v, idx ? idx[j] : undefined) : null; if (k) any = true; return k; });
   return any ? out : null;
 }
 
@@ -354,7 +460,7 @@ function drawShapeCell(ctx, key, X, Y, z) {
     for (const [x, y, w] of d.tops) ctx.fillRect(X + x, Y + y, w, 2);
   }
   if (d.kind === 'hazard' || d.kind === 'hazard-platform') {
-    ctx.strokeStyle = '#103010'; ctx.lineWidth = 1;
+    ctx.strokeStyle = d.water ? '#1a6fd0' : '#103010'; ctx.lineWidth = 1;   // (water + hazard, OpenHoD only: blue hatching)
     ctx.save(); ctx.beginPath();
     for (const [x, y, w, h] of d.rects) ctx.rect(X + x, Y + y, w, h);
     ctx.clip(); ctx.beginPath();
@@ -377,5 +483,6 @@ function shapeSwatch(key) {
     (d.water ? '<rect width="16" height="16" fill="#5ec8ff"/>' : '') +
     d.rects.map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${col}"${plat ? ' opacity=".45"' : ''}/>`).join('') +
     (plat ? d.tops.map(([x, y, w]) => `<rect x="${x}" y="${y}" width="${w}" height="2" fill="${col}"/>`).join('') : '') +
+    (d.water && d.kind === 'hazard' ? '<path d="M0 16L16 0M0 8L8 0M8 16L16 8" stroke="#1a6fd0" stroke-width="1.2"/>' : '') +
     '<rect x=".75" y=".75" width="14.5" height="14.5" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/></svg>';
 }

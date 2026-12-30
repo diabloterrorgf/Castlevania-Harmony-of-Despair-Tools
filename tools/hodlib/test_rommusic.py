@@ -319,6 +319,11 @@ def drafts(rom):
         check(t0["title"] == "Renamed" and t0["loop"] == {"start": 0.25, "end": 1.25} and t0["volume_db"] == 2,
               "an edited loop and volume become the recipe's")
         check(t1["loop"] == "none" and t1["rate"] == 22050 and t1["channels"] == 1, "a loop turned off: plays once")
+        # (the page sends no start for a loop from the track's beginning: never the imported loop's start)
+        whole = dict(d, tracks=[dict(d["tracks"][0], edit={"loop": True, "loop_start_s": None, "loop_end_s": 1.25, "gain_db": 0})])
+        info = musicpack.bank_info(*musicpack.track_banks(d, d["tracks"][0]["cue"]))
+        check(info["loop_start_s"] > 0 and musicpack.soundtrack_recipe(whole)["tracks"][0]["loop"] == {"start": 0.0, "end": 1.25},
+              "a loop moved to the track's beginning starts there (imported: %s)" % info["loop_start_s"])
         path, man = musicpack.export(d["id"])
         check(os.path.getsize(path) < 4000 and man["format_version"] == 2, "exported: a small soundtrack pack")
         # a draft's own tracks don't mix with a game's

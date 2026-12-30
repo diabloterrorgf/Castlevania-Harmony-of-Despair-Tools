@@ -4,7 +4,7 @@
 Synthetic checks always: a small fake XEX2 (header, security info, PE image with code and data sections) rebased
 (code high halves, data words, entry point, image base, load address, PE name, no padding), the patch step on plain
 bytes, and every refusal. With Dana's repo (read, never run): our pinned shas and patch list equal his
-nathan_module_patches.json. With package 15 (Simon 8-bit) in the Wrexxial game's content folder: the real build
+nathan_module_patches.json. With package 15 (Simon 8-bit) in the older game's content folder: the real build
 gives Dana's rebased and final sha256, and wrong inputs are refused. When Dana's repo or package 15 is missing, a
 SKIPPED line says so (exit code still 0). Nothing is kept on disk, but unpacking writes two temporary files to a
 private folder in the system temp directory: a copy of the source for hodxex.exe and the decrypted image it writes

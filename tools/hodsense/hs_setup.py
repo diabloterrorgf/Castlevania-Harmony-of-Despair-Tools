@@ -19,6 +19,7 @@ and nothing is set up by hand:
 Everything here writes only into the copy, the kit and the run folder: never the user's install, never another project.
 Live only (each step needs the user's OK + the test lock, checked by hs_run before it calls any of these);
 `plan()` is the offline part the selftest covers."""
+import datetime
 import hashlib
 import json
 import os
@@ -31,13 +32,18 @@ import threading
 import time
 import zipfile
 
+import hs_net
+import hs_slots
+import softpad
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 if "__compiled__" in globals():   # (compiled into hodtools: the modules sit in tools/, this folder holds the data)
     HERE = os.path.join(HERE, "hodsense")
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))   # (the folder with tools/ in it: a checkout or "HoD Editor Files")
 JUNCT = ["assets", "HoD Editor Files"]
-KITJ = ["external", "library", "toolchain", os.path.join("recomps", "wrexxial", "HarmonyRecomp"),
-        os.path.join("recomps", "wrexxial", "rexglue-sdk")]
+KITJ = ["external", "library", "toolchain", os.path.join("recomps", "gamefiles")]
+KITJ_OLD = [os.path.join("recomps", "wrexxial", "HarmonyRecomp"),   # (joined into kits made before 2026-12-23: only taken off)
+            os.path.join("recomps", "wrexxial", "rexglue-sdk")]
 SAVE_REL = os.path.join("user", "B13EBABEBABEBABE", "58410A7A", "00000001", "dchd_savedata", "savedata.dat")
 VENV_PY = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
 
@@ -61,33 +67,45 @@ PADD = os.path.join(HERE, "paddaemon.py")
 if "__compiled__" in globals():   # (hodtools: the pad daemon is its own command; no Python on the PC)
     from hodlib import apprun
     PADD_CMD = apprun.command("hodsense-pad")
+    SOFTPAD_CMD = apprun.command("hodsense-softpad")
 else:
     PADD_CMD = [sys.executable, PADD]
+    SOFTPAD_CMD = [sys.executable, "-I", os.path.join(HERE, "softpad.py")]
+SOFT_PADS = ("soft", "none")   # (setup.pad's kinds that need no virtual controller)
 KIT_MODULES = {"hodlib", "server", "library", "gamepaths", "play_chapter", "hodmods"}   # (a kit's own tools)
 MARKER = ".hodsense_made"   # (in every copy/kit folder Game-sense makes: clearing a leftover needs it)
+QUIET_ENV = "SDL_WINDOW_ACTIVATE_WHEN_SHOWN"   # (Setup.quiet_env)
+NO_LAST_START = "HOD_NO_LAST_START"   # (hodlib/laststart.py OPT_OUT)
+NODATA_NAMES = ("OpenHoD.exe", "OpenHoD.toml", "harmonyrecomp.exe", "harmonyrecomp.toml")   # (the last two: installs from before 1.0.0)
+NODATA_COPY = ("OpenHoD.exe", "its *.dll files", "OpenHoD.toml")   # (setup data none: all that is copied)
 FORBIDDEN_COPIES = {"game", "game_fresh_v060", "game_v060_tag"}   # (sources only: never written, never removed)
 
 # Everything that belongs to one PC lives in a local config, never in a kit file (kits stay shareable):
 #   hodsense.local.json beside this file, or --config FILE. Keys (all optional):
-#   games_dir   folder holding the game installs a kit copies from (default <checkout>/recomps/wrexxial)
+#   games_dir   folder holding the game installs a kit copies from (default <checkout>/recomps/openhod)
 #   lock_file   a shared test-lock file ("## Current holder" line): when set, a run needs --holder naming its own
 #               line; unset = only --lock-ok (one person on one PC)
 #   results / index   shared results files to append to (unset: results stay in the run folder only)
 #   sandbox_dir the Windows Sandbox kit (two-PC kits); kits_dir: what --check/--coverage read by default
 #   runs_dir    where run folders go (default: runs/ beside the kit file)
 #   sources     {"name": "path"}: the player's own files a kit names as "$source:name" (ROMs, collections, disks)
+#   parallel    how many runs may be up at once (default 2; 1 = one at a time, each game started as before slots),
+#               parallel_spare_gb: memory left free when a run starts beside another (default 6); slots_dir: the slot
+#               files (default <checkout>/work/hodsense_slots). See hs_slots.py
 #   kit_from    "copy": build a kit from a copy of the tools folder even in a git checkout (default: git archive there)
 CONFIG_NAME = "hodsense.local.json"
 CFG = {}
+CFG_AT = [None]   # (the folder of the config file read into CFG)
 
 
 def load_config(path=None):
     """Read the local config into CFG (relative paths in it are relative to the config file)."""
     p = path or os.path.join(HERE, CONFIG_NAME)
     CFG.clear()
+    CFG_AT[0] = None
     if os.path.isfile(p):
         d = json.load(open(p, encoding="utf-8"))
-        base = os.path.dirname(os.path.abspath(p))
+        base = CFG_AT[0] = os.path.dirname(os.path.abspath(p))
         for k, v in d.items():
             if k == "sources":
                 CFG[k] = {n: os.path.normpath(os.path.join(base, s)) for n, s in v.items()}
@@ -100,15 +118,75 @@ def load_config(path=None):
     return CFG
 
 
+def config_root():
+    """The checkout whose tools/hodsense holds the config file in use, else this one."""
+    d = CFG_AT[0]
+    if d and os.path.normcase(d).replace("\\", "/").endswith("/tools/hodsense"):
+        return os.path.dirname(os.path.dirname(d))
+    return ROOT
+
+
 def games_dir():
-    return CFG.get("games_dir") or os.path.join(ROOT, "recomps", "wrexxial")
+    return CFG.get("games_dir") or os.path.join(ROOT, "recomps", "openhod")
 
 
 def copy_dir():
     """The ONE folder every launch's game copy and kit are made in (<checkout>/work/hodsense_copy; config "copy_dir").
     The copy is always <copy_dir>/game and the kit <copy_dir>/kit, made fresh at the same path for each launch: Windows
-    asks its firewall question once per exe path, so a new folder per launch asked the user again every time."""
+    asks its firewall question once per exe path, so a new folder per launch asked the user again every time. A second
+    run at the same time is in slot 2 and has <copy_dir>_2 (hs_slots.py)."""
+    return hs_slots.slot_copy_dir(base_copy_dir(), slot())
+
+
+def base_copy_dir():
+    """Slot 1's copy folder, whatever slot this run has."""
     return os.path.abspath(CFG.get("copy_dir") or os.path.join(ROOT, "work", "hodsense_copy"))
+
+
+def slot():
+    """The slot of this process's run, or of the run that started this process (a kit's script that asks for copy_dir();
+    1 without one)."""
+    if hs_slots.MINE[0]:
+        return hs_slots.MINE[0].n
+    n = os.environ.get("HODSENSE_SLOT") or "1"
+    return int(n) if re.fullmatch("[1-9][0-9]?", n) else 1
+
+
+def shared_run():
+    """Whether another run may be up beside this one, now or later: its game then reads only its own pad and has its own
+    pipe number. A run that is alone starts its games as they always were started."""
+    return bool(hs_slots.MINE[0]) and not hs_slots.MINE[0].info["alone"]
+
+
+def pad_port():
+    return hs_slots.pad_port(slot())
+
+
+def pad_kind(setup, exe=None):
+    """Where a launch's pads come from (setup.pad; docs/research/HODSENSE_SOFTWARE_PAD.md): "soft" (the default:
+    Game-sense's own, softpad.py, no driver), "none" (the same, but the game starts without a controller) or "vigem" (a
+    virtual controller, for checks of the Windows path). A kit that doesn't say gets "vigem" on an install without the
+    software pads (the older PC build, older OpenHoD builds), with setup.instances (its shared install is the older PC build's), and where it
+    sets the game's own pad settings (toml hid.drivers, HOD_PAD): that launch is about real pads. None: no exe to look into yet. exe: the game's; else the source install's."""
+    want = setup.get("pad")
+    if setup.get("instances") or want == "vigem" or not want and (
+            "drivers" in ((setup.get("toml") or {}).get("hid") or {}) or "HOD_PAD" in (setup.get("env") or {})):
+        return "vigem"
+    has = softpad.exe_reads(exe or hs_slots.game_exe(os.path.join(games_dir(), str(setup.get("source", "game")))))
+    if has is None:
+        return None
+    return (want or "soft") if has or want else "vigem"
+
+
+def pad_errs(setup, where="setup"):
+    want = setup.get("pad")
+    if "pad" not in setup:
+        return []
+    if want not in ("soft", "none", "vigem"):
+        return ["%s.pad is \"soft\" (the default), \"none\" (no controller at the start) or \"vigem\"" % where]
+    if want != "vigem" and setup.get("instances"):
+        return ["%s.pad %r does not go with setup.instances (its games read ViGEm pads)" % (where, want)]
+    return []
 
 
 def is_source_path(p):
@@ -157,11 +235,142 @@ def keep_alive_errs(v, where="setup"):
         return []
     if not isinstance(v, dict):
         return ["%s.keep_alive is true or {\"every_s\": S}" % where]
-    errs = ["%s.keep_alive: unknown key %r" % (where, k) for k in v if k != "every_s"]
+    errs = ["%s.keep_alive: unknown key %r" % (where, k) for k in v if k not in ("every_s", "mem")]
+    if "mem" in v and not isinstance(v["mem"], bool):
+        errs.append("%s.keep_alive.mem is true or false" % where)
     s = v.get("every_s", KEEP_ALIVE_DEFAULT_S)
     if isinstance(s, bool) or not isinstance(s, (int, float)) or not KEEP_ALIVE_MIN_S <= s <= KEEP_ALIVE_MAX_S:
         errs.append("%s.keep_alive.every_s is seconds, %g to %g" % (where, KEEP_ALIVE_MIN_S, KEEP_ALIVE_MAX_S))
     return errs
+
+
+START_LOG = "start.log"   # (a launch's Mod Loader start summary, one line each: kit log source "start")
+
+
+def music_errs(setup, where="setup"):
+    """Errors of setup.music ([] when fine): [{"file": a .hodmusic, an older pack or a pack folder (kit-relative), "package":
+    N (optional, 1-the top package the Mod Loader allows)}], each installed by the kit's Mod Loader before the start
+    (T-sense-setup-music-pack)."""
+    v = setup.get("music")
+    if v is None:
+        return []
+    if not isinstance(v, list) or not v:
+        return ["%s.music: a list of {\"file\": .., \"package\": N}" % where]
+    errs = []
+    for k, m in enumerate(v):
+        if not isinstance(m, dict) or not isinstance(m.get("file"), str) or not m["file"]:
+            errs.append("%s.music[%d]: needs \"file\" (a music pack, kit-relative)" % (where, k))
+            continue
+        extra = set(m) - {"file", "package"}
+        if extra:
+            errs.append("%s.music[%d]: unknown key(s) %s" % (where, k, ", ".join(sorted(extra))))
+        if "package" in m and not (isinstance(m["package"], int) and not isinstance(m["package"], bool) and m["package"] >= 1):
+            errs.append("%s.music[%d].package: a package number 1 or more" % (where, k))
+    if setup.get("attach") or setup.get("data") == "none" or setup.get("instances"):
+        errs.append("%s.music: needs the kit's Mod Loader set-up (not attach, data none or instances)" % where)
+    return errs
+
+
+def keep_alive_proxy_errs(setup, where="setup"):
+    """Errors of setup.keep_alive's Lua form beside "proxy": "none" ([] when fine): the mod needs the HoD proxy."""
+    v = setup.get("keep_alive")
+    if setup.get("proxy") != "none" or keep_alive_errs(v) or not keep_alive_every(v):   # (bad values: keep_alive_errs)
+        return []
+    return ["%s.keep_alive needs the HoD proxy (a Lua behaviour mod): not with \"proxy\": \"none\" (leave it out, or "
+            "{\"mem\": true} with instances or ml_pads)" % where]
+
+
+def modloader_toml_errs(setup, where="setup"):
+    """setup.toml beside launch_by modloader ([] when fine): _start_modloader starts only the kit's Mod Loader, whose
+    own starts write the games' OpenHoD.toml, so setup.toml would be silently ignored (T-sense-check-ml-toml)."""
+    if setup.get("launch_by") == "modloader" and setup.get("toml"):
+        return ["%s.toml is not written with launch_by modloader (the kit's Mod Loader starts the games): leave it out"
+                % where]
+    return []
+
+
+API_LEVELS = ("read", "control", "test")
+
+
+def save_items_errs(setup, where="setup"):
+    """Errors of setup.save_items ([] when fine or missing): a list of mod items' UUIDs (OpenHoD copies only)."""
+    v = setup.get("save_items")
+    if v is None:
+        return []
+    if not isinstance(v, list) or any(not isinstance(u, str) or not UUID_RE.match(u) for u in v):
+        return ["%s.save_items is a list of item UUIDs" % where]
+    return []
+
+
+def api_access_errs(setup, where="setup"):
+    """Errors of setup.api_access ([] when fine or missing): {"file": kit path of the client access file, "grants":
+    the start's grant levels (default read, control), "levels": the levels the file holds (default read; each one in
+    grants)}. Only the fast start (play_chapter) and direct play start the game themselves with the tokens; with
+    launch_by modloader the kit's Mod Loader starts it with its own read and control tokens and writes the file through
+    its test-only endpoint (--test-api-access: T-sense-fork-api-items-lobby), so there grants is read/control only.
+    "box": {"file", "ml_port"} (two-PC kits with an OpenHoD game in the box too): the access file there and the box's
+    Mod Loader (box step `ml_start api`), so every box_hs command and box read goes through that game's API."""
+    v = setup.get("api_access")
+    if v is None:
+        return []
+    if not isinstance(v, dict):
+        return ["%s.api_access is {\"file\", \"grants\", \"levels\"}" % where]
+    errs = ["%s.api_access: unknown key %r" % (where, k) for k in v if k not in ("file", "grants", "levels", "box")]
+    bx = v.get("box")
+    if "box" in v and not (isinstance(bx, dict) and set(bx) == {"file", "ml_port"} and isinstance(bx["file"], str)
+                           and re.match(r"[A-Za-z]:[\\/]", bx["file"]) and type(bx["ml_port"]) is int
+                           and 0 < bx["ml_port"] < 65536):
+        errs.append("%s.api_access.box is {\"file\": the access file's full path in the box, \"ml_port\": its Mod "
+                    "Loader's port}" % where)
+    if not isinstance(v.get("file"), str) or not v.get("file"):
+        errs.append("%s.api_access.file is the client access file's path" % where)
+    g, lv = v.get("grants", ["read", "control"]), v.get("levels", ["read"])
+    for name, val in (("grants", g), ("levels", lv)):
+        if not isinstance(val, list) or not val or any(x not in API_LEVELS for x in val):
+            errs.append("%s.api_access.%s is a list of %s" % (where, name, "/".join(API_LEVELS)))
+    if isinstance(g, list) and isinstance(lv, list) and not set(lv) <= set(g):
+        errs.append("%s.api_access.levels must all be in grants" % where)
+    np = setup.get("netplay")
+    if np and np.get("enabled", True) is not False and isinstance(lv, list) and set(lv) <= {"test"}:
+        errs.append("%s.api_access.levels: an online start gets no test token, so the file would be empty" % where)
+    st = setup.get("start") or {}
+    if setup.get("launch_by") == "modloader":   # (the kit's Mod Loader's tokens: read and control, never test)
+        if isinstance(g, list) and set(g) != {"read", "control"}:
+            errs.append("%s.api_access.grants: with launch_by modloader the Mod Loader's start grants read and control "
+                        "(leave grants out)" % where)
+        if isinstance(lv, list) and "test" in lv:
+            errs.append("%s.api_access.levels: with launch_by modloader there is no test token" % where)
+    elif setup.get("data") == "none" or st.get("exe_alone") or setup.get("attach") or setup.get("instances") \
+            or st.get("fast") is False:
+        errs.append("%s.api_access needs a fast start, direct play or launch_by modloader (not data none, exe_alone, "
+                    "attach, instances or a title start; several OpenHoD games: launch_by modloader with ml_pads)" % where)
+    if isinstance(setup.get("keep_alive"), dict) and setup["keep_alive"].get("mem") and isinstance(lv, list) \
+            and "control" not in lv:   # (hs_heal heals through player.heal there)
+        errs.append("%s.api_access.levels needs \"control\" for keep_alive.mem (player.heal)" % where)
+    return errs
+
+
+def api_access(setup):
+    """setup.api_access as (file (absolute), grants, levels, online), or None."""
+    v = setup.get("api_access")
+    if v is None:
+        return None
+    errs = api_access_errs(setup)
+    if errs:
+        raise ValueError("; ".join(errs))
+    np = setup.get("netplay")
+    online = bool(np) and np.get("enabled", True) is not False
+    return (os.path.abspath(rel(v["file"])), tuple(v.get("grants", ["read", "control"])),
+            tuple(v.get("levels", ["read"])), online)
+
+
+def _inst_access_files(api):
+    """The access files of instances 2 up beside the kit's own (hs_run.LiveBackend.api_file)."""
+    if not api:
+        return []
+    import glob
+    root, ext = os.path.splitext(api[0])
+    return glob.glob(glob.escape(root) + ".inst*" + glob.escape(ext))
 
 
 def keep_alive_every(v):
@@ -170,7 +379,19 @@ def keep_alive_every(v):
         return None
     if keep_alive_errs(v):
         raise ValueError("; ".join(keep_alive_errs(v)))
+    if isinstance(v, dict) and v.get("mem"):   # (the memory form has no Lua mod: keep_alive_mem_every)
+        return None
     return float(v.get("every_s", KEEP_ALIVE_DEFAULT_S)) if isinstance(v, dict) else KEEP_ALIVE_DEFAULT_S
+
+
+def keep_alive_mem_every(v):
+    """Seconds between heals for setup.keep_alive {"mem": true, "every_s": S} (hs_heal: a memory write loop, no Lua mod,
+    for the OpenHoD fork), or None when it is not that form."""
+    if not isinstance(v, dict) or not v.get("mem"):
+        return None
+    if keep_alive_errs(v):
+        raise ValueError("; ".join(keep_alive_errs(v)))
+    return float(v.get("every_s", KEEP_ALIVE_DEFAULT_S))
 
 
 def keep_alive_mod(dest, every_s):
@@ -223,9 +444,77 @@ def lock_holder(path):
         return ""
 
 
+AUTO = "kept by hodsense run"   # (in a holder line `run --lock-min` wrote: the last run of that holder takes it out again)
+
+
+def _lock_line(path, change):
+    """change(holder line) -> the new one (None: leave it), the rest of the shared lock file byte for byte."""
+    with hs_slots.guard(path):
+        raw = open(path, "rb").read()
+        nl = "\r\n" if b"\r\n" in raw else "\n"
+        lines = raw.decode("utf-8").split(nl)
+        at = lines.index("## Current holder") + 1
+        new = change(lines[at].strip())
+        if new is not None and new != lines[at]:
+            lines[at] = new
+            if open(path, "rb").read() != raw:
+                raise OSError("it changed just now: try again")
+            with open(path, "r+b") as f:
+                f.write(nl.join(lines).encode("utf-8"))
+                f.truncate()
+
+
+def lock_take(holder_text, minutes, path=None, now=None):
+    """`run --lock-min MIN`: the shared lock is this holder's for `minutes` from now -> None, or why not. Free, or over
+    15 minutes past its expected end: taken. This holder's already: kept (one written by a run gets the later end). Two
+    runs of one holder share the line; lock_give takes it out with the last one."""
+    path, now = path or CFG.get("lock_file"), now or datetime.datetime.now()
+    if not path:
+        return None
+    if not holder_text or len(holder_text) < 12:
+        return "--holder: 12 characters or more"
+    why, end = [], now + datetime.timedelta(minutes=minutes)
+
+    def change(h):
+        m, was = re.search(r"expected end (\d\d):(\d\d)", h), None
+        d = re.search(r"since (\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)", h)
+        if m:   # (only HH:MM: the first one after the line's "since", or the one nearest to now without it)
+            since = datetime.datetime(*map(int, d.groups())) if d else now - datetime.timedelta(hours=12)
+            was = since.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
+            if was < since.replace(second=0, microsecond=0):
+                was += datetime.timedelta(days=1)
+        mine = holder_text.lower() in h.lower()
+        if mine and AUTO not in h:
+            return None   # (the session took it itself, and gives it back itself)
+        if mine and was and was >= end:
+            return None
+        if mine and was and end - was < datetime.timedelta(hours=12) and was >= now:
+            return h[:m.start()] + "expected end " + end.strftime("%H:%M") + h[m.end():]
+        if h.lower() != "none" and not mine and not (was and now - was > datetime.timedelta(minutes=15)):
+            why.append("the lock is held by someone else: %s" % h[:200])
+            return None
+        return "%s (since %s, expected end %s KST, %s)" % (
+            holder_text, now.strftime("%Y-%m-%d %H:%M"), end.strftime("%H:%M"), AUTO)
+    try:
+        _lock_line(path, change)
+    except (OSError, ValueError, UnicodeDecodeError) as e:
+        return "lock file %s: %s" % (path, e)
+    return why[0] if why else None
+
+
+def lock_give(holder_text, path=None):
+    """The shared lock is free again, when its line is one lock_take wrote for this holder. Never fails a run's end."""
+    path = path or CFG.get("lock_file")
+    if path and holder_text:
+        try:
+            _lock_line(path, lambda h: "none" if AUTO in h and holder_text.lower() in h.lower() else None)
+        except (OSError, ValueError) as e:
+            print("the test lock could not be freed (%s): %s" % (e, path))
+
+
 def lock_ok(holder_text, path=None):
-    """(ok, why): the lock is held (not 'none') by a holder line naming `holder_text`. hodsense never takes the lock
-    itself: the session that got the user's OK takes it (lock.py) and passes its holder text."""
+    """(ok, why): the lock is held (not 'none') by a holder line naming `holder_text`. The session that
+    got the user's OK takes it, or has `run --lock-min` take it (lock_take)."""
     path = path or CFG.get("lock_file")
     if not path:
         return True, "no shared lock file configured (lock_file in %s): --lock-ok is the OK" % CONFIG_NAME
@@ -265,12 +554,60 @@ def netplay_errs(where, np):
     return errs
 
 
+KIND_FILE_RE = re.compile(r"^[a-z0-9_]{1,48}\.txt$")
+FEATURE_ID_RE = re.compile(r"^[a-z0-9-]{1,48}$")
+
+
+def kind_files_errs(where, features, kinds):
+    """Errors of a launch's setup.features (engine feature ids added to HOD_FEATURES after the Mod Loader's start,
+    for a fork feature the loader does not plan yet) and setup.kind_files ({"name.txt": repo path}: copied into
+    HOD_FEATURE_DATA\\kinds\\ after the start, as the loader's kinds plan would write them)."""
+    errs = []
+    if features is not None and (not isinstance(features, list) or
+                                 not all(isinstance(x, str) and FEATURE_ID_RE.match(x) for x in features)):
+        errs.append("%s: setup.features is a list of feature ids ([a-z0-9-])" % where)
+    if kinds is not None:
+        if not isinstance(kinds, dict):
+            errs.append("%s: setup.kind_files is {\"name.txt\": repo path}" % where)
+        else:
+            for k, v in kinds.items():
+                if not KIND_FILE_RE.match(k):
+                    errs.append("%s: setup.kind_files: %r is not a kind file name ([a-z0-9_].txt)" % (where, k))
+                elif not isinstance(v, str) or not v:
+                    errs.append("%s: setup.kind_files[%r] must be a repo path" % (where, k))
+    return errs
+
+
+def put_kind_files(env, kinds):
+    """Copy setup.kind_files into the folder the start's HOD_FEATURE_DATA names (its kinds\\), after the Mod Loader's
+    start wrote its own kind files there. Returns the log lines."""
+    if not kinds:
+        return []
+    root = env.get("HOD_FEATURE_DATA")
+    if not root:
+        raise RuntimeError("setup.kind_files: the Mod Loader's start set no HOD_FEATURE_DATA")
+    d = os.path.join(root, "kinds")
+    os.makedirs(d, exist_ok=True)
+    out = []
+    for name, src in sorted(kinds.items()):
+        if not KIND_FILE_RE.match(name):
+            raise RuntimeError("setup.kind_files: %r is not a kind file name" % name)
+        shutil.copyfile(rel(src), os.path.join(d, name))
+        out.append("kind file %s -> %s" % (src, os.path.join(d, name)))
+    return out
+
+
+LAST_CHAPTER = 999999   # (toolcaps.LAST_NUMBER; above 99 only on an OpenHoD build with "chapters-any": the Mod Loader's
+#                         install says so by name on another one)
+
+
 def extra_chapters(lv):
     """The level spec's "extra_chapters" (chapter numbers the same level is installed as again, e.g. to fill the
-    chapter list): a sorted list of distinct ints 12-99, none of them its own "chapter"; ValueError otherwise."""
+    chapter list): a sorted list of distinct ints from 12 on, none of them its own "chapter"; ValueError otherwise."""
     xs = lv.get("extra_chapters") or []
-    if not isinstance(xs, list) or not all(isinstance(n, int) and not isinstance(n, bool) and 12 <= n <= 99 for n in xs):
-        raise ValueError("level.extra_chapters must be a list of chapter numbers 12-99: %r" % (xs,))
+    if not isinstance(xs, list) or not all(isinstance(n, int) and not isinstance(n, bool) and 12 <= n <= LAST_CHAPTER
+                                       for n in xs):
+        raise ValueError("level.extra_chapters must be a list of chapter numbers 12-%d: %r" % (LAST_CHAPTER, xs))
     if len(set(xs)) != len(xs) or lv.get("chapter") in xs or lv.get("play") and xs:
         raise ValueError("level.extra_chapters repeats a chapter, holds level.chapter, or comes with play: %r" % (xs,))
     return sorted(xs)
@@ -314,7 +651,7 @@ def fill_chapters(extra, state, max_stages, install):
     done, taken = [], []
     for i, n in enumerate(reversed(extra)):
         st = state()
-        if st["slots"][n - 1]["entries"]:
+        if any(s["chapter"] == n and s["entries"] for s in st["slots"]):   # (past the list's end only the used ones are in it)
             taken.append(n)
             continue
         if st["stage_count"] >= max_stages():
@@ -333,7 +670,7 @@ def plan(setup):
     """The ordered set-up actions a launch block asks for, as text (what `run --plan` prints; no side effects)."""
     out = []
     if setup.get("attach"):
-        return ["attach to the running game (%s): no copy, kit, level or mods" % setup.get("exe", "harmonyrecomp.exe")]
+        return ["attach to the running game (%s): no copy, kit, level or mods" % setup.get("exe", "OpenHoD.exe")]
     copy, src = setup.get("copy"), setup.get("source", "game")
     if not copy:
         raise ValueError("setup.copy is required (a new folder name under games_dir, e.g. game_hs)")
@@ -343,16 +680,27 @@ def plan(setup):
         raise ValueError("game_fresh_v060 is never used for tests")
     for cmd in setup.get("prepare") or ():
         out.append("prepare: %s" % " ".join(cmd))
+    if setup.get("data") == "none":
+        out.append("copy <games_dir>/%s -> the fixed copy folder %s; NO GAME DATA (setup data none): only %s are copied (no assets, game, dlc, kit, proxy, level, mods or "
+                   "pad); OpenHoD.exe is started directly, never through play_chapter or the Mod Loader; the "
+                   "kit's steps read its native message box (hs msgbox)" % (src, os.path.join(copy_dir(), "game"), ", ".join(NODATA_COPY)))
+        return out
     out.append("copy <games_dir>/%s -> the fixed copy folder %s (removed and remade there for every launch; setup.copy "
                "%s only names it; junctions %s; no game_* ignore)" % (src, os.path.join(copy_dir(), "game"), copy,
                                                                        ", ".join(JUNCT)))
+    if setup.get("save_items"):
+        out.append("save items: 1 copy of %s in the copy's savedata.dat (OpenHoD, by UUID)" % ", ".join(setup["save_items"]))
     if setup.get("save_patch"):
         out.append("save patch: %d write(s) into the copy's savedata.dat" % len(setup["save_patch"]))
     for f in setup.get("files") or ():
         out.append("file %s -> %s" % (f["from"], f["to"]))
+    if setup.get("features"):
+        out.append("HOD_FEATURES also names %s (after the Mod Loader's start)" % ", ".join(setup["features"]))
+    for k, v in sorted((setup.get("kind_files") or {}).items()):
+        out.append("kind file %s -> HOD_FEATURE_DATA\\kinds\\%s (after the Mod Loader's start)" % (v, k))
     np = setup.get("netplay")
     if np:
-        out.append("netplay in the copy's harmonyrecomp.toml: enabled %s%s" % (
+        out.append("netplay in the copy's OpenHoD.toml: enabled %s%s" % (
             str(np.get("enabled", True)).lower(), ", off for the Mod Loader's start, written after it at each launch "
             "(right before the game starts)" if np.get("when") == "after_start" else ", at make"))
     kit = setup.get("kit") or os.path.join(copy_dir(), "kit")
@@ -371,20 +719,60 @@ def plan(setup):
     for m in setup.get("mods") or ():
         out.append("mod %s%s%s" % (m.get("file") or m.get("id"), " extract %s" % m["extract"]["source"]
                                    if m.get("extract") else "", " settings" if m.get("settings") else ""))
+    for m in setup.get("music") or ():
+        if isinstance(m, dict):
+            out.append("music pack %s installed by the kit's Mod Loader (package %s)" % (m.get("file"), m.get("package") or "its own pick"))
     ka = keep_alive_every(setup.get("keep_alive"))
     if ka:
         out.append("mod %s (keep_alive: a killing hit leaves 1 HP, a hurt player healed to max every %g s)"
                    % (KEEP_ALIVE_ID, ka))
+    km = keep_alive_mem_every(setup.get("keep_alive"))
+    if km:
+        out.append("keep_alive.mem: a memory heal loop, no Lua mod: every instance's own local player written back to max "
+                   "HP every %g s (at once under 25%% HP)" % km)
     for e in setup.get("edit_at_start") or ():
         out.append("edit at start: copy:%s /%s/ -> %s" % (e["file"], e["re"], e["to"]))
+    for table, keys in (setup.get("toml") or {}).items():
+        out.append("OpenHoD.toml [%s]: %s (written before each start)" % (
+            table, ", ".join("%s: no line" % k if v is None else "%s = %s" % (k, toml_value(v))
+                             for k, v in keys.items()) if isinstance(keys, dict)
+            else "NOT a table of keys (the start refuses it)"))
+    aa = setup.get("api_access")
+    if aa is not None:
+        errs = api_access_errs(setup)
+        if errs:
+            raise ValueError("; ".join(errs))
+        out.append("game API: the game started with tokens for %s on an inherited pipe (openhodapi.start_with_tokens)%s; "
+                   "access file %s with %s only, written at each start, deleted when the game stops" % (
+                       ", ".join(aa.get("grants", ["read", "control"])),
+                       " (online: no test token)" if setup.get("netplay") and setup["netplay"].get("enabled", True)
+                       is not False else "", aa["file"], ", ".join(aa.get("levels", ["read"]))))
+    soft = pad_kind(setup) in SOFT_PADS
     if setup.get("launch_by") == "modloader":
+        if aa is not None:   # (the line above names the grants; this start's are the Mod Loader's)
+            out.append("game API with launch_by modloader: the kit's Mod Loader runs with --test-api-access (the run "
+                       "folder) and writes the access file of the game it started before the first api read")
         out.append("the kit's own Mod Loader on a free port, no game: the kit's ml steps start them%s" % (
             " (env %s)" % ", ".join(sorted(setup["env"])) if setup.get("env") else ""))
         if setup.get("ml_pads"):
-            out.append("ml_pads: the kit Mod Loader's own pads on; padd.py X360 pads 1-%d (own PID, XInput slots 1-%d "
+            out.append("ml_pads: %d games, each with software pads of its own (softpad.py)" % setup["ml_pads"] if soft else
+                       "ml_pads: the kit Mod Loader's own pads on; padd.py X360 pads 1-%d (own PID, XInput slots 1-%d "
                        "must be free) + one bridge per game, no hodsense pad daemon" % (setup["ml_pads"], setup["ml_pads"]))
         return out
     st = setup.get("start") or {}
+    if st.get("direct") == "auto":
+        out.append("start: OpenHoD direct play (%s) when the copy's build has it, else the fast start (chapter %s "
+                   "character %s)" % (" ".join(direct_play_args(st, "<the level's chapter>")), st.get("number", "-"),
+                                      st.get("character", "-")))
+        return out
+    if st.get("direct"):
+        out.append("start: OpenHoD direct play (%s): no logos, title or menus" % " ".join(
+            direct_play_args(st, "<the level's chapter>")))
+        return out
+    if st.get("exe_alone"):
+        out.append("start: EXE ALONE, OpenHoD.exe with its data as a double click (no play_chapter, no Mod "
+                   "Loader, no HOD_LAUNCHER / HOD_LAUNCH_ID in its env, no fast start, no direct play)")
+        return out
     out.append("start: %s" % ("%s chapter %s stage %s character %s" % (
         "menus by our pad (no proxy)" if pr == "none" else "fast start",
         st.get("number", "-"), st.get("stage", "-"), st.get("character", "-")) if st.get("fast", True) else "title"))
@@ -392,6 +780,43 @@ def plan(setup):
 
 
 # ------------------------------------------------------------------------------------------------ live steps
+def direct_play_args(st, chapter=None):
+    """setup.start {"direct": true, "number" or "stage", "character_id", "difficulty"}: OpenHoD's direct play (fork row
+    T-recomp-fork-direct-play): the fork boots straight into the chapter (no logos, title or menus) from its
+    command-line settings play.chapter / play.character / play.difficulty. "number" (or the kit level's chapter) or
+    "stage" (a stage name) picks the chapter; "character_id" is the game's character id (not play_chapter's index);
+    "difficulty" normal or hard. A fast start's "character" (play_chapter's index: 0 Soma) is taken when there is no
+    "character_id" (id = index + 1), so a fast-start kit runs as direct play unchanged ("direct": "auto"). The
+    arguments to add to the launch command."""
+    if st.get("stage"):
+        ch = st["stage"]
+    elif st.get("number") is not None:
+        ch = st["number"]
+    elif chapter is not None:
+        ch = chapter
+    else:
+        raise ValueError("start.direct needs a number, a stage or a level")
+    out = ["--play.chapter=%s" % ch]
+    if st.get("character_id") is not None:
+        out.append("--play.character=%s" % st["character_id"])
+    elif isinstance(st.get("character"), int) and not isinstance(st["character"], bool) and st["character"] >= 0:
+        out.append("--play.character=%d" % (st["character"] + 1))
+    if st.get("difficulty"):
+        if st["difficulty"] not in ("normal", "hard"):
+            raise ValueError("start.difficulty is normal or hard")
+        out.append("--play.difficulty=%s" % st["difficulty"])
+    return out
+
+
+def direct_play_ok(exe):
+    """Whether the game at exe is an OpenHoD build whose stamp has direct play (hodlib.directplay.stamp_supports)."""
+    from hodlib import directplay, enemyproxy
+    try:
+        return bool(enemyproxy.is_fork(exe) and directplay.stamp_supports(enemyproxy._fork_stamp(exe)))
+    except (OSError, ValueError):
+        return False
+
+
 def kit_tools(kit):
     """The kit's own tools/ folder. In a git checkout (and unless the config says "kit_from": "copy"): the committed
     tools (`git archive HEAD tools`), so a test runs what is checked in. Anywhere else (a release's "HoD Editor
@@ -408,7 +833,7 @@ def kit_tools(kit):
 
 
 LOG_KEEP = 10            # (the game's newest log files kept from a copy's logs/ folder)
-LOG_MAX = 64 << 20       # (bytes: a bigger log is named in the run log, not copied)
+LOG_MAX = 64 << 20       # (bytes: a bigger log is kept as its head + tail, not whole)
 IN_USE = (5, 32, 145)    # (WinError: access denied / used by another process / directory not empty [a file deleted
 #                          but still held: delete-pending], while a killed game or a scanner lets go)
 
@@ -476,6 +901,21 @@ def enemy_names_in(folder):
     return out
 
 
+def wait_packages(ml, cfg, most=2400, every=5):
+    """The Mod Loader's packages of the mods that are on put in place, and its builds of their game modules waited for
+    (at most `most` s). -> (notes: the first look's and, after a build, the last one's; [what could not be put right])"""
+    failed = []
+    notes = list(ml.hodmod_packages_sync(cfg, failed))
+    t0 = time.time()
+    while failed and all(f in ml._PKG_BUILDING for f in failed) and time.time() - t0 < most:
+        time.sleep(every)
+        failed = []
+        last = ml.hodmod_packages_sync(cfg, failed)
+        if not failed or not all(f in ml._PKG_BUILDING for f in failed):
+            notes += ["after %d s:" % (time.time() - t0)] + (list(last) or ["all built and in place"])
+    return notes, failed
+
+
 def legacy_needs(path, ids):
     """Rewrites an exported .hodchapter's manifest to the needs an older tools version wrote: needs_hodmods = ids (e.g.
     ["time-limit"]) in place of "collision-shapes", and no needs_mods (what T-sense-elef-legacy-chapter needs: no tool
@@ -508,11 +948,24 @@ def forget_kit(kit):
     sys.path[:] = [p for p in sys.path if not (p and under(p))]
 
 
+def fresh_kit(kit):
+    """Before a kit is made at this path: no module state from an earlier launch's kit, same path or not. An earlier kit at the
+    same path may have had other tools (setup.files over kit:tools), and every module of it goes, not only KIT_MODULES: charhost
+    stayed, read the newer tools' names in the older hodlib (2026-12-20, player_modules L3)."""
+    forget_kit(kit)
+    for name in list(sys.modules):
+        top = name.split(".")[0]
+        if top in KIT_MODULES or top.startswith("modloader"):
+            del sys.modules[name]
+
+
 KITS_IMPORTED = set()   # (the kit folders this run has imported tools from)
 
 
 class Setup:
     """One launch's copy + kit. `log` gets one line per action (the runner's evidence)."""
+
+    nodata = False   # (setup data none sets it in __init__)
 
     def __init__(self, setup, run_dir, log=print):
         if "__compiled__" in globals():   # (kits copy the tools folder and run its Python files)
@@ -528,7 +981,17 @@ class Setup:
         self.proxy = None if setup.get("proxy") == "none" else rel(setup["proxy"]) if setup.get("proxy") else             os.path.join(ROOT, "tools", "bin", "hodproxy", "dxgi.dll")
         self.pid = None
         self.padd = None
+        self.pads_soft = None  # (whether the pad server that is up is a software one; None: none yet)
+        self.feed = None       # (software pads: the address this run's games read them from, softpad.py)
+        self.pad_slot = None   # (the XInput slot of this run's pad: HOD_PAD of a game beside another run's)
         self.made = False
+        self.nodata = setup.get("data") == "none"   # (the fork's "Game data not found" box: the exe alone, no data)
+        if setup.get("data") not in (None, "none"):
+            raise ValueError('setup.data: only "none" is known (got %r)' % (setup.get("data"),))
+        st = setup.get("start") or {}
+        if st.get("exe_alone") and (st.get("direct") or setup.get("launch_by") or setup.get("data")):
+            raise ValueError("setup start.exe_alone (the exe alone with its data) cannot go with start.direct, "
+                             "launch_by or data: they start the game another way")
         if is_source_path(self.copy) \
                 or os.path.normcase(os.path.abspath(self.copy)) == os.path.normcase(os.path.abspath(self.src)) \
                 or not all(c.isalnum() or c in "_-" for c in setup["copy"]):
@@ -560,7 +1023,7 @@ class Setup:
 
     def _gamepaths(self):
         from hodlib import gamepaths
-        gamepaths._override = lambda: {"exe": os.path.join(self.copy, "harmonyrecomp.exe"),
+        gamepaths._override = lambda: {"exe": hs_slots.game_exe(self.copy),
                                        "game_data": os.path.join(self.copy, "assets"),
                                        "content_root": os.path.join(self.copy, "user")}
         return gamepaths
@@ -570,7 +1033,7 @@ class Setup:
             c = [sys.executable if x == "py" else rel(x) if x.endswith(".py") else x for x in cmd]
             if c[0] == sys.executable and "-I" not in c:
                 c.insert(1, "-I")
-            r = subprocess.run(c, cwd=BASE[0], capture_output=True, text=True)
+            r = run_listed(c, "a kit's prepare step", cwd=BASE[0], timeout=None)
             self.log("prepare %s -> rc %d %s" % (" ".join(cmd), r.returncode, (r.stdout + r.stderr).strip()[-300:]))
             if r.returncode:
                 raise RuntimeError("prepare step failed: %s" % " ".join(cmd))
@@ -579,7 +1042,7 @@ class Setup:
         """The fixed copy (and the default kit) of an earlier launch that was never cleaned up (cleanup off, a crash)
         is removed so this launch can be made at the same path. Refused while a game still runs from it (someone's
         live run) and for anything that is not the fixed folder (a kit named by the kit file stays "not ours")."""
-        exe = os.path.join(self.copy, "harmonyrecomp.exe")
+        exe = hs_slots.game_exe(self.copy)
         if not os.path.lexists(self.copy) and not os.path.lexists(self.default_kit):
             return
         if os.path.lexists(self.copy) and _pids_of(exe):
@@ -590,7 +1053,7 @@ class Setup:
             if os.path.lexists(p) and not os.path.isfile(os.path.join(p, MARKER)):
                 raise RuntimeError("%s has no %s marker: not made by Game-sense, left alone (check copy_dir in %s; "
                                    "remove it by hand if it is an old Game-sense copy)" % (p, MARKER, CONFIG_NAME))
-        for n in KITJ:
+        for n in KITJ + KITJ_OLD:
             _unjunction(os.path.join(self.default_kit, n))
         for n in JUNCT:
             _unjunction(os.path.join(self.copy, n))
@@ -599,16 +1062,43 @@ class Setup:
                 rmtree_retry(p)
                 self.log("removed the leftover %s of an earlier launch" % p)
 
+    def make_nodata(self):
+        """setup data none: the copy holds only OpenHoD.exe, its DLLs (never the proxy's dxgi.dll) and
+        OpenHoD.toml: no assets\\, game\\, dlc\\, user\\, kit or save. The exe, started on its own, has no data to
+        load and must say so in a native message box."""
+        self.clear_leftover()
+        if os.path.exists(self.copy):
+            raise RuntimeError("copy already there (%s): not ours, left alone" % self.copy)
+        self.made = True
+        os.makedirs(self.copy)
+        open(os.path.join(self.copy, MARKER), "w").write("made by Game-sense hs_setup; removed by it\n")
+        got = []
+        for n in sorted(os.listdir(self.src)):
+            low = n.lower()
+            if os.path.isfile(os.path.join(self.src, n)) and low != "dxgi.dll" and \
+                    (n in NODATA_NAMES or low.endswith(".dll")):
+                shutil.copy2(os.path.join(self.src, n), os.path.join(self.copy, n))
+                got.append(n)
+        if not any(n in got for n in hs_slots.game_names()):
+            raise RuntimeError("setup data none: no OpenHoD.exe in %s" % self.src)
+        self.proxy = None
+        # (the fork's default save_location was Documents, the user's real saves: a test copy never uses it;
+        # the exe may write its logs or cache there before it shows its box)
+        toml = hs_slots.game_toml(self.copy)
+        if os.path.isfile(toml):
+            set_install_save_location(toml)
+            set_toml_keys(toml, {"gpu": {"precompile_shaders": False}})
+        self.log("made NO-DATA copy %s: %s" % (self.copy, ", ".join(got)))
+
     def make(self):
+        if self.nodata:
+            return self.make_nodata()
         self.clear_leftover()
         if os.path.exists(self.copy) or os.path.exists(self.kit):
             raise RuntimeError("copy or kit already there (%s, %s): not ours, left alone; remove it by hand if it "
                                "is a leftover" % (self.copy, self.kit))
         self.made = True     # (from here on the copy and kit are this run's: remove() may delete them)
-        for name in list(sys.modules):   # (a fresh kit: no module state from an earlier launch's kit, same path or not)
-            top = name.split(".")[0]
-            if top in KIT_MODULES or top.startswith("modloader"):
-                del sys.modules[name]
+        fresh_kit(self.kit)
         os.makedirs(self.copy)
         open(os.path.join(self.copy, MARKER), "w").write("made by Game-sense hs_setup; removed by it\n")
         for n in os.listdir(self.src):
@@ -631,7 +1121,7 @@ class Setup:
             os.makedirs(os.path.dirname(d), exist_ok=True)
             _junction(d, os.path.join(ROOT, n))
         self.log("kit tools: %s" % how)
-        json.dump({"exe": os.path.join(self.copy, "harmonyrecomp.exe"), "game_data": os.path.join(self.copy, "assets"),
+        json.dump({"exe": hs_slots.game_exe(self.copy), "game_data": os.path.join(self.copy, "assets"),
                    "content_root": os.path.join(self.copy, "user")},
                   open(os.path.join(self.kit, "paths.json"), "w"), indent=1)
         os.makedirs(os.path.join(self.kit, "tools", "bin", "hodproxy"), exist_ok=True)
@@ -648,9 +1138,61 @@ class Setup:
                 if os.path.isfile(d):
                     os.remove(d)
             self.log("made copy %s and kit %s; NO proxy (setup proxy none)" % (self.copy, self.kit))
-        self.save_patch("make")
+        if os.environ.get("HODSENSE_EXE"):   # (named before there was a copy to look into)
+            os.environ["HODSENSE_EXE"] = hs_slots.today(os.environ["HODSENSE_EXE"])
         self.files()
         self.netplay()
+        self.fork_copy()   # (first: a new install gets its save profile there)
+        self.save_patch("make")
+        self.save_items()
+
+    def fork_copy(self):
+        """An OpenHoD copy (openhod.json, or the old hodfork.json, beside the exe) needs two things an older copy does not (2026-12-12, fork
+        v0.14): the save profile user\\B13EBABEBABEBABE (without it HoD opens its "create save" box, an exclusive
+        dialog that Start never passes), and [harmony] save_location = "install" in OpenHoD.toml (the fork's
+        default was Documents: the user's real saves, which a test must never touch)."""
+        if not any(os.path.isfile(os.path.join(self.copy, n)) for n in ("openhod.json", "hodfork.json")):
+            return
+        if os.path.normcase(os.path.abspath(self.copy)) == os.path.normcase(os.path.abspath(self.src)):
+            raise RuntimeError("fork copy: refusing to write the source install's files")
+        got = ensure_fork_profile(self.copy, [self.src, os.path.join(ROOT, "recomps", "hodfork", "game")])
+        if got:
+            self.log("fork copy: save profile %s copied from %s" % (FORK_PROFILE, got))
+        if set_install_save_location(hs_slots.game_toml(self.copy)):
+            self.log('fork copy: [harmony] save_location = "install" written to the copy\'s OpenHoD.toml')
+        # The shader pre-compile is on for players and off for tests (user 2026-12-13: "for tests we will run it
+        # off"); a kit that checks it turns it on with setup.toml {"gpu": {"precompile_shaders": true}}, written at each
+        # start after this.
+        set_toml_keys(hs_slots.game_toml(self.copy), {"gpu": {"precompile_shaders": False}})
+        self.log("fork copy: [gpu] precompile_shaders = false (test copies don't pre-compile shaders)")
+        # Vulkan's fall back to Direct3D 12 is for players: a test must never pass on the other driver. A kit that checks
+        # the fallback itself sets setup.toml {"gpu": {"driver_fallback": "d3d12"}}.
+        set_toml_keys(hs_slots.game_toml(self.copy), {"gpu": {"driver_fallback": ""}})
+        self.log('fork copy: [gpu] driver_fallback = "" (a test copy never changes the graphics driver)')
+        # A copy never goes online because of what the game's Online page once saved in it (OPENHOD_ONLINE_PAGE.md §4). A kit
+        # that checks the page writes setup.toml {"online": {...}} and asks for it with setup.env {"HOD_ONLINE": "saved"}.
+        set_toml_keys(hs_slots.game_toml(self.copy), {"online": {"play": None}})
+        if shared_run():   # (HOD_PAD counts XInput pads only then: a controller of another kind would take a number too)
+            set_toml_keys(hs_slots.game_toml(self.copy), {"hid": {"drivers": "xinput"}})
+
+    def save_items(self):
+        """setup.save_items [item UUID, ...]: the new copy's save owns one copy of each mod item, so player.equip takes
+        it (the equip check 8245A000 refuses an item with no copies, and the API's save.give is refused online). By
+        UUID in the save's OHIT chunk: stock-range and extension ids alike. Only the copy's save, never the source's."""
+        want = self.s.get("save_items")
+        if not want:
+            return
+        if not any(os.path.isfile(os.path.join(self.copy, n)) for n in ("openhod.json", "hodfork.json")):
+            raise RuntimeError("setup.save_items needs an OpenHoD copy (no openhod.json in %s)" % self.copy)
+        self._kit_path()
+        from hodlib import saveconvert
+        p = os.path.join(self.copy, SAVE_REL)
+        with open(p, "rb") as f:
+            b = f.read()
+        b = saveconvert.with_items(b, want)
+        with open(p, "wb") as f:
+            f.write(b)
+        self.log("save items: 1 copy each of %s (savedata.dat now %d bytes)" % (", ".join(want), len(b)))
 
     def save_patch(self, when):
         """setup.save_patch writes for this moment: "make" (the default: once, into the new copy) or "after_start"
@@ -659,6 +1201,9 @@ class Setup:
             if w.get("when", "make") != when:
                 continue
             p = os.path.join(self.copy, SAVE_REL)
+            if not os.path.isfile(p):
+                raise RuntimeError("setup.save_patch: the copy has no save yet (%s): the install its save profile came "
+                                   "from has none either; start that one once and make a save" % p)
             b = bytearray(open(p, "rb").read())
             at = int(eval(w["at"], {"__builtins__": {}}))   # ("0x3E8+0x673": the kit file's own arithmetic)
             data = bytes.fromhex(w["hex"])
@@ -668,9 +1213,9 @@ class Setup:
 
     def netplay(self, when="make"):
         """setup.netplay {"enabled": bool, "name": "...", "server": "...", "when": "make"|"after_start"}: the copy's own
-        harmonyrecomp.toml lines netplay_enabled / netplay_name / netplay_server (Wrexxial: online co-op is off by
+        OpenHoD.toml lines netplay_enabled / netplay_name / netplay_server (the older PC build: online co-op is off by
         default, and off the game runs the SDK's offline behaviour: no Live sign-in, so the Multiplayer menus can't
-        start [Wrexxial README "Online co-op", src/netplay/netplay.h]). Only ever the copy, never the install.
+        start [the older PC build README "Online co-op", src/netplay/netplay.h]). Only ever the copy, never the install.
         "when": "make" (the default): written at make (and by a reuse launch that names netplay). "after_start": at
         make only netplay_enabled = false goes in (the Mod Loader's Start refuses a chapter above 32 while online play
         is on: netplay_chapters_check), and the lines go in at each launch after that start, right before the game
@@ -685,13 +1230,13 @@ class Setup:
             np = {"enabled": False}         # (off for the Mod Loader's start; on again in _start)
         elif when != want_when:
             return
-        p = os.path.join(self.copy, "harmonyrecomp.toml")
+        p = hs_slots.game_toml(self.copy)
         if os.path.normcase(os.path.abspath(self.copy)) == os.path.normcase(os.path.abspath(self.src)):
             raise RuntimeError("netplay: refusing to write the source install's settings")
         self._kit_path()
         from hodlib import netplay_toml   # (top-level keys only, keeps CRLF/BOM, refuses the install: its own checks)
         want = netplay_toml.set_netplay(p, np.get("enabled", True), np.get("name"), np.get("server"), protect=(self.src,))
-        self.log("netplay in the copy's harmonyrecomp.toml (%s%s): %s" % (
+        self.log("netplay in the copy's OpenHoD.toml (%s%s): %s" % (
             when, ", off until after the Mod Loader's start" if when == "make" and want_when == "after_start" else "",
             ", ".join("%s = %s" % kv for kv in want.items())))
 
@@ -712,7 +1257,7 @@ class Setup:
 
     def level(self):
         lv = self.s.get("level")
-        if not lv:
+        if not lv or self.nodata:
             return None
         if lv.get("make"):
             subprocess.run([sys.executable, "-I", rel(lv["make"])], cwd=BASE[0], check=True)
@@ -720,6 +1265,9 @@ class Setup:
         for k in ("id", "name", "title"):
             if lv.get(k):
                 p[k] = lv[k]
+        if any(str(e.get("base")).startswith("mod:") for e in p.get("custom_enemies") or () if isinstance(e, dict)):
+            self._mods_in_place()   # (a level takes a mod's enemy from its kit on this PC: made before the export)
+            self._extracted = True
         self._kit_path()
         self._gamepaths()
         _pefile()   # (install reads clone modules' imports: without it they count as damaged, cached for the run)
@@ -732,6 +1280,10 @@ class Setup:
         json.dump(p, open(os.path.join(server.sharepack.PROJECTS, name + ".json"), "w"))
         out = os.path.join(self.kit, "chapters")
         os.makedirs(out, exist_ok=True)
+        for m in self.s.get("mods") or ():   # (a kit-local mod's file is in the Mod Loader before the export: it refuses a
+            #   level whose custom collision shapes come from a mod not added yet; _mods_in_place() reuses this add)
+            if isinstance(m, dict) and m.get("file"):
+                self._add_mod(ml, m["file"])
         path = server.export_chapter(p, out, private_modules=True)   # (installed in the copy, as the editor's Install)
         if lv.get("legacy_needs"):   # (an old chapter: its manifest names the folded mods by their old ids, as a pack made before 2026-12-06)
             legacy_needs(path, lv["legacy_needs"])
@@ -764,7 +1316,40 @@ class Setup:
         self.chapter = chapter
         return chapter
 
-    def mods(self):
+    _extracted = False   # (level() ran the launch's mods already: mods() does not take their files out again)
+
+    def _add_mod(self, ml, file):
+        """A setup mod's file (or folder) added to the Mod Loader once per run while its content is the same: the same
+        path with the same bytes again reuses the first add's answer; changed bytes (keep_alive's mod, a file a step
+        made again between reuse launches) are added again. (level() adds a kit-local mod before the export and
+        _mods_in_place() before the launch; a second add of an update of a mod that comes with the tools is refused,
+        "version N ... is in use already".) -> (answer, added before)"""
+        src = rel(file)
+        h = hashlib.sha256()
+        if os.path.isdir(src):   # (the folder's files, not the packed zip: packing may stamp times)
+            for d, dirs, names in sorted(os.walk(src)):
+                dirs.sort()
+                for n in sorted(names):
+                    p = os.path.join(d, n)
+                    h.update(os.path.relpath(p, src).replace("\\", "/").encode("utf-8") + b"\0")
+                    with open(p, "rb") as f:
+                        h.update(f.read() + b"\0")
+        else:
+            with open(src, "rb") as f:
+                h.update(f.read())
+        key = (os.path.normcase(os.path.realpath(src)), h.hexdigest())
+        done = self.__dict__.setdefault("_mods_added", {})
+        if key in done:
+            return done[key], True
+        data = pack_folder(src) if os.path.isdir(src) else open(src, "rb").read()
+        r = ml.HODMODS.add(data, os.path.basename(file.rstrip("/\\")) + (".hodmod" if os.path.isdir(src) else ""))
+        done[key] = r if isinstance(r, dict) else {}
+        return done[key], False
+
+    def _mods_in_place(self):
+        """The launch's mods added and on (every other one off), their packages installed and their game modules built:
+        a build that fails, or a package that can't be put right, stops the launch with the Mod Loader's own words, as
+        its Start does. -> (the Mod Loader, its config, the launch's mods, the ids that are on)"""
         self._kit_path()
         self._gamepaths()
         _pefile()
@@ -779,16 +1364,17 @@ class Setup:
                 raise RuntimeError("setup.keep_alive needs the HoD proxy (a Lua behaviour mod): not with \"proxy\": \"none\"")
             mods.append({"file": keep_alive_mod(self.run, ka), "id": KEEP_ALIVE_ID})
             self.log("keep_alive: on, a hurt player healed to max every %g s, a killing hit leaves 1 HP" % ka)
+        own = self._built_in(ml, cfg)
         for m in mods:
             mid = m.get("id")
-            if m.get("file"):
-                src = rel(m["file"])
-                data = pack_folder(src) if os.path.isdir(src) else open(src, "rb").read()
-                r = ml.HODMODS.add(data, os.path.basename(m["file"].rstrip("/\\")) + (
-                    ".hodmod" if os.path.isdir(src) else ""))
+            if m.get("file") and own and ml.HODMODS.loose_id(rel(m["file"])) in own:
+                mid = m["id"] = ml.HODMODS.loose_id(rel(m["file"]))
+            elif m.get("file"):
+                r, again = self._add_mod(ml, m["file"])
                 mid = r.get("id") or mid
-                self.log("mod added %s %s %s" % (mid, r.get("status"), (r.get("reason") or "")[:200]))
-            if m.get("extract"):
+                self.log("mod added %s %s %s%s" % (mid, r.get("status"), (r.get("reason") or "")[:200],
+                                                    " (added earlier this run, not again)" if again else ""))
+            if m.get("extract") and not self._extracted:
                 ex = m["extract"]
                 r = ml.resources_api("extract", {"id": mid, "source": ex["source"], "path": rel(ex["path"])})
                 self.log("mod %s extract %s" % (mid, json.dumps(r, default=str)[:300]))
@@ -804,20 +1390,54 @@ class Setup:
                     want[mid]["options"] = m["settings"]
                     self.log("mod %s options %s" % (mid, json.dumps(m["settings"])[:200]))
                 order.append(mid)
-        for m in ml.HODMODS.list(cfg):   # (a launch has exactly the mods it names: the earlier launch's go off)
-            if m.get("enabled") and m["id"] not in want:
+        listed = ml.HODMODS.list(cfg)
+        named = sorted(own & set(want))   # (a level that uses one has it; a kit that names one neither turns it on nor off)
+        if named:
+            self.log("part of OpenHoD, nothing to turn on: %s%s" % (", ".join(named), " (their settings are not used)" if any(
+                want[k].get("options") for k in named) else ""))
+        want, order = {k: v for k, v in want.items() if k not in own}, [k for k in order if k not in own]
+        for m in listed:   # (a launch has exactly the mods it names: the earlier launch's go off)
+            if m.get("enabled") and m["id"] not in want and m["id"] not in own:
                 want[m["id"]] = {"enabled": False}
         notes = ml.HODMODS.apply(cfg, want, order + [k for k in want if k not in order], running=False)
-        notes += ml.hodmod_packages_sync(cfg)
-        t0 = time.time()
-        while getattr(ml, "_PKG_BUILDING", False) and time.time() - t0 < 2400:
-            time.sleep(10)
-            ml.hodmod_packages_sync(cfg)
+        more, failed = wait_packages(ml, cfg)
+        notes += more
+        if failed:
+            raise RuntimeError("the launch's mods are not in place: %s" % "; ".join(failed))
         on = [m["id"] for m in ml.HODMODS.list(cfg) if m.get("enabled")]
-        extra = [x for x in on if x not in want or not want[x].get("enabled")]
+        extra = [x for x in on if x not in own and (x not in want or not want[x].get("enabled"))]
         if extra:
             raise RuntimeError("mods still on that this launch does not name: %s" % ", ".join(extra))
         self.log("mods on: %s; notes %s" % (", ".join(on), str(notes)[:600]))
+        return ml, cfg, mods, on + [x for x in named if x not in on]
+
+    @staticmethod
+    def _built_in(ml, cfg):
+        """The ids of the tools' mods that are part of the kit's game (tools/hodlib/builtinmods.py)."""
+        try:
+            from hodlib import builtinmods
+        except ImportError:   # (a kit's older tools)
+            return set()
+        have = builtinmods.built_in(cfg.get("exe"))
+        return {i for i, u in builtinmods.IDS.items() if u in have}
+
+    def music(self, ml):
+        """setup.music: each pack added to the kit's Mod Loader and installed (its music_add / music_install, as its Music
+        page), before the start; an install the Mod Loader refuses stops the launch with its words."""
+        for m in self.s.get("music") or ():
+            src = rel(m["file"])
+            e = ml.music_add(src, os.path.basename(m["file"].rstrip("/\\")))
+            r = ml.music_install(e["id"], m.get("package"))
+            self.log("music pack %s: entry %s, package %s%s" % (m["file"], e["id"], r.get("package"),
+                                                                 "; " + "; ".join(r["warnings"]) if r.get("warnings") else ""))
+
+    def mods(self):
+        if self.nodata:
+            return
+        ml, cfg, mods, on = self._mods_in_place()
+        if self.s.get("music"):
+            self.music(ml)
+        self._extracted = False
         self.limits = {}   # (a chapter's own time limit, stagetime.py: the Mod Loader's session thread sets it while
         try:               # the game runs; a launch here has none, so start() runs the same Watcher)
             from hodlib import stagetime
@@ -828,6 +1448,11 @@ class Setup:
         if (self.s.get("netplay") or {}).get("when") == "after_start":
             self.netplay("make")   # (off again: a launch before this one turned it on after its start)
         st = ml.start_setup(cfg)
+        os.makedirs(self.run, exist_ok=True)   # (the start's summary, as the Mod Loader's Start shows it: in the run log,
+        with open(os.path.join(self.run, START_LOG), "w", encoding="utf-8") as f:   # and alone in the launch's start.log,
+            for line in st.get("kinds") or ():                                       # which a kit expects as log "start"
+                self.log("start: %s" % line)                                         # (e.g. "stage_fp.txt: N chapters, X ms")
+                f.write(line + "\n")
         self.save_patch("after_start")
         self.cfg = cfg
         # (the game mods the Mod Loader's Play keeps applied through a hodmod.Session on the game: early code writes
@@ -837,9 +1462,12 @@ class Setup:
         f = [x for x in (env.get("HOD_FEATURES") or "").split(",") if x]
         if self.proxy and "pad-message-box" not in f:
             f.append("pad-message-box")
+        f += [x for x in self.s.get("features") or () if x not in f]
         if f:
             env["HOD_FEATURES"] = ",".join(f)
         env.update(self.s.get("env") or {})
+        for line in put_kind_files(env, self.s.get("kind_files")):
+            self.log(line)
         self.env_path = os.path.join(self.run, "env.json")
         json.dump(env, open(self.env_path, "w"), indent=1)
         missing = [m.get("id") for m in mods if m.get("on", True) and m.get("id")
@@ -849,55 +1477,178 @@ class Setup:
         return on
 
     def pads(self, quiet=False):
-        """One ViGEm pad (paddaemon on 127.0.0.1:47615), started here by own PID unless one already answers a real
+        """One ViGEm pad (paddaemon on 127.0.0.1:47615 in slot 1, pad_port()), started here by own PID unless one already answers a real
         request ('reset' -> 'ok': an open port alone is not enough). Called before each launch and each case: a
         daemon that went away since (2026-12-06 19:23: a foreign one, left by another run, was stopped mid-launch and
         four cases failed on a refused pad) is started again; one whose port is open but that does not answer is
         an error (ours: stopped by its PID and started again; not ours: left alone, the run says which).
-        setup "ml_pads": N (launch_by modloader): padd.py's pads 1..N and a bridge per game instead (hs_mi.MlPads)."""
+        setup "ml_pads": N (launch_by modloader): padd.py's pads 1..N and a bridge per game instead (hs_mi.MlPads).
+        setup data none: no pad (the game never gets past its message box)."""
+        kind = pad_kind(self.s, hs_slots.game_exe(self.copy))
+        soft = kind in SOFT_PADS
+        if soft and softpad.exe_reads(hs_slots.game_exe(self.copy)) is False:
+            raise RuntimeError("setup.pad %r: this install has no software pads yet (build it again, or \"pad\": \"vigem\")" % kind)
+        if not quiet:
+            self.log("pads: %s" % ("Game-sense's own, no virtual controller" if soft else "ViGEm"))
+        if not soft:
+            os.environ.pop(softpad.ENV, None)
+            if hs_slots.MINE[0] and not hs_slots.MINE[0].info["pads"] and not self.nodata:
+                raise RuntimeError("this launch needs a ViGEm pad, and the run asked for none: its install changed since")
+        else:   # (in this process's environment, so every way of starting a game passes it on, a kit's own script too)
+            self.feed = self.feed or softpad.new_address()
+            os.environ[softpad.ENV] = self.feed
+        if not quiet:   # (a reuse launch keeps the server of the launch before: only of the same kind, and with this launch's pads in)
+            if self.pads_soft not in (None, soft) or (self.padd if self.s.get("ml_pads") else getattr(self, "mlpads", None)):
+                self.log("pads: the launch before used another kind: its pad server ends")
+                self._stop_padd()
+                if getattr(self, "mlpads", None):
+                    self.mlpads.stop()
+                    self.mlpads = None
+                self.pad_slot = None
+                hs_slots.note_pads([])
+            self.pads_soft = soft
+        plugged = 0 if kind == "none" else 1
+        if self.nodata:   # (software: no server answers, so the game has no pad at all, not the user's either)
+            return
         if self.s.get("ml_pads"):
             if getattr(self, "mlpads", None) is None:
                 import hs_mi
-                mp = hs_mi.MlPads(self.s["ml_pads"], self.ml_game_pids, self.run, self.log)
+                mp = (hs_mi.MlSoftPads if soft else hs_mi.MlPads)(self.s["ml_pads"], self.ml_game_pids, self.run, self.log,
+                                  api=bool(self.s.get("api_access")))
+                if soft:
+                    mp.feed, mp.plugged = self.feed, plugged
                 mp.start()
                 self.mlpads = mp
+                hs_slots.note_pads(mp.slots_got)
             else:
                 self.mlpads.check()
+                if soft and not quiet:
+                    self.mlpads.plugged = plugged
+                    self.mlpads.plug_as_started()
+            self.mlpads.heal_set(keep_alive_mem_every(self.s.get("keep_alive")))   # (keep_alive.mem: no Lua on the fork)
             return
-        st = pad_probe()
+        port = pad_port()
+        st = pad_probe(("127.0.0.1", port))
         if self.padd and self.padd.poll() is None:
             if st == "ok":
+                if soft and not quiet:
+                    self._plug_as_started(port, plugged)
                 return
             self.log("pad daemon pid %d does not answer (%s): stopped, starting it again" % (self.padd.pid, st))
             subprocess.run(["taskkill", "/PID", str(self.padd.pid), "/F"], capture_output=True)
             self.padd = None
             time.sleep(0.5)
-            st = pad_probe()
+            st = pad_probe(("127.0.0.1", port))
         if st == "ok":
+            feed = soft_feed_of(("127.0.0.1", port))
+            if soft and feed:   # (left by an earlier run: its games' pads come from its address)
+                self.feed = os.environ[softpad.ENV] = feed
+                self.log("software pads already up on %d (not ours: left running)" % port)
+                if not quiet:
+                    self._plug_as_started(port, plugged)
+                return
+            if soft or feed:
+                raise RuntimeError("127.0.0.1:%d has %s that is not ours, and this launch needs the other kind: stop it by "
+                                   "its own PID (whoever started it), then run again" % (
+                                       port, "software pads" if feed else "a ViGEm pad daemon"))
             if not quiet:
-                self.log("pad daemon already up on 47615 (not ours: left running; answers a request)")
+                self.log("pad daemon already up on %d (not ours: left running; answers a request)" % port)
+            self._pad_known(port)
             return
         if st != "down":
-            raise RuntimeError("a pad daemon that is not ours holds 127.0.0.1:47615 but does not answer (%s): stop "
-                               "it by its own PID (whoever started it), then run again" % st)
+            raise RuntimeError("a pad daemon that is not ours holds 127.0.0.1:%d but does not answer (%s): stop "
+                               "it by its own PID (whoever started it), then run again" % (port, st))
         if quiet:
-            self.log("pad daemon gone (refused on 47615): starting our own")
+            self.log("pad daemon gone (refused on %d): starting our own" % port)
         # (no -I: vgamepad sits in the user site-packages; paddaemon.py is this tool's own script)
         plog = os.path.join(self.run, "padd.log")
-        self.padd = subprocess.Popen(PADD_CMD, stdout=open(plog, "a"),
+        cmd = SOFTPAD_CMD + ["--feed", self.feed, "--ports", str(port), "--pads", str(plugged)] if soft else \
+            PADD_CMD + (["--port", str(port)] if port != hs_slots.PAD_PORT else [])
+        self.padd = subprocess.Popen(cmd,
+                                     stdout=open(plog, "a"),
                                      stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        hs_slots.child(self.padd.pid, "pad daemon")
         for _ in range(20):
             time.sleep(0.5)
             if self.padd.poll() is not None:
                 break
-            if pad_probe() == "ok":
+            if pad_probe(("127.0.0.1", port)) == "ok":
                 self.log("pad daemon pid %d" % self.padd.pid)
+                if not soft:
+                    self._pad_known(port)
                 return
         tail = open(plog, encoding="utf-8", errors="replace").read()[-400:]
         if self.padd.poll() is None:
             subprocess.run(["taskkill", "/PID", str(self.padd.pid), "/F"], capture_output=True)
         self.padd = None
-        raise RuntimeError("pad daemon did not come up on 47615: %s" % tail.strip())
+        raise RuntimeError("pad daemon did not come up on %d: %s" % (port, tail.strip()))
+
+    def pads_said(self):
+        """The kind of pad of this launch, for the results' info line."""
+        return {None: "no pads of ours", True: "software pads", False: "ViGEm pads"}[self.pads_soft]
+
+    def _plug_as_started(self, port, n):
+        """The software pads as a fresh server has them: n in, nothing held (the launch before may have unplugged some)."""
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+            s.sendall(b"start %d\n" % n)
+            got = s.makefile("r").readline().strip()
+        if got != "ok":
+            raise RuntimeError("the software pads on %d refused to start over: %s" % (port, got))
+
+    def _pad_known(self, port):
+        """The XInput slot of this run's pad, asked of its daemon. A run beside which another may start needs it (its
+        game must read that pad alone); a daemon that can't say it (an older one, left up) is fine for a run that is
+        alone. A pad plugged again into another slot while the game runs would not reach it: an error, not silence."""
+        got = pad_slot_of(("127.0.0.1", port))
+        if self.pid and self.pad_slot and got != self.pad_slot and shared_run():
+            raise RuntimeError("this run's pad came back in XInput slot %s, its game reads slot %d" % (got, self.pad_slot))
+        self.pad_slot = got
+        if got is None and shared_run() and not hs_slots.MINE[0].be_alone(
+                "its pad daemon can't say which XInput slot its pad has"):
+            raise RuntimeError("the pad daemon on %d can't say which XInput slot its pad has, and another run is up: "
+                               "stop that daemon by its own PID (whoever started it), then run again" % port)
+        hs_slots.note_pads([got] if got else [])
+
+    def quiet_env(self):
+        """HOD_LISTEN=127.0.0.1 (hs_net.py: a test game takes nobody from another PC), the whole online log (HOD_LOG_FULL), and
+        what lets an OpenHoD game's window open without taking the focus from the user (SDL reads it in the game), unless
+        the kit's own env names it. Nothing in a test needs a window in front: the pads are read in the background (the
+        app sets hid.background_input; only a shared pad, HOD_PAD=<n>f, asks for the front), test keys are posted, pictures are PrintWindow's."""
+        own = {k: v for k, v in hs_net.GAME_ENV.items() if k == "HOD_LISTEN" or k not in (self.s.get("env") or {})}
+        if not any(os.path.isfile(os.path.join(d, n)) for d in (self.copy, self.src) for n in ("openhod.json", "hodfork.json")):
+            return own
+        env = self.s.get("env") or {}
+        out = dict(own)
+        if QUIET_ENV not in env:
+            out[QUIET_ENV] = "0"
+        # (OpenHoD started without HoD Tools takes the mods of its last start from there: never what a kit means, unless
+        # its setup.env has "HOD_LAST_START": "1", which also lets a game with software pads take them)
+        if str(env.get("HOD_LAST_START") or "0") == "0":
+            out[NO_LAST_START] = "1"
+        return out
+
+    def slot_env(self):
+        """What this run's slot adds to its games' environment: only its own pad (HOD_PAD; HOD_OWN_PADS for the games of
+        a Mod Loader with own pads), and above slot 1 a pipe number no other run has (HOD_INSTANCE above 6 names only the
+        game API's pipe: no window title; slot 1 keeps 1, online runs the Mod Loader's 1-4). {} for a run that is
+        alone, but for four games' pads (the Mod Loader's own rule has instance 4 read pad 4 only while in front)."""
+        pads = getattr(self, "mlpads", None)
+        if not shared_run():
+            return {"HOD_OWN_PADS": ",".join(map(str, pads.slots_got))} if pads and pads.n > 3 and pads.slots_got else {}
+        out = {}
+        if getattr(self, "mlpads", None) and self.mlpads.slots_got:
+            out["HOD_OWN_PADS"] = ",".join(map(str, self.mlpads.slots_got))
+        elif self.pad_slot:
+            out["HOD_PAD"] = str(self.pad_slot)
+        if slot() > 1:   # (online runs are in slot 1)
+            out["HOD_INSTANCE"] = str(10 + slot())
+        return out
+
+    def _kill_game(self, pid):
+        """Ends game pid when it is this copy's game still (another process may have got the id of one that closed)."""
+        if hs_slots.IS_WIN:
+            return hs_slots.end(pid, exe=hs_slots.game_exe(self.copy))
+        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
 
     def _power_optout(self, pid):
         """Full speed without focus: the game opted out of Windows 11's background throttling (1 ms timers and
@@ -912,6 +1663,7 @@ class Setup:
             self.log("power throttling: not set: %s" % e)
 
     def start(self):
+        self.direct_up = False         # (direct play began its stage: hs_run.Runner.await_stage then waits for it)
         self.watch = self.attacher = None
         try:
             return self._start()
@@ -921,7 +1673,63 @@ class Setup:
             if self.attacher:   # (the chosen game's session is self.sess by now; any other one stops)
                 self.attacher.close(keep=getattr(self, "sess", None))
 
+    def _start_nodata(self, what="no game data"):
+        """The exe alone: OpenHoD.exe started directly (the copy as its folder), the setup's env on top of ours.
+        Also setup start.exe_alone (`what` = "with its data"): a player's double click, so no Mod Loader (no
+        HOD_LAUNCHER or HOD_LAUNCH_ID, which a launcher sets and a double click never has), no play_chapter, no fast
+        start."""
+        exe = hs_slots.game_exe(self.copy)
+        before = set(_pids_of(exe))
+        env = {k: v for k, v in os.environ.items() if k not in ("HOD_LAUNCHER", "HOD_LAUNCH_ID")}
+        env.update({k: str(v) for k, v in (self.s.get("env") or {}).items()})
+        self.launch_t0 = time.time()
+        if self.s.get("toml"):
+            for t in set_toml_keys(hs_slots.game_toml(self.copy), self.s["toml"]):
+                self.log("OpenHoD.toml in the copy: %s" % t)
+        env.update(self.quiet_env(), **self.slot_env())
+        proc = subprocess.Popen([exe], cwd=self.copy, env=env)
+        hs_slots.child(proc.pid, "game")
+        t0 = time.time()
+        while time.time() - t0 < 60:
+            new = [p for p in _pids_of(exe) if p not in before]
+            if new:
+                self.pid = new[0]
+                self.log("game pid %d (%s), started directly, %s" % (self.pid, exe, what))
+                self._power_optout(self.pid)
+                return self.pid
+            time.sleep(0.5)
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/F"], capture_output=True)   # (never an orphan)
+        raise RuntimeError("no new OpenHoD.exe under %s within 60 s" % self.copy)
+
+    def _start_with_api(self, api, cmd, env):
+        """setup.api_access on a start Game-sense makes itself (direct play): openhodapi.start_with_tokens, then the
+        access file with the setup's levels. HOD_LAUNCH_ID is made when the start has none (the game serves its API
+        pipe only with one); HOD_LAUNCHER stays as it is. The tokens are never logged."""
+        import uuid
+        from hodlib import openhodapi
+        if os.path.basename(str(cmd[0])).lower() not in [n.lower() for n in hs_slots.game_names()]:
+            raise RuntimeError("setup.api_access needs the game exe itself as the launch command, not %s" % cmd[0])
+        env = dict(env)
+        if not env.get("HOD_LAUNCH_ID"):
+            env["HOD_LAUNCH_ID"] = uuid.uuid4().hex
+        proc, tokens = openhodapi.start_with_tokens(cmd, env=env, grants=api[1], online=api[3],
+                                                    cwd=os.path.dirname(cmd[0]))
+        hs_slots.child(proc.pid, "game")
+        levels = tuple(g for g in api[2] if g in tokens)   # (an online start has no test token)
+        try:
+            openhodapi.write_access(api[0], env.get("HOD_INSTANCE") or 1, env["HOD_LAUNCH_ID"], tokens, levels)
+        except (OSError, ValueError):   # (never an orphan: the game this start made goes too)
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/F"], capture_output=True)
+            raise
+        self.log("game API: started with grants %s; access file %s (%s)" % (",".join(sorted(tokens)), api[0],
+                                                                         ",".join(levels)))
+
     def _start(self):
+        self.api = None   # (a reuse launch of the exe alone has no game API: never the launch before's)
+        if self.nodata:
+            return self._start_nodata()
+        if (self.s.get("start") or {}).get("exe_alone"):   # (the exe alone WITH its data: T-sense-fork-direct-start)
+            return self._start_nodata("with its data, as a double click")
         self._kit_path()
         if self.s.get("launch_by") == "modloader":
             return self._start_modloader()
@@ -938,9 +1746,15 @@ class Setup:
         if any("mnk" in str(c) for c in cmd):
             raise RuntimeError("launch command has an mnk flag: %s" % cmd)
         self.netplay("after_start")   # (setup.netplay "when": "after_start": after the Mod Loader's start, before the game)
+        if self.s.get("toml"):   # (setup.toml: settings keys in the copy's OpenHoD.toml, written before each start)
+            for t in set_toml_keys(hs_slots.game_toml(self.copy), self.s["toml"]):
+                self.log("OpenHoD.toml in the copy: %s" % t)
         st = self.s.get("start") or {}
-        exe = os.path.join(self.copy, "harmonyrecomp.exe")
+        exe = hs_slots.game_exe(self.copy)
         before = set(_pids_of(exe))
+        api = self.api = api_access(self.s)
+        if api and os.path.isfile(api[0]):   # (an earlier start's access file: never read by this start's clients)
+            os.remove(api[0])
         if not self.proxy:   # (level or mod set-up may have placed one: a no-proxy launch never starts with it)
             dll = os.path.join(self.copy, "dxgi.dll")
             if os.path.isfile(dll):
@@ -956,13 +1770,26 @@ class Setup:
             self.attacher = ModAttach(lambda: ml.HODMODS._new_session(self.cfg, self.act),
                                       lambda sess, pid: ml.HODMODS._attach(sess, pid, exe),
                                       lambda: [p for p in procs.exe_pids(exe)[0] if p not in before], self.log)
+        auto = st.get("direct") == "auto"
+        if auto:   # (run --direct-play: direct play when this build has it, else the fast start)
+            st = dict(st, direct=direct_play_ok(exe))
+            self.log("start.direct auto: %s" % ("direct play (the build's stamp has it)" if st["direct"] else
+                                                "fast start (the build's stamp has no direct play)"))
+        if self.quiet_env() or self.slot_env():   # (into the file both ways of starting read)
+            env = json.load(open(self.env_path))
+            if "HOD_PAD" not in (self.s.get("env") or {}):   # (a reuse launch: the launch before may have had a slot of Windows')
+                env.pop("HOD_PAD", None)
+            env.update(self.quiet_env(), **self.slot_env())
+            json.dump(env, open(self.env_path, "w"), indent=1)
+        if self.slot_env():
+            self.log("slot %d: %s" % (slot(), " ".join("%s=%s" % kv for kv in sorted(self.slot_env().items()))))
         self.launch_t0 = time.time()   # (game logs older than this are an earlier launch's: _game_log_since)
-        if st.get("fast", True):
+        if st.get("fast", True) and not st.get("direct"):
             a = [VENV_PY if os.path.isfile(VENV_PY) else sys.executable, "-I", os.path.join(self.kit, "tools", "play_chapter.py"), "--no-mnk", "--keep-proxy",
                  "--exe", exe, "--launch", json.dumps(cmd), "--start-env", self.env_path]
             if not self.proxy:   # (no fast start without the proxy; the menus are driven by our pad, not keys,
                 i = a.index("--keep-proxy")   # which would need the window's focus)
-                a[i:i + 1] = ["--no-proxy-start", "--pad-daemon", "47615"]
+                a[i:i + 1] = ["--no-proxy-start", "--pad-daemon", str(pad_port())]
             if st.get("number") is not None:
                 a += ["--number", str(st["number"])]
             elif getattr(self, "chapter", None):
@@ -973,10 +1800,12 @@ class Setup:
                 a += ["--character", str(st["character"])]
             if st.get("difficulty"):   # ("hard": play_chapter writes it with the stage and character)
                 a += ["--difficulty", st["difficulty"]]
+            if api:   # (setup.api_access: play_chapter starts the game with the tokens and writes the access file)
+                a += ["--api-access", api[0], "--api-grants", ",".join(api[1]), "--api-levels", ",".join(api[2])] \
+                    + (["--api-online"] if api[3] else [])
             for attempt in (1, 2):   # (a failed start is retried once, then the launch is an ERROR, never a case
                 try:          # FAIL: live 2026-12-06 20:29 "the game ignored the keys")
-                    r = subprocess.run(a, cwd=os.path.join(self.kit, "tools"), capture_output=True, text=True,
-                                       timeout=300)
+                    r = run_listed(a, "fast start (play_chapter.py)", cwd=os.path.join(self.kit, "tools"), timeout=300)
                 except subprocess.TimeoutExpired:   # (a hung start: the same as a failed one)
                     r = subprocess.CompletedProcess(a, 124, "", "play_chapter timed out after 300 s")
                 out = (r.stdout + r.stderr).strip()
@@ -986,7 +1815,7 @@ class Setup:
                 if r.returncode == 0:
                     break
                 for pid in [q for q in _pids_of(exe) if q not in before]:   # (only the game this start made)
-                    subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+                    self._kill_game(pid)
                     self.log("start %d failed: stopped game pid %d" % (attempt, pid))
                 if attempt == 2:
                     raise RuntimeError("game start-up failed twice (play_chapter rc %d): %s" % (
@@ -995,27 +1824,66 @@ class Setup:
         else:
             env = dict(os.environ)
             env.update(json.load(open(self.env_path)))
-            subprocess.Popen(cmd, cwd=os.path.dirname(cmd[0]), env=env)
+            if st.get("direct"):   # (OpenHoD direct play: the chapter from the command line)
+                cmd = list(cmd) + direct_play_args(st, getattr(self, "chapter", None))
+                self.log("direct play: %s" % " ".join(cmd[-3:]))
+            if api:
+                self._start_with_api(api, cmd, env)
+            else:
+                hs_slots.child(subprocess.Popen(cmd, cwd=os.path.dirname(cmd[0]), env=env).pid, "game")
         t0 = time.time()
         while time.time() - t0 < 60:
             new = [p for p in _pids_of(exe) if p not in before]
             if new:
                 self.pid = new[0]
+                hs_slots.child(self.pid, "game", exe)
                 self.log("game pid %d (%s)" % (self.pid, exe))
                 self._power_optout(self.pid)
                 if watch:
                     watch.finish(self.pid)
                 self._watch_limits(self.pid)
                 self._mod_session(self.pid)
+                if st.get("direct"):   # (as the fast start, return with the stage up: the cases start in it)
+                    self._wait_direct_play(strict=auto)
                 return self.pid
             time.sleep(1)
-        raise RuntimeError("no new harmonyrecomp.exe under %s within 60 s" % self.copy)
+        raise RuntimeError("no new OpenHoD.exe under %s within 60 s" % self.copy)
+
+    DIRECT_RE = re.compile(r"openhod: play: (?:request \d+ (started|refused)|launch request (?:for chapter \S+ )?"
+                           r"(refused))[^\n]*")
+
+    def _wait_direct_play(self, strict, wait=180, settle=3.0):
+        """Waits for the direct play's start in the game log ("openhod: play: request N started", play_game.cpp), then
+        lets the players spawn. The stage still loads then: the run waits for it before a case that has no wait of its
+        own (hs_run.Runner.await_stage, by self.direct_up). strict (start.direct "auto", a fast start made direct): a refusal, no start in time or
+        the game gone is a set-up error, as a failed fast start; else (a kit's own "direct": true, which may check a
+        refusal itself) it is only logged."""
+        end = time.time() + wait
+        why = "no stage start in the game log within %d s" % wait
+        while time.time() < end:
+            m = self.DIRECT_RE.search(self._read_text(self._game_log_since(self.launch_t0) or ""))
+            if m and m.group(1) == "started":
+                self.log("direct play: %s" % m.group(0).strip())
+                self.direct_up = True
+                time.sleep(settle)
+                return
+            if m:
+                why = "refused: %s" % m.group(0).strip()
+                break
+            if self.pid not in _pids_of(hs_slots.game_exe(self.copy)):
+                why = "the game closed before its stage started"
+                break
+            time.sleep(0.5)
+        if strict:
+            raise RuntimeError("direct play: %s" % why)
+        self.log("direct play: %s" % why)
 
     def _start_modloader(self, wait=60):
         """setup "launch_by": "modloader": the kit's own Mod Loader (the kit's tools; its paths.json = this copy) on a
-        free port, and NO game: the kit's `ml` steps start the games as a player would (Play, Start Instance), so the check covers the loader's own starts. The backend attaches to the first game of this
+        free port, and NO game: the kit's `ml` steps start the games as a player would (Play, the fork online panel,
+        Start Instance), so the check covers the loader's own starts. The backend attaches to the first game of this
         copy that shows (ml_game_pid). Returns 0 (no game yet)."""
-        exe = os.path.join(self.copy, "harmonyrecomp.exe")
+        exe = hs_slots.game_exe(self.copy)
         self.ml_before = set(_pids_of(exe))
         script = os.path.join(self.kit, "tools", "modloader", "modloader.py")
         if not os.path.isfile(script):
@@ -1026,23 +1894,34 @@ class Setup:
         s.close()
         py = VENV_PY if os.path.isfile(VENV_PY) else sys.executable
         if self.s.get("ml_pads"):   # (each game reads its own XInput pad n: the loader's own-pads setting, put back at stop)
-            self._own_pads_on()
+            self._own_pads_on(bool(self.mlpads.slots_got))
         env = dict(os.environ)
         env.update(self.s.get("env") or {})   # (setup.env: the loader's games inherit it, instances too)
+        env.update(self.quiet_env(), **self.slot_env())
         self.ml_out = open(os.path.join(self.run, "modloader.out"), "a", encoding="utf-8")
-        self.ml_proc = subprocess.Popen([py, "-I", script, "--port", str(port), "--no-browser"],
+        extra = []
+        api = self.api = api_access(self.s)   # (setup.api_access: the loader writes the file when asked, hs_run)
+        if api:
+            for f in [api[0]] * os.path.isfile(api[0]) + _inst_access_files(api):   # (an earlier start's files: never
+                os.remove(f)                                                        # read by this start's clients)
+            extra = ["--test-api-access", os.path.dirname(api[0])]
+        self.ml_proc = subprocess.Popen([py, "-I", script, "--port", str(port), "--no-browser"] + extra,
                                         cwd=os.path.dirname(script), stdout=self.ml_out, stderr=subprocess.STDOUT,
                                         env=env)
+        hs_slots.child(self.ml_proc.pid, "Mod Loader")
         self.ml_url = "http://127.0.0.1:%d" % port
+        self.launch_t0 = time.time()
         import urllib.request
         t0 = time.time()
         while time.time() - t0 < wait:
             if self.ml_proc.poll() is not None:
                 raise RuntimeError("the kit's Mod Loader exited (rc %s): see modloader.out" % self.ml_proc.returncode)
             try:
-                rq = urllib.request.Request(self.ml_url + "/api/state", headers={"X-HoD-Loader": "1"})
-                json.loads(urllib.request.urlopen(rq, timeout=5).read().decode("utf-8"))
-                self.log("kit Mod Loader pid %d at %s; no game started by the set-up" % (self.ml_proc.pid, self.ml_url))
+                rq = urllib.request.Request(self.ml_url + "/api/forkonline/state", data=b"{}",
+                                            headers={"Content-Type": "application/json", "X-HoD-Loader": "1"})
+                st = json.loads(urllib.request.urlopen(rq, timeout=5).read().decode("utf-8"))
+                self.log("kit Mod Loader pid %d at %s (fork: %s); no game started by the set-up"
+                         % (self.ml_proc.pid, self.ml_url, st.get("fork")))
                 return 0
             except (OSError, ValueError):
                 time.sleep(1)
@@ -1051,8 +1930,8 @@ class Setup:
     def _own_pads_path(self):
         return os.path.join(self.kit, "tools", "modloader", "loader_data", "instances.json")
 
-    def _own_pads_on(self):
-        """The kit Mod Loader's "own pads" setting on (instances.py: game n gets HOD_PAD=n); the old file is kept in
+    def _own_pads_on(self, on=True):
+        """(on False: off. Software pads are each game's own already, and HOD_PAD=2 would look for a second one.) The kit Mod Loader's "own pads" setting on (instances.py: game n gets HOD_PAD=n); the old file is kept in
         memory and put back by _own_pads_back() at stop."""
         p = self._own_pads_path()
         old = self._read_text(p) if os.path.isfile(p) else None
@@ -1063,11 +1942,11 @@ class Setup:
         except ValueError:
             cur = {}
         cur = cur if isinstance(cur, dict) else {}
-        cur["own_pads"] = True
+        cur["own_pads"] = on
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8") as f:
             json.dump(cur, f, indent=1)
-        self.log("ml_pads: %s own_pads on (game n reads XInput pad n)" % p)
+        self.log("ml_pads: %s own_pads %s" % (p, "on (game n reads XInput pad n)" if on else "off (each game has software pads of its own)"))
 
     def _own_pads_back(self):
         if not hasattr(self, "own_pads_old"):
@@ -1086,9 +1965,17 @@ class Setup:
 
     def ml_game_pids(self):
         """This copy's games started since the kit's Mod Loader came up, oldest first."""
-        exe = os.path.join(self.copy, "harmonyrecomp.exe")
+        exe = hs_slots.game_exe(self.copy)
         before = getattr(self, "ml_before", set())
-        return [p for p in _pids_of(exe, by_start=True) if p not in before]
+        out = [p for p in _pids_of(exe, by_start=True) if p not in before]
+        for p in out:
+            hs_slots.child(p, "game (by the Mod Loader)", exe)
+        return out
+
+    def ml_log(self, n):
+        """The log of the kit Mod Loader's instance n (a crash report lies beside it)."""
+        ld = os.path.join(self.kit, "tools", "modloader", "loader_data")
+        return hs_slots.today(os.path.join(ld, *(("game_logs", "1") if n == 1 else ("instances", str(n))), "OpenHoD.log"))
 
     def ml_game_pid(self):
         """The first game the kit's Mod Loader started (instance 1), once it shows; None before."""
@@ -1102,7 +1989,7 @@ class Setup:
 
     def _stop_modloader(self):
         for pid in self.ml_game_pids():   # (only this copy's games started since the loader came up: instances too)
-            subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+            self._kill_game(pid)
             self.log("stopped game pid %d (started by the kit's Mod Loader)" % pid)
         t0 = time.time()
         while self.ml_game_pids() and time.time() - t0 < 15:
@@ -1126,6 +2013,10 @@ class Setup:
         end = time.time() + wait   # (the fast start returns in the stage: the boot code ran long ago; a plain start
         while True:                #  to the title may still be booting)
             lines, bad, pending = early_verdict(self.act, self.sess.status(), getattr(self.sess, "proc", None))
+            fl, fbad, fpend = fork_heap_verdict(
+                self.act, self._read_text(self._game_log_since(getattr(self, "launch_t0", 0))),
+                self._read_text(os.path.join(self.copy, "hodmods", "copy.txt")), time.time() >= end)
+            lines, bad, pending = lines + fl, bad + fbad, pending + fpend   # (a fork build: the log, not guest memory)
             if bad or not pending or time.time() >= end:
                 break
             time.sleep(0.25)
@@ -1133,6 +2024,17 @@ class Setup:
             self.log("early mod %s" % ln)
         if bad or pending:
             raise RuntimeError("game mods with early code writes not in effect: %s" % "; ".join(bad + pending))
+
+    def _game_log_since(self, t0):
+        """The newest game log written since this launch began (t0, a second of slack for file times), else '': an
+        earlier run's log, which may name another size, is never read."""
+        d = os.path.join(self.copy, "logs")
+        try:
+            files = [os.path.join(d, f) for f in os.listdir(d)]
+            files = [f for f in files if os.path.isfile(f) and os.path.getmtime(f) >= t0 - 1]
+        except OSError:
+            return ""
+        return max(files, key=os.path.getmtime, default="")
 
     @staticmethod
     def _read_text(path):
@@ -1159,7 +2061,10 @@ class Setup:
         if not getattr(self, "limits", None):
             return
         import threading
-        from hodlib import hodmod, stagetime
+        from hodlib import enemyproxy, hodmod, stagetime
+        if enemyproxy.fork_without_proxy(hs_slots.game_exe(self.copy)):   # (OpenHoD takes no memory
+            self.log("time limit watcher off: OpenHoD takes no memory patching (fork row %s)" % hodmod.FORK_ROW_STAGE)
+            return                                                                      #  patching: OPENHOD_LAUNCHER_SPEC §1)
         try:
             proc = hodmod.Proc(pid)
         except OSError as e:
@@ -1194,22 +2099,36 @@ class Setup:
             self._own_pads_back()
         finally:
             if getattr(self, "mlpads", None):   # (setup ml_pads: this launch's games are gone; padd.py and the bridges
-                self.mlpads.pids = {}           #  stay for a reuse launch, else stop)
+                self.mlpads.heal_stop()         #  stay for a reuse launch, else stop; the heal loop never outlives the games)
+                self.mlpads.forget()
                 if pads:
                     self.mlpads.stop()
                     self.mlpads = None
         if self.pid:
             self._mod_session_status()
-            subprocess.run(["taskkill", "/PID", str(self.pid), "/F"], capture_output=True)
-            exe = os.path.join(self.copy, "harmonyrecomp.exe")
+            got = self._kill_game(self.pid)
+            if got in ("stays", "other"):
+                self.log("game pid %d: %s" % (self.pid, "could not be ended" if got == "stays" else "belongs to another process now"))
+            exe = hs_slots.game_exe(self.copy)
             t0 = time.time()
             while self.pid in _pids_of(exe) and time.time() - t0 < 15:   # (gone before its files are touched: a
                 time.sleep(0.5)                                          # closing game still holds its logs)
             self.log("stopped game pid %d (%.1f s)" % (self.pid, time.time() - t0))
             self.pid = None
-        if pads and self.padd and self.padd.poll() is None:
+        api = getattr(self, "api", None)
+        if api and os.path.isfile(api[0]):   # (setup.api_access: the tokens die with the game; the file goes too)
+            os.remove(api[0])
+            self.log("game API access file removed: %s" % api[0])
+        for f in _inst_access_files(api):
+            os.remove(f)
+        if pads:
+            self._stop_padd()
+
+    def _stop_padd(self):
+        """Our own one-game pad server (software or ViGEm) ends."""
+        if self.padd and self.padd.poll() is None:
             try:
-                s = socket.create_connection(("127.0.0.1", 47615), timeout=2)
+                s = socket.create_connection(("127.0.0.1", pad_port()), timeout=2)
                 s.sendall(b"quit\n")
                 s.close()
                 time.sleep(1)
@@ -1227,14 +2146,18 @@ class Setup:
         if not self.made:
             self.log("remove: the copy/kit were not made by this run: left alone")
             return
-        for n in KITJ:
+        if self.nodata:   # (no kit and no junction were made: only the copy, never the default kit's path)
+            rmtree_retry(self.copy)
+            self.log("removed the no-data copy")
+            return
+        for n in KITJ + KITJ_OLD:
             _unjunction(os.path.join(self.kit, n))
         for n in JUNCT:
             _unjunction(os.path.join(self.copy, n))
         for n in JUNCT:
             if os.path.exists(os.path.join(self.copy, n)):
                 raise RuntimeError("junction still there: %s" % n)
-        for n in KITJ:
+        for n in KITJ + KITJ_OLD:
             if os.path.exists(os.path.join(self.kit, n)):
                 raise RuntimeError("junction still there: %s" % n)
         try:   # (evidence first: the copy's logs go with it [live 2026-12-06: failed runs lost their proxy log])
@@ -1255,7 +2178,7 @@ class Setup:
     def keep_logs(self):
         """Copies the copy's logs (hodmods/*.log, the proxy's; logs/*, the game's newest LOG_KEEP) into
         <launch run folder>/logs before the copy is removed, and the kit Mod Loader's game logs (kit_game_logs_<n>_*,
-        kit_instances_<n>_*). The copied names: relative to the copy, absolute for the kit's."""
+        kit_instances_<n>_*), and the game's shader recording (user_cache_shaders_shareable_*). The copied names: relative to the copy, absolute for the kit's."""
         dest = os.path.join(self.run, "logs")
         found = []
         for sub in ("hodmods", ""):
@@ -1268,8 +2191,13 @@ class Setup:
             gl = [f for f in os.listdir(d) if os.path.isfile(os.path.join(d, f))]
             gl.sort(key=lambda f: os.path.getmtime(os.path.join(d, f)), reverse=True)
             found += [os.path.join("logs", f) for f in gl[:LOG_KEEP]]
-        # (the kit Mod Loader's game logs: an instance it starts logs into loader_data\instances\<n>, inside the kit,
-        # which goes too)
+        # (the shader recording of an OpenHoD game: what the shipped shader seed is made from [T-recomp-fork-shader-seed])
+        sh = os.path.join("user", "cache", "shaders", "shareable")
+        d = os.path.join(self.copy, sh)
+        if os.path.isdir(d):
+            found += [os.path.join(sh, f) for f in sorted(os.listdir(d)) if f.lower().endswith((".xpso", ".xsh"))]
+        # (the kit Mod Loader's game logs: a fork game it starts logs into loader_data\game_logs\<n> and an instance
+        # into loader_data\instances\<n>, both inside the kit, which goes too [fork_r1_hooks 2026-12-12 lost them])
         ld = os.path.join(self.kit, "tools", "modloader", "loader_data")
         for sub in ("game_logs", "instances"):
             d = os.path.join(ld, sub)
@@ -1285,11 +2213,20 @@ class Setup:
         for r in found:
             src = os.path.join(self.copy, r)   # (an absolute r, a kit log, stays itself)
             try:
-                if os.path.getsize(src) > LOG_MAX:
-                    self.log("log not kept (over %d MB): %s" % (LOG_MAX >> 20, r))
-                    continue
                 os.makedirs(dest, exist_ok=True)
                 name = "kit_" + os.path.relpath(r, ld) if os.path.isabs(r) else r
+                if os.path.getsize(src) > LOG_MAX:   # (too big to copy whole: keep the head and the tail, as evidence)
+                    part = 8 << 20
+                    size = os.path.getsize(src)
+                    with open(src, "rb") as fi, open(os.path.join(dest, name.replace(os.sep, "_")), "wb") as fo:
+                        fo.write(fi.read(part))
+                        fo.write(b"\n=== log cut: %d MB in the middle left out (over %d MB) ===\n" % (
+                            (size - 2 * part) >> 20, LOG_MAX >> 20))
+                        fi.seek(size - part)
+                        fo.write(fi.read(part))
+                    self.log("log kept as head + tail (over %d MB, %d MB): %s" % (LOG_MAX >> 20, size >> 20, r))
+                    kept.append(r)
+                    continue
                 shutil.copyfile(src, os.path.join(dest, name.replace(os.sep, "_")))
                 kept.append(r)
             except OSError as e:
@@ -1303,26 +2240,35 @@ class Setup:
     # -- evidence paths
     def logs(self):
         d = os.path.join(self.copy, "logs")
-        newest = max((os.path.join(d, f) for f in os.listdir(d)), key=os.path.getmtime, default="") \
-            if os.path.isdir(d) else ""
+        newest = max((os.path.join(d, f) for f in os.listdir(d) if not f.startswith("crash_")),   # (a crash report is
+                     key=os.path.getmtime, default="") if os.path.isdir(d) else ""                 #  newer than the log)
         return {"proxy": os.path.join(self.copy, "hodmods", "hodproxy.log"), "game": newest,
-                "save": os.path.join(self.copy, SAVE_REL)}
+                "save": os.path.join(self.copy, SAVE_REL),
+                "start": os.path.join(self.run, START_LOG) if getattr(self, "run", None) else ""}   # (this launch's start
+        #   summary only: mods() writes it anew; "" for a Setup made without a run folder)
 
 
 def pack_folder(folder):
-    """A mod folder (hodmod.json + its scripts, as the examples ship) packed as a .hodmod: each script path the
-    manifest names is taken from that path in the folder, or from the file of that name at the folder's top."""
+    """A mod folder (hodmod.json + its scripts, as the examples ship) packed as a .hodmod: each file the manifest names
+    ("files/...": scripts, settings, motions; format 1 or 2) is taken from that path in the folder, or from the file of
+    that name at the folder's top."""
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     from hodlib import hodmod
     m = json.load(open(os.path.join(folder, "hodmod.json"), encoding="utf-8"))
     files = {}
-    for s in ((m.get("behaviour") or {}).get("scripts") or []):
-        for key in ("lua", "wasm"):
-            p = s.get(key)
-            if p:
-                src = os.path.join(folder, *p.split("/"))
-                src = src if os.path.isfile(src) else os.path.join(folder, os.path.basename(p))
-                files[p] = open(src, "rb").read()
+
+    def named(v):
+        if isinstance(v, (dict, list)):
+            for x in v.values() if isinstance(v, dict) else v:
+                yield from named(x)
+        elif isinstance(v, str) and v.startswith("files/") and not v.endswith("/") and ".." not in v.split("/"):
+            yield v
+    for p in named(m):
+        for src in (os.path.join(folder, *p.split("/")), os.path.join(folder, os.path.basename(p))):
+            if os.path.isfile(src):   # (one that is nowhere: build_patch says which)
+                with open(src, "rb") as f:
+                    files[p] = f.read()
+                break
     fdir = os.path.join(folder, "files")      # (the mod's other files: textures, data, required scripts)
     for d, _, fs in os.walk(fdir):
         for f in fs:
@@ -1339,7 +2285,7 @@ def edit_file(root, e):
     sub = e["file"].replace("\\", "/")
     if os.path.isabs(sub) or ":" in sub or ".." in sub.split("/"):
         raise RuntimeError("edit_at_start 'file' must be a path inside the copy: %r" % e["file"])
-    p = os.path.join(root, sub)
+    p = hs_slots.today(os.path.join(root, sub))
     with open(p, "rb") as f:
         text = f.read().decode("latin-1")
     new, n = re.subn(e["re"], e["to"], text, count=1, flags=re.M)
@@ -1394,6 +2340,171 @@ def session_mods(act):
     Survival arena, stage times) and which only say "in place" (file and proxy-run mods). Keeping only modules /
     early_lib dropped the plain early code writes (sound-heap): B-sense-early-mods-not-applied."""
     return [m for m in act or () if (m.get("check") or {}).get("plan") is not None]
+
+
+FORK_PROFILE = "B13EBABEBABEBABE"
+UUID_RE = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z")
+
+
+def ensure_fork_profile(copy, sources):
+    """The fork copy's user\\B13EBABEBABEBABE folder: "" when it is there, else the source folder it was copied from
+    (the first of `sources` that has one); RuntimeError (clear message) when none has."""
+    d = os.path.join(copy, "user", FORK_PROFILE)
+    if os.path.isdir(d):
+        return ""
+    for src in sources:
+        sd = os.path.join(src, "user", FORK_PROFILE)
+        if os.path.isdir(sd):
+            shutil.copytree(sd, d)
+            return src
+    raise RuntimeError("fork copy has no save profile user\\%s and none of %s has one: HoD would open its "
+                       "'create save' box and Game-sense could not pass it; make the profile by hand once" % (
+                           FORK_PROFILE, ", ".join(sources)))
+
+
+def set_install_save_location(path):
+    """OpenHoD.toml: [harmony] save_location = "install" (the section and line added, or the line replaced;
+    CRLF/BOM kept). True when the file changed."""
+    raw = open(path, "rb").read() if os.path.isfile(path) else b""
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
+    eol = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(eol)
+    if not text:
+        lines = []
+    want = 'save_location = "install"'
+    sec = None
+    for i, ln in enumerate(lines):
+        t = ln.strip()
+        if t.startswith("["):
+            if sec is not None and t != "[harmony]":
+                lines.insert(i, want)        # (the section ended without the key)
+                sec = None
+                break
+            sec = i if t == "[harmony]" else None
+        elif sec is not None and re.match(r"save_location\s*=", t):
+            if t == want:
+                return False
+            lines[i] = want
+            sec = None
+            break
+    else:
+        if sec is not None:                  # (the section is the last one)
+            lines.insert(len(lines) if lines[-1].strip() else len(lines) - 1, want)
+            if lines[-1] != "":
+                lines.append("")
+        else:
+            if lines and lines[-1] != "":
+                lines.append("")
+            lines += ["[harmony]", want, ""]
+    out = eol.join(lines).encode("utf-8")
+    open(path, "wb").write((b"\xef\xbb\xbf" if bom else b"") + out)
+    return True
+
+
+def toml_value(v):
+    """A TOML value for a str / bool / int / float (strings quoted, backslashes and quotes escaped)."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return '"%s"' % v.replace("\\", "\\\\").replace('"', '\\"')
+    raise ValueError("setup toml: %r is not a str, bool or number" % (v,))
+
+
+def set_toml_keys(path, tables):
+    """OpenHoD.toml: {"gpu.xenos": {"present_filter": "nearest"}, ...} -> each key set in its [table] (the
+    line replaced, or added at the table's end; the table added at the file's end when missing; CRLF/BOM kept). A value
+    None (null in a kit) takes the key's line out: the game then uses its own default. Returns the "table.key = value"
+    texts written."""
+    raw = open(path, "rb").read() if os.path.isfile(path) else b""
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
+    eol = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(eol) if text else []
+    done = []
+    for table, keys in tables.items():
+        if not isinstance(keys, dict):
+            raise ValueError("setup toml: [%s] must map key names to values" % table)
+        for key, value in keys.items():
+            if value is None:
+                at = None
+                for i, ln in enumerate(lines):
+                    if ln.strip().startswith("["):
+                        at = ln.strip()
+                    elif at == "[%s]" % table and re.match(r"\s*%s\s*=" % re.escape(key), ln):
+                        lines[i] = None
+                lines = [ln for ln in lines if ln is not None]
+                done.append("%s.%s: no line" % (table, key))
+                continue
+            want = "%s = %s" % (key, toml_value(value))
+            done.append("%s.%s = %s" % (table, key, toml_value(value)))
+            start = next((i for i, ln in enumerate(lines) if ln.strip() == "[%s]" % table), None)
+            if start is None:
+                while lines and lines[-1] == "":
+                    lines.pop()
+                lines += ["", "[%s]" % table, want, ""]
+                continue
+            end = next((i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
+            hit = next((i for i in range(start + 1, end)
+                        if re.match(r"\s*%s\s*=" % re.escape(key), lines[i])), None)
+            if hit is not None:
+                lines[hit] = want
+            else:
+                at = end
+                while at > start + 1 and lines[at - 1].strip() == "":
+                    at -= 1
+                lines.insert(at, want)
+    if lines and lines[-1] != "":
+        lines.append("")
+    open(path, "wb").write((b"\xef\xbb\xbf" if bom else b"") + eol.join(lines).encode("utf-8"))
+    return done
+
+
+FORK_HEAP_RE = re.compile(r"(?:openhod|hodfork): sound heap: (\d+) MiB at 0x[0-9A-Fa-f]+")
+FORK_HEAP_GREW_RE = re.compile(r"(?:openhod|hodfork): sound heap: grew to (\d+) MiB")   # (heap-grow builds)
+FORK_HEAP_NOMEM_RE = re.compile(r"(?:openhod|hodfork): ((?:sound heap|object heap [0-9A-Fa-f]+): no memory for [^\r\n]*)")
+FORK_HEAP_KEY_RE =re.compile(r"^\s*sound_heap_mib\s+(\d+)", re.M)
+
+
+def fork_heap_verdict(act, log_text, copy_text, final=False):
+    """The sound-heap game mod on an OpenHoD build (plan["fork_heap"]): it writes no exe bytes there, the fork reads the
+    size from the copy's hodmods/copy.txt (sound_heap_mib) and logs "openhod: sound heap: N MiB at 0x..." once the game
+    made the heap. In effect: the newest such line in the game's log says the size copy.txt holds (the larger of the
+    mod's and what the installed packs need). -> (lines, bad, pending) as early_verdict; nothing for a stock size. A
+    size that is not the asked one is pending (an older log may still be what is read) until `final`, the deadline."""
+    lines, bad, pending = [], [], []
+    for m in act or ():
+        plan = (m.get("check") or {}).get("plan") or {}
+        if plan.get("heap_grow"):   # (a heap-grow build: no copy.txt size; it fails only when the game ran out of memory)
+            starved = FORK_HEAP_NOMEM_RE.findall(log_text or "")
+            grew = FORK_HEAP_GREW_RE.findall(log_text or "")
+            if starved:
+                bad.append("%s: the game's log says the heap ran out of memory (%s)" % (m["id"], starved[-1].strip()))
+                lines.append("NOT IN EFFECT %s: %s" % (m["id"], starved[-1].strip()))
+            else:
+                lines.append("%s: the heap grows by itself on this build%s" % (
+                    m["id"], " (log: sound heap grew to %s MiB)" % grew[-1] if grew else ""))
+            continue
+        fh = plan.get("fork_heap")
+        if fh is None:
+            continue
+        got = FORK_HEAP_KEY_RE.search(copy_text or "")
+        want = int(got.group(1)) if got else int(fh.get("sound") or 0)
+        if not want:
+            continue
+        seen = FORK_HEAP_RE.findall(log_text or "")
+        if not seen:
+            why = (pending, "%s: no 'openhod: sound heap' line in the game's log yet (copy.txt asks for %d MiB)" % (m["id"], want))
+        elif int(seen[-1]) != want:
+            why = (bad if final else pending, "%s: the game's log says a sound heap of %s MiB, copy.txt asked for %d MiB" % (m["id"], seen[-1], want))
+        else:
+            lines.append("%s: in effect, the fork's log says its sound heap is %d MiB" % (m["id"], want))
+            continue
+        why[0].append(why[1])
+        lines.append("NOT IN EFFECT " + why[1])
+    return lines, bad, pending
 
 
 def early_verdict(act, status, proc):
@@ -1503,11 +2614,12 @@ class ModAttach:
                 s.stop.set()
 
 
-def find_game_pid(name="harmonyrecomp.exe"):
+def find_game_pid(name=None):
     """The one running game process by image name (--attach); None when there is none or more than one."""
+    names = [name] if name and os.path.basename(name).lower() not in ("harmonyrecomp.exe", "openhod.exe") else hs_slots.game_names()
     r = subprocess.run(["powershell", "-NoProfile", "-Command",
                         "Get-Process %s -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }"
-                        % os.path.splitext(os.path.basename(name))[0]], capture_output=True, text=True)
+                        % ",".join(os.path.splitext(os.path.basename(n))[0] for n in names)], capture_output=True, text=True)
     ids = [int(x) for x in r.stdout.split() if x.isdigit()]
     return ids[0] if len(ids) == 1 else None
 
@@ -1542,10 +2654,55 @@ def pad_probe(addr=("127.0.0.1", 47615), timeout=2.0):
             pass
 
 
+def soft_feed_of(addr, timeout=2.0):
+    """The address the games read from when software pads (softpad.py) answer at addr; None for a ViGEm daemon."""
+    try:
+        with socket.create_connection(addr, timeout=timeout) as s:
+            s.settimeout(timeout)
+            s.sendall(b"soft\n")
+            line = s.makefile("r").readline().strip()
+    except OSError:
+        return None
+    return line[5:] if line.startswith("soft ") else None
+
+
+def pad_slot_of(addr, timeout=2.0, tries=10):
+    """The XInput slot (1-4) of the pad of the paddaemon at addr, None when it can't say (an older daemon, or Windows has
+    given the pad no slot within `tries` half seconds)."""
+    for _ in range(tries):
+        try:
+            with socket.create_connection(addr, timeout=timeout) as s:
+                s.settimeout(timeout)
+                s.sendall(b"xinput\n")
+                line = s.makefile("r").readline().split()
+        except OSError:
+            return None
+        if line[:1] != ["slot"]:
+            return None
+        if line[1:] and line[1] in ("1", "2", "3", "4"):
+            return int(line[1])
+        time.sleep(0.5)
+    return None
+
+
+def run_listed(cmd, what, timeout, **kw):
+    """subprocess.run(capture_output, text) with the process on the run's list of started processes meanwhile."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kw)
+    hs_slots.child(p.pid, what)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except BaseException:
+        p.kill()
+        p.communicate()
+        raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
 def _pids_of(exe, by_start=False):
-    """PIDs of harmonyrecomp.exe running from exactly this path (by_start: oldest first)."""
+    """PIDs of the game (OpenHoD.exe) running from exactly this path (by_start: oldest first)."""
     r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "Get-Process harmonyrecomp -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.Id)|$($_.StartTime.Ticks)|$($_.Path)\" }"],
+                        "Get-Process '" + os.path.splitext(os.path.basename(exe))[0] + "' -ErrorAction SilentlyContinue | "
+                        "ForEach-Object { \"$($_.Id)|$($_.StartTime.Ticks)|$($_.Path)\" }"],
                        capture_output=True, text=True)
     out = []
     for ln in r.stdout.splitlines():
@@ -1589,6 +2746,26 @@ def selftest():
             return True
         return False
 
+    with tempfile.TemporaryDirectory() as td:   # fork copy: profile + save_location
+        cp, sr = os.path.join(td, "c"), os.path.join(td, "s")
+        os.makedirs(os.path.join(cp, "user")); os.makedirs(os.path.join(sr, "user", FORK_PROFILE, "x"))
+        ok("fork profile: missing -> copied from the source", ensure_fork_profile(cp, [sr]) == sr and
+           os.path.isdir(os.path.join(cp, "user", FORK_PROFILE, "x")))
+        ok("fork profile: present -> nothing", ensure_fork_profile(cp, [sr]) == "")
+        os.rmdir(os.path.join(cp, "user", FORK_PROFILE, "x")); os.rmdir(os.path.join(cp, "user", FORK_PROFILE))
+        ok("fork profile: nowhere -> clear error", _fails(lambda: ensure_fork_profile(cp, [td])))
+        t = os.path.join(td, "h.toml")
+        for name, body, want in (
+                ("no section", "a = 1\r\n", "a = 1\r\n\r\n[harmony]\r\nsave_location = \"install\"\r\n"),
+                ("empty file", "", "[harmony]\nsave_location = \"install\"\n"),
+                ("replaced", "[harmony]\nsave_location = \"documents\"\nz = 2\n", "[harmony]\nsave_location = \"install\"\nz = 2\n"),
+                ("section, no key", "[harmony]\nz = 2\n[ui]\nq = 1\n", "[harmony]\nz = 2\nsave_location = \"install\"\n[ui]\nq = 1\n"),
+                ("last section, no key", "[harmony]\nz = 2\n", "[harmony]\nz = 2\nsave_location = \"install\"\n"),
+                ("other section's key ignored", "[ui]\nsave_location = \"x\"\n", "[ui]\nsave_location = \"x\"\n\n[harmony]\nsave_location = \"install\"\n")):
+            open(t, "wb").write(body.encode())
+            ch = set_install_save_location(t)
+            got = open(t, "rb").read().decode()
+            ok("save_location: " + name, got == want and ch and not set_install_save_location(t), repr(got))
     sleeps = []
     rm, calls = busy(3)
     ok("rmtree_retry: a file in use (WinError 32) is tried again until it lets go",
@@ -1684,10 +2861,10 @@ def selftest():
             open(os.path.join(s1.copy, "old.txt"), "w").write("x")
             ok("ownership marker: a folder without the marker is refused and kept",
                _raises(s1.clear_leftover) and os.path.isfile(os.path.join(s1.copy, "old.txt")))
-            open(os.path.join(s1.copy, "harmonyrecomp.exe"), "w").write("x")
+            open(os.path.join(s1.copy, "OpenHoD.exe"), "w").write("x")
             open(os.path.join(s1.kit, "paths.json"), "w").write("{}")
             ok("ownership marker: an unmarked install-shaped copy_dir/game (exe + hodmods) is refused and kept",
-               _raises(s1.clear_leftover) and os.path.isfile(os.path.join(s1.copy, "harmonyrecomp.exe")))
+               _raises(s1.clear_leftover) and os.path.isfile(os.path.join(s1.copy, "OpenHoD.exe")))
             for d in (s1.copy, s1.kit):
                 open(os.path.join(d, MARKER), "w").write("x")
             lines.clear()
@@ -1712,7 +2889,7 @@ def selftest():
             s1.clear_leftover()
             ok("fixed copy path: nothing there is fine", True)
             os.makedirs(os.path.join(s1.copy, "hodmods"))
-            open(os.path.join(s1.copy, "harmonyrecomp.exe"), "w").write("x")
+            open(os.path.join(s1.copy, "OpenHoD.exe"), "w").write("x")
             os.makedirs(os.path.join(s1.kit, "tools"))
             open(os.path.join(s1.kit, "paths.json"), "w").write("{}")
             _pids_of = lambda exe: []
@@ -1721,7 +2898,7 @@ def selftest():
             finally:
                 _pids_of = real
             ok("ownership marker: a marker-less copy (exe + hodmods) and kit (paths.json + tools) are refused and kept",
-               refused and os.path.isfile(os.path.join(s1.copy, "harmonyrecomp.exe"))
+               refused and os.path.isfile(os.path.join(s1.copy, "OpenHoD.exe"))
                and os.path.isfile(os.path.join(s1.kit, "paths.json")))
         finally:
             CFG.clear()
@@ -1756,6 +2933,23 @@ def _selftest_early_mods(ok):
     ok("session filter: the old filter dropped the early-only mod (the bug)", "sound-heap" not in [m["id"] for m in old])
     ok("session filter: every game mod gets the Session, as the Mod Loader's Play (early-only sound-heap too)",
        [m["id"] for m in session_mods(act)] == ["sound-heap", "yoko-dive-kick", "files-only"])
+
+    class FakeMl:   # (each look: what failed, and which of it is only a build still running)
+        def __init__(self, *looks):
+            self.looks, self._PKG_BUILDING = list(looks), []
+
+        def hodmod_packages_sync(self, cfg, failed):
+            bad, building = self.looks.pop(0)
+            failed += bad
+            self._PKG_BUILDING[:] = building
+            return list(bad)
+    ml = FakeMl((["b"], ["b"]), (["b"], ["b"]), ([], []))
+    ok("packages: a build is waited for", wait_packages(ml, {}, every=0) ==
+       (["b", "after 0 s:", "all built and in place"], []) and not ml.looks)
+    ok("packages: a build that fails is said", wait_packages(FakeMl((["b"], ["b"]), (["no compiler"], [])), {}, every=0) ==
+       (["b", "after 0 s:", "no compiler"], ["no compiler"]))
+    ok("packages: a failure beside a build ends the wait", wait_packages(FakeMl((["b", "x"], ["b"])), {}, every=0)[1] == ["b", "x"])
+    ok("packages: a build that never ends is a failure", wait_packages(FakeMl((["b"], ["b"])), {}, most=0)[1] == ["b"])
 
     class FakeProc:   # (the exe at 0x140000000; guest memory empty until the "boot code" sets it)
         def __init__(self):
@@ -1832,3 +3026,85 @@ def _selftest_early_mods(ok):
     except RuntimeError:
         raised = True
     ok("attach watch: a game the watch never saw is an error", raised)
+
+    import tempfile
+    # setup data none: the exe, its DLLs (never dxgi.dll) and the toml only; nothing else of a game folder
+    with tempfile.TemporaryDirectory() as td:
+        src, cp = os.path.join(td, "src"), os.path.join(td, "copy")
+        os.makedirs(os.path.join(src, "assets"))
+        os.makedirs(os.path.join(src, "dlc"))
+        for n in ("OpenHoD.exe", "SDL3.dll", "dxgi.dll", "OpenHoD.toml", "openhod.json", "savedata.dat"):
+            open(os.path.join(src, n), "w").write("[harmony]\nsave_location = \"documents\"\n" if n.endswith(".toml") else n)
+        nd = Setup({"copy": "game_nodata", "data": "none", "env": {"HOD_TEST_KEYS": "1"}}, os.path.join(td, "run"),
+                   lambda *_: None)
+        nd.copy, nd.src, nd.default_kit = cp, src, os.path.join(td, "kit")
+        nd.make()
+        ok("no data: the copy holds only the exe, its DLLs (not dxgi.dll), the toml and the marker",
+           sorted(os.listdir(cp)) == sorted([MARKER, "SDL3.dll", "OpenHoD.exe", "OpenHoD.toml"]),
+           str(sorted(os.listdir(cp))))
+        tm = open(os.path.join(cp, "OpenHoD.toml")).read()
+        ok("no data: the copy's toml saves into the install folder and pre-compiles no shaders",
+           'save_location = "install"' in tm and "precompile_shaders = false" in tm and "documents" not in tm, tm)
+        nd.remove()
+        ok("no data: remove takes the copy and nothing else", not os.path.exists(cp) and os.path.isdir(src))
+        ok("no data: no kit folder, no proxy, and level/mods/pads do nothing",
+           not os.path.exists(nd.default_kit) and nd.proxy is None and nd.level() is None and nd.mods() is None and
+           nd.pads() is None)
+        pl = globals()["plan"]({"copy": "game_nodata", "data": "none"})
+        ok("no data: the plan is one line that says so, with no kit, level, mod or start steps",
+           len(pl) == 1 and "NO GAME DATA" in pl[0], str(pl))
+        try:
+            Setup({"copy": "game_nodata", "data": "all"}, os.path.join(td, "run2"), lambda *_: None)
+            bad = False
+        except ValueError:
+            bad = True
+        ok("no data: an unknown setup.data is refused", bad)
+        # start.exe_alone: the exe alone with its data; a launcher's env vars never reach it
+        dr = Setup({"copy": "game_alone", "start": {"exe_alone": True},
+                    "env": {"HOD_TEST_KEYS": "1", "HOD_POWER_THROTTLE": "default"}},
+                   os.path.join(td, "run3"), lambda *_: None)
+        dr.copy, dr.src, dr.default_kit = cp, src, os.path.join(td, "kit3")
+        os.makedirs(cp, exist_ok=True)
+        open(os.path.join(cp, "OpenHoD.exe"), "w").close()
+        seen = {}
+        real_popen, real_pids, real_env = subprocess.Popen, globals()["_pids_of"], dict(os.environ)
+        os.environ["HOD_LAUNCHER"], os.environ["HOD_LAUNCH_ID"] = "x", "y"
+        box = []
+        globals()["_pids_of"] = lambda exe, by_start=False: [4242] if box else []
+        subprocess.Popen = lambda cmd, **kw: box.append(1) or seen.update(kw, cmd=cmd) or type("P", (), {"pid": 4242})()
+        try:
+            pid = dr._start()
+        finally:
+            subprocess.Popen, globals()["_pids_of"] = real_popen, real_pids
+            os.environ.clear()
+            os.environ.update(real_env)
+        ok("start.exe_alone: the exe alone, its env keeps the setup's keys and has no launcher variables",
+           pid == 4242 and seen["cmd"] == [os.path.join(cp, "OpenHoD.exe")] and
+           seen["env"].get("HOD_TEST_KEYS") == "1" and "HOD_LAUNCHER" not in seen["env"] and
+           "HOD_LAUNCH_ID" not in seen["env"], str(seen.get("cmd")))
+        try:
+            Setup({"copy": "game_alone", "start": {"exe_alone": True, "direct": True}}, os.path.join(td, "run4"),
+                  lambda *_: None)
+            clash = False
+        except ValueError:
+            clash = True
+        ok("start.exe_alone: refused together with start.direct", clash)
+        ok("start.exe_alone: the plan says so",
+           "EXE ALONE" in globals()["plan"]({"copy": "game_alone", "start": {"exe_alone": True}})[-1])
+    # run --direct-play: a fast start's character index becomes the direct play's id; the log lines it waits for
+    ok("direct play: character index 3 (Julius) -> --play.character=4",
+       direct_play_args({"number": 40, "character": 3}) == ["--play.chapter=40", "--play.character=4"])
+    ok("direct play: character_id wins over character",
+       direct_play_args({"number": 40, "character": 3, "character_id": 12})[1] == "--play.character=12")
+    ok("direct play: the plan names auto", "when the copy's build has it" in globals()["plan"](
+        {"copy": "game_x", "proxy": "none", "start": {"fast": True, "number": 40, "direct": "auto"}})[-1])
+    m = Setup.DIRECT_RE.search("x\n[i] openhod: play: request 1 started: chapter 40\n")
+    ok("direct play: the start line", bool(m) and m.group(1) == "started")
+    m = Setup.DIRECT_RE.search("openhod: play: request 1 refused: chapter 98 is not in the stage list (the main menu opens)")
+    ok("direct play: a refusal", bool(m) and m.group(1) == "refused")
+    m = Setup.DIRECT_RE.search("openhod: play: launch request for chapter 40 refused: direct play needs a title update 2")
+    ok("direct play: a build refusal", bool(m) and m.group(2) == "refused")
+    m = Setup.DIRECT_RE.search("openhod: play: launch request refused: no such chapter")
+    ok("direct play: a request refusal", bool(m) and m.group(2) == "refused")
+    ok("direct play: a step line is not the start",
+       not Setup.DIRECT_RE.search("openhod: play: request 1: main menu, Single Player"))

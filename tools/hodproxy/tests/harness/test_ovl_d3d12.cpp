@@ -437,6 +437,7 @@ static void run_layer(Gpu& g, IDXGIFactory2* f, HWND wnd, int w, int h) {
     int qr = (int)std::floor(820.0 * w / 1280), qb = (int)std::ceil(110.0 * h / 720);
     bool have = ovl::layout(t, w, h, &L0) && ovl::layout(t, w, h, &L, nullptr, 0, qr - 2 * L0.s);
     ovl::List* lp = new ovl::List();
+    bh::array_room(lp->q, lp->qcap, 2);
     lp->nq = 1, lp->q[0] = mkq(true, 820, 6, 1280, 110, 0xFFFF0000u);
     snprintf(what, sizeof what, "layer %dx%d: panel_left: the panel's right edge a gap left of the quad (%d)", w, h, qr);
     CHECK(have && L0.y < qb && ovl::panel_left(*lp, nullptr, w, h, L0) == qr - 2 * L0.s && L.x + L.w == qr - 2 * L0.s && L.y == L0.y, what);
@@ -566,7 +567,11 @@ static void test_to_bb_fit() {
   ovl::to_bb(false, 300, 200, &c, 1920, 1080, &x, &y);
   CHECK(std::fabs(x - (600 - 100 + 3) * 1.5) < 1e-9 && std::fabs(y - (400 + 50 - 4) * 1.5) < 1e-9, "to_bb: same shape: as before (zoom, scroll, shake, scale)");
   ovl::to_bb(true, 1280, 720, nullptr, 1922, 1112, &x, &y);
-  CHECK(std::fabs(x - 1922) < 1e-9 && std::fabs(y - 1112) < 1e-9, "to_bb: no camera: screen points over the whole buffer");
+  CHECK(std::fabs(x - 1922) < 1e-9 && std::fabs(y - (off + 720 * k)) < 1e-9,
+        "to_bb: no camera: screen points on the buffer's 16:9 area in the middle (B-fork-overlay-screen-ultrawide)");
+  ovl::Cam cw = {1.0, 0.0, 0.0, 0.0, 0.0, 1706.0, 720.0, true};   // (a wide game picture fills a wide buffer)
+  ovl::to_bb(true, 0, 0, &cw, 1706, 720, &x, &y);
+  CHECK(std::fabs(x - 213) < 1e-9 && std::fabs(y) < 1e-9, "to_bb: a wide picture: screen 0, 0 at the 16:9 area's corner");
   ovl::Cam c2 = {1.0, 0.0, 0.0, 0.0, 0.0, 1280.0, 720.0, true};
   double sx0, sy0, wx0, wy0;
   ovl::to_bb(true, 0, 720, &c2, 1922, 1112, &sx0, &sy0);

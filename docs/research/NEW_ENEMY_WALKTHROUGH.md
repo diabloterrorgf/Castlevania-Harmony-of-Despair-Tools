@@ -42,7 +42,7 @@ Read from `tools/editor/static/enemies.{html,js}`, `enemies_ai.js`, `tools/edito
 - **Sprite pages** (clones, and base-game enemies that have a sprite folder of their own): each `.csr` page can be
   downloaded as a PNG and replaced by your own picture.
 - **AI** (clones and base-game enemies): its base's own AI, its base's AI plus yours, or only yours, written as rules,
-  a state machine or HoD Script.
+  a state machine or a script in Lua.
 
 **Can't change** (the base decides):
 
@@ -135,7 +135,7 @@ dialog (in a browser: `http://localhost:<port>/enemies`).
 
 1. **Make from** (top right): pick **R. Fish Man** under *Origins*. Leave the kind at **Own module (clone)**. The line at
    the top says which recomps modules can be built for here ("Modules can be built here for: Dojutsu's Harmony of
-   Despair and Wrexxial's HarmonyRecomp").
+   Despair and the older PC build").
    ![Make from R. Fish Man](new_enemy_walkthrough/02_make_from_fish_man.png)
 2. Click **New enemy**. It is saved at once as "My Fish Man" with R. Fish Man's values, a game name (`DLL_TTA9X`) and a
    guest address (`0x87E00000`).
@@ -168,9 +168,9 @@ dialog (in a browser: `http://localhost:<port>/enemies`).
 14. **Start from…**: **Walks toward the nearest player when near, goes home when far** (the Chaser). It fills the
     **State machine** tab: states *wait*, *chase*, *back*, with their arrows. A good look at how states work.
     ![Start from: Chaser](new_enemy_walkthrough/08_ai_start_from_chaser.png)
-15. Click **Edit as script**. The **Script** tab shows the same AI in HoD Script. Replace it with the Wickwalker's
-    script (below). The line under the editor checks it as you type: "OK: 6 states, 163 bytes of code of 61440."
-16. The **preview** under the script plays it in a test room for 10 s: pick **Character** Shanoa, **Layout** Same level,
+15. Click **Change it in Lua**. The **Script** tab shows the same AI in Lua. Replace it with the Wickwalker's
+    script (below). It is checked as you type. (The pictures are from before Lua, with the old language.)
+16. The **preview** beside the script (below it in a narrow window) plays it in a test room for 10 s: pick **Character** Shanoa, **Layout** Same level,
     **Distance** 240, **Facing** toward the player. It patrols, notices her, walks up, rears back (animation 2) and spits
     a fireball, and its touch hits ("hit"). **Run again** replays it.
     ![The script, checked, and the preview](new_enemy_walkthrough/09_ai_script_checked.png)
@@ -180,7 +180,7 @@ dialog (in a browser: `http://localhost:<port>/enemies`).
     ![Attack frame with hitbox](new_enemy_walkthrough/11_look_attack_hitboxes.png)
 18. **Save**, then **Build modules**. The log shows codegen, compiling and linking for each recomp; here it took
     **42 s** for both (started 21:42:22, done 21:43:06). Afterwards: "Modules built for: Dojutsu's Harmony of Despair,
-    Wrexxial's HarmonyRecomp." (The log box closes when the build ends; the status line keeps the result.)
+    The older PC build." (The log box closes when the build ends; the status line keeps the result.)
     ![Built](new_enemy_walkthrough/13_build_done.png)
 
 Changing the AI later needs **no** rebuild: the AI is written into the module when a level is installed. (Here the
@@ -188,53 +188,61 @@ script was corrected after the build, saved as version 4, and the modules stayed
 
 ### The Wickwalker's AI
 
+```lua
+-- Wickwalker: patrols its spot, waddles after a player who comes near
+-- and spits an ember when it is close enough.
+-- Speeds are pixels a second, lengths pixels, times seconds.
+local enemy = hod.enemy("wickwalker")
+enemy.first = "start"
+
+enemy.states.start = function(me)
+  me:walls(true)                        -- R. Fish Man has no collision of its own with "only my AI"
+  me:gravity(true)
+  return "patrol"
+end
+
+enemy.states.patrol = {
+  on_enter = function(me)
+    me:play("walk")                     -- walk: said once, on entering
+    me:patrol(36)
+  end,
+  each_frame = function(me)
+    if me:distance("player") < 160 then
+      return "chase"
+    end
+  end,
+}
+
+enemy.states.chase = {
+  on_enter = function(me)
+    me:play("walk")
+    me:walk_toward("player", 60)
+  end,
+  each_frame = function(me)
+    if me:distance("player") < 120 and me:time_in_state() > 1.5 then
+      return "spit"
+    end
+    if me:distance("player") > 260 then
+      return "patrol"
+    end
+  end,
+}
+
+enemy.states.spit = function(me)
+  me:stop()
+  me:face("player")
+  me:attack("animation_2")              -- the attack frame, with its touch box on
+  me:wait(0.3)
+  me:shoot("fireball", {speed = 150})
+  me:wait(0.9)
+  return "chase"
+end
 ```
-# Wickwalker: patrols its spot, waddles after a player who comes near
-# and spits an ember when it is close enough.
-# R. Fish Man has no collision of its own with "only my AI":
-# walls and gravity come first, or it would fall through floors.
-# "anim" starts its animation over each time: say it once, on
-# entering, and loop in a second state (patrol -> patrol_look).
-state start:
-    walls on
-    gravity on
-    goto patrol
 
-state patrol:
-    anim 0
-    move patrol 0.6
-    goto patrol_look
-
-state patrol_look:
-    if distance(player) < 160:
-        goto chase
-
-state chase:
-    anim 0
-    move toward player 1
-    goto chase_look
-
-state chase_look:
-    if distance(player) < 120 and time_in_state > 1.5:
-        goto spit
-    if distance(player) > 260:
-        goto patrol
-
-state spit:
-    move stop
-    face player
-    attack 2
-    wait 0.3
-    shoot "fireball" speed 2.5
-    wait 0.9
-    goto chase
-```
-
-How it reads: a state runs from its top every frame until a `goto` or `wait`. `move` settings stay until changed, so
-*patrol* and *chase* set them once and hand over to a "look" state that only checks distances. `time_in_state` counts
-from entering *chase_look*, so after each spit it walks at least 1.5 s before the next one. `attack 2` plays the
-attack frame with its touch box on; `shoot "fireball"` fires Origins' fireball where it faces (players need Origins,
-which they have anyway for R. Fish Man).
+How it reads: a state runs from its top in every frame until a `return` or a `me:wait`. A walking order stays until the next one, so
+*patrol* and *chase* give it once, in `on_enter`, and then only check distances. `me:time_in_state()` counts from the end of `on_enter`,
+so after each spit it walks at least 1.5 s before the next one. `me:attack("animation_2")` plays the attack frame, which hurts;
+`me:shoot("fireball")` fires Origins' fireball where it faces (players need Origins, which they have anyway for R. Fish Man).
 
 ## 4. Placing it in a level
 
@@ -271,8 +279,8 @@ To try it in the game: **Play** (or the Enemy Maker's **Test in game**, which bu
 | It floats or sinks a little | The feet are not on the frame's last row. |
 | It falls through the floor (preview or game) with "Only my AI" | R. Fish Man (and Fish Head, bats, ghosts…) has no collision of its own in that mode: start the AI with `walls on` and `gravity on`. |
 | The walk animation is stuck on its first frame | On a DLC clone `anim N` starts the animation over each time it runs. Say it once when entering a state, not every frame (finding 3). |
-| "No module built yet" / the level editor says "has no built module yet" | Press **Build modules** (about 40 s); for Wrexxial without a source build, set up clone building first. |
-| "Modules cannot be built here" | No recomp build tree or clone kit: make a Variant instead, or set up clone building. |
+| "No module built yet" / the level editor says "has no built module yet" | Update OpenHoD: today's runs this enemy without a module. In a checkout that builds modules, press **Build modules** (about 40 s). |
+| "Modules cannot be built here" | Update OpenHoD, or make a Variant instead. |
 | The level still has the old version | Levels keep their own copy: **Update from library** in Custom enemies. |
 | Its fireball looks like the stock one | Projectiles are drawn by the shot's own code, not the clone's pages. |
 

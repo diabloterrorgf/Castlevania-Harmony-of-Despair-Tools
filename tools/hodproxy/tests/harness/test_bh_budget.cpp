@@ -219,7 +219,7 @@ static void test_engine() {
   CHECK(ev_cast(0x1000, 0, 6, 51, 1) == CAST_REFUSE && ev_cast(0x1000, 0, 6, 50, 1) != CAST_HANDLED,
         "undo: the added row still refuses, the game-row claim is gone");
   int live = 0;
-  for (int i = 0; i < kMaxTimers; i++) live += mundo->mod.timers.t[i].kind != TK_FREE && !mundo->mod.timers.t[i].dead;
+  for (int i = 0; i < mundo->mod.timers.cap; i++) live += mundo->mod.timers.t[i].kind != TK_FREE && !mundo->mod.timers.t[i].dead;
   CHECK(live == 0, "undo: its timers killed");
   CHECK(mod_handles(mundo->mod.index) == 0, "undo: its handles released");
   ev_stage_end();

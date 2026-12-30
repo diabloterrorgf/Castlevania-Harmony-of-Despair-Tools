@@ -15,7 +15,8 @@ key here is an item's UUID (docs/research/UUID_IDENTITY_DESIGN.md §9.1); item i
 UUIDs may still write {"item": "<id>"} / {"item": "<mod id>/<id>"} (legacy, identity.LEGACY_NAMES).
 An item of a kind with a known character mask may name the characters that may use it, "characters":
 [{"character": "<uuid>"}, ...] (charseats references, another mod's with "tested"): each start ORs their seat bits
-into its mask (seat_bits; docs/research/charhost/HOST_CARDS_RE.md P1).
+into its mask (seat_bits; docs/research/charhost/HOST_CARDS_RE.md P1). On a seatless OpenHoD start there are no seat bits:
+each named character's "equips" lists the item instead, and the mask stays as the row gives it (0 is fine then).
 
 Per start: assign() gives every item of the mods that are on an index (kept from start to start in the registry,
 <loader data>/item_slots.json, v2: by item UUID), plan_hosts() puts each run of indexes ("segment") in an official package that can hold
@@ -29,7 +30,7 @@ import re
 import struct
 import uuid
 
-from . import charseats, identity, recipes, txrc
+from . import charseats, identity, pkgnum, recipes, txrc
 
 Kind = collections.namedtuple("Kind", "name type set magic version size base count official text groups mask cast tried "
                                       "base_only", defaults=(False,))
@@ -66,13 +67,52 @@ LANGS = ("de", "en", "es", "fr", "it", "ja")
 CAPABILITY = "item-slots"
 REGISTRY_FILE = "item_slots.json"
 MAX_ITEMS = 64                      # (items in one mod)
-MAX_CHARACTERS = 4                  # (an item's "characters": as many as there are seats, charseats.SEATS)
+MAX_CHARACTERS = 256                # (an item's "characters": as charseats.MAX_PER_MOD, only so that a broken file is refused)
 CHAR_REF_KEYS = {"character", "name", "tested"}   # (an item's character reference: always its seat's bit, no "as")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}\Z")
 KEY_RE = re.compile(r"^([a-z0-9][a-z0-9-]{0,39})/([a-z0-9][a-z0-9-]{0,39})\Z")
 REF_KEYS = {"item", "as", "kind", "tested", "name"}   # ("name": what the referring mod's author saw, for messages)
 AS = ("index", "id", "ref")
 REGISTRY_VERSION = 2   # (v2: keyed by item UUID; v1, "<mod id>/<item id>" keys, is migrated when read: ITEM_SLOTS §6)
+# Extension ids (OpenHoD builds whose stamp lists EXT_FEATURE; docs/research/OPENHOD_MOVE_SLOTS.md §3.1, the fork's
+# src/hod/items/items.h): an index at or past a kind's stock range (its count) is the id
+# EXT_BASE + (type << EXT_SHIFT) + (index - count), so a kind takes up to count + EXT_SPAN indexes there. Elsewhere
+# (the older PC build, the HoD proxy, older OpenHoD builds) an item's index stays below count.
+EXT_FEATURE = "item-ext-ids"
+EXT_BASE = 0x10000
+EXT_SHIFT = 20
+EXT_SPAN = 1 << EXT_SHIFT
+# The per-item declarations an OpenHoD build reads from hodmods\items.json (OPENHOD_MOVE_SLOTS.md §4.2, §5; written by
+# items_decls): the slot category ("slot", the kinds that have one to choose), the shot it fires and its motion.
+SLOT_KINDS = {"glyph", "spell", "subweapon", "soul", "spirit", "beast", "darkmagic", "martial"}
+SLOT_VALUES = ("skill", "special", "enchant")
+SHOT_KINDS = {"glyph", "spell", "subweapon", "soul", "spirit", "beast", "darkmagic", "martial"}
+# The shot type the game asks the shot registry with for each kind's cast (the fork's src/hod/items/items_shots.h,
+# OPENHOD_MOVE_SLOTS.md §5.1: sub_824881C8): an item's "shot.type" must be its kind's, or the game never asks that key.
+# Martial arts have no shot launcher (their moves are state requests), so a martial item declares no shot.
+SHOT_TYPE = {"soul": 0, "subweapon": 1, "darkmagic": 2, "glyph": 3, "spirit": 6, "beast": 7, "spell": 8}
+MOTIONS = ("cast", "throw")
+# a weapon's equipment-menu page (OPENHOD_MOVE_SLOTS.md §4.4a (b)): a stock weapon category that has a page (the fork's
+# items/wcat.cpp: sub_823E0A98's pages 3-20), or a new category's name (the menu lists such names after the stock pages)
+MENU_CATEGORIES = (1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20)
+MENU_CATEGORY_NAME = 60   # bytes (UTF-8)
+SHOT_NAME_RE = re.compile(r"^dllshot[A-Za-z0-9]{1,24}\Z")   # (a shot module's file name without .dll: moduleclone.NAME_RE)
+
+
+# (a kind's stock range as the game's type table gives it, where it differs from KINDS' count: specials are type 14,
+# ids 7321-8320; 8321-8330 are type 15, which no kind here names, so a "special" index 1000-1009 is never a special)
+STOCK_RANGE = {"special": 1000}
+
+
+def stock_range(kind):
+    """The number of stock indexes of a kind: an index from here on is an extension index (items.h range(type))."""
+    return STOCK_RANGE.get(kind, KINDS[kind].count)
+
+
+def index_cap(kind, ext=False):
+    """The first index a kind can't have: its stock range's end, or with extension ids that plus EXT_SPAN."""
+    n = stock_range(kind)
+    return n + EXT_SPAN if ext else n
 # The glyphs mod's indexes before item slots (its versions 1-4 fixed them): saves made with it hold items 0x815/0x816.
 # Keyed by the items' stored UUIDs (make_hodmods.BUILTIN_UUIDS: Refectio, Arma Custos).
 SEED = {"glyph": {"b13f8b09-daa8-535d-96e0-7649388a674e": 8, "c58f9173-ee07-5a2e-a167-3384b99ca4fb": 9}}
@@ -110,13 +150,27 @@ _NATHAN_CARDS = (   # (souls 90-110 in order; 101 is Dana's retired Card Swap ro
     ("pluto", "54bb973f-4298-4abe-af05-5c2acf3e636a"))
 FIXED_IDS = {"item/soul/%s" % c[0]: (c[1], "soul", 90 + n) for n, c in enumerate(_NATHAN_CARDS) if c}
 FIXED = {u: (_NATHAN, kind, i) for u, kind, i in FIXED_IDS.values()}
+# What older tools left out of a save's record of numbers (numbers.json), for saveremap.known_rows. Like the pins, a list of
+# what is in players' saves already: nothing new goes in here, items made since have their numbers in the record.
+# PIN_ITEMS: the item that sits at a pinned number since its mod has item slots, at the same number: {(kind, index): (mod
+# uuid, item uuid)}. (The Shield Rod's pin is in old records only: PINS has it no more.)
+PIN_ITEMS = {("soul", 116): (_COTM, "56e4d462-09ea-464a-9569-eab72e96087d"), ("soul", 117): (_COTM, "571608db-43c0-4d94-b799-21541ca4db15"),
+             ("soul", 118): (_COTM, "f0c03f20-7a3c-4b2c-bc9c-7dedd4c5df1c"), ("spell", 26): (_COTM, "c96cf5e0-125a-448b-8a27-727098bb2a60"),
+             ("weapon", 160): (_SHIELD_ROD, "c9b59d9e-014e-4a08-8c44-7b0fa7f3a3ab")}
+# HOST_ROWS: the weapon rows of a host character's own table (identity.host_item gives them UUIDs since 14 Dec 2026):
+# {character uuid: (its first index, how many rows, uuids of its mod's other items: one of them, or the character, in the
+# record says that the mod was there)}. Nathan's Hunter Whip and Card Swap, Rusty's whip.
+HOST_ROWS = {"a7d99a26-f2e1-4c2b-b4da-0ab2b0cb0676": (149, 2, frozenset(FIXED)),
+             "900586b1-dcf0-42ee-bbf3-e66b1a2429fe": (164, 1, frozenset((
+                 "bfa3fa36-9965-4edf-a5b6-6829c666a0b4", "f415c1b8-2317-4652-92e3-ada5ba81e41f",
+                 "07d0e597-6df1-422c-96a4-7d12c22c0920", "633957a2-c813-4690-87c0-30a5c097cc75")))}
 # Indexes never given to any item, inside a fixed run (so its table stays one: the step writes a placeholder there)
 RESERVED = {"soul": {101}}
 LEGACY = {k: set(PINS.get(k, ())) | {i for _m, kd, i in FIXED.values() if kd == k} for k in KINDS}
 #   (the pinned and fixed indexes of each kind: always taken for every item but a fixed item itself)
 PLACEHOLDER = ("Unused slot", "A mod that added this is off.")
 STEP_ID, STEP_TITLE = "item-slots", "Item slots"
-TABLE_RE = re.compile(r"^([a-z0-9]+)_dlc(\d\d)\.dat\Z")
+TABLE_RE = re.compile(r"^([a-z0-9]+)_dlc(%s)\.dat\Z" % pkgnum.NUM)
 
 
 class ItemError(ValueError):
@@ -165,7 +219,7 @@ def _source_kind(path):
     m = re.fullmatch(r"data/player/([a-z0-9]+)\.dat", path)
     if m:
         return BY_SET.get(m.group(1))
-    m = re.fullmatch(r"dlc:(\d\d)/data/item/([a-z0-9]+)_dlc(\d\d)\.dat", path)
+    m = re.fullmatch(r"dlc:(%s)/data/item/([a-z0-9]+)_dlc(%s)\.dat" % (pkgnum.NUM, pkgnum.NUM), path)
     if m and m.group(1) == m.group(3):
         return BY_SET.get(m.group(2))
     return None
@@ -182,7 +236,8 @@ def parse_block(v, what="item_slots"):
         if not isinstance(it, dict):
             raise ItemError("%s: an object" % w)
         extra = sorted(set(it) - {"id", "kind", "tested_index", "from", "from_sha256", "row", "blank", "check", "set",
-                                  "fill", "text", "shop", "characters", "package", "max_index"})
+                                  "fill", "text", "shop", "characters", "package", "max_index", "slot", "shot",
+                                  "motion", "menu_category", "glyph"})
         if extra:
             raise ItemError("%s: unknown key %s" % (w, extra[0]))
         iid = it.get("id")
@@ -195,15 +250,18 @@ def parse_block(v, what="item_slots"):
         kind = KINDS.get(it.get("kind"))
         if kind is None:
             raise ItemError("%s: kind is one of %s" % (w, ", ".join(KINDS)))
-        ti = it.get("tested_index")
-        if isinstance(ti, bool) or not isinstance(ti, int) or not kind.official <= ti < kind.count:
+        ti = it.get("tested_index")   # (past the stock range: made on an OpenHoD build with extension ids; elsewhere
+        # the item gets a free index below the range's end, as any item whose tested index is taken)
+        cap = index_cap(kind.name, True)
+        if isinstance(ti, bool) or not isinstance(ti, int) or not kind.official <= ti < cap:
             raise ItemError("%s: tested_index is the index it was made with, %d-%d (above the official %ss)" % (
-                w, kind.official, kind.count - 1, kind.name))
+                w, kind.official, cap - 1, kind.name))
         mx = it.get("max_index")   # (the highest index the item may get: a game check it must pass, as Shanoa's weapon
         # gate 139-163, WEAPON_INDEX_CAPS.md; never above it, else the mod can't be on)
-        if mx is not None and (isinstance(mx, bool) or not isinstance(mx, int) or not ti <= mx < kind.count):
+        if mx is not None and (isinstance(mx, bool) or not isinstance(mx, int) or not ti <= mx < cap):
             raise ItemError("%s: max_index is the highest index it may get, %d-%d (at least its tested_index)" % (
-                w, ti, kind.count - 1))
+                w, ti, cap - 1))
+        decl = _decls(it, kind, w)
         spec = {k: it[k] for k in ("row", "blank", "check", "set", "fill") if k in it}
         try:   # (offsets 4 .. size + 3: the row as the table-row recipe slices it, and the word after it, which is the
             # game's record's last u32; +0..+3 is the record before's, never this item's)
@@ -260,10 +318,155 @@ def parse_block(v, what="item_slots"):
         out.append({"id": iid, "kind": kind.name, "tested_index": ti, "from": src, "from_sha256": sha,
                     "row": row["row"], "blank": bool(row.get("blank")), "check": row["check"], "set": row["set"],
                     "fill": row["fill"], "text": text, "shop": shop, "characters": chars,
-                    "package": pkg, "max_index": mx})
+                    "package": pkg, "max_index": mx, **{f: v for f, v in decl.items() if v is not None}})
         if shop and out[-1]["blank"]:   # (a blank row is known now: a sold one nobody may use is refused here, not at
             item_row(lambda _p: None, out[-1], w)   # the start; a copied row's mask is checked when it is made)
     return out
+
+
+def _decls(it, kind, w):
+    """An item's OpenHoD declarations (OPENHOD_MOVE_SLOTS.md §4.2, §4.4a, §5) -> {"slot", "shot", "motion",
+    "menu_category", "glyph"}, each None when left out: "slot" the slot category ("skill" | "special" | "enchant"; left out: the
+    kind's own rule), "shot" {"type": 0-255, "module": the behaviour module's UUID} the shot it fires, "motion" "cast" |
+    "throw" | a motion id 0-65535, "menu_category" (weapons) the equipment menu's category page it is listed under: a
+    stock category number (MENU_CATEGORIES) or a new category's name, "glyph" (weapons) true: in Shanoa's hands it casts
+    as her weapon glyphs do, false: it thrusts as her rapier (left out: the game goes by its row). Only an OpenHoD build reads them
+    (hodmods\\items.json); the HoD proxy and the older PC build ignore them. Raises ItemError."""
+    out = {"slot": None, "shot": None, "motion": None, "menu_category": None, "glyph": None}
+    if "slot" in it:
+        if kind.name not in SLOT_KINDS:
+            raise ItemError("%s: slot: a %s's slot comes from its row (slot is for %s)" % (
+                w, kind.name, ", ".join(sorted(SLOT_KINDS))))
+        if it["slot"] not in SLOT_VALUES:
+            raise ItemError("%s: slot is one of %s" % (w, ", ".join(SLOT_VALUES)))
+        out["slot"] = it["slot"]
+    if "shot" in it:
+        sh = it["shot"]
+        if kind.name not in SHOT_KINDS:
+            raise ItemError("%s: shot: a %s fires no shot of its own (shot is for %s)" % (
+                w, kind.name, ", ".join(sorted(SHOT_KINDS))))
+        if not isinstance(sh, dict) or not {"type", "module"} <= set(sh) or set(sh) - {"type", "module", "line"}:
+            raise ItemError("%s: shot is {\"type\": 0-255, \"module\": the behaviour mod's uuid or a shot module's "
+                            "name (dllshot...), optional \"line\": the id of one of the mod's behaviour shots}" % w)
+        if isinstance(sh["type"], bool) or not isinstance(sh["type"], int) or not 0 <= sh["type"] <= 255:
+            raise ItemError("%s: shot.type is the shot type, 0-255" % w)
+        want = SHOT_TYPE.get(kind.name)
+        if want is None:
+            raise ItemError("%s: shot: a %s has no shot launcher (its moves are state requests), so it declares no "
+                            "shot" % (w, kind.name))
+        if sh["type"] != want:
+            raise ItemError("%s: shot.type for a %s is %d (the type the game asks the shot registry with for that kind; "
+                            "%d would never be asked)" % (w, kind.name, want, sh["type"]))
+        mod = sh["module"]
+        named = isinstance(mod, str) and SHOT_NAME_RE.match(mod) is not None
+        if not named and not identity.is_uuid(mod):
+            raise ItemError("%s: shot.module is the behaviour mod's uuid or a shot module's name (dllshot...)" % w)
+        line = sh.get("line")
+        if "line" in sh and (named or not isinstance(line, str) or not ID_RE.match(line)):
+            raise ItemError("%s: shot.line is the id of one of the behaviour mod's shots (with its uuid as module)" % w)
+        out["shot"] = {"type": sh["type"], "module": mod if named else str(identity.parse(mod))}
+        if line is not None:
+            out["shot"]["line"] = line
+    if "motion" in it:
+        mo = it["motion"]
+        if kind.name not in SHOT_KINDS:
+            raise ItemError("%s: motion: a %s has no cast motion (motion is for %s)" % (
+                w, kind.name, ", ".join(sorted(SHOT_KINDS))))
+        if not (mo in MOTIONS or (isinstance(mo, int) and not isinstance(mo, bool) and 0 <= mo <= 0xFFFF)):
+            raise ItemError("%s: motion is %s or a motion id 0-65535" % (w, " or ".join(MOTIONS)))
+        out["motion"] = mo
+    if "menu_category" in it:
+        mc = it["menu_category"]
+        if kind.name != "weapon":
+            raise ItemError("%s: menu_category is for weapons (a %s has no category page)" % (w, kind.name))
+        ok_num = isinstance(mc, int) and not isinstance(mc, bool) and mc in MENU_CATEGORIES
+        ok_name = (isinstance(mc, str) and 1 <= len(mc.encode("utf-8")) <= MENU_CATEGORY_NAME and
+                   not any(ord(c) < 0x20 or ord(c) == 0x7F for c in mc))
+        if not (ok_num or ok_name):
+            raise ItemError("%s: menu_category is a stock weapon category with a page (%s) or a new category's name "
+                            "(1-%d bytes, no control characters)" % (
+                                w, ", ".join(map(str, MENU_CATEGORIES)), MENU_CATEGORY_NAME))
+        out["menu_category"] = mc
+    if "glyph" in it:
+        if kind.name != "weapon":
+            raise ItemError("%s: glyph is for weapons (it says how Shanoa uses one)" % w)
+        if not isinstance(it["glyph"], bool):
+            raise ItemError("%s: glyph is true or false" % w)
+        out["glyph"] = it["glyph"]
+    return out
+
+
+def items_decls(s, layouts=()):
+    """hodmods\\items.json for an OpenHoD build (docs/research/OPENHOD_MOVE_SLOTS.md §4.1, §4.2, §5): this start's
+    items of the mods that are on (s: Slots after drop_errors), each with its UUID, id, kind and the declarations it
+    has; layouts: [{"character": uuid, "sets": n}] (charlayout.merged). The new weapon categories the items name
+    ("menu_category" strings) are listed once each, in the items' order, as "weapon_categories". "shot_of" (mod2check): the
+    official UUID of the game's skill, or Shanoa glyph weapon, an item is a copy of, whose shot it fires. -> the dict to write."""
+    items, cats = [], []
+    for key in sorted(s.at, key=lambda kk: (list(KINDS).index(s.at[kk][0]), s.at[kk][1])):
+        kind, idx = s.at[key]
+        it = s.items[key]
+        e = {"uuid": str(identity.parse(key)), "id": value(kind, idx, "id"), "kind": kind}
+        for f in ("slot", "shot", "motion", "menu_category", "glyph", "shot_of"):
+            if it.get(f) is not None:
+                e[f] = {k: v for k, v in it[f].items() if k not in ("line", "own")} if f == "shot" else it[f]
+        if isinstance(it.get("menu_category"), str) and it["menu_category"] not in cats:
+            cats.append(it["menu_category"])
+        items.append(e)
+    out = {"version": 1, "items": items, "layouts": [dict(x) for x in layouts]}
+    if cats:
+        out["weapon_categories"] = [{"name": c} for c in cats]
+    return out
+
+
+def shot_files(s, mods):
+    """Each item's shot of this start gets the shot module file it fires (OPENHOD_MOVE_SLOTS.md §5.2: the fork binds the
+    item to the registry entry whose module path ends in "file"): shot["file"] = "dllshot<name>.dll", a bare name.
+    s: Slots (items of the mods that go in); mods: {mod uuid: (title, behaviour block or None, {kit shot name: slot})},
+    or {kit module name: its file's name on this PC} for a mod whose kit has no slots (its own names are no files'), or a
+    format 2 mod's {shot id: mod2enemies.shot_name},
+    of the mods that are on. A shot that names a module (dllshot...) fires that file; one that names a behaviour mod
+    fires the module of that mod's shot line (its only one, or the one "line" names), found by the line's clone slot in
+    the mod's enemy_kit shots. Anything else leaves "file" out and puts a note on the item's mod (s.notes)."""
+    for key in s.at:
+        it = s.items.get(key)
+        sh = it.get("shot") if it else None
+        if not sh:
+            continue
+        sh = {k: v for k, v in sh.items() if k != "file"}
+        mod, why = sh["module"], None
+        if sh.get("own") is not None:   # (a format 2 item's: the shot of its mod with this id, scripts or not)
+            title, _block, kit = mods.get(mod) or ("its mod", None, None)
+            name = (kit or {}).get(sh["own"])
+            if isinstance(name, str):
+                sh["file"] = name + ".dll"
+            else:
+                why = "%s has no shot %s here" % (title, sh["own"])
+        elif SHOT_NAME_RE.match(mod):   # (the item's own mod's, by its name there)
+            mine = (mods.get(s.owner.get(key)) or (None, None, None))[2] or {}
+            sh["file"] = (mine[mod] if isinstance(mine.get(mod), str) else mod) + ".dll"
+        elif mod not in mods:
+            why = "the mod that makes its shot (%s) is not on" % mod
+        else:
+            title, block, kit = mods[mod]
+            lines = [e for e in (block or {}).get("enemies") or [] if e.get("shot")]
+            if sh.get("line") is not None:
+                lines = [e for e in lines if e["id"] == sh["line"]]
+            if len(lines) != 1:
+                why = ("%s has %s shot lines (name one with shot.line)" % (title, len(lines))
+                       if not sh.get("line") and lines else "%s has no such shot line" % title)
+            else:
+                names = [(kit or {}).get(lines[0]["module"])] if "module" in lines[0] else [
+                    n for n, sl in (kit or {}).items() if sl == lines[0]["slot"] and SHOT_NAME_RE.match(n)]
+                names = [n for n in names if n]
+                if len(names) == 1:
+                    sh["file"] = names[0] + ".dll"
+                else:
+                    why = "%s's shot line %s has no shot module of its enemy_kit" % (title, lines[0]["id"])
+        s.items[key] = dict(it, shot=sh)
+        if why:
+            s.notes.setdefault(s.owner.get(key), []).append(
+                "item %s: its shot won't fire on OpenHoD, %s" % (it.get("id", key), why))
 
 
 def _shop(it, kind, w):
@@ -327,6 +530,7 @@ def seat_bits(s, seats, chars_of):
         if mod in s.errors:
             continue
         bits = 0
+        n = len(getattr(seats, "bits", None) or ())   # (seatless: the characters each ref named, SeatlessSeats.bits)
         try:
             for ref in it["characters"]:
                 bits |= seats.resolve(dict(ref, **{"as": "bit"}), mod, chars_of.get(mod),
@@ -335,6 +539,12 @@ def seat_bits(s, seats, chars_of):
             s.mod_error(mod, str(e))
             continue
         s.bits[key] = bits
+        if getattr(seats, "seatless", False):   # (OpenHoD "char-modules": no seat bit; the item goes into each named
+            for _m, cu, _w in seats.bits[n:]:     # character's equips.items, OPENHOD_CHAR_MODULES.md T-8)
+                lst = seats.equip_items.setdefault(cu, [])
+                if identity.parse(key) not in lst:
+                    lst.append(identity.parse(key))
+            s.by_equips.add(key)   # (so a sold one may keep mask 0: item_row)
 
 
 # ------------------------------------------------------------------ official items (behaviour.items, spec v0.41)
@@ -430,8 +640,27 @@ def _ref(ref, mod_id, items, what):
 
 
 def value(kind, index, as_="index"):
+    """An index as a mod writes it: "index" itself, "id" the global item id (an index past the stock range: its
+    extension id, EXT_BASE), "ref" type << 16 | index (the chest/stage form: an index up to 0xFFFF)."""
     k = KINDS[kind]
-    return index if as_ == "index" else k.base + index if as_ == "id" else k.type << 16 | index
+    if as_ == "index":
+        return index
+    if as_ == "id":
+        n = stock_range(kind)
+        return k.base + index if index < n else EXT_BASE + (k.type << EXT_SHIFT) + (index - n)
+    if index > 0xFFFF:
+        raise ItemError("the %s index %d doesn't fit the type << 16 | index form (\"as\": \"ref\")" % (kind, index))
+    return k.type << 16 | index
+
+
+def index_of_id(item_id):
+    """(kind, index) of a global item id, an extension id too; None for an id no kind here has."""
+    if item_id >= EXT_BASE:
+        t, off = (item_id - EXT_BASE) >> EXT_SHIFT, (item_id - EXT_BASE) & (EXT_SPAN - 1)
+        k = next((k for k in KINDS.values() if k.type == t), None)
+        return (k.name, stock_range(k.name) + off) if k else None
+    k = next((k for k in KINDS.values() if k.base <= item_id < k.base + stock_range(k.name)), None)
+    return (k.name, item_id - k.base) if k else None
 
 
 def _ref_parts(ref, mod_id, items, what, need_tested):
@@ -450,8 +679,8 @@ def _ref_parts(ref, mod_id, items, what, need_tested):
             raise ItemError("%s: a reference to another mod's item in a recipe gives the index it was tested with "
                             "(tested)" % what)
         if tested is not None and (isinstance(tested, bool) or not isinstance(tested, int) or
-                                   not 0 <= tested < KINDS[kind].count):
-            raise ItemError("%s: tested is an index 0-%d" % (what, KINDS[kind].count - 1))
+                                   not 0 <= tested < index_cap(kind, True)):
+            raise ItemError("%s: tested is an index 0-%d" % (what, index_cap(kind, True) - 1))
         return key, kind, as_, (KINDS[kind].official if tested is None else tested)
     if ref.get("kind", item["kind"]) != item["kind"] or "tested" in ref:
         raise ItemError("%s: a reference to the mod's own item %s gives no kind or tested (it is a %s)" % (
@@ -546,7 +775,8 @@ def load_registry(path, migrate=None):
         k, seen = KINDS[kind], set()
         out[kind] = {}
         for key, idx in entries.items():   # (a hand-edited file: one key an index, official ones left out)
-            if isinstance(idx, bool) or not isinstance(idx, int) or not k.official <= idx < k.count or idx in seen:
+            if isinstance(idx, bool) or not isinstance(idx, int) or not k.official <= idx < index_cap(kind, True) or \
+                    idx in seen:   # (past the stock range: an OpenHoD start's extension index, assign)
                 continue
             if v1:
                 m = KEY_RE.match(key) if isinstance(key, str) else None
@@ -601,14 +831,17 @@ def save_registry(path, reg):
     os.replace(tmp, path)
 
 
-def disk_tables(content_root):
+def disk_tables(content_root, skip=()):
     """{kind: {index: folder}}: the item tables of every package folder in the content folder (official and mod
-    packages): each <set>_dlcNN.dat's rows from its first index."""
+    packages): each <set>_dlcNN.dat's rows from its first index. skip: the names of folders left out (the package of the
+    format 2 mods, whose items are numbered again at each start: hodlib/mod2check.py)."""
     out = {k: {} for k in KINDS}
     if not content_root or not os.path.isdir(content_root):
         return out
     for folder in sorted(os.listdir(content_root)):
-        for p in glob.glob(os.path.join(content_root, folder, "data", "item", "*.dat")):
+        if folder in skip:
+            continue
+        for p in glob.glob(os.path.join(glob.escape(os.path.join(content_root, folder)), "data", "item", "*.dat")):
             m = TABLE_RE.match(os.path.basename(p).lower())
             k = BY_SET.get(m.group(1)) if m else None
             if not k:
@@ -620,7 +853,7 @@ def disk_tables(content_root):
                 continue
             if len(head) == 16 and head[:4] == k.magic.encode():
                 count, first = struct.unpack_from(">II", head, 8)
-                for i in range(first, min(first + count, k.count)):
+                for i in range(first, min(first + count, index_cap(k.name, True))):   # (an OpenHoD build's tables go past count)
                     out[k.name].setdefault(i, folder)
     return out
 
@@ -678,6 +911,7 @@ class Slots:
         self.at, self.items, self.errors, self.notes = {}, {}, {}, {}
         self.owner, self.mod_ids, self.legacy = {}, {}, {}
         self.registry, self.changed, self.segments, self.taken = {}, False, [], {}
+        self.by_equips = set()   # ({item uuid}: a seatless start's items with "characters", allowed by equips: seat_bits)
         self.bits = {}   # ({item uuid: this start's seat bits} of the items with "characters": seat_bits)
         self.aliases = {}   # ({kind: {former pin uuid: item uuid}}: Registry.aliases plus this start's takeovers;
         #                     the same dict as registry.aliases)
@@ -686,7 +920,8 @@ class Slots:
     def info(self, key):
         kind, index = self.at[key]
         k = KINDS[kind]
-        return {"kind": kind, "type": k.type, "index": index, "id": k.base + index, "cast": k.cast, "uuid": key}
+        return {"kind": kind, "type": k.type, "index": index, "id": value(kind, index, "id"), "cast": k.cast,
+                "uuid": key}
 
     def uuid_of(self, key):
         """A reference key (ref_key) -> the item's UUID: itself, or the item of this start a legacy key names
@@ -704,6 +939,9 @@ class Slots:
                     key if u is None else identity.short(u)
                 raise ItemError("%s: the item %s is not on this start (%s)" % (
                     what, shown, "this mod can't add it" if own else "its mod is off or not added"))
+            if self.items[u].get("mod2"):   # (its number is settled after the format 1 mods' files are made)
+                raise ItemError("%s: the item %s is a format 2 mod's, which only format 2 mods can name" % (
+                    what, self.items[u]["id"]))
             if self.at[u][0] != kind:
                 raise ItemError("%s: %s is a %s, not a %s" % (what, self.items[u]["id"], self.at[u][0], kind))
             return value(kind, self.at[u][1], as_)
@@ -713,11 +951,12 @@ class Slots:
         self.errors.setdefault(mod_uuid, why)
 
 
-def assign(registry, wanted, taken, live=(), owners=None):
+def assign(registry, wanted, taken, live=(), owners=None, ext=False):
     """wanted: [(mod uuid, mod id, [item])] of the mods that are on, in the loader's order (each item with its "uuid");
     taken: {kind: set of indexes} no mod item may have; live: the UUIDs of every mod in the loader; owners: {item uuid:
     mod uuid} (the catalog's owner, identity.json): a full kind reuses the entries of items whose mod is not live (or
-    whose owner is unknown). -> Slots."""
+    whose owner is unknown). ext: the game is an OpenHoD build with extension ids (EXT_FEATURE): a kind is never full,
+    its indexes go on past the stock range (the stock range is still filled first). -> Slots."""
     s = Slots()
     s.changed = bool(getattr(registry, "migrated", False))
     s.problem = getattr(registry, "problem", "")
@@ -789,8 +1028,14 @@ def assign(registry, wanted, taken, live=(), owners=None):
                     reserved[kind].discard(mine[key])
                 held = {v for kk, v in mine.items() if kk != key}
                 idx = mine.get(key)
-                top = k.count if it.get("max_index") is None else it["max_index"] + 1   # (indexes below top only)
-                if idx is not None and idx in s.taken[kind]:
+                cap = index_cap(kind, ext)
+                top = cap if it.get("max_index") is None else min(it["max_index"] + 1, cap)   # (indexes below top only)
+                if idx is not None and idx >= cap:   # (an OpenHoD start's extension index, on a game without them)
+                    s.notes.setdefault(mod_uuid, []).append(
+                        "its %s %s moved from index %d (past the %s range, which only an OpenHoD build has): a save "
+                        "holding the old one shows another item" % (kind, it["id"], idx, kind))
+                    idx = None
+                elif idx is not None and idx in s.taken[kind]:
                     s.notes.setdefault(mod_uuid, []).append(
                         "its %s %s moved from index %d (another table now has it): a save holding the old one shows "
                         "another item" % (kind, it["id"], idx))
@@ -804,12 +1049,14 @@ def assign(registry, wanted, taken, live=(), owners=None):
                     def free(i):
                         return k.official <= i < top and i not in reserved[kind] and i not in held
                     start = max([k.official - 1] + list(s.taken[kind])) + 1   # (above every taken index: one table)
-                    if (it["tested_index"] >= start or top < k.count) and free(it["tested_index"]):   # (a capped
-                        # item takes its tested index under a taken one too: a table of its own, still under its cap)
+                    if (it["tested_index"] >= start or top < cap) and free(it["tested_index"]) and \
+                            (it["tested_index"] < stock_range(kind) or start >= stock_range(kind)):   # (a capped item takes its tested
+                        # index under a taken one too: a table of its own, still under its cap; an extension index
+                        # only once the stock range is full, so a mod made on OpenHoD gets a stock id while one is free)
                         idx = it["tested_index"]
                     else:
                         idx = next((i for i in range(start, top) if free(i)), None)
-                        if idx is None and top < k.count:   # (a capped item: any free index under its cap, a table of
+                        if idx is None and top < cap:   # (a capped item: any free index under its cap, a table of
                             idx = next((i for i in range(k.official, top) if free(i)), None)   # its own if need be)
                         if idx is None:   # (full: the entries of items whose mod is no longer in the loader, lowest first)
                             dead = sorted((v, kk) for kk, v in mine.items() if owners.get(kk) not in live
@@ -819,7 +1066,7 @@ def assign(registry, wanted, taken, live=(), owners=None):
                                 del mine[dead[0][1]]
                     if idx is None:
                         s.mod_error(mod_uuid, "no free %s index is left (%d-%d are all in use)" % (
-                            kind, k.official, top - 1) if top == k.count else
+                            kind, k.official, top - 1) if top == cap else
                             "its %s %s needs an index of at most %d (its max_index) and %d-%d are all in use" % (
                             kind, it["id"], top - 1, k.official, top - 1))
                         break
@@ -952,11 +1199,12 @@ def _get(row, off, t):
     return struct.unpack_from(recipes.TYPES[t][0], row, off)[0]
 
 
-def item_row(read, it, what=None, bits=None):
+def item_row(read, it, what=None, bits=None, by_equips=False):
     """The item's record as the game reads it (k.size bytes: the table-row layout's +4 .. +size+3; text fields not
     yet set) made from read(game path) -> bytes or None. bits: this start's seat bits of its "characters" (seat_bits),
     ORed into the kind's mask after its sets; None: not known yet (an item with "characters" then skips the sold-but-
-    nobody-may-use check, since each start gives it at least one bit)."""
+    nobody-may-use check, since each start gives it at least one bit). by_equips: a seatless start's item whose users
+    OpenHoD knows from their "equips" (seat_bits): its mask may be 0."""
     k = KINDS[it["kind"]]
     what = what or "item %s" % it["id"]
     if it["blank"]:
@@ -987,7 +1235,8 @@ def item_row(read, it, what=None, bits=None):
         struct.pack_into(">H", row, cls, shop["class"] if shop else 0)
         if shop:
             struct.pack_into(">I", row, price, shop["price"])
-            if k.mask is not None and not _get(row, k.mask, "u32") and not (it.get("characters") and bits is None):
+            if k.mask is not None and not _get(row, k.mask, "u32") and not by_equips and \
+                    not (it.get("characters") and bits is None):
                 raise ItemError("%s: it is sold, but its character mask (+0x%X) is 0, so no character can use it and "
                                 "the shop never lists it" % (what, k.mask))
     return row[4:]   # (the game's record: the row from +4 and the word after it)
@@ -1061,7 +1310,7 @@ def build(s, read):
                 if it.get("characters") and key not in s.bits:   # (never a silent drop: seat_bits first)
                     raise ItemError("item %s names characters, but this start's seats were not given (seat_bits)" %
                                     it["id"])
-                row = item_row(read, it, bits=s.bits.get(key))
+                row = item_row(read, it, bits=s.bits.get(key), by_equips=key in s.by_equips)
                 t = add(lambda lang: it["text"][lang], k.groups)
                 for off in k.text:
                     struct.pack_into(">I", row, off - 4, t)

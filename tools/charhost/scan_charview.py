@@ -43,9 +43,10 @@ SOUND_HANDLERS = ("enter", "update", "swing")   # (an exit's sounds belong to th
 
 
 class Module:
-    def __init__(self, key):
+    def __init__(self, key, image=None):
+        """image: another image of that module (its title update 2 code, tu2image.py); None: the player's plain one."""
         import capstone
-        t, img, why = charviewer.module_image(key)
+        t, img, why = (None, image, None) if image is not None else charviewer.module_image(key)
         if img is None:
             raise SystemExit("%s: %s" % (key, why))
         self.key, self.t, self.img = key, t, img

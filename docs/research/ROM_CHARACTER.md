@@ -3,6 +3,31 @@
 **Status 2026-12-05:** body art for eight DS characters on any of the 12 hosts. Offline tests pass on the player's own
 dumps; game check RC-G1 passed (Jonathan from the PoR ROM in chapter 1, section 6). Not yet: voices and SE, weapon art, GBA and CotM characters (section 5).
 
+**Since 2026-12-15 (T-charmods-ds-body) this is a body choice in Build a character**, and the Mod Loader's button is
+gone (section 0). Sections 1 and 3 describe the older one-click maker, kept as a command line (`romchar.py`); the
+mods it made still work.
+
+## 0. The Builder's body from a ROM
+
+Parts: `"body": {"from": "soma", "rom": "soma-dos"}` (`from` is always the character's twin). `romchar.builder_body`
+makes a `rom-sprite` recipe on the **twin's** HoD body, whatever the frame: the twin's animation numbers, ticks and
+boxes with the ROM's pictures. So the Builder's motion plan, picks, strikes and moves are the twin body's, unchanged.
+Checked offline against the game's art (`test_romchar.test_builder_body`): every animation the two share draws the
+same pixels at the same place for seven of the eight (Julius: HoD redrew a few pixels in six animations).
+
+- **Colours:** both use the same colour numbers. Costume 1 is the ROM's palette, costumes 2-8 and the effect rows are
+  the twin's `.col` rows; the parts' own costumes go on top. The ROM's effect palettes are matched to the twin's rows
+  by colour (PoR 1 -> row 10, Maria's 2 -> 32).
+- **File names** come from the character (`p_r<hash4>.opd`): the game keeps pages and palettes by file stem.
+- **The ROM's path** is sent with the page's calls and never stored in the parts or the mod.
+- **Own animations** (`body.art`, "Make your own move"; T-charmods-rom-body-art): the mod carries the PNGs and the
+  `rom-sprite` sprite names them (`"own"`, ROM_ART_RECIPES.md 2.4). On the player's PC `romart.run` draws the body from
+  the ROM and `moveart.merge` adds them after its animations, as for a game body, under the recipe's own names (pages
+  `<stem>m00.csr` ..., the body's palette file). Their contents are part of the stem.
+- **Game checks:** C-charmods-ds-body; with own animations C-charmods-mod-items-rom-art.
+- **Two faults of the older maker** (fixed in the code, still in mods it made): Alucard's and Maria's frames have an
+  origin of their own, so those bodies were drawn out of place; and only costume 1 had colours.
+
 A tester asked for "a custom character from a ROM in one click": Soma, Jonathan, Shanoa and the rest, with their
 own poses, on HoD's character hosts. Code `tools/charhost/romchar.py`, table `tools/charhost/romchar_roles.json`,
 tests `tools/charhost/test_romchar.py`, the Mod Loader's **Character from a ROM…** button (`romchar_api` in

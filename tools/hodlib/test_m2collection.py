@@ -14,6 +14,7 @@ import os
 import struct
 import sys
 import tempfile
+import time
 import zipfile
 import zlib
 
@@ -161,8 +162,19 @@ def fake_nes(seed):
     return b"NES\x1a\x01\x01" + bytes(10) + bytes([seed]) * 0x6000
 
 
-def install(folder, seed, length, files, plain=()):
-    """A fake collection: game.exe, windata/alldata.bin with files ({name: bytes}, .m names packed) and its index."""
+SEEDS = (("Made-up seed/64+x", 64), ("another made-up one", 92))   # (the tests' own; the real ones stand in the collections)
+
+
+def program(*strings):
+    """A made-up game.exe holding these strings, among others, as a program does."""
+    more = [b"string number %d" % i for i in range(300)]
+    return b"MZ" + b"\0\0".join([bytes(range(1, 32)), *more[:150], *(s.encode() for s in strings), b"windata/alldata.psb.m",
+                                *more[150:], b""])
+
+
+def install(folder, seed, length, files, exe_holds=True):
+    """A fake collection: game.exe (holding the seed, or not), windata/alldata.bin with files ({name: bytes}, .m names
+    packed) and its index."""
     w = os.path.join(folder, "windata")
     os.makedirs(w, exist_ok=True)
     info, blob = {}, bytearray()
@@ -177,7 +189,7 @@ def install(folder, seed, length, files, plain=()):
                        length))
     exe = os.path.join(folder, "game.exe")
     with open(exe, "wb") as f:
-        f.write(b"MZ")
+        f.write(program(*([seed] if exe_holds else [])))
     return exe
 
 
@@ -187,6 +199,52 @@ def _sha(b):
 
 def spec(kind, accept, files):
     return {"sources": [{"id": "src", "label": "Test", "kind": kind, "accept": accept}], "files": files, "make": []}
+
+
+# ------------------------------------------------------------------------------------------------ the seed
+
+def seeds(tmp):
+    """The seed comes out of the player's own game.exe."""
+    for i, (seed, n) in enumerate(SEEDS):
+        index = pack_m(psb({"id": "archive"}), "alldata.psb.m", seed, n)
+        got = m2.find_seed(program("no seed", seed, seed + " longer"), index, "alldata.psb.m")
+        check(got is not None and got[:2] == (seed, n), "a seed is found among the program's strings (%d bytes)" % n)
+        check(m2.find_seed(program("x" + seed, seed + "x"), index, "alldata.psb.m") is None,
+              "only a whole string is one (%d)" % i)
+        check(m2.find_seed(seed.encode() + b"\0", index, "alldata.psb.m")[:2] == (seed, n), "one at the very start, no archive named")
+    check(m2.find_seed(b"", index, "alldata.psb.m") is None and m2.find_seed(program(seed), b"", "alldata.psb.m") is None,
+          "an empty program or index: none")
+    rom = {"system/roms/02_Byakuya_US.x.bin.m": fake_gba("ACHE")}
+    bad = install(os.path.join(tmp, "bad"), "another seed", 64, rom, exe_holds=False)
+    said = []
+    try:
+        dumps.open_dump(bad, "gba-rom")
+    except dumps.DumpError as e:
+        said.append(str(e))
+    check(said and "Verify integrity" in said[0] and "seed" not in said[0], "no string fits: a plain sentence (%s)" % said)
+    with open(bad, "wb") as f:
+        f.write(program("another seed"))
+    check(m2.Collection(bad).name == "Castlevania Advance Collection", "the program repaired: read again, the old refusal is not kept")
+    other = os.path.join(tmp, "bad", "launcher.exe")
+    with open(other, "wb") as f:
+        f.write(b"MZ")
+    check(m2.Collection(other).name == "Castlevania Advance Collection", "another program of the folder: its game.exe is asked")
+    looked, real_find = [], m2.find_seed
+    m2.find_seed = lambda *a: looked.append(1) or real_find(*a)
+    try:
+        m2.Collection(bad), m2.Collection(bad)
+        check(not looked, "the program is looked through once in a run")
+        with open(bad, "wb") as f:
+            f.write(program("no seed at all"))
+        for _ in range(2):
+            refused(lambda: m2.Collection(bad), ["Verify integrity"], "the program changed: the old answer is not taken")
+        check(len(looked) == 1, "a program that doesn't fit is looked through once, too")
+    finally:
+        m2.find_seed = real_find
+    index = os.path.join(tmp, "bad", "windata", "alldata.psb.m")
+    with open(index, "wb") as f:
+        f.write(b"not an index")
+    refused(lambda: m2.Collection(bad), ["damaged"], "a file that is no index")
 
 
 # ------------------------------------------------------------------------------------------------ synthetic
@@ -218,7 +276,7 @@ def synthetic():
 
     with tempfile.TemporaryDirectory() as tmp:
         gba = {"ACHE": fake_gba("ACHE"), "A2CE": fake_gba("A2CE")}
-        exe = install(os.path.join(tmp, "adv"), *m2.KEYS[0], {
+        exe = install(os.path.join(tmp, "adv"), *SEEDS[0], {
             "system/roms/02_Byakuya_US.patch_test.bin.m": gba["ACHE"],
             "system/roms/03_Akatsuki_US.patch_test.bin.m": gba["A2CE"],
             "system/roms/CastlevaniaDraculaX.SFC.m": b"snes", "system/script/x.nut.m": b"x"})
@@ -255,14 +313,12 @@ def synthetic():
             f.write(b"MZ")
         refused(lambda: dumps.open_dump(plain, "gba-rom"), ["not a Castlevania collection"], "any other program")
         refused(lambda: dumps.open_dump(plain, "ps1-disc"), [], "an .exe for a disc")
-        bad = install(os.path.join(tmp, "bad"), "another seed", 64, {"system/roms/01_Circle_US.x.bin.m": b"x"})
-        refused(lambda: dumps.open_dump(bad, "gba-rom"), ["not the index of a Castlevania collection"],
-                "an index no known key opens")
+        seeds(tmp)
         del st
 
         # NES (the Anniversary Collection's layout)
         nes = fake_nes(7)
-        exe = install(os.path.join(tmp, "ann"), *m2.KEYS[0], {"system/roms/nes_01_Castlevania.nes.m": nes,
+        exe = install(os.path.join(tmp, "ann"), *SEEDS[0], {"system/roms/nes_01_Castlevania.nes.m": nes,
                                                               "system/roms/a_damaged.nes.m": b"not an iNES file",
                                                               "system/roms/boy_01_x.gb.m": b"gb"})
         d = dumps.open_dump(exe, "nes-rom")
@@ -282,7 +338,7 @@ def synthetic():
         pals = table + pal + b"\0\x01\x01\0" + bytes(32)
         bindata = psb({"drgraph_palette": ("stream", 0), "name_list": {"drgraph_palette_list": ["c_a_pal", "c_b_pal"]}},
                       [pals])
-        exe = install(os.path.join(tmp, "dom"), *m2.KEYS[1], {
+        exe = install(os.path.join(tmp, "dom"), *SEEDS[1], {
             "dra01/data/files.bin": blob, "dra01/data/files_info.psb": psb({"list": lst}),
             "dra01/data/bindata.psb": bindata, "023/config/x.psb.m": b"x",
             "dra01/data/sound_data_dra01_replace_99999.sdat": b"SDAT old", "dra01/data/sound_data_dra01_replace_20240101.sdat":
@@ -411,6 +467,12 @@ def _sdat_names(data, kind):
 
 def real():
     print("-- the real collections (%s)" % STEAM)
+    for name in (ADV, ANN, DOM):
+        p = os.path.join(STEAM, name, "game.exe")
+        if m2.is_collection(p):
+            m2._found.clear()
+            t = time.perf_counter()
+            check(m2.Collection(p).name == name, "%s: its own program opens it (%.2f s)" % (name, time.perf_counter() - t))
     import test_gba_art as tga
     read = tga.game_reader()
     exe = os.path.join(STEAM, ADV, "game.exe")

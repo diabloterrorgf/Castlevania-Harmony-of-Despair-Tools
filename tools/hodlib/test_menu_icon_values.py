@@ -40,8 +40,8 @@ def main():
         m["needs"] = sorted((set(m["needs"]) - {"card-icon"}) | ({"behaviour"} if needs else set()) |
                             ({"card-icon"} if feature else set()))
         if feature:
-            m["features"].append({"id": "card-icon", "families": ["wrexxial"], "settings": {"character": 2}})
-        m["behaviour"] = {"api": 1, "families": ["wrexxial"]}
+            m["features"].append({"id": "card-icon", "families": ["harmonyrecomp"], "settings": {"character": 2}})
+        m["behaviour"] = {"api": 1, "families": ["harmonyrecomp"]}
         m["behaviour"]["menu_icons"] = [{"slot": "enchanted", "characters": [2], "frame": frame, "dim_frame": dim}]
         return m
     try:

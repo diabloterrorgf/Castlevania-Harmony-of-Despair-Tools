@@ -1,0 +1,153 @@
+{
+ "version": 1,
+ "note": "Shared by tools/hodlib/test_uuid_vectors.py and the OpenHoD fork's src/hod/tests/test_ids.cpp: v5 = uuid.uuid5(ns, name) with name as UTF-8; official = identity.official(kind, number).",
+ "v5": [
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "",
+   "uuid": "c418f123-edc6-5ecf-9c5e-a795469bbfec"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "a",
+   "uuid": "76d79c1e-4c17-5750-bb23-08e0d2a0b924"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "official/item/5",
+   "uuid": "f6bcd570-64e1-5bcc-b760-dc06bb084cc2"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "hodmod/x/y",
+   "uuid": "b4c23f35-4c7f-5925-a966-b9ffe02bdee5"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "unowned/42/enemy/DLL_ab12c",
+   "uuid": "083867e6-d8e0-5cc5-ae55-698891f2a902"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "enemy/zombi.210",
+   "uuid": "c0200eb9-caa6-525f-8d3d-7e6d310d0c9c"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "chapter/été",
+   "uuid": "3726d5a6-81f4-50ba-84b7-e0d001578659"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "日本語/😀",
+   "uuid": "a13c7872-4261-5074-9967-017921a2896f"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "uuid": "db1caa62-36af-59cf-8840-a3fb2682bb64"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "uuid": "67ffe97a-2411-507f-9ce3-2c7319f1a33a"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+   "uuid": "909e8a72-5ef7-519c-8806-9a364a7e807b"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+   "uuid": "ddb07c19-c85d-59fa-88a5-d0dc03027fc3"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "uuid": "bce8a2b0-25b5-51ec-b130-d5fa97550bea"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+   "uuid": "690799b9-5dfa-5cab-93d7-df4bcaf65147"
+  },
+  {
+   "ns": "e3aba805-1edb-410a-894d-fca76d81b2ad",
+   "name": "enemy/DLL_ab12c",
+   "uuid": "4be4cc50-8048-53bb-9de0-c605edea3745"
+  },
+  {
+   "ns": "6e55c659-a89a-5382-a312-6a40a141cc7b",
+   "name": "enemy/DLL_ab12c",
+   "uuid": "924a5ed2-a47e-58a6-b4d4-78c1eaee64b3"
+  },
+  {
+   "ns": "00000000-0000-4000-8000-000000000002",
+   "name": "enemy/DLL_ab12c",
+   "uuid": "16a11ef4-824f-5ab8-86f7-37ab346c04be"
+  }
+ ],
+ "official": [
+  {
+   "kind": "enemy",
+   "number": 0,
+   "uuid": "12fc12f8-3c27-54f7-91c0-4623b0edf23f"
+  },
+  {
+   "kind": "enemy",
+   "number": 52,
+   "uuid": "563eb4ff-9d56-5b9d-bd75-7860085fc67f"
+  },
+  {
+   "kind": "enemy",
+   "number": 56,
+   "uuid": "0369d9b2-2fe1-5705-87d2-22bbe805c342"
+  },
+  {
+   "kind": "enemy",
+   "number": 126,
+   "uuid": "270f6181-217e-5c81-bbee-892235e4bfce"
+  },
+  {
+   "kind": "item",
+   "number": 5,
+   "uuid": "f6bcd570-64e1-5bcc-b760-dc06bb084cc2"
+  },
+  {
+   "kind": "item",
+   "number": 51,
+   "uuid": "e019bf89-2d02-5bc9-906e-e91371da334a"
+  },
+  {
+   "kind": "chapter",
+   "number": 1,
+   "uuid": "fc4cdbc8-c26d-5ff2-b309-c8926da3eda9"
+  },
+  {
+   "kind": "chapter",
+   "number": 11,
+   "uuid": "9d01e5bc-e7d6-55b2-8a36-c95fec524b11"
+  },
+  {
+   "kind": "character",
+   "number": 1,
+   "uuid": "f9b5688b-2918-5bfe-b94c-77208bbd0507"
+  },
+  {
+   "kind": "character",
+   "number": 16,
+   "uuid": "05082161-e7af-5f5a-8788-5facba0cf23a"
+  },
+  {
+   "kind": "package",
+   "number": 7,
+   "uuid": "b2f736c6-03bb-5c9c-8a6c-173ac6831777"
+  },
+  {
+   "kind": "package",
+   "number": 29,
+   "uuid": "4065f8bc-d12f-5ce9-bff5-c894ac6d1b35"
+  }
+ ]
+}

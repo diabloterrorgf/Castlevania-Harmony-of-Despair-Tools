@@ -1,23 +1,24 @@
 # {{title}}
 
-A character mod (made with `hodtools new character {{id}}`): a new playable character on the **Simon character host**
-(a clone of Simon's player module built on the player's PC; needs Simon's DLC, package 15), with its own Lua script.
-`docs/HODMOD_REFERENCE_FOR_AI.md` 9.1 ("Host characters") is the reference; `docs/research/CHARACTER_HOST_DESIGN.md`
-the design.
+A character mod (made with `hodtools new character {{id}}`): a new playable character made on **Soma**, with its own
+Lua script. It needs no DLC. It runs on OpenHoD, next to any number of other character mods.
+`docs/HODMOD_REFERENCE_FOR_AI.md` 2A.5 is a full example and 2A.6 lists every key.
 
 | File | What it is |
 | --- | --- |
-| `hodmod.json` | The manifest: the `characters` entry, the package that makes the character's record (`def-clone` from the host, `fields`), and `behaviour.characters`. Keys starting with `_` are notes. |
-| `files/behaviour/main.lua` | The character's script: it finds its own id in `hod.data("characters")` and acts on its players. |
-| `files/packages/char/data/{{id}}.txt` | A placeholder the package needs (at least one data file). |
+| `hodmod.json` | The manifest (format 2): the character, who it is made on, its stats, start weapon and pictures. Keys starting with `_` are notes. |
+| `files/behaviour/main.lua` | The character's script: it finds the character with `hod.character("hero")` and acts on its players. |
+| `files/art/menu/portrait.png` | The portrait for Character Select and the menus. A placeholder: replace it, then set `hud_icon` to where the head is. |
 | `luals/hod_api.lua`, `.luarc.json` | Editor autocomplete for `hod.*` (below). |
 
 ## What this skeleton is not yet
 
-It is the smallest character the Mod Loader accepts. A finished character also needs what 9.1 describes: its art and
-voice (`seat_names`), menu pictures and text, a weapon table and the overlays that open the item tables to it (without a
-weapon table it has no weapon), and its motions and states in the scripts. The other host templates are `soma`,
-`charlotte`, `shanoa`, `maria` and `julius`: change `host` in the `def-clone` params and in `behaviour.characters`.
+It looks, moves and sounds like Soma. A finished character also has its own body sprite (`body`), voice (`voice`), skills
+(`skill_list` or `growth`), items it may use (`equips`), and moves in its script. To make it on another of the game's
+characters, change `host`, such as `"shanoa"`, and give it a start weapon that character can hold.
+
+The head in the HUD (`hud_icon`) is required: nothing looks for it by itself. Give the part of the portrait that is the
+head, `[left, top, right, bottom]` from 0 to 1, or a `.png` of its own.
 
 ## Make it a mod
 
@@ -26,8 +27,9 @@ hodtools pack {{id}}
 hodtools check {{id}}/{{id}}.hodmod
 ```
 
-Add the `.hodmod` in the Mod Loader. Character seats 12-15 are shared by all character mods: yours takes `seat` 13 if
-it is free, else the lowest free one (more than four need the roster, 9.1).
+`hodtools` is `HoD Editor Files\tools\hodtools.exe` in the unzipped HoD Tools package.
+
+In the Mod Loader's **Mods** list click **Add…** and pick the `.hodmod`, then **◀** and **Install**.
 
 ## Autocomplete (VS Code)
 

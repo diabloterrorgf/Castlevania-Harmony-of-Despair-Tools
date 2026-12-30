@@ -13,6 +13,10 @@ A package's original ids are kept beside it (hodtitles.json: what it had, what w
 titles number, a package added or gone) starts from them again, and a package installed again (new definitions) is
 seen as new. With no package of 64-99 left, the ids are put back and the titles package goes.
 
+An OpenHoD build that lists "wide-text-banks" reads a bank above 63 (chapterpack.wide_bank): there sync(wide=True) gives
+those definitions ids of their own package's text instead, and the titles package goes. The sidecar is the same, so a
+start of an older build on the same content folder puts the titles package back.
+
 Nothing here touches the install's own files or the game: only package folders in the content folder (as Install does).
 """
 import json
@@ -23,14 +27,15 @@ import struct
 import tempfile
 import uuid
 
-from . import chapterpack, txrc
+from . import chapterpack, pkgnum, saveio, txrc
 
 PREFIX = "HoDTitles_"
-FOLDER_RE = re.compile(r"^HoDTitles_[0-9]{2}\Z")
+FOLDER_RE = re.compile(r"^HoDTitles_%s\Z" % pkgnum.NUM)
 TITLE = "HoD Mod Loader: chapter titles of packages 64-99"
 FIRST_HIGH = chapterpack.NAMED_PACKAGES + 1   # (64: the first package that can't name its own text)
 LANGS = ("de", "en", "es", "fr", "it", "ja")
 SIDECAR = "hodtitles.json"
+WIDE_FEATURE = "wide-text-banks"   # (the OpenHoD stamp feature of a build whose text ids name banks above 63)
 CATEGORY = 12                                 # (the category the editor and Install give titles: build_package)
 STAGE_REC, STAGE_ID_AT = 0x98, 0x24
 BGM_REC = 36
@@ -47,9 +52,10 @@ def bank_byte(pkg):
 
 
 def number_of(name):
-    """The package number of a content folder name: HoDMod_NN / HoDEditor_NN / HoDMusic_NN / HoDGameMod_NN /
-    HoDTitles_NN, else None."""
-    m = re.fullmatch(r"(HoDMod_|HoDEditor_|HoDMusic_|HoDGameMod_|HoDTitles_)([0-9]{2})", name)
+    """The package number of a content folder name: HoDMod_NN / HoDEditor_NN / HoDMusic_NN / HoDTitles_NN, else None
+    (HoDGameMod_NN too: a game mod's package gets a number above 63 only on a game that reads those banks, and its ids
+    are made for that number, chapterpack.wide_bank)."""
+    m = re.fullmatch(r"(HoDMod_|HoDEditor_|HoDMusic_|HoDTitles_)(%s)" % pkgnum.NUM, name)
     return int(m.group(2)) if m else None
 
 
@@ -82,10 +88,7 @@ def _read(path):
 
 
 def _write(path, data):
-    tmp = "%s.%s.hodtmp" % (path, uuid.uuid4().hex[:6])
-    with open(tmp, "wb") as f:
-        f.write(data)
-    chapterpack.retry(os.replace, tmp, path)
+    saveio.write_whole(path, data)
 
 
 def _defs(folder, pkg):
@@ -234,8 +237,7 @@ def _install_package(content_dir, headers_dir, titles_pkg, files, header_templat
         hdr[8:8 + 256] = TITLE.encode("utf-16-be")[:254].ljust(256, b"\0")
         hdr[0x108:0x108 + 42] = content_id.encode().ljust(42, b"\0")
         os.makedirs(headers_dir, exist_ok=True)
-        with open(os.path.join(headers_dir, content_id + ".header"), "wb") as f:
-            f.write(hdr)
+        saveio.write_whole(os.path.join(headers_dir, content_id + ".header"), hdr)
         if os.path.exists(final):
             gone = "%s.%s.old" % (final, uuid.uuid4().hex[:6])
             try:
@@ -318,15 +320,84 @@ def high_packages(content_dir):
     return sorted(out)
 
 
-def sync(content_dir, headers_dir, free_low, header_template):
+def _owner(folder, name):
+    """The UUID the titles of a package are kept under: the level's or pack's own, else one made from the folder's name."""
+    for file in ("mod.json", "editor_project.json"):
+        try:
+            with open(os.path.join(folder, file), encoding="utf-8") as f:
+                u = json.load(f).get("uuid")
+            return str(uuid.UUID(u))
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    return str(uuid.uuid5(uuid.NAMESPACE_OID, "hodtitles/" + name))
+
+
+def _title_key(tid):
+    return "hodtitle.%06x" % (tid & 0xFFFFFF)
+
+
+def named_texts(content_dir):
+    """[(uuid, {key: {lang: text}})] (textkeys.assign's form) of the titles no text bank can hold: a text id has no number for
+    a package above chapterpack.TEXT_PACKAGES, so its stages' and tracks' titles are texts by name (hodlib/textkeys.py)."""
+    out = []
+    for name in sorted(os.listdir(content_dir)) if os.path.isdir(content_dir) else []:
+        pkg, folder = number_of(name), os.path.join(content_dir, name)
+        if pkg is None or pkg <= chapterpack.TEXT_PACKAGES or FOLDER_RE.match(name) or not os.path.isdir(folder):
+            continue
+        texts, own, keys = _strings(folder, pkg), bank_byte(pkg), {}
+        for ids in originals(folder, pkg).values():
+            for t in ids:
+                langs = {lang: s for lang, s in ((la, _string_of(f, t)) for la, f in texts.items()) if s} if t >> 24 == own else {}
+                if langs:
+                    keys[_title_key(t)] = langs
+        if keys:
+            out.append((_owner(folder, name), keys))
+    return out
+
+
+def _wide_sync(content_dir, pins=None):
+    """Every package above 63: its own ids in the wide form (an id of another package's bank stays); above
+    chapterpack.TEXT_PACKAGES the ids of its texts by name (named_texts), whose rows are taken from pins, a new one put there.
+    -> definitions rewritten."""
+    changed = 0
+    from . import textkeys
+    rows, new_pins = textkeys.assign(named_texts(content_dir), pins)
+    if pins is not None:
+        pins.clear()
+        pins.update(new_pins)
+    row_of = {(u, k): n for n, (u, k, _t) in rows.items()}
+    for name in sorted(os.listdir(content_dir)) if os.path.isdir(content_dir) else []:
+        pkg, folder = number_of(name), os.path.join(content_dir, name)
+        if pkg is None or pkg < FIRST_HIGH or FOLDER_RE.match(name) or not os.path.isdir(folder):
+            continue
+        had, own = originals(folder, pkg), bank_byte(pkg)
+        for kind, path, rec, at in _defs(folder, pkg):
+            if kind in had:
+                if pkg > chapterpack.TEXT_PACKAGES:
+                    who = _owner(folder, name)
+                    new = [textkeys.text_id(row_of[who, _title_key(t)]) if (who, _title_key(t)) in row_of else t
+                           for t in had[kind]]
+                else:
+                    new = [chapterpack.wide_bank(pkg) | (t & 0xFFFFFF) if t >> 24 == own else t for t in had[kind]]
+                changed += _rewrite(path, rec, at, new, had[kind], kind, folder)
+    return changed
+
+
+def sync(content_dir, headers_dir, free_low, header_template, wide=False, pins=None):
     """Puts the titles package and the ids of packages 64-99 right. free_low: free package numbers below 64 the
-    titles package may take (best first), used only when it has none yet (or its own went above 63). Returns
+    titles package may take (best first), used only when it has none yet (or its own went above 63). wide: the game
+    reads banks above 63 (WIDE_FEATURE), so no titles package is needed. pins: _wide_sync's. Returns
     {"package": its number or None, "titles": strings, "changed": definitions rewritten, "note": "" or why the titles
     of 64-99 can't show}."""
     have = installed(content_dir)
     high = high_packages(content_dir)
     if not high:
         changed = restore(content_dir)
+        for n in list(have):
+            remove_package(content_dir, headers_dir, n)
+        return {"package": None, "titles": 0, "changed": changed, "note": ""}
+    if wide:   # (the ids first: until then they name the titles package's text)
+        changed = _wide_sync(content_dir, pins)
         for n in list(have):
             remove_package(content_dir, headers_dir, n)
         return {"package": None, "titles": 0, "changed": changed, "note": ""}
@@ -345,8 +416,9 @@ def sync(content_dir, headers_dir, free_low, header_template):
     folder = os.path.join(content_dir, "%s%02d" % (PREFIX, pkg))
     same = all(_read(os.path.join(folder, *rel.split("/"))) == data for rel, data in files.items())
     own_header = os.path.join(headers_dir, "%s%02d.header" % (PREFIX, pkg))
-    if not same or not os.path.isfile(own_header):
-        header_template = header_template or (own_header if os.path.isfile(own_header) else None)
+    whole = chapterpack.header_whole(headers_dir, "%s%02d" % (PREFIX, pkg))
+    if not same or not whole:
+        header_template = header_template or (own_header if whole else None)
         if not header_template:
             changed = restore(content_dir)
             return {"package": None, "titles": 0, "changed": changed,

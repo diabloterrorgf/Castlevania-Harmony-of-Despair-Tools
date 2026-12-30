@@ -256,7 +256,7 @@ def golden():
             want = "icon00_sub.dds" if kind == "rom-icon" else "p_%s.opd" % preset[:5]
             check(want in outs, "%s %s: the recipe runs (%s)" % (code, preset, ", ".join(sorted(outs))))
     if read is None:
-        print("skip: the dev Wrexxial game is not here: the recipe runs need its rbc08 files and icon sheet")
+        print("skip: the older PC build is not here: the recipe runs need its rbc08 files and icon sheet")
 
 
 def main():

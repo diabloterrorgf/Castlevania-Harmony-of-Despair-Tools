@@ -3,70 +3,91 @@
  "mods": {
   "charlotte-jump-kick": {
    "uuid": "ca96b9bd-05e7-59b9-a027-118a91bd7e61",
-   "version": 7,
+   "version": 8,
    "privileged": []
   },
   "charlotte-triple-jump": {
    "uuid": "448a435e-cb8a-5b3b-b8c0-5373e1d85cae",
-   "version": 8,
+   "version": 10,
    "privileged": []
   },
   "collision-shapes": {
    "uuid": "0269e513-dc78-5ec0-896b-21ec5404af07",
-   "version": 11,
+   "version": 14,
+   "privileged": []
+  },
+  "cotm-enemies": {
+   "uuid": "df6aba9f-4ba9-5eed-968b-bc070f0fe895",
+   "version": 6,
    "privileged": [
-    "needs:stage-time"
+    "enemy-kit"
    ]
+  },
+  "familiars": {
+   "uuid": "8c2f6b14-9eed-5c18-b1d1-76cce0d910d0",
+   "version": 13,
+   "privileged": []
+  },
+  "glyphs": {
+   "uuid": "9e10c84c-f890-58aa-b863-e1243c9c6b46",
+   "version": 14,
+   "privileged": []
   },
   "hitbox-overlay": {
    "uuid": "5b0e8c2a-7d41-4f39-9a6e-2c1f0b7d3e84",
-   "version": 6,
+   "version": 10,
+   "privileged": []
+  },
+  "nathan": {
+   "uuid": "bdfa65ec-5776-56e0-aff3-5faf57048e5b",
+   "version": 15,
    "privileged": []
   },
   "pad-message-box": {
    "uuid": "0c537d3d-ab34-4451-a16c-3d8ecad5ed33",
-   "version": 1,
+   "version": 2,
    "privileged": [
     "needs:pad-message-box"
    ]
   },
   "practice-mode": {
    "uuid": "d6dd4503-227e-4376-b2ac-961da7e6fc0f",
-   "version": 1,
+   "version": 4,
+   "privileged": []
+  },
+  "rusty": {
+   "uuid": "e399d2d4-635f-4876-8357-7db8b13cba20",
+   "version": 4,
    "privileged": []
   },
   "sound-heap": {
    "uuid": "75731f05-3129-53d0-b26a-d0a4a71f6d92",
-   "version": 5,
+   "version": 6,
    "privileged": [
-    "code-write:4b81981ba432502f",
-    "code-write:543dd527890e0477",
-    "code-write:5a04bce8ed5c9b25",
-    "code-write:cde19b67f1dea214",
-    "code-write:ff65a86a89c1e055",
+    "code-write:3817cf62c9e39f69",
+    "code-write:679096d3c16ffab4",
+    "code-write:baaee38fa2b69318",
+    "code-write:e528f9b93194a820",
+    "code-write:f058fe487d2bcdd7",
     "needs:code-patch"
    ]
   },
   "survival-arena": {
    "uuid": "131f25c7-ad81-5d56-90fa-abfdab4e49ea",
-   "version": 3,
+   "version": 4,
    "privileged": [
     "needs:survival-arena"
    ]
   },
   "voice-language": {
    "uuid": "fe377901-2812-4454-bf2f-14d6241afe92",
-   "version": 1,
+   "version": 4,
    "privileged": []
   },
   "yoko-dive-kick": {
    "uuid": "2d43171f-69b5-4474-abc6-61bbc1a28d85",
-   "version": 2,
-   "privileged": [
-    "code-write:90e40029cec58530",
-    "code-write:a7401bec4c17d697",
-    "code-write:d364d5a33785e4f7"
-   ]
+   "version": 4,
+   "privileged": []
   }
  }
 }

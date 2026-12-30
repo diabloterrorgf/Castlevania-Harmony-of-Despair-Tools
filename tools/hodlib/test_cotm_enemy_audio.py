@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from hodlib import cotm_enemy_audio as ea, cotm_nathan_audio as ca, xact  # noqa: E402
+from hodlib import cotm_enemy_audio as ea, cotm_nathan_audio as ca, hostparts, ps1audio, xact  # noqa: E402
 
 try:
     import numpy as np
@@ -206,8 +206,9 @@ def synthetic():
               % (enemy, len(spec["cues"])))
         sb = xact.read_soundbank(files[bj + ".xsb"], check_crc=False)
         check([c.name for c in sb.cues] == [c for c, _ in spec["cues"]] and
-              all(s.category == 7 and s.volume == 110 for s in sb.sounds),
-              "%s: the JP twin's cue names %s, category 7, volume 110 (xact.read_soundbank)"
+              all(s.category == 7 and s.volume == ea.near_volume(110) == 140 and s.flags == 2 and s.rpc == ea.DISTANCE_RPC
+                  for s in sb.sounds),
+              "%s: the JP twin's cue names %s, category 7, volume 110 made up to 140, the game's distance block"
               % (enemy, [c.name for c in sb.cues]))
         peaks = [max(abs(v) for v in ea._from_big_endian(e.data)) for e in wb.entries]
         check(max(peaks) == ea.PEAK, "%s: the loudest clip peaks at %d (one gain %+.2f dB)" % (enemy, ea.PEAK,
@@ -215,7 +216,12 @@ def synthetic():
         if np is not None:
             raw = ours_raw(b"", enemy, renders)
             dana = DANA.build([np.array(s, dtype=np.float64) for s in raw], spec["banks"], spec["cues"])
-            check(dana == files, "%s: all 4 files byte for byte as Dana's build() given the same clips" % enemy)
+            names = [c for c, _ in spec["cues"]]
+            check(all(dana[n] == files[n] for n in dana if n.endswith(".xwb")) and
+                  all(dana[x + ".xsb"] == ea.soundbank(x, names) and
+                      files[x + ".xsb"] == ea.soundbank(x, names, near=True) for x in (b, bj)),
+                  "%s: the waves byte for byte as Dana's build() given the same clips; the sound banks Dana's but for the "
+                  "distance block" % enemy)
     files, rep = ea.voice_bank(b"", "cerberus", renders=synthetic_renders("cerberus"))
     laser = next(c for c in rep["cues"] if c["id"] == 0x166)
     tail = ea._from_big_endian(xact.read_wavebank(files["VX_ENEMY_CERBERUS.xwb"]).entries[4].data)
@@ -235,6 +241,19 @@ def synthetic():
     xwb = ca.wavebank("VX_A", [(b"\0\1" * 10, 10)], 22050, 1)
     raises(lambda: ea.verify(xsb, xwb, ["Y"]), "verify catches a wrong cue name", "cue name")
     raises(lambda: ea.verify(xsb, xwb, ["X"], volume=90), "verify catches a wrong volume", "cue 0")
+    raises(lambda: ea.verify(xsb, xwb, ["X"], near=True), "verify catches a bank without the distance block", "cue 0")
+    # the distance block (B-tools-mod-sounds-no-distance)
+    mixed = ea.soundbank("VX_A", ["X", "Y", "Z"], [7, 17, 9], 90, [True, False, True])
+    sb = xact.read_soundbank(mixed, check_crc=False)
+    check([(c.name, sb.sounds[c.sound].flags, sb.sounds[c.sound].category, sb.sounds[c.sound].volume,
+            sb.sounds[c.sound].rpc, sb.sounds[c.sound].track) for c in sb.cues] ==
+          [("X", 2, 7, 114, ea.DISTANCE_RPC, 0), ("Y", 0, 17, 90, b"", 1), ("Z", 2, 9, 114, ea.DISTANCE_RPC, 2)],
+          "a bank with near and everywhere cues: the block and the volume on the near ones only")
+    clip3 = ca.wavebank("VX_A", [(b"\0\1" * 10, 10)] * 3, 22050, 1)
+    ea.verify(mixed, clip3, ["X", "Y", "Z"], [7, 17, 9], 90, 1, [True, False, True])
+    check((ea.near_volume(0), ea.near_volume(255)) == (0, 255), "near_volume: silent stays silent, 255 at most")
+    check(ea.DISTANCE_RPC == ps1audio.DISTANCE_RPC == hostparts.DISTANCE_RPC, "one distance block in all the writers")
+    raises(lambda: ea.soundbank("VX_A", ["X", "Y"], near=[True]), "one near for two cues refused", "one per cue")
 
 
 # =========================================================================== real ROM
@@ -268,7 +287,7 @@ def real_rom():
         b, bj = spec["banks"]
         names = [c for c, _ in spec["cues"]]
         for bank in (b, bj):
-            ea.verify(files[bank + ".xsb"], files[bank + ".xwb"], names)
+            ea.verify(files[bank + ".xsb"], files[bank + ".xwb"], names, near=True)
         wb = xact.read_wavebank(files[b + ".xwb"])
         peaks = [max(abs(v) for v in ea._from_big_endian(e.data)) for e in wb.entries]
         check(len(wb.entries) == len(names) and max(peaks) == ea.PEAK and
@@ -284,8 +303,9 @@ def real_rom():
         if np is not None:
             raw = ours_raw(rom, enemy)
             dana = DANA.build([np.array(s, dtype=np.float64) for s in raw], spec["banks"], spec["cues"])
-            check(dana == {n: files[n] for n in dana}, "%s: the 4 files byte for byte as Dana's build() given our "
-                  "clips (layout, cue table, cut, gain)" % enemy)
+            cues = [c for c, _ in spec["cues"]]   # (the sound banks: Dana's but for the distance block, synthetic() above)
+            check(all(files[n] == (dana[n] if n.endswith(".xwb") else ea.soundbank(n[:-4], cues, near=True)) for n in dana),
+                  "%s: the waves byte for byte as Dana's build() given our clips (cut, gain); the sound banks with the distance block" % enemy)
     cer = {c["id"]: c for c in reports["cerberus"]["cues"]}
     check(cer[0x166]["cut"] and cer[0x166]["frames"] == 66150, "the laser hum is cut to 3.000 s")
     check(reports["cerberus"]["wave_bank_bytes"] < 1500000,

@@ -1,0 +1,8 @@
+{
+ "steps": [
+  {"event": "update", "fields": {"character": 1, "equip.3": "plodders"}, "expect": {"log": ["Prismatic Plodders on: jump x0.71, stats -1"]}},
+  {"event": "update", "expect": {"no_log": ["Prismatic Plodders"]}},
+  {"event": "update", "fields": {"equip.3": 0}, "expect": {"log": ["Prismatic Plodders off"]}},
+  {"event": "update", "fields": {"character": 2, "equip.3": "plodders"}, "expect": {"no_log": ["Prismatic Plodders on"]}}
+ ]
+}

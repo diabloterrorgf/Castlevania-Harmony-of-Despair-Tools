@@ -27,8 +27,9 @@ sys.path.insert(0, TOOLS)
 import template as T  # noqa: E402
 import build as B  # noqa: E402
 from hodlib import playermodule as pm  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.EXE
 FAILS = []
 VT = 0x2E40
 ID = 0x116D8          # (li r3,4; blr: private, entries 143/144/287 only)
@@ -149,7 +150,7 @@ def real(t):
     path = T.default_module(t)
     from hodlib import enemyclone, recipes, xexclone
     if not path or not os.path.isfile(enemyclone.HODXEX):
-        print("skip  Julius's module file (no recomps/wrexxial DLC 11 dllJulius.dll or no hodxex.exe)")
+        print("skip  Julius's module file (no recomps/gamefiles DLC 11 dllJulius.dll or no hodxex.exe)")
         return
     with open(path, "rb") as f:
         src = f.read()
@@ -222,7 +223,7 @@ def real(t):
 
 WHIP = 0x20B0         # (entry 152 with r5 != 0: the whip art path, 29 characters + NUL)
 DRIVE = 0x112D4       # (entry 152's li r11,0 before stb r11,0(r31) on that branch: *r4 = 0, the base data)
-ART_DIR = os.path.join(REPO, "recomps", "wrexxial", "game", "assets", "data", "opd", "weapon", "wp")
+ART_DIR = os.path.join(gamefiles.DATA, "opd", "weapon", "wp")
 
 
 def weapon_art(t):

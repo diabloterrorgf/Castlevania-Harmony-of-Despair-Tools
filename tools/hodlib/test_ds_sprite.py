@@ -304,7 +304,7 @@ def golden():
     import test_romart
     read = test_romart.game_reader()
     if read is None:
-        print("skip: the dev Wrexxial game is not here: the whole-run check needs its rbc08 files")
+        print("skip: the older PC build is not here: the whole-run check needs its rbc08 files")
         return
     p = test_romart.load("arma_custos.json")
     q = copy.deepcopy(p)

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon's back layer: sky and moon of tools/recompfork/icon/openhod.svg, whose picture fills the 66 dp in the middle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="1676" android:viewportHeight="1676">
+    <group android:translateX="326" android:translateY="326">
+        <path android:pathData="M-326 -326H1350V1350H-326Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="-150" android:endX="0" android:endY="1100">
+                <item android:offset="0" android:color="#FF170A33" />
+                <item android:offset="0.55" android:color="#FF4B1244" />
+                <item android:offset="1" android:color="#FF8C1F3C" />
+            </gradient>
+        </aapt:attr>
+        </path>
+        <path android:pathData="M-326 -326H1350V1350H-326Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="512" android:centerY="400" android:gradientRadius="520">
+                <item android:offset="0.5" android:color="#8CFFB070" />
+                <item android:offset="1" android:color="#00FFB070" />
+            </gradient>
+        </aapt:attr>
+        </path>
+        <path android:pathData="M194 400a318 318 0 1 0 636 0a318 318 0 1 0 -636 0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="430" android:centerY="300" android:gradientRadius="430">
+                <item android:offset="0" android:color="#FFFFF6D8" />
+                <item android:offset="0.7" android:color="#FFF7D38C" />
+                <item android:offset="1" android:color="#FFE79A5A" />
+            </gradient>
+        </aapt:attr>
+        </path>
+        <path android:pathData="M594 250a46 46 0 1 0 92 0a46 46 0 1 0 -92 0Z" android:fillColor="#59E2A862" />
+        <path android:pathData="M367 215a28 28 0 1 0 56 0a28 28 0 1 0 -56 0Z" android:fillColor="#59E2A862" />
+        <path android:pathData="M691 370a24 24 0 1 0 48 0a24 24 0 1 0 -48 0Z" android:fillColor="#59E2A862" />
+    </group>
+</vector>

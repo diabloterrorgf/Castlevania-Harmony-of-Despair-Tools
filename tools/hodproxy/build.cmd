@@ -16,7 +16,7 @@ rem From the release after 0.5.5 it leaves out the compiled Nathan (HOD_RETIRED_
 rem legacy card-icon feature; user, 2026-12-01: no compiled Dana mods, nothing mod-specific in the proxy; nathan.hodmod
 rem is the host-only Nathan in Lua). tools\hodlib\proxyrelease.py checks the DLL holds no such feature.
 rem   build.cmd [output folder] [object folder]
-rem Defaults: tools\bin\hodproxy, and %TEMP%\hodproxy_build (deleted after; a given object folder is kept, for the checks).
+rem Defaults: tools\bin\hodproxy, and a new %TEMP%\hodproxy_build_* (deleted after; a given object folder is kept, for the checks).
 setlocal
 set ROOT=%~dp0..\..\
 call "%ROOT%tools\vsenv.cmd" || exit /b 1
@@ -26,10 +26,11 @@ set /p W3FLAGS=<"%BH%\vendor\flags.txt"
 set WI=%BH%\wamr\src\core\iwasm\include
 set D=%~1
 if "%D%"=="" set D=%ROOT%tools\bin\hodproxy
+call "%~dp0..\ownbin.cmd" "%D%" || exit /b 1
 set O=%~2
 set KEEP=1
 if "%O%"=="" set KEEP=
-if "%O%"=="" set O=%TEMP%\hodproxy_build
+if "%O%"=="" set O=%TEMP%\hodproxy_build_%RANDOM%%RANDOM%
 rem Guard (2026-12-07): both folders must be inside the project or %TEMP%. An unquoted path with a space ("C:\Program
 rem Files\...") is cut at the space, and the build then made C:\Program and kept its objects there; the rmdir below
 rem would also delete whatever folder such a cut path names.

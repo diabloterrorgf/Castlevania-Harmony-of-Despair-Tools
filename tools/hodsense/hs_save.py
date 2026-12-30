@@ -108,6 +108,8 @@ def find_item(name):
 def snapshot(mem, chars=None):
     """{"gold", "char", "selected", "equipped": {char id: [15 ids]}, "owned": {id: (copies, flags)},
     "mastery": {char id: [50 points]} (characters with any point, or every one asked for; {} when unreadable)}"""
+    if getattr(mem, "api_sense", None) is not None:   # (OpenHoD with setup.api_access: the game API's save reads)
+        return mem.api_sense.save_snapshot(chars)
     inv = mem.raw(INVENTORY, INV_SIZE)
     eq = mem.raw(EQUIP, 16 * 60)
     if inv is None or eq is None:
@@ -135,14 +137,14 @@ def to_json(s):
     return dict(gold=s["gold"], char=s["char"], selected=s["selected"],
                 equipped={str(k): v for k, v in s["equipped"].items()},
                 owned={str(k): list(v) for k, v in s["owned"].items()},
-                mastery={str(k): v for k, v in s.get("mastery", {}).items()})
+                **({"mastery": {str(k): v for k, v in s["mastery"].items()}} if "mastery" in s else {}))
 
 
 def from_json(d):
     return dict(gold=d["gold"], char=d["char"], selected=d["selected"],
                 equipped={int(k): v for k, v in d["equipped"].items()},
-                owned={int(k): tuple(v) for k, v in d["owned"].items()},
-                mastery={int(k): v for k, v in (d.get("mastery") or {}).items()})
+                owned={int(k): tuple(v) for k, v in d["owned"].items()},   # (no "mastery": not readable, not 0)
+                **({"mastery": {int(k): v for k, v in d["mastery"].items()}} if d.get("mastery") is not None else {}))
 
 
 def show(s, char=None, items=None):

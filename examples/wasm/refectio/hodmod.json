@@ -1,37 +1,26 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "refectio-wasm",
  "uuid": "3d3e51a1-d4c0-40c9-9207-007acc4b32a0",
- "version": 1,
+ "version": 2,
  "title": "Refectio in WebAssembly (example)",
- "summary": "An example for mod makers: a Shanoa glyph, Refectio, whose cast is a WebAssembly script written in C. It heals over 20 s through the game's own recovery and gives mastery points. The glyph's row is cloned on your PC from your own Luminatio glyph table (Legend of Fuma DLC, package 07). It has no chest drops and no cast art: give yourself the glyph with a save editor to try it. Source and build: examples/wasm on GitHub.",
+ "summary": "An example for mod makers: a Shanoa glyph, Refectio, whose cast is a WebAssembly script written in C. It heals over 20 s through the game's own recovery and gives mastery points. The glyph is a copy of your own Luminatio (Legend of Fuma DLC, package 07), made on your PC. It has no chest drops and no cast art: give yourself the glyph with a save editor to try it. A format 2 mod: it runs on OpenHoD only. Source and build: examples/wasm on GitHub.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": ["item-slots", "behaviour"],
- "builds": [
-  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
-  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
- ],
- "item_slots": [
+ "items": [
   {
+   "id": "refectio",
    "uuid": "05bc1db2-b513-4296-b7c8-8472b8f7e7ab",
-   "id": "refectio-wasm",
    "kind": "glyph",
-   "tested_index": 10,
-   "from": "dlc:07/data/item/glyphset_dlc07.dat",
-   "from_sha256": "87b2afc710b7d977493ed16b2fbe682ac1391fbfe22c87441f622d910eb7a1e9",
-   "row": 0,
-   "check": [[4, "u32", 0], [8, "u32", 0], [46, "u32", 32], [50, "u16", 26], [56, "u16", 111]],
-   "set": [[16, "u16", 0], [32, "u16", 65476], [34, "u16", 65386], [40, "u16", 40], [60, "u16", 4]],
-   "text": {"en": ["Refectio (WASM)", "Slowly restores HP over\n20 seconds. A WebAssembly example."]}
+   "copy_of": "game:glyph/luminatio",
+   "name": "Refectio (WASM)",
+   "description": "Slowly restores HP over\n20 seconds. A WebAssembly example.",
+   "set": {"element": [], "power": -60, "power_max": -150, "mp": 40}
   }
  ],
- "behaviour": {
-  "api": 1,
-  "families": ["wrexxial"],
-  "scripts": [{"id": "refectio", "wasm": "files/behaviour/main.wasm"}],
-  "data": {"settings": "files/behaviour/settings.json"},
-  "items": {"refectio": {"item": "05bc1db2-b513-4296-b7c8-8472b8f7e7ab"}}
- }
+ "characters": [
+  {"id": "game:character/shanoa", "equips": {"items": ["refectio"]}}
+ ],
+ "scripts": [{"id": "refectio", "wasm": "files/behaviour/main.wasm"}],
+ "data": {"settings": "files/behaviour/settings.json"}
 }

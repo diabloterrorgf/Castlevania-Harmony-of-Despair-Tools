@@ -1,9 +1,7 @@
 -- Example: one ring with two of the game's own ring abilities (spec "Equipment abilities").
--- Goes in a .hodmod as the behaviour script (manifest: "behaviour"."scripts" [{"id", "lua"}], needs "behaviour").
--- Needs a HoD proxy newer than 0.7.0 (modifier stat "ability.<name or id>").
 --
--- The ring's row is a copy of the Thief Ring's (row 104: its LCK +10 kept) with its own ability cleared (+14 and +44
--- set to 0), so all of its abilities come from here:
+-- The ring is a copy of the Thief Ring (its LCK +10 kept) with its own ability cleared (hodmod.json: "set" ability and
+-- ability_value 0), so all of its abilities come from here:
 --   ability.thief_ring  (id 14) the drop roll's ring count: each count boosts every item drop chance; chests count it too
 --   ability.master_ring (id 12) the mastery boost
 -- A grant goes into the game's own equipment sum, by the game's rule for that id, so it stacks with what the player
@@ -15,9 +13,8 @@
 -- withdraw exactly what this script made when the ring comes off. The engine has the game sum the equipment again
 -- whenever the grants change, so the totals rise and fall at once.
 
-local IT = hod.data("items")   -- this start's numbers for the mod's item_slots (the Mod Loader writes them)
-local RING = IT.ring and IT.ring.id
-assert(math.type(RING) == "integer", "items: ring, the ring's item id")
+local RING = hod.item("ring")   -- the mod's item (its "id" in hodmod.json): a value, compared with ==
+assert(RING, "items: ring")
 
 local GRANTS = {
   {stat = "ability.thief_ring", add = 1},

@@ -1,0 +1,31 @@
+diff --git a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_socketthread.cpp b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_socketthread.cpp
+index 5a43c21..925fc0a 100644
+--- a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_socketthread.cpp
++++ b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_socketthread.cpp
+@@ -3521,9 +3521,25 @@ IBoundUDPSocket *OpenUDPSocketBoundToHost( const netadr_t &adrRemote, CRecvPacke
+ 	// with the specified family
+ 	int nAddressFamilies = ( adrRemote.GetType() == k_EIPTypeV6 ) ? k_nAddressFamily_IPv6 : k_nAddressFamily_IPv4;
+ 
++	// HoD Tools patch (tools/recompfork/patches/gns-loopback-client-bind.patch): a socket that only talks to a
++	// loopback host binds the loopback address, not every interface. It cannot reach anything else anyway, and
++	// Windows asks the user to allow a program that binds a non-loopback address (the fork's offline tests).
++	SteamNetworkingIPAddr addrLoopback;
++	const SteamNetworkingIPAddr *pAddrLocal = nullptr;
++	if ( adrRemote.GetType() == k_EIPTypeV4 && adrRemote.IsLoopback() )
++	{
++		addrLoopback.SetIPv4( 0x7f000001, 0 );
++		pAddrLocal = &addrLoopback;
++	}
++	else if ( adrRemote.GetType() == k_EIPTypeV6 && !adrRemote.IsMappedIPv4() && adrRemote.IsLoopback() )
++	{
++		addrLoopback.SetIPv6LocalHost( 0 );
++		pAddrLocal = &addrLoopback;
++	}
++
+ 	// Create a socket, bind it to the desired local address
+ 	CDedicatedBoundSocket *pTempContext = nullptr; // don't yet know the context
+-	CRawUDPSocketImpl *pRawSock = OpenRawUDPSocketInternal( CRecvPacketCallback( DedicatedBoundSocketCallback, pTempContext ), errMsg, nullptr, &nAddressFamilies );
++	CRawUDPSocketImpl *pRawSock = OpenRawUDPSocketInternal( CRecvPacketCallback( DedicatedBoundSocketCallback, pTempContext ), errMsg, pAddrLocal, &nAddressFamilies );
+ 	if ( !pRawSock )
+ 		return nullptr;
+ 

@@ -158,8 +158,11 @@ static void test_enemies_cd() {
              {"ecbad4", "enemy a 87600000 beside\npreload a 11", "preload <enemy id>"},
              {"ecbad5", "enemy a 87600000 beside\npreload a 11 1 2", "preload <enemy id>"},
              {"ecbad6", "enemy a 87600000 beside\npreload a 11 1\npreload a 0xB 0x1", "listed twice"},
+#ifndef HOD_FORK_HOST   // (OpenHoD has no count and knows shots by name: test_bh_game_enemy.inc)
              {"ecbad7", "enemy a 87600000 beside\npreload a 1 1\npreload a 2 1\npreload a 3 1\npreload a 4 1\npreload a 5 1",
               "more than 4"},
+             {"ecbad16", "enemy a 87600000 beside\nshot s 87700000 beside\npreload a shot s", "category 0-11"},
+#endif
              {"ecbad8", "shot a 87700000 beside\npreload a 11 1", "is a shot line"},
              {"ecbad9", "shot a 87700000 beside\noption a bank X", "shots take only option template"},
              {"ecbad10", "shot a 87700000 beside\noption a template bat", "one of legion_body zombie_soul"},
@@ -193,8 +196,8 @@ static void test_enemies_cd() {
   if (g_nenemy_decls != 4) return;
   const EnemyDecl& c0 = g_enemy_decls[0];
   const EnemyDecl& s1 = g_enemy_decls[1];
-  CHECK(!c0.shot && c0.npreload == 2 && c0.preload[0].category == 11 && c0.preload[0].id == 0x4068 &&
-            c0.preload[1].category == 8 && c0.preload[1].id == 26,
+  CHECK(!c0.shot && c0.npreload == 2 && enemy_preload(c0, 0).category == 11 && enemy_preload(c0, 0).id == 0x4068 &&
+            enemy_preload(c0, 0).shot == -1 && enemy_preload(c0, 1).category == 8 && enemy_preload(c0, 1).id == 26,
         "preload: Cerberus's two lines");
   auto trow = [](const char* n) {
     for (int t = 2; t < bhtmpl::kNumTemplates; t++)
@@ -253,7 +256,7 @@ static void test_enemies_cd() {
   int open_before = g_open_during_call;
   {
     GameScope scope(&g_ctx_tag, g_fake_base);
-    ev_stage_start();
+    ev_stage_enter(); ev_stage_start();
     caster_h = obj_get(0x40009000, K_PLAYER, 0);   // (a player the engine has seen this stage)
     ev_enemy_think(g_e[1].guest, 2, 1.0 / 60);   // (the worm: other_e)
     CHECK(ev_enemy_think(g_e[0].guest, 0, 1.0 / 60), "think: Cerberus's handlers ran");

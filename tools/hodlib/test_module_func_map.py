@@ -1,8 +1,8 @@
 """host-module-func lookups on the real player-module libraries (harmonyrecomp_dll<Name>.dll next to the game exe).
 
   .venv/Scripts/python.exe -I tools/hodlib/test_module_func_map.py
-Only with the installed game (gamepaths.detect(), paths.json; also recomps/wrexxial/game_v060_tag, Wrexxial's stock
-setup build, when it is here): skipped otherwise. The libraries are only read. For every module in hodmod.MODULES:
+Only with the installed game (gamepaths.detect(), paths.json) or the tests' own (gamefiles.TEST_EXE; the
+stock v0.6.0 builds with run_all_tests.py --old-build): skipped otherwise. The libraries are only read. For every module in hodmod.MODULES:
 its library is found, its function map starts at the module's code start and stays inside its code, the first
 function resolves, and every mapped function gets bounds (about a third are leaf functions with no .pdata entry:
 before 2026-12-02 the loader called them "not found", Dana's dllShanoa report). Then Dana's five Shanoa weapon-glyph
@@ -16,7 +16,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from hodlib import gamepaths, hodmod  # noqa: E402
+from hodlib import enemyproxy, gamepaths, hodmod  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 FAILS = []
 
@@ -45,10 +46,9 @@ def games():
             print("skip paths.json's game: it is game_fresh_v060 (never used for tests)")
         else:
             out.append(exe)
-    tag = os.path.join(REPO, "recomps", "wrexxial", "game_v060_tag", "harmonyrecomp.exe")
-    if os.path.isfile(tag) and all(os.path.normcase(os.path.abspath(tag)) != os.path.normcase(os.path.abspath(g))
-                                   for g in out):
-        out.append(tag)
+    for stock in (gamefiles.TEST_EXE,) + ((os.path.join(gamefiles.STOCK_TAG, "harmonyrecomp.exe"),) if gamefiles.OLD_BUILD else ()):
+        if os.path.isfile(stock) and not any(gamepaths.same_file(stock, g) for g in out):
+            out.append(stock)
     return out
 
 
@@ -108,7 +108,8 @@ def main():
     for exe in found:
         print("== %s" % exe)
         modules(exe)
-        shanoa(exe)
+        if not enemyproxy.is_fork(exe):   # (the writes patch the stock build's code; OpenHoD takes none)
+            shanoa(exe)
     print("\n%d failed" % len(FAILS) if FAILS else "\nall passed")
     return 1 if FAILS else 0
 

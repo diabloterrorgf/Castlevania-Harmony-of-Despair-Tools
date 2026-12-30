@@ -28,7 +28,7 @@ e_load_draw = err(function() hod.draw(S1, 0, 0, 0) end)
 mode = "none"
 hod.on("stage_start", function() e_late = err(function() hod.sprite("data/a/p_late.opd") end) end)
 hod.on("frame", function(p, dt)
-  if p.index ~= 0 and p.index ~= 32 then return end   -- (32: the online local player, test_draw's online part)
+  if p.index ~= 0 and p.index ~= me then return end   -- (me: the online local player's number, test_draw's online part)
   px, py, pf, psx = p.x, p.y, p.facing, p.scale_x
   if mode == "one" then
     ok1 = hod.draw(S1, 3, p.x, p.y, {blend = "add", scale_x = 2, opacity = 0.5, flip = true, tint = 0x123456, angle = 0.25})
@@ -59,7 +59,11 @@ hod.on("frame", function(p, dt)
     e_snapq = err(function() hod.draw_quads{source = {S1, 4}, verts = {{0, 0, 0, 0}, {1, 0, 1, 0}, {1, 1, 1, 1}, {0, 1, 0, 1}}, snap = true} end)
   elseif mode == "full" then
     n = 0
-    while hod.draw(S1, 0, 0, 0) do n = n + 1 end
+    while n < 6000 and hod.draw(S1, 0, 0, 0) do n = n + 1 end
+  elseif mode == "heal" then   -- (a queued write, and a draw of its own body)
+    body = hod.body_sprite(p)
+    ok1 = hod.heal(p, 5)
+    ok2 = hod.draw(body, 2, 0, 0)
   elseif mode == "stop" then
     hod.draw(S1, 1, 0, 0)
     error("stopped")
@@ -126,19 +130,24 @@ static void test_texture() {
             gstr(m, "e_tex2").find("not one of this mod's textures") != std::string::npos,
         "texture: an unknown id raises");
   sprite_set_state(0, true, 2);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   collect(0);
   bool q = g_drawn.size() == 2 && g_drawn[0].c.kind == 1 && g_drawn[0].c.sprite == 0 && g_drawn[0].c.frame == 1 &&
            g_drawn[0].c.list == 5 && g_drawn[0].c.layer_abs == 1 && g_drawn[0].v.size() == 4 && g_drawn[1].c.kind == 0 &&
            g_drawn[1].c.sprite == 0 && g_drawn[1].c.frame == 1;
   CHECK(q, "texture: draw_quads source = {texture} and hod.draw of hod.texture's pair reach the draw");
+#ifdef HOD_FORK_HOST
+  float fr[4] = {};
+  sprite_learn(0, 40000, 1, 2, 3, 4);
+  CHECK(sprite_rect(0, 40000, fr) && fr[3] == 4 && !sprite_rect(0, 39999, fr), "frame_rect: every frame a mod's sprite can have (256 before)");
+#endif
   CHECK(gstr(m, "e_src").find("not one of this mod's textures") != std::string::npos &&
             gstr(m, "e_mix").find("not both") != std::string::npos,
         "texture: a bad source.texture, or one mixed with a sprite, raises");
   ev_stage_end();
   // a shape the Mod Loader never writes: refused at load
-  write_text(d + "\\assets.json", R"({"textures": {"dot": {"path": "data/opd/skill/p_txab12cd.opd", "frame": 300}}})");
+  write_text(d + "\\assets.json", R"({"textures": {"dot": {"path": "data/opd/skill/p_txab12cd.opd", "frame": 70000}}})");
   CHECK(run("gtex") == 0 && has("assets.textures: an entry the Mod Loader never writes"), "texture: a bad entry refuses the load");
   write_text(d + "\\assets.json", R"({"textures": {"Dot": {"path": "data/opd/skill/p_txab12cd.opd", "frame": 0}}})");
   CHECK(run("gtex") == 0, "texture: a bad id refuses the load");
@@ -153,7 +162,7 @@ static void test_texture() {
   LoadedMod* w = find("gtexw");
   if (!w || w->mod.off.load() || !w->nwasm) return (void)printf("%s", g_log.c_str());
   sprite_set_state(0, true, 2);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(has("texture: s1 f1 q1"), "texture wasm: texture gives the sprite and frame; draw_quads draws it");
   collect(0);
@@ -200,7 +209,7 @@ static void test_draw() {
   CHECK(gstr(m, "e_load_draw").find("only in a player's update") != std::string::npos, "draw: not while loading");
   sprite_set_state(0, true, 40);
   sprite_set_state(1, false, 0);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   CHECK(gstr(m, "e_late").find("only while the mod loads") != std::string::npos, "sprite: only while loading");
   frame();
   CHECK(num("px") == 100 && num("py") == 200 && num("pf") == 1 && num("psx") == 2, "fields: x, y, facing, scale_x");
@@ -274,7 +283,11 @@ static void test_draw() {
   // the cap
   mode("full");
   frame();
+#ifdef HOD_FORK_HOST
+  CHECK(num("n") == 6000, "draw: 6,000 in one handler (OpenHoD)");
+#else
   CHECK(num("n") == kMaxDraws, "draw: 512 a frame, then false");
+#endif
   // the checks
   mode("bad");
   frame();
@@ -298,12 +311,62 @@ static void test_draw() {
   CHECK(boolean("ready1") == 1 && boolean("ready2") == 0, "sprite_ready: found and there (a missing file never is)");
   // online (player's report 2026-12-04): the game numbers players from 32; the proxy hands the engine their owner
   // slots (owner_of_number, as features.h does), so their handlers run as players and their draws are drawn
-  CHECK(owner_of_number(0) == 0 && owner_of_number(3) == 3 && owner_of_number(15) == 15 && owner_of_number(16) == -1 &&
-            owner_of_number(31) == -1 && owner_of_number(32) == 8 && owner_of_number(33) == 9 &&
-            owner_of_number(39) == 15 && owner_of_number(40) == -1 && owner_of_number(-1) == -1,
-        "owner_of_number: 0-15 kept, online 32-39 -> slots 8-15, the rest none");
-  {
-    g_p[0].index = 32, g_p[1].index = 33;
+  // A member who joins again has a new number (65 seen): any number has a slot, two players never the same one
+  owners_release();
+  CHECK(owner_of_number(0) == 0 && owner_of_number(3) == 3 && owner_of_number(15) == 15 && owner_of_number(-1) == -1 &&
+            owner_of_number(INT32_MIN) == -1,
+        "owner_of_number: 0-15 are their own slots, a negative number has none");
+  owners_release();
+  bool home = true;
+  for (int n = 32; n < 40; n++) home = home && owner_of_number(n) == n - 24;
+  CHECK(home, "owner_of_number: online 32-39 have the slots 8-15");
+  owners_release();
+  CHECK(owner_of_number(32) == 8 && owner_of_number(33) == 9 && owner_of_number(65) == 10 && owner_of_number(34) == 11 &&
+            owner_of_number(INT32_MAX) == 7 && owner_of_number(65) == 10 && owner_of_number(34) == 11 && owner_of_number(33) == 9,
+        "owner_of_number: a rejoined member (65) and the largest number have slots of their own, and keep them");
+  owners_release();
+  CHECK(owner_of_number(65) == 9 && owner_of_number(33) == 10, "owner_of_number: a new stage gives the slots again");
+  owners_release();
+  g_owner_refused = 0;
+  uint32_t seen = 0;
+  for (int i = 0; i < kOwnerGlobal; i++) {
+    int o = owner_of_number(1000 + 64 * i);   // (all with one home slot)
+    if (o >= 0) seen |= 1u << o;
+  }
+  CHECK(seen == 0xFFFFu && owner_of_number(5) == -1 && g_owner_refused == 1 && owner_of_number(1000) >= 0,
+        "owner_of_number: numbers of one home slot fill every slot; a 17th has none, and is counted");
+  owners_release(), g_owner_refused = 0;
+  {   // (players update on several workers)
+    static const int32_t kNums[6] = {33, 65, 97, 129, 161, 193};   // (one home slot)
+    bool same = true, apart = true;
+    for (int round = 0; round < 200; round++) {
+      int got[4][6];
+      std::atomic<int> ready{0};
+      std::vector<std::thread> ts;
+      for (int t = 0; t < 4; t++)
+        ts.emplace_back([&, t] {
+          ready++;
+          while (ready < 4) {}
+          for (int k = 0; k < 6; k++) got[t][(k + t) % 6] = owner_of_number(kNums[(k + t) % 6]);
+        });
+      for (auto& t : ts) t.join();
+      uint32_t used = 0;
+      for (int k = 0; k < 6; k++) {
+        for (int t = 1; t < 4; t++) same = same && got[t][k] == got[0][k];
+        apart = apart && got[0][k] >= 0 && !(used >> got[0][k] & 1);
+        used |= 1u << (got[0][k] & 31);
+      }
+      owners_release();
+    }
+    CHECK(same && apart, "owner_of_number: the same slots on every worker, one per player");
+  }
+  static const int32_t kOnline[][2] = {{32, 33}, {65, 33}, {33, 65}, {INT32_MAX, 32}};   // (the local player, the remote copy)
+  for (auto& nums : kOnline) {
+    const int me = nums[0], other = nums[1];
+    ev_stage_end();
+    ev_stage_enter(); ev_stage_start();
+    g_p[0].index = me, g_p[1].index = other;
+    lua_pushinteger(L, me), lua_setglobal(L, "me");
     auto frame_online = [&]() {
       ev_frame_mark();
       for (auto& p : g_p) {
@@ -315,19 +378,31 @@ static void test_draw() {
     lua_pushnil(L), lua_setglobal(L, "ok1"), lua_pushnil(L), lua_setglobal(L, "ok2");
     mode("one");
     frame_online();
-    CHECK(boolean("ok1") == 1 && boolean("ok2") == 1, "draw online: queued in player 32's frame handler");
-    collect(owner_of_number(32));
+    CHECK(boolean("ok1") == 1 && boolean("ok2") == 1, "draw online: queued in the local player's frame handler");
+    collect(owner_of_number(me));
     CHECK(g_drawn.size() == 2 && g_drawn[0].pass == 0 && g_drawn[1].pass == 1 && g_drawn[1].c.frame == 3,
-          "draw online: player 32's draws published to its slot and drawn");
+          "draw online: the local player's draws published to its slot and drawn");
     collect(0);
     bool none0 = g_drawn.empty();
-    collect(owner_of_number(33));
-    CHECK(none0 && g_drawn.empty(), "draw online: only player 32's list (slot 0 and player 33's empty)");
+    collect(owner_of_number(other));
+    CHECK(none0 && g_drawn.empty(), "draw online: only the local player's list (slot 0 and the remote copy's empty)");
+    mode("heal");
+    g_calls.clear();
+    g_p[0].hp = 100;
+    frame_online();
+    CHECK(boolean("ok1") == 1 && count(GF_RECOVER, 0x1000) == 1 && healed(0x1000) == 5,
+          "online: a queued heal runs at the end of the player's own update");
+    collect(owner_of_number(me));
+    CHECK(num("body") == kBodySpriteId + owner_of_number(me) && boolean("ok2") == 1 && g_drawn.size() == 1 &&
+              g_drawn[0].c.sprite == kBodyAsset + owner_of_number(me),
+          "online: body_sprite names the player's own slot");
     mode("none");
     frame_online();
-    collect(owner_of_number(32));
+    collect(owner_of_number(me));
     CHECK(g_drawn.empty(), "draw online: the next frame's empty list replaces it (its drain point ran)");
     g_p[0].index = 0, g_p[1].index = 1;
+    ev_stage_end();
+    ev_stage_enter(); ev_stage_start();
     frame();
   }
   // outside a player's update
@@ -357,7 +432,7 @@ static void test_proof_art() {
   if (!m || !m->lua) return (void)printf("%s", g_log.c_str());
   CHECK(g_nsprites == 1 && !strcmp(sprite_at(0).path, "data/opd/skill/rfx/p_rfx00.opd"), "art: refectio's sprite");
   sprite_set_state(0, true, 106);   // (26 + 8 x 10 bands)
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   g_p[0].hp = 50;
   cast(0, 8, 0);
@@ -405,7 +480,7 @@ static void test_proof_art() {
   if (!m || !m->lua) return (void)printf("%s", g_log.c_str());
   sprite_set_state(0, true, 16);
   sprite_set_ready(0, true);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   cast(0, 9, 0);
   frame();   // (a claimed glyph: its cast handler runs at the player's drain, K7 C1)
@@ -437,7 +512,7 @@ static void test_refectio_wasm() {
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
   CHECK(g_nsprites == 1 && !strcmp(sprite_at(0).path, "data/opd/skill/rfx/p_rfx00.opd"), "wasm: its sprite (hod.sprite)");
   sprite_set_state(0, true, 106);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(cast(0, 7, 0) == CAST_NATIVE, "wasm: another glyph is the game's");
   g_p[0].hp = 50;
@@ -493,7 +568,7 @@ static void test_spawn_owner() {
   players_reset();
   copy_proof("proof-refectio");
   CHECK(run("proof-refectio") == 1, "spawn owner: the mod loads");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   for (auto& p : g_p) ev_obj_spawn(p.guest, K_PLAYER);
   ev_frame_mark();   // (drains the spawns: the handles are made without an owner)
   HandleSlot hs;
@@ -526,7 +601,7 @@ static void test_stats() {
   CHECK(run("gstats") == 1, "stats: the mod loads");
   LoadedMod* m = find("gstats");
   if (!m || !m->lua) return (void)printf("%s", g_log.c_str());
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   frame();
   uint64_t h = obj_find(0x1000);
@@ -546,7 +621,7 @@ static void test_stats() {
   ev_stage_end();
 }
 
-// No fixed sprite table. One mod with more sprites than the old 64 per mod and 255 in all
+// T-recomp-fork-sprite-table: no fixed sprite table. One mod with more sprites than the old 64 per mod and 255 in all
 // gets them all (the table's blocks grow, the mod's list grows), up to kMaxModSprites, then "no sprite left".
 static const char kManySpritesLua[] = R"(
 ids = {}

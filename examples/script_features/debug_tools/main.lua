@@ -1,5 +1,5 @@
--- Example: the debug tools for mod makers (Behaviour API follow-up B). Needs a HoD proxy and tools newer than
--- 0.7.3-SUPERALPHA. Turn the mod's Debug option on in the Mod Loader: the hod.debug calls below do nothing without it
+-- Example: the debug tools for mod makers. Turn the mod's Debug option on in the Mod Loader: the hod.debug calls below do
+-- nothing without it
 -- (they return false), so a mod can ship with them left in. Open the Mod Loader's "Mod log..." to see the log live.
 --
 -- What it shows:

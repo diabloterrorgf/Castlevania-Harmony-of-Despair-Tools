@@ -62,8 +62,6 @@ button.danger { color: var(--danger); }
 .em-tabs { display: inline-flex; gap: 0; }
 .em-tabs button { border-radius: 0; }
 .em-tabs button.on { border-color: var(--accent); color: var(--accent); }
-#ai-text, #ai-own-text { width: 100%; font: 12px/1.45 var(--mono); tab-size: 4; white-space: pre; }
-#ai-ref { white-space: pre-wrap; font: 11px var(--mono); }
 .ai-rule, .ai-state { border: 1px solid var(--border); border-radius: 4px; padding: 6px; margin: 6px 0; background: var(--bg); }
 .ai-rule .row, .ai-state .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 3px 0; }
 .ai-rule input[type=number], .ai-state input[type=number] { width: 70px; }
@@ -79,22 +77,48 @@ button.danger { color: var(--danger); }
 .ai-own li { margin: 2px 0; }
 .ai-own p { margin: 4px 0; }
 #ai-own-beside { color: var(--accent); }
-#ai-own-text { color: var(--muted); background: var(--surface); }
 .tag.fid.close { color: #6fbf73; border-color: #6fbf73; }
 .tag.fid.partial { color: #e8b84a; border-color: #e8b84a; }
 .tag.fid.rough { color: #d9944a; border-color: #d9944a; }
-/* clone building (clonekit) */
+/* the Script tab (enemies_script.js) */
+.lua-cols { display: flex; gap: 8px; align-items: stretch; }
+.lua-main { flex: 1; min-width: 0; }
+.lua-main p { margin: 4px 0 8px; font-size: 12.5px; line-height: 1.5; }
+.lua-ref { flex: none; width: min(300px, 42%); border: 1px solid var(--border); border-radius: 4px; padding: 6px; background: var(--bg); display: flex; flex-direction: column; font-size: 12px; }
+#lua-ref-list { overflow: auto; flex: 1 1 0; min-height: 200px; }
+.lua-ref h5 { margin: 10px 0 4px; font-size: 12px; color: var(--accent); }
+.lua-call { display: flex; gap: 6px; margin: 5px 0; align-items: flex-start; line-height: 1.4; }
+.lua-call code { color: #7fb8ff; font: 12px var(--mono); }
+.lua-call button { flex: none; }
+#lua-what.on { border-color: var(--accent); color: var(--accent); }
+.lua-banner { border-left: 3px solid #c9b04a; padding: 4px 8px; background: var(--bg); line-height: 1.5; }
+.lua-mapbox { overflow: auto; max-height: 300px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); margin: 6px 0; padding: 6px; }
+.lua-map { display: block; color: var(--muted); }
+.lua-map .arr { stroke: currentColor; fill: none; stroke-width: 1.4; marker-end: url(#lah); }
+.lua-map .arr.back { stroke-dasharray: 4 3; }
+.lua-map .bx { fill: var(--surface); stroke: var(--border); }
+.lua-map .bx.first { stroke: var(--accent); stroke-width: 2; }
+.lua-map .tx { fill: var(--text); font: 12px sans-serif; }
+.lua-map g[data-line] { cursor: pointer; }
+.lua-map g[data-line]:hover .bx { fill: var(--surface-hi); }
+.ai-cant { border: 1px solid #c9b04a; border-radius: 4px; padding: 6px 10px; margin: 6px 0; background: var(--bg); }
+.ai-cant p { margin: 4px 0 8px; font-size: 12.5px; line-height: 1.5; }
+/* The preview beside what is written (.ai-write | .ai-see) where there is room for both, below it where not. Without this
+   @container block it is always below. (The wrapper is measured, not the window: the page also stands in the Behaviour tab.) */
+.ai-page { container-type: inline-size; }
+.ai-write, .ai-see { min-width: 0; }
+@container (min-width: 800px) {
+  .ai-both { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 38cqw, 640px); gap: 12px; align-items: start; }
+  .ai-see { position: sticky; top: 0; margin-top: 6px; }
+}
+@container (min-width: 800px) and (max-width: 1100px) {   /* (the list of calls under the script, not between the two) */
+  .lua-cols { flex-direction: column; }
+  .lua-ref { width: auto; }
+}
+#ai-as-lua { margin: 6px 0; }
+#ai-as-lua summary { cursor: pointer; }
+/* the narrow dialogs */
 dialog.em-kitdlg { width: min(640px, 94vw); }
-.em-kitsteps { margin: 8px 0; padding-left: 20px; font-size: 12px; }
-.em-kitsteps li { margin: 3px 0; }
-.em-kitsteps li.done { color: var(--muted); }
-.em-kitsteps li .st { display: inline-block; min-width: 54px; font-size: 11px; }
-.em-kitsteps li.ask .st, .em-kitsteps li.blocked .st { color: var(--danger); }
-.em-kitsteps li .src { display: block; color: var(--muted); font-size: 11px; word-break: break-all; }
-.em-kitask { border: 1px solid var(--accent); border-radius: 4px; padding: 6px 8px; margin: 8px 0; }
-.em-kitask p { margin: 0 0 6px; }
-#kit-log { max-height: 140px; }
-#kit-log:empty { display: none; }
 .mono { font-family: var(--mono); }
 /* Preview in game (enemies_preview.js) */
 .em-game { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }

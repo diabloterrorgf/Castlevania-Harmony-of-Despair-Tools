@@ -1,21 +1,11 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "example-late-art",
  "uuid": "0d1b9a5e-2e0e-4b37-9a41-6a7a0c7e2f11",
- "version": 1,
+ "version": 2,
  "title": "Example: art that loads late",
  "summary": "Example for mod makers: draw a script sprite only when hod.sprite_ready says it is loaded. The sprite path is a placeholder (nothing draws without a file there). Not a finished mod.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": ["behaviour"],
- "builds": [
-  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
-  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
- ],
- "behaviour": {
-  "api": 1,
-  "families": ["wrexxial"],
-  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
- }
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
 }

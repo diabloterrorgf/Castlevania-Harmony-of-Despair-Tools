@@ -14,7 +14,7 @@ IMP("net_send") int hod_net_send(int p, const char* name, int len, int value);
 IMP("cpu_ms") double hod_cpu_ms(void);
 
 static char fields[4200], hooks[1024], bases[512], stats[16400];
-static int nfields = -2, nhooks = -2, nbases = -2, nstats = -2, nsmall = -2, nbad = -2, marked = -2, net = -2, sent = -2;
+static int nfields = -2, nhooks = -2, nbases = -2, nstats = -2, nsmall = -2, nbad = -2, marked = -2, net = -2, sent = -2, ngone = -2;
 static double measured = -2, unmarked = -2;
 static volatile int sink;
 static double cpu0 = -2, cpu1 = -2;
@@ -25,6 +25,8 @@ static void input(int p, int held, int pressed, int released) {
   cpu0 = hod_cpu_ms();
   nfields = hod_debug_fields(p, fields, sizeof fields);
   nsmall = hod_debug_fields(p, fields + 4100, 10);   // (too small: the size, nothing written)
+  ngone = hod_debug_fields(p ^ 0x40000000, hooks, 2);   // (an object that has gone)
+  if (hooks[0] != '[' || hooks[1] != ']') ngone = -1;
   nhooks = hod_debug_hooks("host:charlotte", 14, hooks, sizeof hooks);
   nbases = hod_debug_hooks("", 0, bases, sizeof bases);
   nbad = hod_debug_hooks("nobody", 6, hooks + 900, 100);
@@ -40,6 +42,7 @@ EXP("hod_init") void hod_init(void) {
   hod_on("input", 5, (int)input, 0);
 }
 EXP("nfields") int get_nfields(void) { return nfields; }
+EXP("ngone") int get_ngone(void) { return ngone; }
 EXP("nsmall") int get_nsmall(void) { return nsmall; }
 EXP("nhooks") int get_nhooks(void) { return nhooks; }
 EXP("nbases") int get_nbases(void) { return nbases; }

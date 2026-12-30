@@ -1,0 +1,9 @@
+{
+ "note": "The game's texts a format 2 mod names as game:text/<name> (a mirror tag's prompt_text, an item's name or description). FROZEN: a name never changes; new ones may be added (gen_game_texts.py). [name, group, line, English text] of data/text/textres_en.txrc.",
+ "texts": [
+  ["enter", 12, 28, "Enter"],
+  ["enter-mirror", 12, 26, "Enter mirror"],
+  ["shield-rod", 0, 68, "Shield Rod"],
+  ["extra-effective-when-paired-with-a-shield", 1, 68, "Extra effective when paired with\na shield."]
+ ]
+}

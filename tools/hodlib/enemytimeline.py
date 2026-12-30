@@ -471,9 +471,21 @@ def _fl(s):
     return int(v) if v == int(v) else v
 
 
+_FLAGS = ("on_ground", "wall_ahead", "ledge_ahead", "anim_done", "facing_player")
+_BARE_RE = re.compile(r"\b(%s) == ([01])(?![\d.])" % "|".join(_FLAGS))
+
+
+def _bare(text):
+    """A line with its yes / no questions as a script in Lua asks them (enemypages.py): `on_ground`, `not on_ground`, `players`."""
+    return _BARE_RE.sub(lambda m: m.group(1) if m.group(2) == "1" else "not " + m.group(1), text).replace("players > 0 :", "players :")
+
+
 def _read_cond(text, ln):
     if text == "1":
         return {"what": "always"}
+    m = re.fullmatch(r"(not )?(%s|players)" % "|".join(_FLAGS), text)   # (from a script in Lua: _bare)
+    if m:
+        return {"what": m.group(2), "op": ">", "value": 0} if m.group(2) == "players" and not m.group(1) else {"what": m.group(2), "op": "==", "value": 0 if m.group(1) else 1}
     m = _COND_RE.match(text)
     what = m and _cond_texts().get(m.group(1))
     if not what:
@@ -563,8 +575,8 @@ def _read_block(kind, items, ln):
             b.update(mode=mode, speed=_fl(sp))
         if r.peek(4, r"%s = .*" % VAR_T):
             b["max"] = _read_until(r)
-            m = r.take(4, r"while not \( (.+) \) and time_in_state < %s :" % VAR_T)
-            b["until"] = _read_cond(m.group(1), r.items[r.i - 1][0])
+            m = r.take(4, r"while (?:not \( (.+) \)|not (\w+)|(\w+)) and time_in_state < %s :" % VAR_T)
+            b["until"] = _read_cond(m.group(1) or m.group(2) or "not " + m.group(3), r.items[r.i - 1][0])
             r.take(8, r"wait 0")
         else:
             m = r.opt(4, r"wait (%s)" % NUM)
@@ -753,7 +765,7 @@ def script_to_timeline(script):
             for n, (what, kl, ln, lines) in enumerate(segs):
                 if what != "end":   # (blocks and the top end with the phase checks)
                     tail = [(x[1], x[2]) for x in lines[len(lines) - len(want):]] if want else []
-                    if len(lines) < len(want) or tail != want:
+                    if len(lines) < len(want) or [(i, _bare(t)) for i, t in tail] != [(i, _bare(t)) for i, t in want]:
                         raise _Unreadable(lines[-1][0] if lines else ln, "the phase checks are not as the timeline makes them")
                     lines = lines[:len(lines) - len(want)]
                 if what == "top":

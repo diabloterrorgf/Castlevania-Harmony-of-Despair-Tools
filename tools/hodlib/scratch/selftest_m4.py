@@ -9,7 +9,7 @@
   m4snort    Snort described as JSON (pictures, and again as one sheet) through ownedit gives byte-identical opd / csr /
              col and XEX to m3's own build (and to the stored M3 build when it is here)
   m4package  a level with a library own enemy: build, stale check, used_slots, build_package (stage), .hodchapter format
-             6, finalize; .hodenemy export and import of the store and its modules. Host libraries are stand-ins (the
+             6, finalize; .hodenemy export and import, both without its code. Host libraries are stand-ins (the
              packaging never runs them); the test enemy has its own name and guest slot and is removed afterwards
   m4colours  colour loss: a part over 15 colours reduced to 15 and reported (artpack.reduced / warnings, build log)
   m4loop     (step 3) the per-animation mode table: a non-looping animation plays once and `anim_done` follows the
@@ -17,6 +17,7 @@
   m4gameart  a frame referencing a base's pictures builds from the files found on this PC (the folder lookup faked
              with our own art) and is refused clearly when the base game / DLC is not there; its build records the
              reference and never travels in a .hodenemy
+  m4store    a build that fails while it is written leaves the build that was there and no leftovers (ownkind.write_store)
 """
 import hashlib
 import io
@@ -81,7 +82,7 @@ def _refused(fn, words):
 # ---------------------------------------------------------------------- m4model
 def t_m4model():
     from . import m3, ownedit
-    from .. import enemylib
+    from .. import enemylib, toolcaps
     tmp = _tmp()
     try:
         own = snort_own(tmp)
@@ -104,7 +105,7 @@ def t_m4model():
             change(o)
             _refused(lambda: ownedit.validate(o), words)
             n += 1
-        bad(lambda o: o.update(v=3), "made with newer tools")   # (2: a ROM block, 2026-12-05)
+        bad(lambda o: o.update(v=ownedit.V_FALL + 1), "made with newer tools")   # (2: a ROM block, 2026-12-05)
         bad(lambda o: o.pop("v"), "no version")
         bad(lambda o: o.update(v=True), "no version")
         bad(lambda o: o["frames"][0].update(boxes=[[0, 0, 1, 1]] * 5), "more than 4 boxes")
@@ -146,7 +147,7 @@ def t_m4model():
         idle = json.loads(json.dumps(v))
         idle["own"]["move"]["think"] = "patrol"
         assert "ai" not in enemylib.to_level(enemylib.validate(idle))[0], "an AI went to the level without \"my AI\""
-        _refused(lambda: enemylib.validate(dict(e, own=dict(e["own"], v=3))), "made with newer tools")
+        _refused(lambda: enemylib.validate(dict(e, own=dict(e["own"], v=ownedit.V_FALL + 1))), "made with newer tools")
         _refused(lambda: enemylib.validate(dict(e, own=dict(e["own"], name="DLL_ZQTSX"))), "of its id")
         _refused(lambda: enemylib.validate(dict(e, kind="clone")), "the base \"own\" and the kind")
         draft = enemylib.validate(dict(e, ai={"mode": "replace", "level": "script", "script": "state a:\n    nonsense 1\n"}))
@@ -157,7 +158,11 @@ def t_m4model():
         try:
             ne = enemylib.new("own", "own", library.CONTENT, library.CONTENT)
             assert ne["kind"] == "own" and ne["own"]["name"] == enemylib.clone_name(ne["id"]) and ne["own"]["stem"] == ne["id"]
-            assert int(ne["own"]["image_base"], 16) not in enemylib.used_slots() and ne["hp"] == 20
+            if toolcaps.is_openhod():   # (the game picks its address)
+                assert "image_base" not in ne["own"], ne["own"]
+            else:
+                assert int(ne["own"]["image_base"], 16) not in enemylib.used_slots()
+            assert ne["hp"] == 20
             s1 = enemylib.save(v)
             assert int(v["own"]["image_base"], 16) in enemylib.used_slots(), "used_slots misses a library own enemy"
             assert "dll_zqtst" in enemylib.build_users()
@@ -276,10 +281,22 @@ def t_m4snort():
 
 
 # ---------------------------------------------------------------------- m4package
+def _late_pictures(dst, pkg, e, picture):
+    """An enemy made from scratch as a level's 11th: its picture is there under each name its installed entry has."""
+    from . import ownkind
+    from .. import customenemies as ce
+    _r, o = ownkind.finalize_one(dst, pkg, ce.MAX_ENEMIES, e, {}, library.CONTENT)
+    nums = ce.entry_portrait_numbers(o)
+    assert nums == [10000 + ce.MAX_ENEMIES, ce.own_portrait_number(pkg, ce.MAX_ENEMIES)], nums
+    for n in nums:
+        with open(os.path.join(dst, "data", "enemy", "dictionary", "enemy_%03d.dds" % n), "rb") as f:
+            assert f.read() == picture, "picture %d" % n
+
+
 def _fake_modules(name, ib, xex_sha, store):
     """Stand-in host libraries (packaging only: never run) with the description enemymodule.build writes."""
     from ..enemyclone import LAYOUT
-    for prof in ("dojutsu", "wrexxial"):
+    for prof in ("dojutsu", "harmonyrecomp"):
         d = os.path.join(store, name, prof)
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "harmonyrecomp_%s.dll" % name), "wb") as f:
@@ -287,7 +304,7 @@ def _fake_modules(name, ib, xex_sha, store):
         info = {"name": name, "profile": prof, "guest_path": "dll/enemy/%s.dll" % name.lower(),
                 "pe_name": name.lower() + ".dll", "library": "harmonyrecomp_%s.dll" % name, "image_base": "0x%08X" % ib,
                 "table_base": "0x%08X" % (ib + 0xA0000), "code_size": "0x100", "runtime_imports": {}, "layout": LAYOUT,
-                "xex_sha256": xex_sha}
+                "xex_sha256": xex_sha, "built_here": True}
         with open(os.path.join(d, "%s.%s.json" % (name, prof)), "w") as f:
             json.dump(info, f, indent=1)
 
@@ -329,11 +346,10 @@ def t_m4package():
         out.append("build current, stale after an animation or AI change")
         xs = info["sha256"][name + ".xex"]
         _fake_modules(name, ib, xs, store)
-        assert enemylib.build_state(e)["modules"] == ["dojutsu", "wrexxial"] and not enemylib.build_state(e)["modules_stale"]
+        assert enemylib.build_state(e)["modules"] == ["dojutsu", "harmonyrecomp"] and not enemylib.build_state(e)["modules_stale"]
         assert ib in enemylib.used_slots(), "used_slots misses the own build"
         # a level with it (Snort's M3 test level, its enemy replaced by the library enemy)
-        with open(m3.LEVEL, encoding="utf-8") as f:
-            project = json.load(f)
+        project = m3.level()
         entry, _ = enemylib.to_level(e)
         project["custom_enemies"] = [dict(entry, id="snort")]
         dst_root = os.path.join(tmp, "pk")
@@ -341,7 +357,7 @@ def t_m4package():
         dst = r["path"]
         recipe = json.load(open(os.path.join(dst, *ce.RECIPE.split("/")), encoding="utf-8"))
         re0 = recipe["enemies"][0]
-        assert re0["base"] == "own" and re0["own"]["name"] == name and re0["own"]["profiles"] == ["dojutsu", "wrexxial"]
+        assert re0["base"] == "own" and re0["own"]["name"] == name and re0["own"]["profiles"] == ["dojutsu", "harmonyrecomp"]
         assert re0["ai"]["mode"] == "replace"
         st = os.path.join(dst, "data", "enemy", "own", name.lower())
         assert sorted(os.listdir(os.path.join(st, "sprites"))) == ["c_%s.col" % eid, "f_%s.csr" % eid, "f_%s1.csr" % eid,
@@ -351,25 +367,32 @@ def t_m4package():
         chapterpack.export_package(dst, os.path.join(dst, r["content_id"] + ".header"), pack,
                                    {"title": "M4", "package": 19, "stage": r["stage"]})
         man = chapterpack.read_manifest(pack)
-        assert man["format"] == chapterpack.FORMAT_OWN and man["custom_enemies"] == 1 and not man["needs_dlc"]
+        assert man["format"] == (chapterpack.FORMAT_LINKS if "links.json" in __import__("zipfile").ZipFile(pack).namelist() else chapterpack.FORMAT_OWN) and man["custom_enemies"] == 1 and not man["needs_dlc"]
         zn = zipfile.ZipFile(pack).namelist()
-        assert any(n.endswith("/%s.xex" % name) for n in zn) and not any("/dll/enemy/" in n for n in zn)
+        assert not any(n.lower().endswith(".xex") or "/dll/" in n or "/hodmods/" in n for n in zn), "a file holds no enemy's code"
         out.append(".hodchapter format %d (%d files)" % (man["format"], len(zn)))
         fin = ce.finalize(dst, 19, library.CONTENT)
         gn = ce.clone_game_name(name, 19)
-        assert fin[0]["own"] and fin[0]["game_name"] == gn
+        if ce.any_names():   # (OpenHoD: a record name of its own, which runs the one module; the case flip is kept for other PCs)
+            assert fin[0]["runs"] == name and fin[0]["flip"] == gn and fin[0]["game_name"] not in (gn, name), fin[0]
+            gn = name
+        else:
+            assert fin[0]["game_name"] == gn, fin[0]
+        assert fin[0]["own"]
         assert open(os.path.join(dst, "dll", "enemy", gn + ".dll"), "rb").read() == \
             open(os.path.join(store, name, "own", name + ".xex"), "rb").read()
         assert os.path.exists(os.path.join(dst, "data", "enemy", name, "p_%s.opd" % eid))
         out.append("finalized for package 19 as %s" % gn)
+        with open(os.path.join(st, info["portrait"]), "rb") as f:
+            _late_pictures(dst, 19, re0, f.read())
         # a level whose AI differs from the build is refused
         p2 = json.loads(json.dumps(project))
         p2["custom_enemies"][0]["ai"]["script"] = m3.SCRIPT.replace("0.6", "0.7")
         _refused(lambda: build_package.build(p2, install=False, out_dir=os.path.join(tmp, "pk2")), "build it again")
-        # .hodenemy: export, then import into an empty library and store (the build travels with its modules)
+        # .hodenemy: export, then import into an empty library and store: no code in it, built here again the same
         hp = enemylib.export_pack(eid, os.path.join(tmp, "exp"))
         zn = zipfile.ZipFile(hp).namelist()
-        assert "own/own.json" in zn and "own/%s.xex" % name in zn and "modules/dojutsu/harmonyrecomp_%s.dll" % name in zn
+        assert not any(n.startswith(("own/", "modules/")) for n in zn), zn
         assert sum(n.startswith("assets/") for n in zn) == 10, zn
         data = open(hp, "rb").read()
         shutil.rmtree(os.path.join(store, name))
@@ -377,28 +400,16 @@ def t_m4package():
         for f in os.listdir(assets):
             os.remove(os.path.join(assets, f))
         imp = enemylib.import_pack(data)
-        assert imp["id"] == eid and any("brought its build" in n for n in imp["notes"]), imp
-        assert sum("brought its module" in n for n in imp["notes"]) == 2, imp
+        assert imp["id"] == eid and any("built on your PC" in n for n in imp["notes"]) and not os.path.exists(os.path.join(store, name)), imp
         e2 = enemylib.load(eid)
-        s2 = enemylib.build_state(e2)
-        assert not s2["stale"] and s2["modules"] == ["dojutsu", "wrexxial"] and not s2["modules_stale"], s2
-        imp2 = enemylib.import_pack(data)
-        assert any("same content" in n for n in imp2["notes"]), imp2
-        # a damaged build in a file is left out, never written
-        bad = io.BytesIO()
-        with zipfile.ZipFile(io.BytesIO(data)) as zi, zipfile.ZipFile(bad, "w") as zo:
-            for n in zi.namelist():
-                b = zi.read(n)
-                zo.writestr(n, b[:-1] + bytes([b[-1] ^ 1]) if n == "own/%s.xex" % name else b)
-        shutil.rmtree(os.path.join(store, name))
-        os.remove(enemylib.path(eid))
-        imp3 = enemylib.import_pack(bad.getvalue())
-        assert any("damaged" in n for n in imp3["notes"]) and not os.path.exists(os.path.join(store, name, "own")), imp3
-        out.append(".hodenemy: build and modules exported, imported current; a damaged build left out")
+        ownedit.build(e2, profiles=(), assets=assets, log=lambda m: None)
+        assert ownkind.read_store(os.path.join(store, name, "own"))["sha256"] == info["sha256"], "built from the file: another enemy"
+        assert any("same content" in n for n in enemylib.import_pack(data)["notes"])
+        out.append(".hodenemy: no code in it; imported and built here: the same XEX and sprites")
     finally:
         enemylib.LIB, enemylib.ASSETS = old_lib, old_assets
         shutil.rmtree(os.path.join(store, name), ignore_errors=True)
-        for prof in ("dojutsu", "wrexxial", "xex"):
+        for prof in ("dojutsu", "harmonyrecomp", "xex"):
             shutil.rmtree(os.path.join(library.ROOT, "work", "enemy_modules", prof, name), ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
     assert not os.path.exists(os.path.join(store, name))
@@ -445,16 +456,18 @@ def t_m4gameart():
         info = ownkind.read_store(res["store"])
         assert info["game_art"] == {"base": "zombi", "pieces": [0, 9]}
         e = enemylib.validate({"id": "zqgam", "kind": "own", "base": "own", "name": "Gam", "hp": 5, "own": own})
-        assert not enemylib._own_shareable_build(e), "a build with game pictures would be shared"
         old_lib, old_assets = enemylib.LIB, enemylib.ASSETS
         enemylib.LIB, enemylib.ASSETS = os.path.join(tmp, "lib"), os.path.join(tmp, "assets")
         try:
             enemylib.save(e)
-            zn = zipfile.ZipFile(enemylib.export_pack("zqgam", os.path.join(tmp, "exp"))).namelist()
+            with zipfile.ZipFile(enemylib.export_pack("zqgam", os.path.join(tmp, "exp"))) as z:
+                zn, ids = z.namelist(), json.loads(z.read("ids.json"))
+            saved = enemylib.load("zqgam")
         finally:
             enemylib.LIB, enemylib.ASSETS = old_lib, old_assets
-        assert zn == ["enemy.json"], zn
-        out.append("its build records {base, pieces}; its .hodenemy holds only the reference")
+        assert zn == ["enemy.json", "ids.json"], zn   # (ids.json: its uuid for an OpenHoD install, forkids.pack_pair)
+        assert ids == {"version": 1, "enemy": {"uuid": saved["uuid"], "name": "Gam", "module": "DLL_ZQGAM"}}, ids
+        out.append("its build records {base, pieces}; its .hodenemy holds only the reference and its uuid")
         # the base game's files missing: refused clearly
         ce.basegame_art_dir = lambda base, game_data=None: os.path.join(tmp, "nowhere", base)
         m = _refused(lambda: ownedit.prepare(own), "not found on this PC")
@@ -635,21 +648,19 @@ def t_m4review():
         open(pj, "wb").write(good_json)
         assert not enemylib.build_state(e)["stale"]
         out.append("a damaged own.json (sha256 list / number / bad entries, portrait record) is a damaged build state")
-        # .hodenemy: export, then imports of altered copies into an empty library and store
+        # .hodenemy: export, then imports into an empty library and store
         data = open(enemylib.export_pack(eid, os.path.join(tmp, "exp")), "rb").read()
 
-        def altered(own_json=None, rename=None, enemy=None, blob=None):
+        def altered(enemy=None, more=None):
             b = io.BytesIO()
             with zipfile.ZipFile(io.BytesIO(data)) as zi, zipfile.ZipFile(b, "w") as zo:
                 for n in zi.namelist():
                     c = zi.read(n)
-                    if n == "own/own.json" and own_json:
-                        c = json.dumps(own_json(json.loads(c))).encode()
                     if n == "enemy.json" and enemy:
                         c = json.dumps(enemy(json.loads(c))).encode()
-                    if blob and n in blob:
-                        c = blob[n](c)
-                    zo.writestr((rename or {}).get(n, n), c)
+                    zo.writestr(n, c)
+                for n, c in (more or {}).items():
+                    zo.writestr(n, c)
             return b.getvalue()
 
         def fresh():
@@ -659,28 +670,17 @@ def t_m4review():
             for f in os.listdir(assets):
                 os.remove(os.path.join(assets, f))
 
-        def damaged(blob, words="damaged"):
-            fresh()
-            r = enemylib.import_pack(blob)
-            assert any(words in n for n in r["notes"]) and not os.path.exists(st), r
-        damaged(altered(own_json=lambda j: dict(j, sha256=list(j["sha256"].values()))))   # 2
-        damaged(altered(own_json=lambda j: dict(j, sha256=12)))
-        damaged(altered(blob={"own/portrait.dds": lambda c: c + b"x"}))   # 4
-        po, pz = "own/sprites/p_%s.opd" % eid, "own/sprites/p_zqoth.opd"   # 7: another stem's name, its record moved too
-
-        def other_stem(j):
-            j["sha256"]["p_zqoth.opd"] = j["sha256"].pop("p_%s.opd" % eid)
-            return j
-        damaged(altered(own_json=other_stem, rename={po: pz}))
-
-        def game_art(en):   # 6: the enemy uses game art; the build's own.json says it does not
+        def game_art(en):
             en["own"]["from"] = {"base": "zombi", "pieces": [0], "game_art": True}
             en["own"]["frames"][0] = {"game": 0}
             return en
-        damaged(altered(enemy=game_art), "draws pictures from the game")
-        out.append(".hodenemy: a non-dict sha256, a changed portrait, another stem's sprite name: damaged; game art: "
-                   "no build taken")
-        # an import failing after it wrote pictures and the build takes them back
+        built = {"own/" + rel: open(os.path.join(st, *rel.split("/")), "rb").read() for rel in ownkind.shared_files(st, info)}
+        for enemy in (None, game_art):   # (what older tools wrote: nothing of the build is taken)
+            fresh()
+            r = enemylib.import_pack(altered(enemy=enemy, more=built))
+            assert any("code in the file was left out" in n for n in r["notes"]) and not os.path.exists(st), r
+        out.append(".hodenemy of older tools: its build is left out, said")
+        # an import failing after it wrote pictures takes them back
         fresh()
 
         def boom(*a, **k):
@@ -694,16 +694,16 @@ def t_m4review():
         finally:
             enemylib.save = old_save
         assert os.listdir(assets) == [] and not os.path.exists(os.path.join(store, name)), os.listdir(assets)
-        # 8: a deleted clone's modules under its name (no XEX record), no level uses them: removed, its build fits
+        # 8: a deleted clone's modules under its name (no XEX record), no level uses them: removed
         _fake_modules(name, ib, None, store)
         r = enemylib.import_pack(data)
-        assert any("removed the unused modules" in n for n in r["notes"]) and any("brought its build" in n for n in r["notes"]), r
-        assert not ce.module_profiles(name) and not enemylib.build_state(enemylib.load(eid))["stale"]
+        assert any("removed the unused modules" in n for n in r["notes"]), r
+        assert not ce.module_profiles(name)
         out.append("a failed import leaves no pictures or build; a deleted clone's unused modules removed")
     finally:
         enemylib.LIB, enemylib.ASSETS, enemylib.save, ownedit.build_state = old_lib, old_assets, old_save, old_bs
         shutil.rmtree(os.path.join(store, name), ignore_errors=True)
-        for prof in ("dojutsu", "wrexxial", "xex"):
+        for prof in ("dojutsu", "harmonyrecomp", "xex"):
             shutil.rmtree(os.path.join(library.ROOT, "work", "enemy_modules", prof, name), ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
     assert not os.path.exists(os.path.join(store, name))
@@ -907,7 +907,7 @@ def t_m4flow():
         from .ownkind import read_store
         xs = read_store(os.path.join(store, name, "own"))["sha256"][name + ".xex"]
         _fake_modules(name, ib, xs, store)
-        assert em.own_ready(e, "dojutsu") == "" and em.own_ready(e, "wrexxial") == "" and em.own_ready(e) == ""
+        assert em.own_ready(e, "dojutsu") == "" and em.own_ready(e, "harmonyrecomp") == "" and em.own_ready(e) == ""
         changed = json.loads(json.dumps(e))
         changed["own"]["move"]["half"] = 7
         assert "out of date" in em.own_ready(enemylib.validate(changed), "dojutsu")
@@ -969,6 +969,20 @@ def t_m4start():
         p = ownedit.prepare(r2["own"])
         assert len(p["packed"].frames) == len(m3.FRAMES)
         out.append("anims: %d, keys on its game frames, loop flags as the base's; it builds" % len(an))
+        # art with fewer frames: an animation in the middle goes, the patrol and the projectiles keep theirs
+        n = len(m3.FRAMES)
+        many = snort_own(assets)
+        many["frames"] = [dict(many["frames"][0]) for _ in range(n + 2)]
+        many["anims"] = [{"name": x, "keys": [[k, 8]], "loop": True} for x, k in (("idle", 0), ("hit", n + 1), ("walk", 1), ("die", 2))]
+        many["move"] = {"think": "patrol", "gravity": True, "box": "auto", "patrol": {"idle": 0, "walk": 2}}
+        many["shots"] = [{"name": "a", "anim": 3}, {"name": "b", "anim": 1}, {"name": "c", "anim": 2}]
+        r2b = ownstart.start("zombi", "art", {"name": "S", "own": many})
+        o2 = r2b["own"]
+        names = [a["name"] for a in o2["anims"]]
+        assert names == ["idle", "walk", "die"] and "1 animations lost all their keys" in r2b["note"], (names, r2b["note"])
+        assert (o2["move"]["patrol"]["idle"], names[o2["move"]["patrol"]["walk"]]) == (0, "walk"), o2["move"]["patrol"]
+        assert [names[s["anim"]] for s in o2["shots"]] == ["die", "idle", "walk"], o2["shots"]
+        out.append("art over more frames: the patrol and 3 projectiles keep their animations")
         # frames + boxes: the author's own pictures (Snort's) get the base frames' boxes on their own pivots
         mine = snort_own(assets)
         for f in mine["frames"]:
@@ -1011,16 +1025,87 @@ def t_m4start():
     return "; ".join(out)
 
 
+def t_m4store():
+    """A build that fails while it is written (a full disk, a picture that can't be copied, a folder in use) leaves the
+    build that was there, and nothing beside it."""
+    import builtins
+    from . import ownkind
+    from .. import customenemies as ce
+    root = _tmp()
+    name, sprites = "DLL_ZQSTO", {"p_zqsto.opd": b"1", "c_zqsto.col": b"2"}
+    swap = ce._swap
+
+    def whole(xex):
+        d = ownkind.store(name, root)
+        assert os.listdir(os.path.dirname(d)) == ["own"], os.listdir(os.path.dirname(d))
+        assert ownkind.read_store(d)["name"] == name
+        with open(os.path.join(d, name + ".xex"), "rb") as f:
+            assert f.read() == xex
+        assert sorted(os.listdir(os.path.join(d, "sprites"))) == sorted(sprites)
+
+    def fails(**kw):
+        try:
+            ownkind.write_store(name, 0x87A00000, b"XEX2", sprites, root=root, **kw)
+        except OSError:
+            return whole(b"XEX1")
+        raise AssertionError("it did not fail")
+
+    def full(p, mode="r", *a, **k):
+        if "w" in mode and str(p).endswith("own.json"):
+            raise OSError(28, "No space left on device")
+        return builtins.open(p, mode, *a, **k)
+
+    def no_source(d):
+        raise OSError(28, "No space left on device")
+
+    def held(a, b):
+        if a.endswith(".tmp"):
+            raise PermissionError(13, "in use")
+        return swap(a, b)
+    try:
+        ownkind.write_store(name, 0x87A00000, b"XEX1", sprites, root=root)
+        whole(b"XEX1")
+        ownkind.open = full
+        try:
+            fails()
+        finally:
+            del ownkind.open
+        fails(fill=no_source)
+        ce._swap = held
+        fails()
+        ce._swap = swap
+        ownkind.write_store(name, 0x87A00000, b"XEX3", sprites, root=root)
+        whole(b"XEX3")
+        # what earlier builds left there (B-em-own-store-leftover-folder): the next one takes it away
+        side = os.path.dirname(ownkind.store(name, root))
+        dead, running, old = (os.path.join(side, n) for n in ("own.0a1b2c.tmp", "own.1a1b2c.tmp", "own.2a1b2c.old"))
+        for p in (dead, running, old):
+            os.makedirs(os.path.join(p, "sprites"))
+        os.utime(dead, (1e9, 1e9))
+        ownkind.write_store(name, 0x87A00000, b"XEX4", sprites, root=root)
+        assert sorted(os.listdir(side)) == ["own", "own.1a1b2c.tmp"], os.listdir(side)
+        os.rename(ownkind.store(name, root), old)   # (a build that died between its two renames: the only good one stays)
+        ownkind.sweep_store(name, root)
+        assert os.path.isdir(old)
+        os.rename(old, ownkind.store(name, root))
+        shutil.rmtree(running)
+        whole(b"XEX4")
+    finally:
+        ce._swap = swap
+        shutil.rmtree(root, ignore_errors=True)
+    return "3 failed writes keep the build that was there, no leftovers; earlier ones are swept"
+
+
 def _zip_names(path_or_bytes):
     with zipfile.ZipFile(io.BytesIO(path_or_bytes) if isinstance(path_or_bytes, bytes) else path_or_bytes) as z:
         return z.namelist()
 
 
 def t_m4share():
-    """Game art never leaves this PC: a level with a game-art own enemy stages, exports (.hodchapter) and shares
-    (.hodlevel.zip) its rebuild record and author pictures, never its sprites or drawn portrait; the install uses the
-    local build here, rebuilds from the game files elsewhere, or refuses ("needs the base game installed"). An own enemy
-    without game art round-trips through a share pack with its build."""
+    """Game art never leaves this PC: a level with a game-art own enemy stages and packs (.hodchapter, for this PC's Install)
+    its rebuild record and author pictures, never its sprites, drawn portrait or code; the install uses the local build here,
+    rebuilds the pictures from the game files elsewhere, or refuses ("needs the base game installed"). A share pack of such a
+    level is refused, with game art as without."""
     from PIL import Image
     from . import m3, ownedit, ownkind
     from .. import build_package, chapterpack, customenemies as ce, enemylib, sharepack
@@ -1034,6 +1119,7 @@ def t_m4share():
     assets = os.path.join(tmp, "assets")
     os.makedirs(assets)
     old_lib, old_assets, old_dir = enemylib.LIB, enemylib.ASSETS, ce.basegame_art_dir
+    old_share = sharepack.ASSETS
     enemylib.LIB, enemylib.ASSETS = os.path.join(tmp, "lib"), assets
     made_projects = []
     out = []
@@ -1061,8 +1147,7 @@ def t_m4share():
         _fake_modules(name, ib, info["sha256"][name + ".xex"], store)
         out.append("built: rebuild record (portrait auto) and source/ in its store")
         # Install / Play's package: no game pictures staged; the dependency in the recipe
-        with open(m3.LEVEL, encoding="utf-8") as f:
-            project = json.load(f)
+        project = m3.level()
         entry, _ = enemylib.to_level(e)
         project["custom_enemies"] = [dict(entry, id="snort")]
         r = build_package.build(project, install=False, out_dir=os.path.join(tmp, "pk"))
@@ -1079,7 +1164,7 @@ def t_m4share():
                                    {"title": "S5", "package": 19, "stage": r["stage"]})
         zn = _zip_names(pack)
         assert not any(("/own/%s/sprites/" % name.lower()) in n or n.endswith("/own/%s/portrait.dds" % name.lower()) for n in zn)
-        assert not any(n.startswith("package/data/enemy/%s/" % name) for n in zn)
+        assert not any(n.startswith("package/data/enemy/%s/" % name) or n.lower().endswith(".xex") for n in zn)
         man = chapterpack.read_manifest(pack)
         assert man["needs_game_art"] == ["zombi"], man
         out.append(".hodchapter: no game pictures (%d files), needs_game_art %s" % (len(zn), man["needs_game_art"]))
@@ -1089,12 +1174,14 @@ def t_m4share():
         assert {fn: open(os.path.join(inst, fn), "rb").read() for fn in os.listdir(inst)} == local
         gi = ce.global_index(19, 0)
         assert open(os.path.join(dst, "data", "enemy", "dictionary", "enemy_%03d.dds" % gi), "rb").read() == local_portrait
+        _late_pictures(dst, 19, recipe["enemies"][0], local_portrait)
         # the chapter exported again from an installed package still carries no game pictures
         pack2 = os.path.join(tmp, "s5b.hodchapter")
         chapterpack.export_package(dst, os.path.join(dst, r["content_id"] + ".header"), pack2,
                                    {"title": "S5", "package": 19, "stage": r["stage"]})
         zn2 = _zip_names(pack2)
-        assert not any("/sprites/" in n or "/dictionary/" in n or n.startswith("package/data/enemy/%s/" % name) for n in zn2), zn2
+        assert not any("/sprites/" in n or "/dictionary/" in n or n.startswith("package/data/enemy/%s/" % name) or
+                       n.lower().endswith((".xex", ".dll")) for n in zn2), zn2
         # "another PC": no local build -> drawn from the game files there (here the same, so the same bytes)
         away = sd + ".away"
         os.rename(sd, away)
@@ -1110,82 +1197,30 @@ def t_m4share():
             _fake_zombi(tmp)
         finally:
             os.rename(away, sd)
-        # share pack: its build without game pictures, the modules; imported elsewhere and installed from the game files
+        # share pack: the enemy as data (hodlib/scriptenemies.py), the game's pictures only named, no code; as this PC's own copy
         pname = "zz_m4share_tmp"
-        p2 = dict(project, name=pname)
         with open(os.path.join(sharepack.PROJECTS, pname + ".json"), "w", encoding="utf-8") as f:
-            json.dump(p2, f)
+            json.dump(dict(project, name=pname), f)
         made_projects.append(pname)
-        sp = sharepack.export(pname, os.path.join(tmp, "s5.hodlevel.zip"))
-        zn3 = _zip_names(sp)
-        pre = "enemymods/%s/own/" % name
-        assert sorted(n[len(pre):] for n in zn3 if n.startswith(pre)) == sorted(["own.json", name + ".xex", "source/zqshr_mine.png"]), zn3
-        assert "enemymods/%s/dojutsu/harmonyrecomp_%s.dll" % (name, name) in zn3
-        data = open(sp, "rb").read()
-        shutil.rmtree(os.path.join(store, name))
-        try:
-            sharepack.import_pack(data)
-            raise AssertionError("native code imported without asking")
-        except sharepack.NativeCodeQuestion as q:
-            assert any(name in x for x in q.modules), q.modules
-        assert not os.path.exists(os.path.join(store, name))
-        res = sharepack.import_pack(data, allow_native=True)
-        made_projects.append(res["project"])
-        assert any("needs the base game installed" in x for x in res["renamed"]), res
-        assert sorted(ownkind.shared_files(sd, ownkind.read_store(sd))) == sorted(["own.json", name + ".xex", "source/zqshr_mine.png"])
-        assert not os.path.exists(os.path.join(sd, "sprites"))
-        r2 = build_package.build(project, install=False, out_dir=os.path.join(tmp, "pk2"))
-        ce.finalize(r2["path"], 19, library.CONTENT)
-        inst2 = os.path.join(r2["path"], "data", "enemy", name)
-        assert {fn: open(os.path.join(inst2, fn), "rb").read() for fn in os.listdir(inst2)} == local
-        ce.basegame_art_dir = lambda base, game_data=None: os.path.join(tmp, "nowhere", base)
-        _refused(lambda: build_package.build(project, install=False, out_dir=os.path.join(tmp, "pk3")), "needs the base game installed")
-        _fake_zombi(tmp)
-        out.append("share pack: build without game pictures, imported (asked first), installed from the game files")
-        # a pack whose build carries sprites of a game-art enemy is not taken
-        bad = io.BytesIO()
-        with zipfile.ZipFile(io.BytesIO(data)) as zi, zipfile.ZipFile(bad, "w") as zo:
-            for n in zi.namelist():
-                zo.writestr(n, zi.read(n))
-            zo.writestr(pre + "sprites/p_%s.opd" % ids[0], local["p_%s.opd" % ids[0]])
-        shutil.rmtree(os.path.join(store, name))
-        res_b = sharepack.import_pack(bad.getvalue(), allow_native=True)
-        made_projects.append(res_b["project"])
-        assert any("must not carry game pictures" in x for x in res_b["skipped"]), res_b
-        assert not os.path.exists(os.path.join(store, name, "own"))
-        out.append("a pack with game sprites refused")
-        # an own enemy without game art round-trips through a share pack, its build whole
-        n2 = names[1]
-        ib2 = enemylib.free_slot(library.CONTENT)
-        e2 = enemylib.save({"id": ids[1], "version": 0, "kind": "own", "base": "own", "name": "Plain", "desc": "y",
-                            "bestiary": True, "hp": 9, "attack": 1, "defense": 0, "defense2": 0, "points": 1, "common": 0,
-                            "common_chance": 0, "rare": 0, "rare_chance": 0, "soul": 0, "soul_chance": 0,
-                            "resist": [0] * 11, "ai": m3.AI, "own": snort_own(assets, name=n2, stem=ids[1], image_base=ib2)})
-        ownedit.build(e2, profiles=(), assets=assets, log=lambda m: None)
-        sd2 = ownkind.store(n2)
-        _fake_modules(n2, ib2, ownkind.read_store(sd2)["sha256"][n2 + ".xex"], store)
-        before = {rel: open(os.path.join(sd2, *rel.split("/")), "rb").read() for rel in ownkind.shared_files(sd2, ownkind.read_store(sd2))}
-        assert any(r_.startswith("sprites/") for r_ in before) and "portrait.dds" in before
-        entry2, _ = enemylib.to_level(e2)
-        p3 = dict(project, name="zz_m4share_tmp2", custom_enemies=[dict(entry2, id="snort")])
-        with open(os.path.join(sharepack.PROJECTS, "zz_m4share_tmp2.json"), "w", encoding="utf-8") as f:
-            json.dump(p3, f)
-        made_projects.append("zz_m4share_tmp2")
-        data2 = open(sharepack.export("zz_m4share_tmp2", os.path.join(tmp, "s5b.hodlevel.zip")), "rb").read()
-        shutil.rmtree(os.path.join(store, n2))
-        res2 = sharepack.import_pack(data2, allow_native=True)
-        made_projects.append(res2["project"])
-        after = {rel: open(os.path.join(sd2, *rel.split("/")), "rb").read() for rel in ownkind.shared_files(sd2, ownkind.read_store(sd2))}
-        assert after == before and sorted(ce.module_profiles(n2)) == ["dojutsu", "wrexxial"], res2
-        r4 = build_package.build(dict(p3), install=False, out_dir=os.path.join(tmp, "pk4"))
-        assert os.path.isdir(os.path.join(r4["path"], "data", "enemy", "own", n2.lower(), "sprites"))
-        out.append("no-game-art enemy: share pack round trip with its build (%d files) and modules" % len(after))
+        sp = os.path.join(tmp, "s5.hodlevel.zip")
+        from .. import scriptenemies
+        _refused(lambda: sharepack.export(pname, sp), "is missing")   # (its picture is not in the editor's own folder)
+        assert not os.path.exists(sp)
+        sharepack.ASSETS = assets
+        for private in (False, True):
+            zn3 = _zip_names(sharepack.export(pname, sp, private=private))
+            assert not any(n.startswith("enemymods/") or n.lower().endswith((".xex", ".dll", ".opd", ".csr", ".col")) for n in zn3), zn3
+            with zipfile.ZipFile(sp) as z:
+                d = scriptenemies.def_of(json.loads(z.read("project.json"))["custom_enemies"][0])
+            assert any("game" in f for f in d["own"]["frames"]) and {n[7:] for n in zn3 if n.startswith("assets/")} == set(scriptenemies.pictures(d)), zn3
+        out.append("share pack: its description and the author's pictures, the game's only named")
     finally:
         enemylib.LIB, enemylib.ASSETS, ce.basegame_art_dir = old_lib, old_assets, old_dir
+        sharepack.ASSETS = old_share
         for n in names:
             shutil.rmtree(os.path.join(store, n), ignore_errors=True)
             shutil.rmtree(os.path.join(store, n) + ".away", ignore_errors=True)
-            for prof in ("dojutsu", "wrexxial", "xex"):
+            for prof in ("dojutsu", "harmonyrecomp", "xex"):
                 shutil.rmtree(os.path.join(library.ROOT, "work", "enemy_modules", prof, n), ignore_errors=True)
         for pn in made_projects:
             try:
@@ -1199,11 +1234,9 @@ def t_m4share():
 
 
 def t_m4d():
-    """(M4d review) A stale source/ never leaves: after game art -> own art a rebuild clears it, and export carries only
-    the listed files (check_pack_store accepts them). Windows' reserved names (CON, PRN, AUX, NUL, COM1-9, LPT1-9, any
-    extension) refused as pictures and in a pack's source/. Redrawn sprites that differ from the author's install with
-    a warning; another failure while drawing names the enemy and base. A share pack's own build whose game name a clone
-    holds here is skipped, never written beside it. "Start from..." Art says the own pictures were removed."""
+    """(M4d review) A stale source/ never leaves: after game art -> own art a rebuild clears it, and a level gets only
+    the listed files. Windows' reserved names (CON, PRN, AUX, NUL, COM1-9, LPT1-9, any extension) refused as pictures. Redrawn sprites that differ from the author's install with
+    a warning; another failure while drawing names the enemy and base. "Start from..." Art says the own pictures were removed."""
     from PIL import Image
     from . import m3, ownedit, ownkind, ownstart
     from .. import build_package, customenemies as ce, enemylib, sharepack
@@ -1251,12 +1284,7 @@ def t_m4d():
         info = ownkind.read_store(sd)
         listed = ownkind.shared_files(sd, info)
         assert not any(r.startswith("source/") or r == "notes.txt" for r in listed), listed
-        pk = enemylib.export_pack(ids[0], os.path.join(tmp, "ex"))
-        with zipfile.ZipFile(pk) as z:
-            got = {n[4:]: z.read(n) for n in z.namelist() if n.startswith("own/")}
-        assert sorted(got) == sorted(listed), sorted(got)
-        ownkind.check_pack_store(got, name, ib)
-        out.append("own art again: rebuild cleared source/; export carries %d listed files (check_pack_store ok)" % len(got))
+        out.append("own art again: rebuild cleared source/; a level gets %d listed files" % len(listed))
         shutil.rmtree(os.path.join(sd, "source"))
         os.remove(os.path.join(sd, "notes.txt"))
         # 2. Windows' reserved device names
@@ -1265,17 +1293,12 @@ def t_m4d():
         for res in (ownedit.ASSET_RE, sharepack.ASSET_RE, ce.PICTURE_RE):
             assert not any(res.match(n) for n in bad), [n for n in bad if res.match(n)]
             assert all(res.match(n) for n in fine), [n for n in fine if not res.match(n)]
-        assert not any(ownkind.PACK_FILE_RE.match("source/" + n) for n in bad)
-        assert all(ownkind.PACK_FILE_RE.match("source/" + n) for n in fine)
         for n in ("CON.png", "lpt1.jpg"):
             o = snort_own(assets, name=name, stem=ids[0], image_base=ib)
             o["images"][0] = n
             _refused(lambda: ownedit.validate(o), "a picture name")
             _refused(lambda: enemylib.validate(dict(rec, own=o, ai=m3.AI)), "a picture name")
-        pack = dict(got)
-        pack["source/AUX.png"] = b"x"
-        _refused(lambda: ownkind.check_pack_store(pack, name, ib), "unexpected files")
-        out.append("reserved names refused (%d), look-alikes kept (%d); validate, library and pack refuse them"
+        out.append("reserved names refused (%d), look-alikes kept (%d); validate and library refuse them"
                    % (len(bad), len(fine)))
         # 3. "Start from..." Art says the author's pictures went
         r3 = ownstart.start("zombi", "art", {"name": "Stale", "own": snort_own(assets, name=name, stem=ids[0], image_base=ib)})
@@ -1284,8 +1307,7 @@ def t_m4d():
         e = enemylib.save(dict(e, own=game_own, ai=None))
         ownedit.build(e, profiles=(), assets=assets, log=lambda m: None)
         _fake_modules(name, ib, ownkind.read_store(sd)["sha256"][name + ".xex"], store)
-        with open(m3.LEVEL, encoding="utf-8") as f:
-            project = json.load(f)
+        project = m3.level()
         entry, _ = enemylib.to_level(e)
         project["custom_enemies"] = [dict(entry, id="snort")]
         r = build_package.build(project, install=False, out_dir=os.path.join(tmp, "pk"))
@@ -1316,37 +1338,13 @@ def t_m4d():
         finally:
             ownedit.rebuild_art = old_rebuild
             os.rename(away, sd)
-        # 6. a share pack's own build whose game name a clone's modules hold here: skipped, nothing written beside them
-        pname = "zz_m4d_tmp"
-        with open(os.path.join(sharepack.PROJECTS, pname + ".json"), "w", encoding="utf-8") as f:
-            json.dump(dict(project, name=pname), f)
-        made_projects.append(pname)
-        data = open(sharepack.export(pname, os.path.join(tmp, "s.hodlevel.zip")), "rb").read()
-        shutil.rmtree(os.path.join(store, name))
-        _fake_modules(name, ib, None, store)   # (no XEX record: a clone's)
-        before = sorted(os.listdir(os.path.join(store, name)))
-        res = sharepack.import_pack(data, allow_native=True)
-        made_projects.append(res["project"])
-        assert any("cloned enemy's modules" in x for x in res["skipped"]), res
-        assert sorted(os.listdir(os.path.join(store, name))) == before and not os.path.exists(os.path.join(store, name, "own"))
-        shutil.rmtree(os.path.join(store, name))
-        os.makedirs(enemylib.LIB, exist_ok=True)   # (a clone in the library with that name, any case)
-        open(os.path.join(enemylib.LIB, "zqsdc.json"), "w").write("{}")
-        enemylib.load = lambda eid: ({"kind": "clone", "name": "Cl", "clone": {"name": name.lower()}} if eid == "zqsdc"
-                                     else old_load(eid))
-        res = sharepack.import_pack(data, allow_native=True)
-        made_projects.append(res["project"])
-        enemylib.load = old_load
-        assert any("the cloned enemy Cl in your library" in x for x in res["skipped"]), res
-        assert not os.path.exists(os.path.join(store, name)), os.listdir(os.path.join(store, name))
-        out.append("own build under a clone's game name skipped (modules here / library clone)")
     finally:
         enemylib.LIB, enemylib.ASSETS, ce.basegame_art_dir, enemylib.load = old_lib, old_assets, old_dir, old_load
         ownedit.rebuild_art = old_rebuild
         for n in names:
             shutil.rmtree(os.path.join(store, n), ignore_errors=True)
             shutil.rmtree(os.path.join(store, n) + ".away", ignore_errors=True)
-            for prof in ("dojutsu", "wrexxial", "xex"):
+            for prof in ("dojutsu", "harmonyrecomp", "xex"):
                 shutil.rmtree(os.path.join(library.ROOT, "work", "enemy_modules", prof, n), ignore_errors=True)
         for pn in made_projects:
             try:
@@ -1359,24 +1357,10 @@ def t_m4d():
     return "; ".join(out) + "; test enemy removed"
 
 
-def _rezip(data, change):
-    """A copy of zip bytes `data` with change({name: bytes}) applied to its entries."""
-    with zipfile.ZipFile(io.BytesIO(data)) as zi:
-        ent = {n: zi.read(n) for n in zi.namelist()}
-    change(ent)
-    b = io.BytesIO()
-    with zipfile.ZipFile(b, "w") as zo:
-        for n, v in ent.items():
-            zo.writestr(n, v)
-    return b.getvalue()
-
-
 def t_m4e():
     """(M4e review) A game-art build lists portrait.dds only when its rebuild record says it is the author's, and with
-    no rebuild record shares neither portrait nor sprites; export leaves out (with a note) a game-art build that fails
-    check_rebuild. A package store whose own.json can't be read keeps its sprites/ and portrait.dds out of a .hodchapter.
-    A crafted share pack with a clone and an own enemy under one game name writes only the clone's; a pack's
-    portrait.dds that is not a 384x272 32-bit portrait is left out with a note (the build comes in without one)."""
+    no rebuild record neither portrait nor sprites. A package store whose own.json can't be read keeps its sprites/ and
+    portrait.dds out of a .hodchapter. A portrait.dds must be a 384x272 32-bit portrait."""
     from PIL import Image
     from . import m3, ownedit, ownkind, records
     from .. import customenemies as ce, enemylib, sharepack
@@ -1398,8 +1382,7 @@ def t_m4e():
            "soul_chance": 0, "resist": [0] * 11}
     try:
         _fake_zombi(tmp)
-        with open(m3.LEVEL, encoding="utf-8") as f:
-            level = json.load(f)
+        level = m3.level()
         # 1. listed_files: a game-art build's portrait only when the rebuild record says "author"
         name = names[0]
         ib = enemylib.free_slot(library.CONTENT)
@@ -1423,26 +1406,6 @@ def t_m4e():
         assert "portrait.dds" not in lb and not any(r.startswith(("sprites/", "source/")) for r in lb), lb
         assert "portrait.dds" not in ownkind.listed_files(dict(info, rebuild="junk"))
         out.append("game art: portrait listed only for an author's rebuild record; none without a record")
-        # ... and export leaves out a game-art build that fails check_rebuild, with a note
-        _fake_modules(name, ib, info["sha256"][name + ".xex"], store)
-        entry, _ = enemylib.to_level(e)
-        pname = "zz_m4e_tmp"
-        with open(os.path.join(sharepack.PROJECTS, pname + ".json"), "w", encoding="utf-8") as f:
-            json.dump(dict(level, name=pname, custom_enemies=[dict(entry, id="gamer")]), f)
-        made_projects.append(pname)
-        pic = os.path.join(sd, "source", "zqsea_mine.png")
-        os.rename(pic, pic + ".away")
-        try:
-            notes = []
-            zn = _zip_names(sharepack.export(pname, os.path.join(tmp, "e1.hodlevel.zip"), notes=notes))
-        finally:
-            os.rename(pic + ".away", pic)
-        assert not any(n.startswith("enemymods/%s/own/" % name) for n in zn), zn
-        assert any("Gamer's build was left out" in n and "missing" in n for n in notes), notes
-        notes = []
-        zn = _zip_names(sharepack.export(pname, os.path.join(tmp, "e1b.hodlevel.zip"), notes=notes))
-        assert "enemymods/%s/own/own.json" % name in zn and not notes, (zn, notes)
-        out.append("export: a game-art build failing check_rebuild left out with a note")
         # 2. unshared: a store whose own.json can't be read keeps its sprites/ and portrait.dds out
         pk = os.path.join(tmp, "pkg")
         d = os.path.join(pk, *ownkind.STAGE_DIR.split("/"), "dll_broke")
@@ -1454,60 +1417,20 @@ def t_m4e():
         pre = ownkind.STAGE_DIR + "/dll_broke/"
         assert un == {pre + "sprites/p_x.opd", pre + "portrait.dds"}, un
         out.append("unshared: an unreadable own.json keeps sprites/ and portrait.dds out")
-        # 6. a share pack's portrait.dds must be a real portrait (a plain own enemy's build carries it)
+        # 6. what a real portrait is
         n2 = names[1]
         ib2 = enemylib.free_slot(library.CONTENT)
         e2 = enemylib.save(dict(rec, id=ids[1], name="Plain", ai=m3.AI, own=snort_own(assets, name=n2, stem=ids[1], image_base=ib2)))
         ownedit.build(e2, profiles=(), assets=assets, log=lambda m: None)
-        sd2 = ownkind.store(n2)
-        good = open(os.path.join(sd2, "portrait.dds"), "rb").read()
+        good = open(os.path.join(ownkind.store(n2), "portrait.dds"), "rb").read()
         assert records.portrait_dds_ok(good)
         assert not any(records.portrait_dds_ok(b) for b in (b"", b"DDS ", good[:-1], good + b"x", b"XXXX" + good[4:],
                                                              good[:12] + b"\x11\x01" + good[14:]))
-        _fake_modules(n2, ib2, ownkind.read_store(sd2)["sha256"][n2 + ".xex"], store)
-        entry2, _ = enemylib.to_level(e2)
-        pname2 = "zz_m4e_tmp2"
-        with open(os.path.join(sharepack.PROJECTS, pname2 + ".json"), "w", encoding="utf-8") as f:
-            json.dump(dict(level, name=pname2, custom_enemies=[dict(entry2, id="plain")]), f)
-        made_projects.append(pname2)
-        data2 = open(sharepack.export(pname2, os.path.join(tmp, "e2.hodlevel.zip")), "rb").read()
-        pre2 = "enemymods/%s/own/" % n2
-        bad_dds = b"DDS " + b"\0" * 200
-
-        def bad_portrait(ent):
-            ent[pre2 + "portrait.dds"] = bad_dds
-            oj = json.loads(ent[pre2 + "own.json"])
-            oj["portrait_sha256"] = hashlib.sha256(bad_dds).hexdigest()
-            ent[pre2 + "own.json"] = json.dumps(oj).encode()
-        shutil.rmtree(os.path.join(store, n2))
-        res = sharepack.import_pack(_rezip(data2, bad_portrait), allow_native=True)
-        made_projects.append(res["project"])
-        assert any("Plain's bestiary picture" in x for x in res["skipped"]), res
-        assert os.path.isdir(sd2) and not os.path.exists(os.path.join(sd2, "portrait.dds")), os.listdir(sd2)
-        i2 = ownkind.read_store(sd2)
-        assert "portrait" not in i2 and "portrait_sha256" not in i2 and ownkind.portrait_ok(sd2, i2)
-        shutil.rmtree(os.path.join(store, n2))
-        res = sharepack.import_pack(data2, allow_native=True)   # (the real one comes in whole)
-        made_projects.append(res["project"])
-        assert open(os.path.join(sd2, "portrait.dds"), "rb").read() == good and not any("bestiary" in x for x in res["skipped"]), res
-        out.append("share pack: a bad portrait.dds left out with a note; a real one installed")
-        # 3. a crafted pack with a clone and an own enemy under one game name: the own build is skipped
-        def add_clone(ent):
-            pj = json.loads(ent["project.json"])
-            pj["custom_enemies"].append({"id": "twin", "name": "Twin", "base": "Zombie",
-                                         "clone": {"name": n2, "image_base": "0x%08X" % ib2}})
-            ent["project.json"] = json.dumps(pj).encode()
-        shutil.rmtree(os.path.join(store, n2))
-        res = sharepack.import_pack(_rezip(data2, add_clone), allow_native=True)
-        made_projects.append(res["project"])
-        assert any("also a cloned enemy's in this pack" in x for x in res["skipped"]), res
-        assert not os.path.exists(os.path.join(store, n2, "own")), os.listdir(os.path.join(store, n2))
-        out.append("crafted pack: clone + own under one game name writes only the clone's")
     finally:
         enemylib.LIB, enemylib.ASSETS, ce.basegame_art_dir = old_lib, old_assets, old_dir
         for n in names:
             shutil.rmtree(os.path.join(store, n), ignore_errors=True)
-            for prof in ("dojutsu", "wrexxial", "xex"):
+            for prof in ("dojutsu", "harmonyrecomp", "xex"):
                 shutil.rmtree(os.path.join(library.ROOT, "work", "enemy_modules", prof, n), ignore_errors=True)
         for pn in made_projects:
             try:
@@ -1520,7 +1443,7 @@ def t_m4e():
     return "; ".join(out) + "; test enemies removed"
 
 
-TESTS = ["m4model", "m4sheet", "m4snort", "m4package", "m4gameart", "m4colours", "m4review", "m4loop", "m4flow", "m4start",
+TESTS = ["m4model", "m4sheet", "m4snort", "m4package", "m4gameart", "m4colours", "m4review", "m4loop", "m4flow", "m4start", "m4store",
          "m4share", "m4d", "m4e"]
 
 

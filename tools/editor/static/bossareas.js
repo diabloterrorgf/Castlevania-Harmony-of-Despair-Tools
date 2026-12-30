@@ -132,7 +132,7 @@ function bossAiAll() {
   if (!S.project) return [];
   const out = [];
   place().enemies.forEach((e, i) => {
-    const a = bossAiAreas(e.name, e.x >> 1, e.y & 0x3FFF);
+    const a = bossAiAreas(e.name, xPx(e.x), Y(e.y));
     if (a) out.push(Object.assign(a, { i, name: e.name }));
   });
   return out;

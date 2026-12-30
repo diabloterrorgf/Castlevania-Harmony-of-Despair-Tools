@@ -70,7 +70,7 @@ def manifest():
                    "WebAssembly function makes at the start. Never ship.",
         "author": "HoD Map Editor", "online": "safe", "needs": ["behaviour"],
         "behaviour": {
-            "api": 1, "families": ["wrexxial"],
+            "api": 1, "families": ["harmonyrecomp"],
             "scripts": [{"id": "cellheight", "wasm": WASM_NAME}],
             "pure": [{"id": "step", "script": "cellheight", "export": "step", "kind": "cell_height"},
                      {"id": "toolow", "script": "cellheight", "export": "toolow", "kind": "cell_height"}],
@@ -93,7 +93,7 @@ def build_mod(raw):
             z.writestr(n, files[n])
     data = buf.getvalue()
     hodmod.Patch(data)   # (the Mod Loader's manifest check)
-    blk = behaviourmod.parse_block(m["behaviour"], set(files), ["wrexxial"])
+    blk = behaviourmod.parse_block(m["behaviour"], set(files), ["harmonyrecomp"])
     behaviourmod.check_files(blk, files)
     k = kinds.parse_block(m["behaviour"])
     got = {s["id"]: s for s in k["collision_shapes"]}

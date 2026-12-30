@@ -4,7 +4,7 @@
   "title": "Peeping Eye",
   "summary": [
     "Usually starts resting with its eye shut; its placement's \"Start\" 2 makes it drift about from the start instead.",
-    "Wakes when a player it can see comes within 150 px across and up or down.",
+    "Wakes when a player in its own room comes within 150 px across and up or down, a wall between them or not.",
     "Opens up with a short animation, then lifts off.",
     "Awake it flies freely through walls and floors: its course bends slowly toward the player while its speed pulses between 40 and 60 px/s.",
     "Blinks now and then at random while flying.",
@@ -17,7 +17,7 @@
     },
     {
       "name": "rest (1)",
-      "what": "animation 0, still; a player within 150 px each way with no wall between them wakes it: animation 4 (its parts 5) until it ends, then flight"
+      "what": "animation 0, still; a player in its room within 150 px each way wakes it: animation 4 (its parts 5) until it ends, then flight"
     },
     {
       "name": "wander (2)",
@@ -32,7 +32,7 @@
       "what": "animation 4, fades out over about half a second, then removed"
     }
   ],
-  "script": "# Peeping Eye (eye): its think is sub_822CC4A8, its state +0xF3A4 (0 start, 1 rest, 2 wander, 3 fly, 5 dying);\n# docs/research/ai_copies/eye.md. Its flight (vt+0xB8 sub_822CE178): its velocity turns toward the target point by\n# 0.8 px/s each frame on each axis and is rescaled to a speed that pulses between 40 and 60 px/s (90 px/s each second).\nstate start:                    # state 0 (0x822CD528): its placement's \"Start\" (0 / 1 rest, 2 wanders from the start)\n    heading = random(0, 180)    # (its random heading, 0..pi)\n    spd = 40\n    rate = 90\n    if placement(1) == 2:\n        goto wander\n    goto rest\n\nstate rest:                     # state 1: animation 0 looped, still; wakes at a player within 150 px each way it sees\n    move stop\n    anim 0\n    goto resting\n\nstate resting:\n    if players > 0 and abs(dx(player)) < 150 and abs(dy(player)) < 150 and sees_player:\n        goto wake\n\nstate wake:                     # opens (animation 4 on its body, its parts play 5), then flies\n    anim 4\n    wait 0.1\n    goto opening\n\nstate opening:\n    if anim_done:               # 0x822CD0BC: until animation 4 has played through\n        goto fly\n\nstate wander:                   # state 2 (sub_822CE5B0): drifts on its random heading; the same wake test\n    gravity off\n    v_x = cos(heading) * spd\n    v_y = sin(heading) * spd\n    velocity v_x / 60, v_y / 60\n    if players > 0 and abs(dx(player)) < 150 and abs(dy(player)) < 150 and sees_player:\n        anim 4\n        goto fly\n\nstate fly:                      # state 3 entry (0x822CCACC): collision and gravity off: it flies through walls\n    gravity off\n    walls off\n    anim 4                      # animation 4, looped, in flight\n    goto chase\n\nstate chase:                    # state 3: its flight toward the player's point\n    if spd >= 60:             # its speed pulses: down 90 px/s each second from 60, up again from 40\n        rate = -90\n    elif spd <= 40:\n        rate = 90\n    spd = spd + rate * frame_time\n    v_x = vx * 60\n    v_y = vy * 60\n    if dx(player) > 0:          # 0.8 px/s a frame on each axis toward the point\n        v_x = v_x + 48 * frame_time\n    elif dx(player) < 0:\n        v_x = v_x - 48 * frame_time\n    if dy(player) > 0:\n        v_y = v_y + 48 * frame_time\n    elif dy(player) < 0:\n        v_y = v_y - 48 * frame_time\n    s = sqrt(v_x * v_x + v_y * v_y)\n    if s < 0.001:\n        v_x = 1\n        s = 1\n    velocity v_x / s * spd / 60, v_y / s * spd / 60\n",
+  "script": "# Peeping Eye (eye): its think is sub_822CC4A8, its state +0xF3A4 (0 start, 1 rest, 2 wander, 3 fly, 5 dying);\n# docs/research/ai_copies/eye.md. Its flight (vt+0xB8 sub_822CE178): its velocity turns toward the target point by\n# 0.8 px/s each frame on each axis and is rescaled to a speed that pulses between 40 and 60 px/s (90 px/s each second).\nstate start:                    # state 0 (0x822CD528): its placement's \"Start\" (0 / 1 rest, 2 wanders from the start)\n    heading = random(0, 180)    # (its random heading, 0..pi)\n    spd = 40\n    rate = 90\n    if placement(1) == 2:\n        goto wander\n    goto rest\n\nstate rest:                     # state 1: animation 0 looped, still; wakes at a player in its room within 150 px each way\n    move stop\n    anim 0\n    goto resting\n\nstate resting:\n    if players > 0 and abs(dx(player)) < 150 and abs(dy(player)) < 150 and room(player) == room:\n        goto wake\n\nstate wake:                     # opens (animation 4 on its body, its parts play 5), then flies\n    anim 4\n    wait 0.1\n    goto opening\n\nstate opening:\n    if anim_done:               # 0x822CD0BC: until animation 4 has played through\n        goto fly\n\nstate wander:                   # state 2 (sub_822CE5B0): drifts on its random heading; the same wake test\n    gravity off\n    v_x = cos(heading) * spd\n    v_y = sin(heading) * spd\n    velocity v_x / 60, v_y / 60\n    if players > 0 and abs(dx(player)) < 150 and abs(dy(player)) < 150 and room(player) == room:\n        anim 4\n        goto fly\n\nstate fly:                      # state 3 entry (0x822CCACC): collision and gravity off: it flies through walls\n    gravity off\n    walls off\n    anim 4                      # animation 4, looped, in flight\n    goto chase\n\nstate chase:                    # state 3: its flight toward the player's point\n    if spd >= 60:             # its speed pulses: down 90 px/s each second from 60, up again from 40\n        rate = -90\n    elif spd <= 40:\n        rate = 90\n    spd = spd + rate * frame_time\n    v_x = vx * 60\n    v_y = vy * 60\n    if dx(player) > 0:          # 0.8 px/s a frame on each axis toward the point\n        v_x = v_x + 48 * frame_time\n    elif dx(player) < 0:\n        v_x = v_x - 48 * frame_time\n    if dy(player) > 0:\n        v_y = v_y + 48 * frame_time\n    elif dy(player) < 0:\n        v_y = v_y - 48 * frame_time\n    s = sqrt(v_x * v_x + v_y * v_y)\n    if s < 0.001:\n        v_x = 1\n        s = 1\n    velocity v_x / s * spd / 60, v_y / s * spd / 60\n",
   "fidelity": "close",
   "not_expressible": [
     "Its blinking and its chained parts' movement are its own code's: the copy runs beside its own AI, which plays them.",
@@ -40,7 +40,7 @@
     "Its placement's \"Start\" 1 sets a flag of its own (\"drops when woken\" in the level editor) whose effect was not traced; the copy rests as with 0."
   ],
   "sources": [
-    "docs/research/ai_copies/eye.md (2026-11-29: placement, the flight sub_822CE178, the sight test)",
+    "docs/research/ai_copies/eye.md (2026-11-29: placement, the flight sub_822CE178, the wake test)",
     "0x822CC4A8 think: state switch on +0xF3A4, sub-state +0xF420",
     "0x822CD528 state 0: placement byte +0xF42C, random heading (sub_825C0958 0..pi, 1.5..3.5)",
     "0x822CCFF8 state 1: rest (animation 0), wake check 0x822CD2E4 (sub_8224EEB8, box -150..150), wake 0x822CD304..0x822CD480 (animations 5 and 4), 0x822CD0BC wait, 0x822CD01C to state 3",

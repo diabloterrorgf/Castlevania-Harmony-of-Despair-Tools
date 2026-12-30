@@ -40,6 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
+from hodlib import gamefiles  # noqa: E402
 
 SEAT = 13
 BUILT = 17
@@ -55,7 +56,11 @@ MODS = {
               "name": "Host Test 13", "title": "Simon",
               "weapon": 0x93,   # (147: no official, pinned or item-slots index; Nathan's 0x91-0x92, Shield Rod's 0xA0)
               "text": {"en": ["Host Whip", "Simon's whip, borrowed by the\nseat test character."]},
+              # (each body's pages and palette go beside it: their names are made the character's own at each start)
               "stand_ins": {"dlc:15/data/opd/player/simon/p_simon.opd": "data/opd/player/chost/p_body.opd",
+                            "dlc:15/data/opd/player/simon/c_simon.col": "data/opd/player/chost/c_simon.col",
+                            "dlc:15/data/opd/player/simon/f_simon00.csr": "data/opd/player/chost/f_simon00.csr",
+                            "dlc:15/data/opd/player/simon/f_simon01.csr": "data/opd/player/chost/f_simon01.csr",
                             "dlc:15/data/sound/VX_CIMON.xsb": "data/sound/VX_CH.xsb",
                             "dlc:15/data/sound/VX_CIMON.xwb": "data/sound/VX_CH.xwb",
                             "dlc:15/data/sound/VXJ_CIMON.xsb": "data/sound/VXJ_CH.xsb",
@@ -67,11 +72,14 @@ MODS = {
              "name": "Soma Host Test 13", "title": "Soma",
              "weapon": 0x94,   # (148: as Simon's, and another one, so both test mods can be on together)
              "text": None,     # (the template's: weapon 5's name and description in the base game's text)
-             "stand_ins": {"data/opd/player/soma/p_soma.opd": "data/opd/player/ch/p_body.opd",
-                           "data/sound/VX_SOMA.xsb": "data/sound/VX_CH.xsb",
-                           "data/sound/VX_SOMA.xwb": "data/sound/VX_CH.xwb",
-                           "data/sound/VXJ_SOMA.xsb": "data/sound/VXJ_CH.xsb",
-                           "data/sound/VXJ_SOMA.xwb": "data/sound/VXJ_CH.xwb"},
+             "stand_ins": dict({"data/opd/player/soma/p_soma.opd": "data/opd/player/ch/p_body.opd",
+                                "data/opd/player/soma/c_soma.col": "data/opd/player/ch/c_soma.col",
+                                "data/sound/VX_SOMA.xsb": "data/sound/VX_CH.xsb",
+                                "data/sound/VX_SOMA.xwb": "data/sound/VX_CH.xwb",
+                                "data/sound/VXJ_SOMA.xsb": "data/sound/VXJ_CH.xsb",
+                                "data/sound/VXJ_SOMA.xwb": "data/sound/VXJ_CH.xwb"},
+                               **{"data/opd/player/soma/f_soma%02x.csr" % k: "data/opd/player/ch/f_soma%02x.csr" % k
+                                  for k in range(0x37)}),
              "needs_text": "the base game's Soma files are needed"},
     "yoko": {"id": "charhost-yoko13", "uuids": ("7c1e5a40-13c8-4d2e-9b0a-5f3e2d1ce513",
                                                 "7c1e5a40-13c8-4d2e-9b0a-5f3e2d1ce613",
@@ -281,7 +289,7 @@ def manifest(script=True, template="simon", read=None, native_off=()):
     overlays' pins (equipment.bits_overlays); None leaves the overlays out (a manifest for the structure only).
     native_off: the template's native_off groups to list in the host entry (the behaviour block's check refuses
     others)."""
-    import make_hodmods   # (the Wrexxial v0.6.0 builds the HoD proxy runs behaviour mods on)
+    import make_hodmods   # (the HarmonyRecomp v0.6.0 builds the HoD proxy runs behaviour mods on)
     from charhost import equipment, template as T
     spec = MODS[template]
     mod_uuid, char_uuid, pkg_uuid = spec["uuids"]
@@ -302,12 +310,12 @@ def manifest(script=True, template="simon", read=None, native_off=()):
                     "stand-in art and voice from your own %s files, and %s's starting weapon. For testing only." % (
                         spec["title"], spec["title"], spec["title"]),
          "author": "HoD Map Editor", "needs": ["packages", "behaviour", "file-overlay", "table-edit"],
-         "builds": [{"name": n, "family": "wrexxial", "tested": False}
-                    for n in (make_hodmods.WREXXIAL_060, make_hodmods.WREXXIAL_060_SETUP)],
+         "builds": [{"name": n, "family": "harmonyrecomp", "tested": False}
+                    for n in (make_hodmods.V060, make_hodmods.V060_SETUP)],
          "characters": [{"uuid": char_uuid, "name": spec["name"], "seat": SEAT, "package": "test13", "def": DEF}],
          "packages": [{"id": "test13", "uuid": pkg_uuid, "title": spec["name"], "built_package": BUILT,
                        "seat_names": True, "make": make}],
-         "behaviour": {"api": 1, "scripts": [{"id": "test13", "lua": SCRIPT}], "families": ["wrexxial"],
+         "behaviour": {"api": 1, "scripts": [{"id": "test13", "lua": SCRIPT}], "families": ["harmonyrecomp"],
                        "characters": {"test13": {"character": char_uuid, "host": template, "scripts": ["test13"]}}}}
     if native_off:
         m["behaviour"]["characters"]["test13"]["native_off"] = native_off
@@ -333,7 +341,7 @@ def build(exe, script=True, template="simon", native_off=()):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--template", choices=sorted(MODS), default="simon")
-    ap.add_argument("--exe", default=os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe"))
+    ap.add_argument("--exe", default=gamefiles.EXE)
     ap.add_argument("--out", default=None, help="default work/charhost/<mod id>.hodmod")
     ap.add_argument("--no-script", action="store_true", help="the script does nothing at all")
     ap.add_argument("--native-off", default="", metavar="GROUP,...",

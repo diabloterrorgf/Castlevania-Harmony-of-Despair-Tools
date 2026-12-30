@@ -19,7 +19,7 @@ check_one() is called by movelib.check; host_borrow() and motions() by movelib.m
 #  into its crouch or walk at once. Game checks 2026-12-05: Yoko's 23 on Down+Jump left after 12 ms, Axe Armor's 23 on
 #  forward tapped twice after 11-20 ms; Up+X and RB play)
 TRIGGERS = ("up-x", "rb")
-MAX_BORROWS = 4                                          # (bh_mod.h kMaxCharBorrows)
+MAX_BORROWS = 16                                         # (bh_mod.h kMaxCharBorrows)
 CTRL_STATES = (0x5C, 0x134)                              # (the state slots: no field there; bh_character_api.h)
 CTRL_STATE_WORDS = (556, 596)                            # (the state machine's words: no field there either)
 

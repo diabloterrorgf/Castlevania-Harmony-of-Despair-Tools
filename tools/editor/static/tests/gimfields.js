@@ -361,7 +361,31 @@
       list.length = n0;
       return +((t.match(/(\d+) mimics/) || [])[1] || 0);
     };
+    const was = { max: S.index.enemy_list_max, room: S.index.enemy_room_mib, grows: S.index.object_memory_grows,
+                  agreed: S.index.enemy_count_agreed };
+    S.index.enemy_list_max = ENEMY_LIST_MAX; S.index.enemy_room_mib = 0; S.index.enemy_count_agreed = false;   // (whatever game the tools are set to)
     const six = mimics(6), four = mimics(4);
+    // ---- an OpenHoD build that makes enemies while there is room: the count matters online only, the memory mod never
+    const crowd = (n) => {
+      const en = place().enemies, n0 = en.length;
+      for (let k = 0; k < n; k++) en.push({ name: 'zombie', x: 1200, y: 640, flags: 0, params: '' });
+      const t = stageLimits(S.project).filter((s) => /enemy slots|object memory|its objects/.test(s));
+      en.length = n0;
+      return t;
+    };
+    S.index.object_memory_grows = false;
+    const old = crowd(600);
+    ok('600 enemies, the limit holds: solo and co-op are told', old.some((s) => /mode needs \d+ enemy slots.* keeps 201 and silently/.test(s)), old);
+    S.index.enemy_list_max = 501; S.index.enemy_room_mib = 1008; S.index.object_memory_grows = true;
+    const now = crowd(600);
+    ok('made by room: only online has the limit', now.length > 0 && now.every((s) => /\(co-op\) needs .* online .* keeps 501/.test(s)), now);
+    ok('made by room: the online limit is an error as before', now.every((s) => /drops the rest/.test(s)), now);
+    ok('made by room: 300 enemies are no matter', crowd(300).length === 0, crowd(300));
+    S.index.enemy_count_agreed = true;
+    ok('the PCs settle the number online: 600 enemies are no matter there either', crowd(600).length === 0, crowd(600));
+    const many = crowd(30000);
+    ok('made by room: more than the memory ever holds is said', many.some((s) => /mode: its objects need about \d+ MiB, more than the 1008 MiB/.test(s)), many);
+    S.index.enemy_list_max = was.max; S.index.enemy_room_mib = was.room; S.index.object_memory_grows = was.grows; S.index.enemy_count_agreed = was.agreed;
     ok('enemy slots: style 6 chests count as mimics, style 4 (boss chest) does not', six >= ENEMY_LIST_MAX + 5 && four < ENEMY_LIST_MAX, [six, four]);
 
     // ---- DLC bosses built for one address: Origins' Dracula clashes with Legion; two Draculas are fine
@@ -372,7 +396,12 @@
       en.length = n0;
       return /same address/.test(t);
     };
+    const lib = CE.lib;
+    CE.lib = { ...(lib || {}), big_bosses: false };
     ok('DLC bosses: Dracula and Legion clash, two Draculas do not', clash('DLL_FcDracula', 'DLL_Region') && !clash('DLL_FcDracula', 'DLL_FcDracula'));
+    CE.lib = { ...(lib || {}), big_bosses: true };
+    ok('DLC bosses: together on a game that moves the second', !clash('DLL_FcDracula', 'DLL_Region'));
+    CE.lib = lib;
   } catch (e) {
     ok('no exception', false, e.stack || String(e));
   } finally {

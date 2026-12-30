@@ -1,51 +1,67 @@
 # Script and loader features: short examples
 
-Short, copyable examples of the engine and loader features added 2026-12-01 to 2026-12-03. They
-are **not finished mods**: each is the smallest script or manifest that shows the call, with comments on where it goes
-and what to watch for. Everything marked "after 0.6.1" needs a HoD proxy and tools newer than 0.6.1-SUPERALPHA.
-**None of it has been tried in the game yet** (the engine checks listed in the spec are still owed).
+Short, copyable examples of what a mod can do. They are **not finished mods**: each is the smallest script or manifest that
+shows one thing, with comments on where it goes and what to watch for. Most have not been tried in the game themselves.
 
-Scripts are Lua (`main.lua`, as `files/behaviour/main.lua` in a `.hodmod`); the matching `hodmod.json` beside each is a
-working manifest. Rules for every key: `docs/HODMOD_REFERENCE_FOR_AI.md`; every call:
-`docs/research/behaviour_api/BEHAVIOUR_API_SPEC.md`.
+**They are format 2 mods and run on OpenHoD**: items, characters and enemies have names, never numbers. `hodmod.json` is a
+working manifest, `main.lua` its script (`files/behaviour/main.lua` in the `.hodmod`), `tests/` what `hodtools test` plays. Three
+examples at the end stay format 1, because they are about something format 2 doesn't have.
 
-| Example | What it shows | Added in |
-| --- | --- | --- |
-| [`chest_remove/`](chest_remove/hodmod.json) | `chest-items` recipe `remove`: take game items out of a chest | 5ffe649 |
-| [`item_max_index/`](item_max_index/hodmod.json) | `item_slots` `max_index`: pin an item below an index the game code gates on | 5ffe649 |
-| [`attack_cancel/`](attack_cancel/main.lua) | `attack` answer `cancel`, `hurt`'s `by` for native sub-weapons | 75082ee |
-| [`camera_view/`](camera_view/main.lua) | `hod.camera()`: this machine's view in stage pixels | 75082ee |
-| [`debug_tools/`](debug_tools/main.lua) | Debug mode's draws `hod.debug.box` / `text` / `line` / `point` / `watch`, log levels and the tick / player columns (Mod Loader: Debug on, then Mod log…) | follow-up B |
-| [`input_tools/`](input_tools/main.lua) | `hod.input.hold_for` (the jump-kick input-order fix: Down a read after Jump in the air), `hod.input.history`, `hod.input.inject` and `hod.trace` into the mod log | follow-up B |
-| [`offline_test/`](offline_test/main.lua) | `hodtools test`: a mod's scripts run offline against its `tests/*.json` (no game), and `hod.debug.record` in debug mode for a recording that `hodtools test --from-log` turns into a test | follow-up B |
-| [`debug_inspect/`](debug_inspect/main.lua) | `hod.debug.fields`, `hod.debug.hooks`, `hod.debug.stats`, `hod.debug.mark` / `hod.debug.measure` and `hod.debug.net` (Debug option on for the last three), with an offline test | follow-up B |
-| [`solid_cells/`](solid_cells/main.lua) | `hod.solid_box`, `hod.solid_clear`, `hod.cell`: script-made terrain | 6714b5a |
-| [`equip_moves/`](equip_moves/main.lua) | `hod.modifier` stats `jump`, `air_jumps`, `backdash`, `kick`, kept across stages with an `after_update` sync | dce38b8 |
-| [`fused_ring/`](fused_ring/main.lua) | `hod.modifier` stat `ability.<name>`: one ring with the game's Thief Ring and Master Ring abilities, stacking with worn rings (spec "Equipment abilities"; proxy after 0.7.0) | 2026-12-04 |
-| [`venom_ring/`](venom_ring/main.lua) | `hod.attack_rule` `add_elements = {"poison"}` (enemies poisoned by the game's own rules) and `hod.add_status` (the wearer cursed now and then; spec "Statuses inflicted"; proxy after 0.7.0) | 2026-12-04 |
-| [`../lua/thrown_subweapon/`](../lua/thrown_subweapon/README.md) | `cast_fire` event and `hod.claim_skill{kind = "subweapon"}`: a thrown sub-weapon as a Lua actor, the worked example from before | 30b0664 |
-| [`hodtools_check/`](hodtools_check/README.md) | `hodtools check` / `build-hashes` and a script that checks every example here (request 6) | 5ffe649 |
-| [`held_spin/`](held_spin/hodmod.json) | `held` rules and looping `motions` on a host character: hold-to-spin whip, kept on remote copies (request 7c) | 3f80a47 |
-| [`late_art/`](late_art/main.lua) | draw a script sprite only when `hod.sprite_ready`: art that loads late (request 8) | ca031e2 |
-| [`code_patch_module_func/`](code_patch_module_func/hodmod.json) | a `host-module-func` write that finds a leaf function, and Glyphs v9's Shanoa weapon gate (items A and C) | 5ec8b1b, eb31ef3 |
-| [`builtin_update/`](builtin_update/hodmod.json) | Add takes a higher version of a built-in mod (item B) | cc9f4da |
-| [`pc98_rusty_art/`](pc98_rusty_art/hodmod.json) | the `pc98-hdi` resources block and a `pc98-tbl` `rom-sprite` recipe (item F) | c7f9860 |
-| [`rks_art/`](rks_art/hodmod.json), [`rksf_art/`](rksf_art/hodmod.json), [`rks_icons/`](rks_icons/hodmod.json) | the `dxlib-game` resources block (an installed Rosenkreuzstilette or Freudenstachel), a `dxlib-cells` `rom-sprite` recipe (Spiritia, Grolla) and `rom-icon` from both games (`ROM_ART_RECIPES.md` 15) | 2026-12-05 |
-| [`luna_art/`](luna_art/hodmod.json), [`gestalt_art/`](gestalt_art/hodmod.json), [`pc_icons/`](pc_icons/hodmod.json) | the `pc-game` resources block (an installed Touhou Luna Nights or Gestalt: Steam & Cinder), a `pc-frames` `rom-sprite` recipe (Sakuya, Aletheia) and `rom-icon` from both games (`ROM_ART_RECIPES.md` 16) | 2026-12-05 |
-| [`lamulana2_art/`](lamulana2_art/hodmod.json), [`lamulana2_icons/`](lamulana2_icons/hodmod.json) | the `pc-game` resources block for an installed La-Mulana 2 (Unity 2017.2), a `pc-frames` `rom-sprite` recipe (Lumisa: a set of Sprite Atlas sprites, `.../sprites/p/a2495e0f`), a `pc-wav` `rom-sound` bank (her voice) and `rom-icon` (the Leather Whip) (`ROM_ART_RECIPES.md` 16.3, 18.6) | 2026-12-06 |
-| [`csplus_art/`](csplus_art/hodmod.json), [`lamulana_art/`](lamulana_art/hodmod.json), [`csplus_lamulana_icons/`](csplus_lamulana_icons/hodmod.json) | the `png-game` resources block (an installed Cave Story+ or La-Mulana), a `png-sheet` `rom-sprite` recipe (Quote by cells, Lemeza by a `.mdd`'s rects) and `rom-icon` from both games (`ROM_ART_RECIPES.md` 18) | 2026-12-05 |
-| [`oos_art/`](oos_art/hodmod.json), [`oos_icons/`](oos_icons/hodmod.json) | the `j2me-jar` resources block (the player's own Castlevania: Order of Shadows `.jar`, either build, or the `.zip` of both), a `j2me-frames` `rom-sprite` recipe (Desmond), a `j2me-midi` `rom-sound` bank and `rom-icon` (`ROM_ART_RECIPES.md` 22) | 2026-12-05 |
-| [`cotm_art/`](cotm_art/hodmod.json), [`cotm2_art/`](cotm2_art/hodmod.json), [`cotm_icons/`](cotm_icons/hodmod.json) | the `inti-game` resources block (an installed Bloodstained: Curse of the Moon or Curse of the Moon 2), an `inti-osb` `rom-sprite` recipe (Zangetsu, Dominique) and `rom-icon` from both games (`ROM_ART_RECIPES.md` 17) | 2026-12-05 |
+To start your own mod: `hodtools new <kind> <name>`, then copy what you need from here. Every key:
+`docs/HODMOD_REFERENCE_FOR_AI.md` 2A. Every script call: `docs/research/behaviour_api/BEHAVIOUR_API_SPEC.md`. An older mod with
+numbers: `hodtools modernize <file or folder>` writes it again as format 2 and lists what is left to change.
 
-Two of these are read-only: code patches are built-in only (`code_patch_module_func`), and `builtin_update` only works
-real character also needs its art, portrait and text (`tools/charhost/make_test_character.py` makes a whole one).
+| Example | What it shows |
+| --- | --- |
+| [`chest_remove/`](chest_remove/hodmod.json) | `loot.chests`: put an item in one of the game's chests, and `remove`: take one out |
+| [`attack_cancel/`](attack_cancel/main.lua) | `attack` answer `cancel`, `hurt`'s `by` for native sub-weapons |
+| [`camera_view/`](camera_view/main.lua) | `hod.camera()`: this machine's view in stage pixels |
+| [`solid_cells/`](solid_cells/main.lua) | `hod.solid_box`, `hod.solid_clear`, `hod.cell`: script-made terrain |
+| [`equip_moves/`](equip_moves/main.lua) | an item that changes how its wearer moves: `hod.modifier` stats `jump`, `air_jumps`, `backdash`, `kick`, kept across stages with an `after_update` check |
+| [`fused_ring/`](fused_ring/main.lua) | `hod.modifier` stat `ability.<name>`: one ring with the game's Thief Ring and Master Ring abilities, stacking with worn rings |
+| [`venom_ring/`](venom_ring/main.lua) | `hod.attack_rule` `add_elements = {"poison"}` (enemies poisoned by the game's own rules) and `hod.add_status` (the wearer cursed now and then) |
+| [`../lua/thrown_subweapon/`](../lua/thrown_subweapon/README.md) | a new sub-weapon whose throw is a script: `hod.claim_skill`, the `cast_fire` event, `hod.strike` and `hod.draw` |
+| [`enemy_grab/`](enemy_grab/main.lua) | OpenHoD only: `hod.enemy_info`, `hod.grab`, `hod.throw`, `hod.release`, `hod.held` and the events `throw_hit` and `grab_end`: land on an enemy, ride it, throw it (spec v0.77); `hod.things`: lift a candle and throw it (v0.80) |
+| [`held_spin/`](held_spin/hodmod.json) | a new character on Simon: `held` rules and looping `motions` make a hold-to-spin whip, kept on remote copies; its portrait and HUD head |
+| [`input_tools/`](input_tools/main.lua) | `hod.input.hold_for` (the jump-kick input-order fix: Down a read after Jump in the air), `hod.input.history`, `hod.input.inject` and `hod.trace` into the mod log |
+| [`late_art/`](late_art/main.lua) | draw a sprite only when `hod.sprite_ready`: art that loads late |
+| [`debug_tools/`](debug_tools/main.lua) | Debug mode's draws `hod.debug.box` / `text` / `line` / `point` / `watch`, log levels and the tick / player columns (Mod Loader: Debug on, then Mod log…) |
+| [`debug_inspect/`](debug_inspect/main.lua) | `hod.debug.fields`, `hod.debug.hooks`, `hod.debug.stats`, `hod.debug.mark` / `hod.debug.measure` and `hod.debug.net` (Debug option on for the last three), with an offline test |
+| [`offline_test/`](offline_test/main.lua) | `hodtools test`: a mod's scripts run offline against its `tests/*.json` (no game), and `hod.debug.record` in debug mode for a recording that `hodtools test --from-log` turns into a test |
+| [`hodtools_check/`](hodtools_check/README.md) | `hodtools check` / `build-hashes` and a script that checks every example here |
+
+**Art from other games.** The player takes the files from their own copy; nothing of the other game is in the mod.
+
+| Example | What it shows |
+| --- | --- |
+| [`csplus_art/`](csplus_art/hodmod.json), [`lamulana_art/`](lamulana_art/hodmod.json) | Cave Story+ and La-Mulana (Steam): the `png-game` source and a `rom-sprite` recipe that reads a picture sheet, by cells (Quote) or by a `.mdd` file's rects (Lemeza) |
+| [`rks_art/`](rks_art/hodmod.json), [`rksf_art/`](rksf_art/hodmod.json) | Rosenkreuzstilette and Freudenstachel (Steam): the `dxlib-game` source and `dxlib-cells` (Spiritia, Grolla) |
+| [`luna_art/`](luna_art/hodmod.json), [`gestalt_art/`](gestalt_art/hodmod.json) | Touhou Luna Nights and Gestalt: Steam & Cinder (Steam): the `pc-game` source and `pc-frames` (Sakuya, Aletheia) |
+| [`lamulana2_art/`](lamulana2_art/hodmod.json) | La-Mulana 2 (Steam): `pc-frames` (Lumisa) and a `rom-sound` bank (`pc-wav`, her voice; needs ffmpeg) that a script plays |
+| [`cotm_art/`](cotm_art/hodmod.json), [`cotm2_art/`](cotm2_art/hodmod.json) | Bloodstained: Curse of the Moon 1 and 2 (Steam): the `inti-game` source and `inti-osb` (Zangetsu, Dominique) |
+| [`oos_art/`](oos_art/hodmod.json) | Castlevania: Order of Shadows (J2ME `.jar`): `j2me-frames` (Desmond) and a `rom-sound` bank of its music (`j2me-midi`) |
+| [`pc98_rusty_art/`](pc98_rusty_art/hodmod.json) | Rusty (a PC-98 disk image): the `pc98-hdi` source and `pc98-tbl` (her thrown bird) |
+| [`csplus_lamulana_icons/`](csplus_lamulana_icons/hodmod.json), [`rks_icons/`](rks_icons/hodmod.json), [`pc_icons/`](pc_icons/hodmod.json), [`lamulana2_icons/`](lamulana2_icons/hodmod.json), [`cotm_icons/`](cotm_icons/hodmod.json), [`oos_icons/`](oos_icons/hodmod.json) | item icons from the same games: `rom-icon` recipes that items name with `"icon": {"art": "<id>"}` |
+
+The `*_art` ones share one pattern: a ring carries the sprite (`"art": {"art": "<id>"}`), and `main.lua` finds it with
+`hod.data("assets").sprites["ring"].path` and draws it beside whoever wears the ring. The formats of the other games:
+`docs/research/ROM_ART_RECIPES.md`.
+
+**Format 1 only.**
+
+| Example | What it shows |
+| --- | --- |
+| [`item_max_index/`](item_max_index/hodmod.json) | `item_slots` `max_index`: an item numbered below a limit of the game's code. OpenHoD has no such limit, so format 2 needs nothing for it |
+| [`code_patch_module_func/`](code_patch_module_func/hodmod.json) | a `host-module-func` write that finds a function in a module. Only the tools' own mods may change code, and OpenHoD takes no code changes |
+| [`builtin_update/`](builtin_update/hodmod.json) | Add takes a higher version of a mod that comes with the tools (only with that mod's own `uuid` and `id`) |
 
 ## What was checked, and what was not
 
-Checked offline, 2026-12-03: every example was packed with `examples/wasm/pack_hodmod.py` (the Mod Loader's own read of
-the manifest, `item_slots` and behaviour block, and the engine's Lua 5.4 syntax check: "every script loads") and run
-through `python tools/hodtools.py check`. `chest_remove` and `item_max_index` came out compatible. The examples with a script report "incompatible: made for  only" for the game build of this checkout, as the shipped
-`examples/wasm/refectio` does: that is about the build's family, not the example.
+Checked offline: every example is packed with `hodtools pack` (the Mod Loader's own read of the manifest, and
+the engine's Lua check: "every script loads") and run through `hodtools check`. On OpenHoD they come out
+"compatible"; the ones with art from another game "needs-files" until you choose your own copy. `tools/hodlib/test_example_packages.py`
+puts the examples in the package as the Mod Loader does, with the games it finds on the PC.
 
-Not checked: the scripts were never run in a game or in the proxy's test harness. Names and arguments are taken from
-the spec and the reference; the engine headers have the final rules.
+Every example with a script has a `tests` folder and runs offline with `hodtools test <folder>`. Offline there is no camera, no enemy
+and no picture is ever loaded, so `camera_view`, `enemy_grab`, `late_art` and the `*_art` ones only show that the script runs without an
+error. Modifiers and solid cells are accepted but not seen working; holds, button reads and casts work.

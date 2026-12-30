@@ -25,7 +25,7 @@ TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import artbrowse as ab  # noqa: E402
-from hodlib import resources, romart  # noqa: E402
+from hodlib import hodmod2, modpackage, resources, resrecipes, romart  # noqa: E402
 
 FAILS = []
 STEAM = "X:/STEAM/steamapps/common"
@@ -134,10 +134,10 @@ def synthetic(tmp):
     s2 = ab.add_source("png-game", pg)
     check(ab.add_source("dxlib-game", dx)["id"] == s1["id"] and len(ab.list_sources()) == 2,
           "the same file again is the entry it has")
-    with open(os.path.join(tmp, "data", "art_browser.json"), encoding="utf-8") as f:
+    with open(os.path.join(tmp, "data", "game_library.json"), encoding="utf-8") as f:
         st = json.load(f)
-    check(st["format"] == ab.STORE_FORMAT and [x["path"] for x in st["sources"]] == [dx, pg],
-          "the list is kept in the loader's data folder: kind and path only")
+    check(st["format"] == "hod-game-library" and {x["path"] for x in st["files"]} == {dx, pg},
+          "the list is kept in the loader's data folder (Your games)")
 
     games = ab.games_of(s1["id"])
     check({g["code"] for g in games} == {"RKS-STEAM", "RKSF-STEAM"}, "a codeless folder no pin tells apart: every game "
@@ -176,13 +176,14 @@ def synthetic(tmp):
     acc = fr["resources"]["sources"][0]["accept"][0]
     check(list(acc["files"])[0] == "mygame.exe" and acc["game_code"] == "RKS-STEAM",
           "a folder's release is pinned by its program first")
-    params = fr["make"]["data/sht/p_sht.opd"]["params"]
+    params = fr["make"]["data/sht/"]["params"]
     check([f["frame"] for f in params["sprites"][0]["frames"]] == [1, 0], "the frames in the order picked")
     refused(lambda: ab.snippet({"source": s1["id"], "member": -1, "code": "RKS-STEAM", "what": "sprite",
                                 "spec": o["spec"], "frames": [0], "name": "toolong"}), "name", "a sprite name too long")
     sn2 = ab.snippet({"source": s1["id"], "member": -1, "code": "RKS-STEAM", "what": "sound", "name": "VX_TEST",
                       "sounds": [{"format": "dxlib-wav", "file": "data/bell.wav"}]})
-    check(frag_ok(sn2["fragment"], "rom-sound") and "data/sound/VX_TEST.xwb" in sn2["fragment"]["make"],
+    check(frag_ok(sn2["fragment"], "rom-sound") and set(sn2["fragment"]["make"]) == {
+        "data/sound/VX_TEST.xsb", "data/sound/VX_TEST.xwb"},
           "sound snippet: a rom-sound bank in the package")
     sn3 = ab.snippet({"source": s1["id"], "member": -1, "code": "RKS-STEAM", "what": "icon", "spec": ic,
                       "sheet": "sub", "cell": 100})
@@ -193,7 +194,7 @@ def synthetic(tmp):
     m = ab.merge_fragment(manifest(), fr)
     m = ab.merge_fragment(m, sn2["fragment"])
     srcs = m["resources"]["sources"]
-    check(len(srcs) == 1 and len(m["resources"]["files"]) == 2 and {"data/sht/p_sht.opd", "data/sound/VX_TEST.xwb"} <=
+    check(len(srcs) == 1 and len(m["resources"]["files"]) == 2 and {"data/sht/", "data/sound/VX_TEST.xwb"} <=
           set(m["packages"][0]["make"]), "two snippets of one game: one source, both files, both make entries")
     try:
         resources.parse(m["resources"])
@@ -201,6 +202,37 @@ def synthetic(tmp):
     except resources.ResourceError as e:
         ok = str(e)
     check(ok is True, "the merged resources block parses (%s)" % ok)
+    # (the Mod Loader's own rule: every file a run makes goes in the package)
+    made = {"p_sht.opd": b"o", "f_sht00.csr": b"p", "c_sht.col": b"c", "VX_TEST.xsb": b"b", "VX_TEST.xwb": b"w"}
+    keep = modpackage._resource_run, resrecipes.package_outputs, resrecipes.header_outputs
+    try:
+        modpackage._resource_run = lambda spec, r, *a: {n: b for n, b in made.items() if n.startswith("VX") == (r["kind"] == "rom-sound")}
+        resrecipes.package_outputs = lambda k, p, outs: {("data/sound/" if k == "rom-sound" else "data/sht/") + n: b for n, b in outs.items()}
+        resrecipes.header_outputs = lambda k, p, outs: {}
+        got = modpackage.assemble(dict(m["packages"][0], own=[], add={}, seat=None), {}, None, 17)
+        got = sorted(got if isinstance(got, dict) else got[0])
+    except (modpackage.ModPackageError, KeyError, TypeError) as e:
+        got = "%s: %s" % (type(e).__name__, e)
+    finally:
+        modpackage._resource_run, resrecipes.package_outputs, resrecipes.header_outputs = keep
+    check(isinstance(got, list) and {"data/sht/f_sht00.csr", "data/sht/c_sht.col", "data/sound/VX_TEST.xsb"} <= set(got),
+          "the snippets' package takes every file the recipes make (%s)" % got)
+    # (a format 2 draft: recipes are "art" entries, with no needs, packages, sheet or cell)
+    two = {"format": "hodmod", "format_version": 2, "id": "art-two", "uuid": "5e1b7c2a-3f4d-4a8e-9b6c-1d2e3f4a5b6e", "version": 1,
+           "title": "Art two", "author": "test", "scripts": [{"id": "main", "lua": "files/main.lua"}]}
+    for s in (fr, fr, sn2["fragment"], sn3["fragment"]):
+        two = ab.merge_fragment(two, s)
+    check([a["id"] for a in two["art"]] == ["sht", "sht-2", "vx-test", "icon"] and two["sounds"] == [{"id": "vx-test", "art": "vx-test"}]
+          and not {"needs", "packages", "overlays"} & set(two), "a format 2 draft gets art entries (%s)" % [a["id"] for a in two["art"]])
+    try:
+        from hodlib import sharedpack
+        mod = hodmod2.parse(two)
+        for a in mod.art:
+            sharedpack.recipe_params(a)
+        ok = True
+    except (hodmod2.Mod2Error, sharedpack.PackError) as e:
+        ok = str(e)
+    check(ok is True, "and it reads as format 2 (%s)" % ok)
     refused(lambda: ab.merge_fragment(m, fr), "already makes", "the same make entry twice")
     refused(lambda: ab.merge_fragment(manifest(False), fr), "no package", "a sprite into a mod without a package")
     m2 = ab.merge_fragment(manifest(False), sn3["fragment"])

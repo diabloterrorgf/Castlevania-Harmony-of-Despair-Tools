@@ -1,17 +1,33 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "example-lamulana2-icons",
  "uuid": "5b7e2c90-4d1a-4e6b-8f3c-000000000008",
- "version": 1,
+ "version": 2,
  "title": "Example: an item icon from La-Mulana 2 (Steam)",
- "summary": "Example for mod makers: a pc-game source (the player's own installed La-Mulana 2, Steam) and a rom-icon recipe on the item sub sheet: the Leather Whip from the item menu's icon texture icons_itemmenu (rect 1,1 32x32 shrunk to 16x16) in cell 92. The cell is a free one: an item shows it once a mod points its icon number there. Nothing is shipped; the install is only read. Not a finished mod.",
+ "summary": "Example for mod makers: an item icon from the player's own La-Mulana 2 (Steam): a pc-game source and a rom-icon recipe (the Leather Whip of the item menu, 32x32 made 16x16). Each recipe has no sheet and no cell: it makes one 16x16 picture, and an item names it as its icon. Nothing of the other game is shipped: the player takes the files from their own copy, which is only read. Not a finished mod.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": [
-  "resources",
-  "file-overlay",
-  "pcgame-convert"
+ "items": [
+  {
+   "id": "leather-whip",
+   "uuid": "2e83df25-4d98-58a8-ad82-80e367946568",
+   "kind": "consumable",
+   "copy_of": "game:consumable/potion",
+   "name": "Leather Whip",
+   "description": "A potion with a picture\nfrom another game.",
+   "icon": {"art": "leather-whip-icon"},
+   "shop": {"price": 1, "unlock": "always"}
+  }
+ ],
+ "art": [
+  {
+   "id": "leather-whip-icon",
+   "kind": "rom-icon",
+   "params": {
+    "rom": "LAMULANA2-STEAM",
+    "icons": [{"file": "LaMulana2_Data/resources.assets/textures/icons_itemmenu", "rect": [1, 1, 32, 32], "size": [16, 16]}]
+   }
+  }
  ],
  "resources": {
   "sources": [
@@ -36,44 +52,10 @@
    {
     "name": "raw/lamulana2/icons_itemmenu.frames",
     "from": "lamulana2",
-    "get": {
-     "path": "LaMulana2_Data/resources.assets/textures/icons_itemmenu"
-    },
+    "get": {"path": "LaMulana2_Data/resources.assets/textures/icons_itemmenu"},
     "sha256": "f589c1011aee9841746236a541ff156fa70bd10a348a0f6c21437c1eca753492"
    }
   ],
   "make": []
- },
- "overlays": [
-  {
-   "id": "icon-lamulana2",
-   "target": "data/gimmick/icon/icon00_sub.dds",
-   "expect_sha256": "6ff8a31bec04bee0b9a616c7552efe7cc4c418eaf26093e513e48dba68407750",
-   "sha256": "aa78453b9e28e9d1f304f31bfc9f3a6a17e9e1484769bcbe91f35c88a8588c6f",
-   "build": {
-    "kind": "rom-icon",
-    "output": "icon00_sub.dds",
-    "params": {
-     "rom": "LAMULANA2-STEAM",
-     "sheet": "sub",
-     "icons": [
-      {
-       "cell": 92,
-       "file": "LaMulana2_Data/resources.assets/textures/icons_itemmenu",
-       "rect": [
-        1,
-        1,
-        32,
-        32
-       ],
-       "size": [
-        16,
-        16
-       ]
-      }
-     ]
-    }
-   }
-  }
- ]
+ }
 }

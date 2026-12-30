@@ -16,8 +16,11 @@ import base64
 import copy
 import json
 import os
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from hodlib import gamepieces   # noqa: E402  (what is Chapter 1's own is named in the file, not copied)
 NAME = "Group Switch Example"
 UUID = "266ef528-9d69-43b3-af07-0b9991807c83"   # fixed: a rebuild keeps the level's identity (UUID_IDENTITY_DESIGN)
 UP = 24       # rows added under the ceiling: 176 x 72 cells, over the editor's minimum 120 x 68 (the game's view)
@@ -25,7 +28,10 @@ F = 46 + UP   # floor row (solid)
 FEET = 735 + 16 * UP   # feet y on that floor
 WALL = 75     # the column of the full-height wall
 
-p = json.load(open(os.path.join(ROOT, "projects", "test_level_bosses.json"), encoding="utf-8"))
+BASE = os.path.join(ROOT, "projects", "test_level_bosses.json")   # (a test level of ours: the public source leaves it out)
+if not os.path.isfile(BASE):
+    raise SystemExit("this script starts from projects/test_level_bosses.json, which is not in this copy of the source")
+p = json.load(open(BASE, encoding="utf-8"))
 W, H0 = p["width"], p["height"]
 layers = {k: bytearray(base64.b64decode(p[k])) for k in ("hit", "fg", "bg")}
 wall_fg = bytes(layers["fg"][0:4])
@@ -76,6 +82,5 @@ p.update(height=H, name=NAME, title="Group Switch\nExample", boss_room=0)
 for k in ("package", "chapter", "stage", "id"):
     p.pop(k, None)
 out = os.path.join(ROOT, "examples", "levels", NAME + ".json")
-with open(out, "w", encoding="utf-8", newline="\n") as f:
-    json.dump(p, f, indent=1)
+gamepieces.write(out, gamepieces.link(p))
 print("written", out)

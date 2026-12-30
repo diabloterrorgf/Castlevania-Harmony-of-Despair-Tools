@@ -117,7 +117,7 @@ static void test_menuvalue_lua() {
   w = menu_value_shown(3);
   CHECK(w[7] == 123 && w[9] == 26 && w[6] == 16, "menu value: a mod off: its rows skipped");
   mb->mod.off.store(false);
-  ev_stage_start();   // (hp and character 3's int withdrawn)
+  ev_stage_enter(); ev_stage_start();   // (hp and character 3's int withdrawn)
   w = menu_value_shown(3);
   CHECK(w[0] == 10 && w[8] == 18 && w[7] == 77, "menu value: nil withdraws (the any-character row and a character's)");
   ev_stage_end();
@@ -125,15 +125,11 @@ static void test_menuvalue_lua() {
   ma = find("gmva"), mb = find("gmvb");
   LoadedMod* mc = find("gmvc");
   if (!ma || !mb || !mc || !mc->lua) return (void)printf("%s", g_log.c_str());
-  CHECK(mv_gint(mc, "n_ok") == kMenuItemMax - 12 && mv_gint(mc, "n_full") == 16 * kMenuValueNameN - (kMenuItemMax - 12),
-        "menu value: the shared 256-row table fills: false past it");
-  CHECK(!menu_value_set(&ma->mod, 1, 0, false, MV_SET, 5), "menu value: a full table refuses a new row");
+  CHECK(mv_gint(mc, "n_ok") == 16 * kMenuValueNameN && mv_gint(mc, "n_full") == 0, "menu value: 384 rows of one mod, no limit");
   mc->mod.off.store(true);
   w = menu_value_shown(3);
-  CHECK(w[7] == 77 && w[9] == 29 && w[1] == 11, "menu value: the full table's rows of a mod off are skipped");
-  CHECK(menu_value_set(&ma->mod, 3, 1, false, MV_SET, 5), "menu value: full: a mod off's row is taken over");
-  w = menu_value_shown(3);
-  CHECK(w[1] == 5, "menu value: the taken-over row applies");
+  CHECK(w[7] == 77 && w[9] == 29 && w[1] == 11, "menu value: the rows of a mod off are skipped, however many");
+  CHECK(menu_value_set(&ma->mod, 3, 1, false, MV_SET, 5) && menu_value_shown(3)[1] == 5, "menu value: one more row applies");
   CHECK(menu_value_set(&ma->mod, 3, 1, true, MV_SET, 0) && menu_value_shown(3)[1] == 11, "menu value: withdrawn again");
   mc->mod.off.store(false);
   run("");
@@ -155,7 +151,7 @@ static void test_menuvalue_wasm() {
   std::vector<float> w1 = menu_value_shown(1), w2 = menu_value_shown(2);
   CHECK(has("values: 1 1 1") && w1[7] == 50 && w2[7] == 55 && w1[11] == 21 && w2[4] == 7 && w2[5] == 7,
         "menu value wasm: set for every character, add for one, a withdrawn row, atk");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(m->mod.off.load(), "menu value wasm: an unknown name traps");
   ev_stage_end();

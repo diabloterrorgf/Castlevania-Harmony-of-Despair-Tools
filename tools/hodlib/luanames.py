@@ -36,7 +36,8 @@ _LONG = re.compile(r"\[(=*)\[")
 def tokens(src):
     """[(kind, text, line)] of a Lua source: kind "name", "op" (one punctuation character, or "==" / "~=" / "<=" /
     ">=" / ".." / "..." / "::"), "str", "num". Comments are left out. Never raises on bad input (the syntax check is
-    hodluac's): an unclosed string or comment ends the tokens."""
+    hodluac's): an unclosed string or comment ends the tokens. A line ends at LF, CR, CR LF or LF CR, as in Lua."""
+    src = re.sub("\r\n|\n\r|\r", "\n", src)
     out, i, n, line = [], 0, len(src), 1
     while i < n:
         c = src[i]
@@ -103,7 +104,7 @@ def tokens(src):
 
 
 def _suggest(bad, known):
-    m = difflib.get_close_matches(bad, known, n=1, cutoff=0.6)
+    m = [k for k in known if sorted(k) == sorted(bad)][:1] or difflib.get_close_matches(bad, known, n=1, cutoff=0.6)   # (first: the same letters in another order)
     return " (%s?)" % m[0] if m else ""
 
 

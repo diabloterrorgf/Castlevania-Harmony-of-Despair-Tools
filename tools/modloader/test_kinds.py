@@ -18,8 +18,10 @@ TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
 
 from hodlib import behaviourmod, chapterpack, hodmod, kinds  # noqa: E402
+from hodlib import gamefiles, toolcaps  # noqa: E402
 import make_hodmods  # noqa: E402
 
+toolcaps.follow(lambda: gamefiles.TEST_EXE)   # (OpenHoD's limits; the stock build's with run_all_tests.py --old-build)
 ok = fails = 0
 ELEF_UUID = make_hodmods.BUILTIN_UUIDS["collision-shapes"][""]
 
@@ -57,7 +59,9 @@ refused(lambda: P([{"id": "s", "kind": "solid", "mask": ["#" * 8 + "x" * 8] * 16
 refused(lambda: P([shape(rects=[[0, 0, 16, 16]])]), "the full cell", "whole cell")
 refused(lambda: P([shape(rects=[[0, 0, 8, 3]])]), "a column of rows 0-2 (too far from the halves; v2)", "v2")
 refused(lambda: P([shape(rects=[[0, 0, 4, 16]])]), "a 4-px column (v1b)", "v1b")
-refused(lambda: P([shape(kind="hazard", water=True)]), "water with a hazard kind", "water only")
+refused(lambda: P([shape(kind="hazard-platform", water=True)]), "water with hazard-platform", "water only")
+check(P([shape(kind="hazard", water=True)])[0]["water"] and P([shape(kind="hazard", water=True, rects=[[0, 0, 16, 16]])]),
+      "water + hazard parses (OpenHoD only: the Mod Loader gates it), a whole cell too")
 refused(lambda: P([shape(kind="hazard-platform", rects=[[0, 8, 16, 16]])]), "hazard-platform with a B column",
         "row 0")
 check(len(P([shape(kind="hazard-platform", rects=[[0, 0, 16, 8]])])) == 1, "a hazard-platform top half is allowed")
@@ -66,7 +70,16 @@ refused(lambda: P([shape(kind="lava")]), "an unknown kind", "kind is one of")
 refused(lambda: P([shape(slopes=[])]), "slopes before v3", "v3")
 refused(lambda: P([shape(id="Bad")]), "a bad id", "lower-case")
 refused(lambda: P([shape(), shape()]), "an id twice", "twice")
-refused(lambda: P([shape(id="x%d" % i) for i in range(65)]), "65 shapes", "64")
+many = P([shape(id="x%d" % i, name="Shape %d" % i) for i in range(5000)])
+check([s["id"] for s in many] == ["x%d" % i for i in range(5000)], "a mod with 5000 shapes: all of them, in order")
+refused(lambda: P({"id": "s"}), "collision_shapes that are no list", "a list of shapes")
+# the kind file: shapes far down a mod's list are written, and what is in it doesn't change with the size of the list
+big = {"shapes": {("m", s["id"]): dict(s, mod_id="m", title="M") for s in many}, "gimmick_tags": [], "menu_icons": []}
+rows = {"stage99_00": {"rows": [{0x11: ("m", "x4999"), 0x12: ("m", "x64"), 0x13: ("m", "x3")}], "rooms": {1: 1}, "default_row": 0}}
+few = dict(big, shapes={k: big["shapes"][k] for k in (("m", "x3"), ("m", "x64"), ("m", "x4999"))})
+text = kinds.files_text(big, rows)["collision_shapes.txt"]
+check(" x4999 " in text and " x64 " in text and text.count("\nshape ") == 3, "the kind file has the used ones, past the 64th too")
+check(text == kinds.files_text(few, rows)["collision_shapes.txt"], "the same file as from a mod with only those three")
 refused(lambda: P([shape(default_code=0x10)]), "default_code 0x10", "0x11")   # (0x10: allocatable, never a default)
 refused(lambda: P([shape(id="a", default_code=17), shape(id="b", rects=[[8, 0, 16, 16]], default_code=17)]),
         "one default_code twice in a mod", "default_code")
@@ -93,7 +106,7 @@ refused(lambda: I([{"slot": "armour", "characters": [2], "frame": 1, "dim_frame"
 refused(lambda: I([{"slot": "enchanted", "characters": [2, 2], "frame": 1, "dim_frame": 2}]), "a character twice")
 check(I([{"slot": "enchanted", "characters": [2], "frame": "card-icon-page/card_frame", "dim_frame": 7}])[0]["frame"]
       == "card-icon-page/card_frame", "a frame named by an overlay output")
-txt = kinds.base_text_ok(make_hodmods.ROOT and os.path.join(make_hodmods.ROOT, "recomps", "wrexxial", "game", "assets"))
+txt = kinds.base_text_ok(make_hodmods.ROOT and gamefiles.ASSETS)
 if txt is not None:
     check(txt(0x000C001C) and txt(0x000C001A) and not txt(0x7FFF0000), "the game's text: Enter / Enter mirror exist")
 
@@ -292,22 +305,70 @@ check(kinds.summary(ml, {}) == ['kinds: menu_labels rb 12 "Action Card"'], "the 
 check(kinds.HUB_IDS["menu_labels"] == "menu-icons" and "menu_labels" in behaviourmod.BLOCK_KEYS,
       "menu_labels: the menu-icons hub rows, a behaviour block key")
 
+# ---------------------------------------------------------------- characters by UUID (an OpenHoD start without seats)
+CH1, CH2 = "a7d99a26-f2e1-4c2b-b4da-0ab2b0cb0676", "c7a3f2d0-6b1e-4f58-9a21-3e0d5b8c2a02"
+
+
+def by_ref(*chars):
+    return kinds.parse_block({"menu_icons": [{"slot": "enchanted", "characters": list(chars), "frame": 3, "dim_frame": 4}],
+                              "menu_labels": [{"slot": "rb", "characters": list(chars), "text": "Card"}]})
+
+
+def no_seat(ref, what):
+    raise AssertionError("a start without seats asked for a seat number: %s" % what)
+
+
+ref1, ref2 = {"character": CH1.upper(), "as": "id"}, {"character": CH2, "as": "id", "name": "Other"}
+kb = by_ref(2, ref1)
+ku = {k: kinds.resolve_characters(v, no_seat, "behaviour." + k, {CH1}) for k, v in kb.items()}
+check([r["characters"] for k in ku for r in ku[k]] == [[2, CH1], [2, CH1]] and kb["menu_icons"][0]["characters"][1] == ref1,
+      "no seats: the mod's own character by its UUID, Alucard by his number, the manifest's rows untouched")
+utext = kinds.files_text(kinds.merge([("a", A, "Mod A", ku)]), {})
+check(utext == {"menu_icons.txt": "kinds 1\nicon enchanted 2 3 4 a\nicon enchanted %s 3 4 a\n" % CH1,
+                "menu_labels.txt": "kinds 1\nlabel rb 2 a Card\nlabel rb %s a Card\n" % CH1}, "the files: %s" % utext)
+check(kinds.summary(kinds.merge([("a", A, "Mod A", ku)]), {})[0] == "kinds: menu_icons enchanted 2, enchanted %s" % CH1,
+      "the summary names the UUID")
+other = dict(ku, menu_icons=[dict(ku["menu_icons"][0], frame=9)])
+refused(lambda: kinds.merge([("a", A, "Mod A", ku), ("b", B, "Mod B", dict(other, menu_icons=[
+    dict(other["menu_icons"][0], characters=[CH1])]))]), "one UUID with two icons", CH1)
+for seat in (12, 13, 14, 15):
+    refused(lambda: kinds.resolve_characters(by_ref(seat)["menu_icons"], no_seat, own={CH1}),
+            "no seats: the seat number %d" % seat, "%d is a seat number" % seat)
+refused(lambda: kinds.resolve_characters(by_ref(ref2)["menu_labels"], no_seat, "behaviour.menu_labels", {CH1}),
+        "no seats: a character the mod does not declare", "menu_labels[0].characters: the character Other is not one")
+refused(lambda: kinds.resolve_characters(by_ref({"character": "x"})["menu_icons"], no_seat, own={CH1}),
+        "no seats: a reference that is no UUID", "not one this mod declares")
+refused(lambda: kinds.resolve_characters(by_ref(ref1, {"character": CH1})["menu_icons"], no_seat, own={CH1}),
+        "no seats: one character twice in a row", "twice")
+refused(lambda: kinds.resolve_characters(by_ref(ref1)["menu_icons"] + by_ref({"character": CH1})["menu_icons"], no_seat,
+                                         own={CH1}), "no seats: one character in two rows", "twice")
+ks = {k: kinds.resolve_characters(v, lambda ref, what: 13, "behaviour." + k) for k, v in kb.items()}
+stext = kinds.files_text(kinds.merge([("a", A, "Mod A", ks)]), {})
+check(stext == {"menu_icons.txt": "kinds 1\nicon enchanted 2 3 4 a\nicon enchanted 13 3 4 a\n",
+                "menu_labels.txt": "kinds 1\nlabel rb 2 a Card\nlabel rb 13 a Card\n"}, "a start with seats: numbers (%s)" % stext)
+check(kinds.resolve_characters(by_ref(12)["menu_icons"], no_seat)[0]["characters"] == [12],
+      "a start with seats: a bare number stays")
+check(kinds.without_uuid_rows(ku) == ({"menu_icons": [dict(ku["menu_icons"][0], characters=[2])],
+                                       "menu_labels": [dict(ku["menu_labels"][0], characters=[2])]}, 2) and
+      kinds.without_uuid_rows({"gimmick_tags": [1], "menu_icons": [dict(ku["menu_icons"][0], characters=[CH1])]}) ==
+      ({"gimmick_tags": [1]}, 1), "without_uuid_rows: only the UUID characters go, and a kind left empty")
+
 # ---------------------------------------------------------------- the .hodmod block
-fam = ["wrexxial", "dojutsu"]
-blk = behaviourmod.parse_block({"api": 1, "collision_shapes": [shape()], "families": ["wrexxial"]}, set(), fam)
+fam = ["harmonyrecomp", "dojutsu"]
+blk = behaviourmod.parse_block({"api": 1, "collision_shapes": [shape()], "families": ["harmonyrecomp"]}, set(), fam)
 check(blk["scripts"] == [] and blk["kinds"]["collision_shapes"][0]["id"] == "s", "a block with kinds and no scripts")
-refused(lambda: behaviourmod.parse_block({"api": 1, "families": ["wrexxial"]}, set(), fam), "no scripts and no kinds",
-        "1 to 16")
-refused(lambda: behaviourmod.parse_block({"api": 1, "collision_shapes": [shape()], "data": {}, "families": ["wrexxial"]},
+refused(lambda: behaviourmod.parse_block({"api": 1, "families": ["harmonyrecomp"]}, set(), fam), "no scripts and no kinds",
+        "a list of one or more")
+refused(lambda: behaviourmod.parse_block({"api": 1, "collision_shapes": [shape()], "data": {}, "families": ["harmonyrecomp"]},
                                          set(), fam), "data in a block without scripts", "only for a block with scripts")
-refused(lambda: behaviourmod.parse_block({"api": 1, "collision_shapes": [shape(kind="x")], "families": ["wrexxial"]},
+refused(lambda: behaviourmod.parse_block({"api": 1, "collision_shapes": [shape(kind="x")], "families": ["harmonyrecomp"]},
                                          set(), fam), "a bad shape through the block", "kind is one of")
 
-# ---------------------------------------------------------------- Enhanced Level Editor Features v5 / v7 / v8
+# ---------------------------------------------------------------- Enhanced Level Editor Features v5 / v7 / v8 (format 1, not shipped since v13)
 icon = {"id": "jump-boots-icon", "target": "data/gimmick/icon/icon00_item.dds",
         "build": {"kind": "item-icon-art", "params": make_hodmods.JUMP_BOOTS_ICON_PARAMS, "output": "icon00_item.dds"},
         "expect_sha256": "0" * 64, "sha256": "1" * 64}
-v5 = make_hodmods.collision_shapes_manifest(None, False)
+v5 = make_hodmods.collision_shapes_manifest_format1(None, False)
 check(v5["version"] == 5 and v5["features"][0]["id"] == "collision-shapes" and "behaviour" not in v5,
       "kinds off: version 5 as released (the features)")
 check(make_hodmods.KINDS_IN_MOD is True, "KINDS_IN_MOD is on (the release proxy carries hodkinds 1)")
@@ -317,7 +378,7 @@ def load(m, files=None, uuid=True):   # (the stored uuid is stamped on, as resta
     return hodmod.Patch(hodmod.build_patch(make_hodmods.stamp_uuids(m) if uuid else m, files))
 
 
-v7 = make_hodmods.collision_shapes_manifest(None, True)
+v7 = make_hodmods.collision_shapes_manifest_format1(None, True)
 p7 = load(v7)
 check(v7["version"] == 8 and "features" not in v7 and v7["needs"] == ["behaviour"], "v7: no features, needs behaviour")
 check(v7["behaviour"]["collision_shapes"] == kinds.ELEF_SHAPES and v7["behaviour"]["gimmick_tags"] == kinds.ELEF_TAGS,
@@ -326,21 +387,21 @@ check([f["id"] for f in p7.m["features"]] == ["kinds"] and not any(o["id"] == be
                                                                      for o in p7.m["options"]),
       "v7 loads: feature kinds only (no behaviour engine, no Debug switch)")
 check(p7.uuid == ELEF_UUID and p7.id == "collision-shapes", "v7: same id and UUID")
-v8 = make_hodmods.collision_shapes_manifest(icon, True)
+v8 = make_hodmods.collision_shapes_manifest_format1(icon, True)
 try:
     p8 = load(v8, dict(make_hodmods.jump_boots_files(), **make_hodmods.music_zones_files()), uuid=True)
 except NameError as e:   # (another session's half-made edit of a shared file: told, not counted)
     p8 = None
     print("SKIP v8 load: %s" % e)
 if p8 is not None:
-    check(v8["version"] == 11 and sorted(f["id"] for f in p8.m["features"]) == ["behaviour", "kinds"],
+    check(v8["version"] == 12 and sorted(f["id"] for f in p8.m["features"]) == ["behaviour", "kinds"],
           "v8 (with Jump Boots): the script and the kinds")
     check([s["id"] for s in p8.m["behaviour"]["scripts"]][-1] == "music-zones" and p8.m["stage_time"] and
           "stage-time" in p8.m["needs"], "v11: Custom time limit and Music zones folded in (stage_time, the script)")
     check(p8.m["behaviour"]["scripts"][0]["id"] == "jump-boots" and len(p8.m["behaviour"]["kinds"]["collision_shapes"]) == len(kinds.ELEF_SHAPES),
           "v8: the Jump Boots script stays")
 
-refused(lambda: load(dict(v7, features=[{"id": "kinds", "families": ["wrexxial"]}])), "a manifest naming kinds",
+refused(lambda: load(dict(v7, features=[{"id": "kinds", "families": ["harmonyrecomp"]}])), "a manifest naming kinds",
         "features")
 
 # ---------------------------------------------------------------- the start path
@@ -388,6 +449,39 @@ kdi = ml._kinds_plan(act_i, {"kinds": "HOD_KINDS"}, lambda f: True)
 check(kdi["mods"][0][3]["menu_icons"][0]["frame"] == 180 and kdi["mods"][0][3]["menu_icons"][0]["dim_frame"] == 181 and
       icon_m["behaviour"]["kinds"]["menu_icons"][0]["frame"] == "card-icon/card_frame",
       "_kinds_plan: a named frame becomes the number the mod's recipe computed (the manifest's rows untouched)")
+# (characters by UUID: only for a build that reads them, kinds.UUID_ROWS)
+act_u = [{"id": "a", "title": "Mod A", "patch": type("P", (), {"m": {"behaviour": {"kinds": kb}}, "uuid": A})(),
+          "check": {"plan": {"features": ["kinds"], "behaviour": ku}}}]
+new = ml._kinds_plan(act_u, {"kinds": "HOD_KINDS"}, lambda f: True)
+check(new["mods"][0][3] == ku and not new["notes"], "_kinds_plan: a build that reads UUID rows gets them")
+older = ml._kinds_plan(act_u, {"kinds": "HOD_KINDS"}, lambda f: f != kinds.UUID_ROWS)
+check([r["characters"] for v in older["mods"][0][3].values() for r in v] == [[2], [2]] and len(older["notes"]) == 1 and
+      "update OpenHoD" in older["notes"][0], "_kinds_plan: an older build gets none, with a note (%s)" % older["notes"])
+act_u[0]["check"]["plan"]["behaviour"] = ks
+seated = ml._kinds_plan(act_u, {"kinds": "HOD_KINDS"}, lambda f: f != kinds.UUID_ROWS)
+check(seated["mods"][0][3] == ks and not seated["notes"], "_kinds_plan: an old proxy start keeps its numbers, no note")
+ub = tempfile.mkdtemp(prefix="uuid_rows_")
+try:
+    uexe = os.path.join(ub, "harmonyrecomp.exe")
+    with open(os.path.join(ub, "openhod.json"), "w") as f:
+        json.dump({"openhod": 1, "mod_host_api": 2, "features": ["char-modules", "kinds"]}, f)
+    for data, want in ((b"MZ older", False), (b"MZ newer " + kinds.UUID_ROWS_MARK + b" ...", True)):
+        with open(uexe, "wb") as f:
+            f.write(data)
+        check(ml._runs(kinds.UUID_ROWS, {"exe": uexe}) is want and ml._runs("kinds", {"exe": uexe}),
+              "UUID_ROWS on an OpenHoD build: %s, by its program" % want)
+    os.remove(os.path.join(ub, "openhod.json"))
+    check(not ml._runs(kinds.UUID_ROWS, {"exe": uexe}), "UUID_ROWS: never without an OpenHoD stamp (an old proxy start)")
+finally:
+    shutil.rmtree(ub, ignore_errors=True)
+fork = os.path.join(TOOLS, "..", "recomps", "hodfork", "HarmonyRecomp-sdk", "src", "hod")
+if os.path.isdir(fork):   # (the newest fork source: the text the exe is asked for is still there with the reader)
+    with open(os.path.join(fork, "behaviour", "proxy", "hodproxy", "cardicon.h"), encoding="utf-8") as f:
+        reads = "uuid_text" in f.read()
+    with open(os.path.join(fork, "chars", "chars_game.cpp"), encoding="utf-8") as f:
+        check(reads == (kinds.UUID_ROWS_MARK.decode() in f.read()), "UUID_ROWS_MARK is in the fork's source with the reader")
+else:
+    print("skip UUID_ROWS_MARK in the fork's source (no checkout)")
 act_i[0]["check"]["plan"]["feature_values"] = {}
 try:
     ml._kinds_plan(act_i, {"kinds": "HOD_KINDS"}, lambda f: True)
@@ -410,6 +504,76 @@ try:
     out = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_new, pk_off], lambda f: f != "wide-maps")
     check(sorted(out["feats"]) == ["gimmick-tags", "kinds"] and any(s.startswith("wide-maps: off") for s in out["summary"]),
           "a proxy without wide-maps: not named, the summary says so")
+    # (water + hazard, OpenHoD only: refused on a game that doesn't list kinds.WATER_HAZARD_FEATURE)
+    pk_wet = {"kind": "editor", "name": "HoDEditor_36", "title": "Wet level", "stages": [{"stage": "stage36_00"}],
+              "mod": {"needs_hodmods": ["collision-shapes"],
+                      "collision_shapes": [{"room": 1, "code": 0x17, "mod": ELEF_UUID, "shape": "water-hazard-bottom"}]}}
+    refused(lambda: ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_wet], lambda f: f != kinds.WATER_HAZARD_FEATURE),
+            "water + hazard on a game without water-hazard (the proxy, an older OpenHoD)", "only an OpenHoD build")
+    outw = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_wet], lambda f: True)
+    wline = [ln for ln in outw["texts"]["collision_shapes.txt"].splitlines() if " water-hazard-bottom " in ln]
+    check(len(wline) == 1 and wline[0].split()[4:6] == ["hazard", "1"],
+          "water + hazard on OpenHoD with water-hazard: the shape line says hazard, water 1 (%s)" % wline)
+    check(kinds.water_hazard_shapes(*(lambda m: (m, kinds.stage_tables(
+        [{"title": "t", "stages": ["s"], "table": None, "needs": ["collision-shapes"]}], m)))(kinds.merge(kd7["mods"]))) == [],
+          "water_hazard_shapes: none for a stage with only the default shapes")
+    # (more than 255 distinct shapes in a stage, OpenHoD only: STAGE_SHAPES_FEATURE; the cap lowered to 1 here, so
+    # the wet level's stage, its water hazard and the legacy defaults, is over it)
+    cap = kinds.MAX_STAGE_SHAPES
+    try:
+        kinds.MAX_STAGE_SHAPES = 1
+        refused(lambda: ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_wet], lambda f: f != kinds.STAGE_SHAPES_FEATURE),
+                "a stage over the proxy's shape cap on a game without collision-stage-shapes", "more than 1 different")
+        outs = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_wet], lambda f: True)
+        check("collision_shapes.txt" in outs["texts"], "a stage over the proxy's shape cap on OpenHoD: the kind file is written")
+    finally:
+        kinds.MAX_STAGE_SHAPES = cap
+    check(kinds.stages_over({"a": {"rows": [{0x11: ("m", "x"), 0x12: ("m", "y")}, {0x11: ("m", "x")}]},
+                             "b": {"rows": [{0x11: ("m", "x")}]}}, 1) == [("a", 2)],
+          "stages_over: distinct shapes over all of a stage's rows")
+    many = [{"room": r, "code": c, "mod": ELEF_UUID, "shape": "s%d-%d" % (r, c)} for r in range(17) for c in range(0x10, 0x20)]
+    refused(lambda: kinds.check_stage_table(many), "check_stage_table: 272 shapes over the proxy's 255", "at most 255")
+    check(len(kinds.check_stage_table(many, max_shapes=kinds.MAX_STAGE_SHAPES_OPENHOD)) == 272,
+          "check_stage_table: 272 shapes fit OpenHoD's cap")
+    # (per-cell shapes, OpenHoD only, OPENHOD_LIMITS.md §5.3: collision_cells -> grid / cells lines, "kinds 5")
+    cc = kinds.check_cell_table({"w": 8, "h": 4, "cells": [[3, 1, ELEF_UUID.upper(), "half-right"],
+                                                            [2, 1, ELEF_UUID, "half-left"], [0, 3, ELEF_UUID, "half-left"]]})
+    check(cc["cells"] == [[2, 1, ELEF_UUID, "half-left"], [3, 1, ELEF_UUID, "half-right"], [0, 3, ELEF_UUID, "half-left"]],
+          "check_cell_table: UUIDs lower-cased, sorted by row then column")
+    check(kinds.check_cell_table(None) is None and kinds.check_cell_table({"w": 2, "h": 2, "cells": []}) is None,
+          "check_cell_table: none, or no cells: None")
+    for bad, why in (({"w": 2, "h": 2, "cells": [[2, 0, ELEF_UUID, "half-left"]]}, "outside the grid"),
+                     ({"w": 2, "h": 2, "cells": [[0, 0, ELEF_UUID, "half-left"], [0, 0, ELEF_UUID, "half-right"]]}, "twice"),
+                     ({"w": 2, "h": 2, "cells": [[0, 0, "nope", "half-left"]]}, "a bad UUID"),
+                     ({"w": 5000, "h": 2, "cells": []}, "too wide"), ({"w": 2, "h": 2}, "no cells")):
+        refused(lambda b=bad: kinds.check_cell_table(b), "check_cell_table refuses " + why)
+    pk_cells = {"kind": "editor", "name": "HoDEditor_37", "title": "Busy room", "stages": [{"stage": "stage37_00"}],
+                "mod": {"needs_hodmods": ["collision-shapes"], "collision_cells": {"w": 8, "h": 4, "cells": [
+                    [2, 1, ELEF_UUID, "half-left"], [3, 1, ELEF_UUID, "half-right"], [5, 1, ELEF_UUID, "half-left"]]}}}
+    refused(lambda: ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_cells], lambda f: f != kinds.CELL_SHAPES_FEATURE),
+            "per-cell shapes on a game without collision-cell-shapes (the proxy, an older OpenHoD)", "only an OpenHoD")
+    outc = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_cells], lambda f: True)
+    txt = outc["texts"]["collision_shapes.txt"].splitlines()
+    num = {ln.split()[3]: ln.split()[1] for ln in txt if ln.startswith("shape ") and ln.split()[2] == "collision-shapes"}
+    st37 = txt[txt.index("stage stage37_00"):]
+    st37 = st37[:st37.index("end") + 1]
+    check(txt[0] == "kinds 5" and "grid 8 4" in st37 and
+          "cells 1 2 %s %s" % (num["half-left"], num["half-right"]) in st37 and "cells 1 5 %s" % num["half-left"] in st37 and
+          st37.index("grid 8 4") > max(i for i, ln in enumerate(st37) if ln.startswith("default_row")),
+          "per-cell shapes on OpenHoD: kinds 5, the grid after default_row, one cells line per run (%s)" % st37)
+    only = kinds.stage_tables([{"title": "Cells only", "stages": ["s9"], "table": None, "needs": [],
+                                "cells": kinds.check_cell_table({"w": 4, "h": 4, "cells": [[1, 1, ELEF_UUID, "half-left"]]})}],
+                              kinds.merge(kd7["mods"]))
+    check(only["s9"]["default_row"] == 0 and only["s9"]["grid"]["cells"] == {(1, 1): (ELEF_UUID, "half-left")} and
+          kinds.stages_with_cells(only) == ["s9"],
+          "a chapter whose only custom shapes are per-cell ones still gets its stage (default_row 0 and the grid)")
+    check(kinds.stages_over({"a": {"rows": [{0x11: ("m", "x")}], "grid": {"w": 2, "h": 2, "cells": {(0, 0): ("m", "y")}}}}, 1)
+          == [("a", 2)], "stages_over: a stage's grid shapes count too")
+    refused(lambda: kinds.stage_tables([{"title": "Gone", "stages": ["s8"], "table": None, "needs": [],
+                                         "cells": kinds.check_cell_table({"w": 2, "h": 2, "cells": [[0, 0, B, "nope"]]})}],
+                                       kinds.merge(kd7["mods"])), "a per-cell shape no mod has", "nope")
+    nocells = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_wet], lambda f: True)["texts"]["collision_shapes.txt"]
+    check(not nocells.startswith("kinds 5") and "\ngrid " not in nocells, "no per-cell shapes: no kinds 5, no grid line")
     # (boss rules, hodlib/bossrules.py: a chapter's rows -> boss_rules.txt and the hub row boss-rules)
     pk_boss = {"kind": "mod", "name": "HoDMod_34", "title": "Boss level", "stages": [{"stage": "stage34_00"}],
                "mod": {"needs_hodmods": ["collision-shapes"], "boss_rules": [{"kind": "need", "x": 10, "y": 20, "name": "zomb"}]}}
@@ -419,6 +583,60 @@ try:
           "boss rules: the chapter's rows and the hub row boss-rules (none without rows)")
     refused(lambda: ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_boss], lambda f: f != "boss-rules"),
             "boss rules on a proxy without boss-rules", "boss tags")
+    # (a Stage boss with his camera intro off: "bossnopan" only for a build whose stamp lists it, else the plain row and a line)
+    pk_quiet = copy.deepcopy(pk_boss)
+    pk_quiet["mod"]["boss_rules"] = [{"kind": "boss", "x": 10, "y": 20, "name": "zomb", "intro": False},
+                                     {"kind": "boss", "x": 30, "y": 20, "name": "zomb"}]
+    outq = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_quiet], lambda f: True)
+    check(outq["texts"].get("boss_rules.txt") == "kinds 3\nbossnopan stage34_00 10 20 zomb\nboss stage34_00 30 20 zomb\n" and
+          not any("camera intro" in s for s in outq["summary"]), "camera intro off: bossnopan on a build that can do it")
+    outq = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_quiet], lambda f: f != "boss-intro-off")
+    check(outq["texts"].get("boss_rules.txt") == "kinds 3\nboss stage34_00 10 20 zomb\nboss stage34_00 30 20 zomb\n" and
+          sum("1 Stage bosses have their camera intro off" in s for s in outq["summary"]) == 1 and
+          not any("older" in s for s in outq["summary"]), "camera intro off elsewhere: the plain row, and the start says so")
+    # (enemy grab switches, hodlib/enemygrab.py: a chapter's placement rows and an installed package's enemy types by UUID ->
+    # enemy_grab.txt and the hub row enemy-grab; OpenHoD only: elsewhere a note, no file)
+    gdir = tempfile.mkdtemp()
+    try:
+        GU = "12345678-1234-4234-8234-123456789abc"
+        os.makedirs(os.path.join(gdir, "data", "enemy"))
+        json.dump({"id": "x", "uuid": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "stage": "stage36_00",
+                   "custom_enemies": [{"id": "g1", "name": "Grabby", "uuid": GU}, {"id": "g2", "name": "Other"}]},
+                  open(os.path.join(gdir, "editor_project.json"), "w"))
+        json.dump({"enemies": [], "installed": {"enemies": [
+            {"id": "g1", "game_name": "ZOMBI0", "can_grab": "no"}, {"id": "g2", "game_name": "ZOMBI1", "can_grab": "yes"}]}},
+            open(os.path.join(gdir, "data", "enemy", "custom_enemies.json"), "w"))
+        pk_grab = {"kind": "mod", "name": "HoDMod_36", "title": "Grab level", "stages": [{"stage": "stage36_00"}], "folder": gdir,
+                   "mod": {"enemy_grab": [{"x": 10, "y": 20, "name": "zomb", "grab": "no"},
+                                          {"x": 10, "y": 20, "name": "zomb", "grab": "yes", "layer": "hard"},
+                                          {"x": 5, "y": 6, "name": "*", "grab": "yes", "layer": "normal"},
+                                          {"x": 1, "y": 1, "name": "bad name", "grab": "yes"}, {"x": 1, "y": 1, "name": "q", "grab": "maybe"}]}}
+        outg = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_grab], lambda f: True)
+        check(outg["texts"].get("enemy_grab.txt") == "kinds 1\ntype %s no\nplace stage36_00 10 20 zomb no\n"
+              "place:h stage36_00 10 20 zomb yes\nplace:n stage36_00 5 6 * yes\n" % GU and
+              outg["feats"].get("enemy-grab") == "HOD_FEATURES" and "enemy_grab.txt" not in out["texts"] and "enemy-grab" not in out["feats"],
+              "enemy grab: type rows by UUID (an enemy without one is left out), placement rows, the hub row (none without rows)")
+        outg = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_grab], lambda f: f != "enemy-grab")
+        check("enemy_grab.txt" not in outg["texts"] and "enemy-grab" not in outg["feats"] and
+              any("Enemy grab switches" in n for n in outg.get("notes") or []), "enemy grab on a game without it: no file, a note")
+        # (no engine-kinds mod on: the switches need none, B-tools-grab-switches-need-mod)
+        none = ml._kinds_plan([], {}, lambda f: True)
+        outg = ml._kinds_tables(cfg, copy.deepcopy(none), [pk_old, pk_grab], lambda f: f == "enemy-grab")
+        check(list(outg["texts"]) == ["enemy_grab.txt"] and outg["texts"]["enemy_grab.txt"].count("\n") == 5 and
+              outg["feats"] == {"enemy-grab": "HOD_FEATURES"} and outg["summary"] == ["enemy_grab.txt: 4 rows"],
+              "enemy grab with no kinds mod: the same file and hub row: %s" % outg)
+        pk_play = {"kind": "editor", "name": "HoDEditor_31", "title": "Play", "stages": [{"stage": "stage31_99"}], "mod": None,
+                   "folder": os.path.join(gdir, "play")}
+        os.makedirs(pk_play["folder"])
+        json.dump({"normal": {"enemies": [{"x": 8, "y": 9, "name": "zomb", "grab": "no"}]}},
+                  open(os.path.join(pk_play["folder"], "editor_project.json"), "w"))
+        outg = ml._kinds_tables(cfg, copy.deepcopy(none), [pk_play], lambda f: f == "enemy-grab")
+        check(outg["texts"] == {"enemy_grab.txt": "kinds 1\nplace stage31_99 8 9 zomb no\n"}, "and Play's copy: %s" % outg["texts"])
+        outg = ml._kinds_tables(cfg, copy.deepcopy(none), [pk_old, pk_grab], lambda f: False)
+        check(not outg["texts"] and not outg["feats"] and any("Enemy grab switches" in n for n in outg.get("notes") or []),
+              "no kinds mod, a game without enemy grab: a note")
+    finally:
+        shutil.rmtree(gdir, ignore_errors=True)
     # (patrol paths, hodlib/enemypaths.py: a chapter's data -> enemy_paths.txt and the hub row enemy-paths; never for a
     # stage an official package has: gate 2 of ENEMY_PATROL_PATHS.md 4.1)
     ep_data = {"paths": [{"id": 1, "points": [[1, 2], [30, 2]], "layer": "normal"}],
@@ -448,10 +666,13 @@ try:
     out64 = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old] + pk64 + [pk_play], lambda f: True)
     t64 = out64["texts"].get("enemy_paths.txt", "")
     notes = [n for n in out64.get("notes") or [] if "Patrol paths left out" in n]
-    check(t64.count("\npts ") == 1024 and "pts stage99_00 " in t64 and "pts stage55_00 " not in t64 and
-          "\ndrop stage55_00 64 64\n" in t64 and len(notes) == 1 and "Big level 15" in notes[0] and
-          "Play copy" not in notes[0], "patrol paths: 1024 paths in all, the Play copy first, the chapter left out "
-          "named in a note (%s)" % notes)
+    if not gamefiles.OLD_BUILD:   # (OpenHoD holds them without a count)
+        check(t64.count("\npts ") == 17 * 64 and "\ndrop " not in t64 and not notes, "patrol paths: all 1088 go in (%s)" % notes)
+    else:
+        check(t64.count("\npts ") == 1024 and "pts stage99_00 " in t64 and "pts stage55_00 " not in t64 and
+              "\ndrop stage55_00 64 64\n" in t64 and len(notes) == 1 and "Big level 15" in notes[0] and
+              "Play copy" not in notes[0], "patrol paths: 1024 paths in all, the Play copy first, the chapter left out "
+              "named in a note (%s)" % notes)
     out_ok = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old] + pk64[:3], lambda f: True)
     check(not [n for n in out_ok.get("notes") or [] if "Patrol paths" in n], "patrol paths: no note when all fit")
     cs = out["texts"]["collision_shapes.txt"]

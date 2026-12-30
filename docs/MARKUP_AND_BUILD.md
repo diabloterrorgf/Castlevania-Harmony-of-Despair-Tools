@@ -2,6 +2,12 @@
 
 _License: CC BY-SA 4.0 (`LICENSE-docs`). The code examples in this guide are free to copy into your own mods without any conditions._
 
+> **For a new mod, read `HODMOD_REFERENCE_FOR_AI.md` instead: write format 2 for OpenHoD (its section 2A; `hodtools new` makes a working
+> start).** This guide is the background of **format 1**, the way mods were made for the older PC build of the game and its HoD proxy
+> (`dxgi.dll`). It is kept for mods that already exist. Three things in it don't hold for a new mod: OpenHoD refuses memory and code writes
+> (`groups`), it needs no proxy, and **any mod may bring Lua or WebAssembly scripts** (`behaviour`, in format 2 `scripts`), which is how a mod changes
+> what happens in the game. Where the two texts differ, the reference is right.
+
 This guide is for someone (or their AI) who wants to make a game mod for Castlevania: Harmony of Despair that the HoD
 Mod Loader can run. It assumes no access to the people who wrote the tools. Everything here was checked against the
 code on 2026-11-24. **The code is the source of truth.** When this guide and the code disagree, the code wins, and the
@@ -55,10 +61,8 @@ There are four ways a mod changes the game. A mod uses only the ones it names in
    with `WriteProcessMemory` after it starts the game. Nothing on disk changes.
 2. **Game files** (`overlays`): the mod's version of a game data file. It is either carried whole (`file`) or made on
    the player's machine by a recipe from the player's own copy (`build`).
-   - With a HoD proxy that has file redirects (section 13), the file is served at run time and the install is never
-     touched.
-   - Without one, the loader backs up the game's copy and writes its version over it while the mod is on. The game's
-     copy goes back when the mod is turned off.
+   The file is served at run time (by OpenHoD itself, on the older PC build by a HoD proxy with file redirects, section 13). No game file
+   is ever changed on disk; where nothing can serve it, the mod is incompatible.
 3. **Packages** (`packages`): whole new DLC content packages, installed the way chapters are, under package numbers
    the loader picks.
 4. **Proxy features** (`features`): things the HoD proxy does inside the game for the mod. This is **built-in mods
@@ -73,15 +77,16 @@ The parser is `parse_manifest` (`hodmod.py:836-1162`). Unknown top-level keys ar
 | Field | Required | Type and limits | Meaning |
 | --- | --- | --- | --- |
 | `format` | yes | `"hodmod"` | |
-| `format_version` | yes | `1` | Anything else is refused. A higher number says "made for a newer Mod Loader" (`hodmod.py:840-845`). |
-| `id` | yes | `^[a-z0-9][a-z0-9-]{0,39}$` (`ID_RE`, `hodmod.py:466`) | The mod's identity. An added mod with the id of a built-in one is refused (`hodmods.py` `add`). |
+| `format_version` | yes | `1` | This guide's format. `2` is the format for new mods (the reference, 2A). A higher number says "made for a newer Mod Loader". |
+| `uuid` | yes | a random UUIDv4, lower case | **The mod's identity.** A mod without one is refused. Make it once with `tools/hodlib/identity.py --mint` and keep it in every version. |
+| `id` | yes | `^[a-z0-9][a-z0-9-]{0,39}$` (`ID_RE`, `hodmod.py:466`) | The mod's file and folder name. An added mod with the id of a built-in one is refused (`hodmods.py` `add`). |
 | `version` | no (1) | whole number, 1 to 1,000,000 | Your mod's own version. Raise it with every change. |
 | `needs` | yes | non-empty list of capability names (section 3) | Every Mod Loader function the mod uses. Unknown names: "update the tools". |
 | `title` | no (id) | text, at most 80 characters, no control characters | |
 | `summary` | no | text, at most 600 characters | Shown in the loader. |
 | `author` | no | text, at most 80 characters | |
 | `made_with` | no | `{"tool": ..., "version": ...}` | Tool stamp (cut to 40 and 24 characters: `version.py:56`). |
-| `online` | no (`"same-set"`) | `"same-set"`, `"local-only"` or `"safe"` | Only decides whether the mod is part of a mod list's **set code** (section 3.4). It never blocks online play. |
+| `online` | no (`"same-set"`) | `"same-set"`, `"local-only"` or `"safe"` | Read, but decides nothing any more: the mod's parts do (section 3.4). |
 | `backup` | no | list, only `"saves"` (`BACKUPS`, `hodmod.py:465`) | The loader backs up every save profile each time the mod is turned on. |
 | `warning` | no | text, at most 600 characters | Shown before the mod is turned on. |
 | `touches` | no | list of up to 32 strings (80 characters each) | Free-form names of what you change. Two enabled mods with the same string are reported as a conflict (`conflicts`, `hodmod.py:2097`). |
@@ -137,7 +142,8 @@ Groups and write values that name `res.` or `dlc.` are refused (`_group_conds`, 
 
 ### 3.1 Capabilities
 
-`CAPABILITIES` (`hodmod.py:176-209`) lists every function a mod may name in `needs`:
+`CAPABILITIES` (`hodmod.py`) lists every function a mod may name in `needs`. The full table is the reference's 2.1; these are the ones this
+guide uses:
 
 | Capability | What it allows | Third-party mods |
 | --- | --- | --- |
@@ -148,6 +154,8 @@ Groups and write values that name `res.` or `dlc.` are refused (`_group_conds`, 
 | `resources` | the `resources` block | **yes** |
 | `sotn-convert`, `ooe-convert`, `dos-convert`, `por-convert`, `cotm-convert` | resource recipes reading a SotN disc, an OoE, Dawn of Sorrow or Portrait of Ruin ROM or a CotM ROM | yes, but every kind's outputs are fixed (section 10) |
 | `packages` | the `packages` block | **yes**, standalone content only (section 11) |
+| `behaviour` | scripts (Lua, WebAssembly) and level kinds: the reference, 10.3 to 10.5 | **yes** |
+| `item-slots`, `text-keys`, `character-layout` | items, text and skill sets by name: the reference, 2.4, 10.6, 2.6 | **yes** |
 | `code-patch` | writes to program code (`host-*` targets) | **no**: built-in only |
 | `collision-shapes`, `nathan-dss`, `card-icon` | HoD proxy features (the Glyphs, Shield Rod and Familiars features are retired: those mods run as behaviour scripts) | **no**: built-in only |
 
@@ -170,7 +178,7 @@ mods above it left it (`Stack`, `hodmod.py:1662`).
   the file, the overlay is refused ("put it above X in the list", `hodmod.py:1917-1920`).
 - **Only one mod may add a given new file** (`hodmod.py:1841-1843`, `1885-1887`).
 - Recipes of `COMPOSING_KINDS` are designed to stack in any order and still count as tested on top of each other:
-  `chest-items`, `card-icon-art`, `sotn-card-icon`, `text-add`, `enemy-drops`, `table-bits`, `font-glyphs`
+  `chest-items`, `card-icon-art`, `item-icon-art`, `rom-icon`, `sotn-card-icon`, `text-add`, `enemy-drops`, `table-bits`, `font-glyphs`
   (`hodmod.py`, `COMPOSING_KINDS`).
 
 ### 3.3 Status
@@ -197,17 +205,14 @@ mods above it left it (`Stack`, `hodmod.py:1662`).
 
 ### 3.4 Online play
 
-HoD's netcode doesn't need players to run the same mods, so **no mod restricts online play** (user decision,
-2026-11-23).
+**Characters are free, every other mod that changes what others experience must be the same on all PCs** (since 2026-12-23; it
+replaces "no mod restricts online play" of 2026-11-23). OpenHoD refuses a joining player whose mods differ and says which.
 
-`online` only decides what goes in a mod list's **set code**, the short code players compare: only `"same-set"` mods
-are in it, with their options (`modlist.py:171`). Use the values like this:
-- `"same-set"`: it changes what players see together, so it goes in the set code (players who want to compare
-  their setups can then see they run it set the same way; nobody is stopped from playing online without it);
-- `"safe"`: it doesn't change online play;
-- `"local-only"`: it matters only in local play (it still never blocks online play).
-
-The last two differ only in the loader's wording. Files taken from a player's own disc or ROM are never part of the
+What the mod's parts do decides (`tools/hodlib/modmatch.py`), not `online`: that key is still read and changes nothing. Free are a
+mod's own characters with what only they use, changes to the game's characters themselves, and pictures, sounds, music and texts. A player without a mod's new character sees one of the
+game's own in its place. The full list, and how a character mod stays
+free, is in `HODMOD_REFERENCE_FOR_AI.md` 2.2. The mods every player needs are also what a mod list's **set code** is made of, with
+their options. Files taken from a player's own disc or ROM are never part of the
 set code (`resources.py` docstring, `modloader.py:1757-1759`).
 
 ---
@@ -228,16 +233,16 @@ set code (`resources.py` docstring, `modloader.py:1757-1759`).
 ## 5. builds and families
 
 ```json
-"builds": [{"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "sha256": "", "tested": true}]
+"builds": [{"name": "harmonyrecomp-v0.6.0-2d977c2", "family": "harmonyrecomp", "sha256": "", "tested": true}]
 ```
 
-- `family`: `"dojutsu"` or `"wrexxial"`, recognised by marker strings in the exe (`gamepaths.FAMILY_MARKERS`).
-  **Wrexxial's HarmonyRecomp is the supported game.** Dojutsu support was dropped.
+- `family`: `"dojutsu"` or `"harmonyrecomp"` (mods from before December 2026 have another word for it, which is still read), recognised by marker strings in the exe (`gamepaths.FAMILY_MARKERS`).
+  `builds` is about the older PC build only; OpenHoD doesn't ask for it. Dojutsu support was dropped.
 - `name`: at most 60 characters. Builds the loader knows by sha256 are in `KNOWN_BUILDS` (`hodmod.py:143-148`).
-  - Wrexxial's setup compiles the exe on each player's PC, so its hash differs on every PC. The loader names such a
-    build by its release tag, `wrexxial-v0.6.0` (`Exe._load`, `hodmod.py:1264-1274`).
+  - The older PC build's setup compiles the exe on each player's PC, so its hash differs on every PC. The loader names such a
+    build by its release tag, `harmonyrecomp-v0.6.0` (`Exe._load`, `hodmod.py:1264-1274`).
   - Without title update 2 (no `default.xexp` in the game data), the name gets `-no-title-update` appended.
-  - **List both `wrexxial-v0.6.0-2d977c2` (source build) and `wrexxial-v0.6.0` (setup build).** The built-in mods do.
+  - **List both `harmonyrecomp-v0.6.0-2d977c2` (source build) and `harmonyrecomp-v0.6.0` (setup build).** The built-in mods do.
 - `sha256` (optional, 64 hex digits): a build the loader doesn't know, recognised by its hash.
 - `tested`: whether you tried it in the game.
 
@@ -252,7 +257,7 @@ What the list does:
 ## 6. groups: memory and code writes
 
 ```json
-"groups": [{"id": "kick", "when": "module:dllCharlotte.dll", "families": ["wrexxial"], "enabled_if": "frames=new",
+"groups": [{"id": "kick", "when": "module:dllCharlotte.dll", "families": ["harmonyrecomp"], "enabled_if": "frames=new",
             "all_or_nothing": true,
             "writes": [{"id": "can-kick", "target": {...}, "value_kind": "u32be",
                         "expect": "0x831C5560", "write": "0x831C5118", "what": "..."}]}]
@@ -336,7 +341,6 @@ Safety rules:
     the loader is ready to write, the mod reports "too late" instead of writing.
   - `equals`: after the game sets the address, it must hold that write's value.
   - `then_nonzero`: an address that must become non-zero within 30 s, or `fail` is shown.
-  - See `docs/research/SOUND_HEAP.md` §4.
 
 ---
 
@@ -475,7 +479,7 @@ Makes a new table of records cloned from a game table.
 - A new table (not append mode) must go inside an official DLC package that doesn't already have that table. The new
   numbers must also be above the official range.
   - Official ranges: weaponset base 0-134, DLC 135-144; guardset 0-230, 231-249; soulset 0-52, 53-89; glyphset 0-4,
-    5-7 (`docs/research/CVHDMODS_PLAN.md` §10.2).
+    5-7.
   - The game loads every installed package's `<set>_dlcNN.dat` at boot, and its first index decides the numbers.
   - The game must also be able to show the rows' text: a DLC row's text index counts within that package's text bank
     (`textresNN`).
@@ -605,12 +609,13 @@ format in the module docstring.
 ```
 
 Limits (`resources.py:52-61`):
-- up to 4 sources, 8 accept entries per source, 256 files, 8 check files per accept entry;
+- up to 4 sources, 8 accept entries per source, 4096 files, 8 check files per accept entry;
 - 256 MB in all (counted from the `size` fields).
 
 Sources:
 - `id`: `^[a-z0-9][a-z0-9-]{0,19}$`. Labels are at most 80 characters and the hint at most 300.
-- `kind`: `ps1-disc` (.iso, .bin, .cue, .chd), `nds-rom` (.nds) or `gba-rom` (.gba). A `.zip` holding one is also
+- `kind`: `ps1-disc` (.iso, .bin, .cue, .chd), `nds-rom` (.nds), `gba-rom` (.gba) and more since (NES ROMs, PC-98 disk images, installed
+  PC games, a phone game: the reference, section 8). A `.zip` holding one is also
   read.
 - `required`: default true. **An optional source** (`"required": false`) can be named in overlay conditions
   (`res.<id>=ready|absent`).
@@ -724,15 +729,15 @@ A mod with packages **can't** have overlays, groups or features. It can't need `
 Packages are for things that work on a normal game without any patch: chapters (as `.hodchapter`), music packs and
 some characters. A mod whose new rows or text need patches or file edits gets no package. Its rows go into a new
 `<set>_dlcNN.dat` served inside an official DLC package it already needs (`dlc:NN/...`, `new: true`), and its text is
-appended with `text-add` (the user's decision, `CVHDMODS_PLAN.md` §10.1). The Shield Rod and Familiars mods do this.
+appended with `text-add`. The Shield Rod and Familiars mods do this.
 
 ### 11.2 Packages vs overlays
 
 | | Package | Overlay |
 | --- | --- | --- |
-| Installs | a new folder `HoDGameMod_NN` and its header (like a chapter) | nothing installed: served by the proxy (or the legacy backup-and-overwrite without redirects) |
+| Installs | a new folder `HoDGameMod_NN` and its header (like a chapter) | nothing installed: served at run time |
 | Numbers | the loader picks the package number | the files' own (or an official package's) |
-| Works without the proxy | yes | base `data/` overlays: yes (overwritten with a backup); `dlc:` and new files: no |
+| Works on the older PC build without the proxy | yes | no |
 | Patches allowed in the same mod | no (except Nathan) | yes |
 
 ### 11.3 The Nathan and Catacombs exceptions (built-in only)
@@ -743,7 +748,7 @@ appended with `text-add` (the user's decision, `CVHDMODS_PLAN.md` §10.1). The S
   - `guest` must be exactly `data/player/dlltest12.dll`, the one module line the proxy's hub builds register (every
     release from 0.5.0). `code` may only be `"nathan"`.
   - Such a mod may also have overlays and features, but never groups.
-  - Its host library is native code compiled on the player's PC (clone kit), so only built-in mods may do this
+  - Its host library is native code compiled on the player's PC, so only built-in mods may do this
     (`hodmods.py:198-201, 248-262`).
 - **The Catacombs enemies** (`cotm-enemies`, `cotmkit.py`).
   - A package make entry may name shot modules `dll/shot/<name>.dll`, or the folder `dll/shot/`. Only the seven names
@@ -759,7 +764,7 @@ appended with `text-add` (the user's decision, `CVHDMODS_PLAN.md` §10.1). The S
 ## 12. features (built-in mods only)
 
 ```json
-"features": [{"id": "nathan-dss", "families": ["wrexxial"], "settings": {"character_id": 12},
+"features": [{"id": "nathan-dss", "families": ["harmonyrecomp"], "settings": {"character_id": 12},
               "data": [{"file": "nathan-dss.dat", "build": {"kind": "cotm-nathan-art", "params": {}, "output":
                         "nathan-dss.dat"}, "sha256": "..."}]}]
 ```
@@ -803,7 +808,7 @@ This section is here so you can read the built-in mods.
 > Reviewed by the HoD Proxy session (2026-11-24) against `tools/hodproxy/hodproxy.cpp`, `redirects.h`, `hub.h`,
 > `features.h` and `modloader/hodmods.py`. The proxy owns these facts: if they change, update this section.
 
-**What it is.** `dxgi.dll` next to `harmonyrecomp.exe` (Wrexxial's HarmonyRecomp v0.6.0). It is the only native code
+**What it is.** `dxgi.dll` next to `harmonyrecomp.exe` (HarmonyRecomp v0.6.0). It is the only native code
 the HoD tools ship. It forwards all 20 dxgi exports (ordinal-preserving jump stubs, `dxgi.def`) to `dxgi.chain.dll`
 when present (for example ReShade, renamed; a chain file that is itself a HoD proxy is ignored), else to the system's.
 - The tools recognise it by the string `dxgi.dll proxy for HarmonyRecomp enemy modules` (`kMark`).
@@ -819,7 +824,7 @@ when present (for example ReShade, renamed; a chain file that is itself a HoD pr
 | Release | `tools/hodproxy/build.cmd` (what `build_exe` uses), with `-DHOD_FEATURE_REDIRECTS=1 -DHOD_FEATURE_HUB=1` → `tools/bin/hodproxy/dxgi.dll` | extra modules (`modules.txt`), base clones, Fast Play, Extended collision (`HOD_COLLSHAPES`), file redirects (M1, `redirects.h`), the feature hub (M4, `hub.h`, `features.h`) and the extra `modules.txt` lines (Nathan's player module, the CotM shot modules) |
 | Dev | the same compile written to a folder of your own (never `tools/bin/hodproxy/`, which `build_exe` ships), for trying proxy changes before they ship | the same |
 
-From 0.5.0-SUPERALPHA (the user, 2026-11-25) the redirects and the hub are **in release builds**. The redirects and
+From 0.5.0 the redirects and the hub are **in release builds**. The redirects and
 the hub's features run only when the Mod Loader's Start sets their variables for that game (below), so a game started
 another way (Steam, a shortcut, the level editor's Play) runs without them. Whether or not a variable is set: the extra
 `modules.txt` lines register on every start whose file lists them, and then the hub boots its collision guard on its own
@@ -849,7 +854,7 @@ The loader then reads that build's marks and puts it next to the game at Start, 
 | --- | --- |
 | `HOD_COLLSHAPES=1` | Extended collision. At boot it fingerprints 8 game functions (size and FNV-1a 64, raw or with their address fields masked: `tools/hodproxy/hubmasks.h`; a differing build only logs `collshapes: warning: sub_X differs ...`; for the object lookup and the circle/quad depths, which the self-check can't validate (it runs with no objects), `... not covered by the self-check, used anyway`), runs a self-check of its ports against the game's own functions on scratch memory (this decides), then puts 14-byte entry jumps on 5 of them. `HOD_COLLSHAPES_TRACE=1` logs the first 20,000 meetings with codes 0x11-0x16. |
 | `HOD_REDIRECTS=<absolute path of a table>` | file redirects (below) |
-| `HOD_FEATURES=<id>[,<id>...]` | the hub runs these features. A hook whose function is missing or whose first instructions can't be moved turns its feature off; a fingerprint that differs (raw and AOB-style both: `hubmasks.h`, made by `tools/hodproxy/gen_hubmasks.py`) only logs `features: warning: <id>: sub_X differs from Wrexxial v0.6.0's (game update?): hooked anyway`, once per feature and function (from 0.5.1; the feature can still be turned off afterwards for another reason, logged) |
+| `HOD_FEATURES=<id>[,<id>...]` | the hub runs these features. A hook whose function is missing or whose first instructions can't be moved turns its feature off; a fingerprint that differs (raw and AOB-style both: `hubmasks.h`, made by `tools/hodproxy/gen_hubmasks.py`) only logs `features: warning: <id>: sub_X differs from HarmonyRecomp v0.6.0's (game update?): hooked anyway`, once per feature and function (from 0.5.1; the feature can still be turned off afterwards for another reason, logged) |
 | `HOD_FEATURE_DATA=<absolute folder>` | each feature's files in `<folder>\<id>\` (the Mod Loader writes `<id>.txt` settings and `<id>.dat` tables there: `HODMODS.write_feature_data`) |
 | `HOD_FASTPLAY=<nonce>` | the level editor's Play (needs `hodmods\fastplay.json` with the same nonce) |
 
@@ -875,7 +880,7 @@ root content <absolute user content root>  (optional)
   `hodmods.py:542-595`). Official DLC files get `content:<DLC folder>/<path>` rows.
 
 **The feature hub** (`hub.h` top comment).
-- Each feature lists hooks: guest address, host function size and FNV-1a 64 for Wrexxial v0.6.0, chain order, handler.
+- Each feature lists hooks: guest address, host function size and FNV-1a 64 for HarmonyRecomp v0.6.0, chain order, handler.
 - A hooked function gets a 14-byte jump to a chain of handlers, lowest order first. The game's own function is reached
   through a trampoline.
 - A self-check on a synthetic function runs first. If it fails, every feature is off.
@@ -913,13 +918,13 @@ module <guest path>|<pe name>|modules\harmonyrecomp_<name>.dll
 - A mod never writes this file: the editor and the Mod Loader do, from the installed packages and the built-in mods'
   kits.
 
-**What this means for a third-party mod.** You can't add proxy code, hooks or `modules.txt` lines (the lists are
-fixed in the proxy). You get:
-- memory writes in module data;
+**What this means for a third-party mod.** You can't add proxy code, hooks or `modules.txt` lines. You get:
+- **scripts** (`behaviour`: Lua or WebAssembly), the way to change what happens in the game;
+- memory writes in module data (not on OpenHoD);
 - file overlays and recipes (served by redirects where the proxy has them);
 - standalone packages.
 
-If your idea needs code changes, it needs a built-in mod, which the tools' authors would have to accept.
+No mod changes the game's program code. Write a script; if `hod.*` lacks something your idea needs, ask the tools' authors for a call.
 
 ---
 
@@ -930,16 +935,14 @@ If your idea needs code changes, it needs a built-in mod, which the tools' autho
    2. a guest-module data write (a vtable slot, an action table entry);
    3. code.
 
-   Third-party mods can only do the first two. This is the same order the ports follow (`CVHDMODS_START_HERE.md`,
-   "Decisions").
+   Third-party mods can only do the first two. The tools' own ports follow the same order.
 2. **The code.** HarmonyRecomp runs the game's PowerPC code recompiled to x86-64:
    - the main image's code is inside `harmonyrecomp.exe`;
    - each character module's code is in `harmonyrecomp_<module>.dll` next to it;
    - the guest modules' data sits in guest memory at the module's image base (`MODULES`).
 
-   Read the game's instructions in the recompiled sources' per-instruction comments (Wrexxial's `generated/` folders)
-   or in decrypted base images (capstone). Pair base and title-update addresses by aligning instruction streams. The
-   method is in `docs/research/CHARLOTTE_DIVE_KICK.md` (appendix) and `CHARLOTTE_KICK.md` (appendix).
+   Read the game's instructions in the recompiled sources' per-instruction comments (HarmonyRecomp's `generated/` folders)
+   or in decrypted base images (capstone). Pair base and title-update addresses by aligning instruction streams.
 3. **A guest-module write's `rva`** is the guest address minus the module's image base. It must lie outside
    `[code start, code start + code size)` (`MODULES`).
    - Example: `dllCharlotte.dll`'s image base is 0x831B0000 and its code is at 0x831C0000-0x831DCFD3, so rva 0x30F8 is
@@ -955,7 +958,7 @@ If your idea needs code changes, it needs a built-in mod, which the tools' autho
    - `make_hodmods.unique_pattern` grows a pattern until it is unique.
 
    Anchor patterns on guest addresses the recompiler writes into the code: they stay the same across builds of one
-   game (`SOUND_HEAP.md` §3).
+   game.
 5. **Table layouts.**
    - `docs/research/CHEST_POOLS.md`: item sets, record sizes, pools, chest words.
    - `hodlib/items.py`, `hodlib/txrc.py` (text banks) and `hodlib/stage.py` (stage set files) read them.
@@ -966,8 +969,9 @@ If your idea needs code changes, it needs a built-in mod, which the tools' autho
 ## 15. Building and testing a mod safely
 
 **Rules that protect the player's install:**
-- **Never test on the user's own install.** Copying the game folder and pointing Settings at the copy's exe is not
-  enough: the game keeps its DLC packages and saves in a second folder ("DLC and saves"), and a stock Wrexxial install
+- **Never test on the user's own install.** (OpenHoD keeps its DLC and saves in the folder `user` beside its program, so a copy of the
+  whole folder has its own; Game settings says where a copy reads them.) Copying the game folder and pointing Settings at the copy's exe is not
+  enough: the game keeps its DLC packages and saves in a second folder ("DLC and saves"), and a stock install of the older PC build
   uses `Documents\harmonyrecomp` for it unless a launch script passes `--user_data_root` (`gamepaths.py` docstring and
   `launch_command`). Settings detects that folder again when you choose an exe, so packages and saves can still land
   in the user's real folder. So:
@@ -1042,12 +1046,15 @@ for each rule.
 
 ## 16. Worked examples (the built-in mods)
 
+**These describe the mods as they first were, as examples of format 1's memory and code writes.** Today both of Charlotte's mods are Lua scripts
+(`behaviour`) without any `groups`, `collision-shapes` is a format 2 mod whose shapes stand in `levels`, and Shield Rod isn't shipped. The files
+in `tools/modloader/mods/` show today's form.
+
 Read each one with `python -c "import zipfile;print(zipfile.ZipFile('tools/modloader/mods/<id>.hodmod').read('hodmod.json').decode())"`.
 
 ### 16.1 Charlotte's dive kick (`charlotte-jump-kick`): memory writes plus a sprite recipe
 
-This one is third-party legal: it needs only `memory-patch`, `file-overlay` and `sprite-edit`. Research:
-`docs/research/CHARLOTTE_KICK.md`, `CHARLOTTE_DIVE_KICK.md`. Built by `make_hodmods.py:170-223`.
+This one is third-party legal: it needs only `memory-patch`, `file-overlay` and `sprite-edit`. Built by `make_hodmods.py:170-223`.
 
 - **Option** `frames`: `new` (her own kick frames) or `slide` (a test with no file changed).
 - **Overlay** `frames` (`enabled_if: frames=new`): an `opd-append` on `data/opd/player/tpf/p_tpf.opd`. It adds 3
@@ -1062,7 +1069,7 @@ This one is third-party legal: it needs only `memory-patch`, `file-overlay` and 
 
 ### 16.2 Charlotte's triple jump (`charlotte-triple-jump`): code writes (built-in only)
 
-Research: `docs/research/CHARLOTTE_TRIPLE_JUMP_WATER.md`. `needs: ["code-patch"]`, one early group, three
+`needs: ["code-patch"]`, one early group, three
 `host-module-func` writes in `harmonyrecomp_dllCharlotte.dll`:
 
 - `count`: a 57-byte rewrite inside `sub_831CCE90` (double jump enter). Out of water it adds 1 to ctrl+598, and in
@@ -1070,12 +1077,12 @@ Research: `docs/research/CHARLOTTE_TRIPLE_JUMP_WATER.md`. `needs: ["code-patch"]
   the function).
 - `check` (`84c0` → `3c02`, `test al,al` → `cmp al,2`) and `allow` (`74` → `72`, `je` → `jb`), both in `TryDoubleJump`
   `sub_831CB278`. Each pattern is unique in its function, with known `rva` hints per build.
-- Version 1 changed the store to a plain add and lost the game's in-water reset. The doc explains the fix. Test water,
+- Version 1 changed the store to a plain add and lost the game's in-water reset. Test water,
   landings and bounces for any jump-count mod.
 
 ### 16.3 Bigger sound and object memory (`sound-heap`): code writes with option values and late_if_set (built-in only)
 
-Research: `docs/research/SOUND_HEAP.md` §2-4.
+(Not on OpenHoD: its memory grows by itself, and this mod is not in its list. `hodlib/builtinmods.py`.)
 
 - Two `host-func` writes in the boot function `sub_82221030`. Each changes one 4-byte immediate: the
   `XPhysicalAlloc` size and the heap size stored to 0x8291E35C. They pick their value from option `size`
@@ -1087,8 +1094,6 @@ Research: `docs/research/SOUND_HEAP.md` §2-4.
 
 ### 16.3a The same mod's object memory (option `objects`): a second group with values for some choices only
 
-Research: `docs/research/OBJECT_HEAP.md` §2-5 and 8.
-
 - Group `object-heap`: one `host-func` write in the boot heap setup `sub_82220BD8`, the 4-byte immediate of
   `mov qword [ctx.r4], 0x1800000`. Its value map has `objects=32/48/64` (`"objects=48": "00000003"`,
   little-endian) and nothing for `objects=24`, the game's own size: then nothing is written.
@@ -1097,7 +1102,7 @@ Research: `docs/research/OBJECT_HEAP.md` §2-5 and 8.
 
 ### 16.3b The same mod's file table (option `files`): one group, two functions, both writes or none
 
-Research: `tools/make_hodmods.py` `file_table_parts`.
+Built by `tools/make_hodmods.py` `file_table_parts`.
 
 - Group `file-table`: two `host-func` writes, each a 4-byte immediate: heap A's size in `sub_82220BD8` (`lis r4,
   0x40` at 0x82220E04, 4 -> 8 MiB) first, then the table's record count in `sub_82221030` (`li r4, 0x800` at
@@ -1105,19 +1110,19 @@ Research: `tools/make_hodmods.py` `file_table_parts`.
   The group is all or nothing: a bigger count without the bigger heap could fail its allocation.
 - `late_if_set` on 0x8291A154 (heap A's size field; the boot setup makes the heaps before the table) and
   `then_nonzero: 0x8291A16C` (its base). No `equals`, as 16.3a.
+- OpenHoD: never written there (no memory patching); the Mod Loader hides the choice and names fork row
+  `T-recomp-fork-limit-file-table` until a build lists `file-table-grow` in its stamp.
 
-### 16.4 Extended collision (`collision-shapes`): a release proxy feature (built-in only)
+### 16.4 Extended collision (`collision-shapes`) as it first was: a proxy feature (built-in only)
 
-Research: `docs/research/COLLISION_SHAPES.md`.
 - The manifest is only `needs: ["collision-shapes"]`, `features: [{"id": "collision-shapes", "families":
-  ["wrexxial"]}]`, `groups: []` and builds `wrexxial-v0.6.0-2d977c2` and `wrexxial-v0.6.0`.
+  ["harmonyrecomp"]}]`, `groups: []` and builds `harmonyrecomp-v0.6.0-2d977c2` and `harmonyrecomp-v0.6.0`.
 - All the work is in the proxy (`collshapes.h`), switched on by `HOD_COLLSHAPES=1` for the start. The levels that use
   half and quarter blocks are made in the level editor.
 
 ### 16.5 One of Dana's mods: Shield Rod (`shield-rod`, by DanaCrysalis, ported with permission)
 
-Built by `make_hodmods.py` `shield_rod` and `shield_rod_files` (lines 676-862). Research:
-`docs/research/SHIELD_ROD_PORT.md`.
+Built by `make_hodmods.py` `shield_rod` and `shield_rod_files` (lines 676-862).
 
 - **`needs`** (version 6, behaviour form): `file-overlay`, `table-edit`, `resources`, `sotn-convert`, `item-slots`,
   `behaviour`. **`backup`**: `["saves"]`, with
@@ -1149,7 +1154,8 @@ Built by `make_hodmods.py` `shield_rod` and `shield_rod_files` (lines 676-862). 
 
 ## 17. Checklist
 
-1. Pick an `id` (lower case, digits, `-`, at most 40) and set `format: "hodmod"`, `format_version: 1`, `version`.
+1. Mint a `uuid` (`tools/hodlib/identity.py --mint`), pick an `id` (lower case, digits, `-`, at most 40) and set `format: "hodmod"`,
+   `format_version: 1`, `version`.
 2. List in `needs` exactly what you use. A third-party mod may not use `code-patch` or any feature.
 3. For each overlay: the `target` is in the lower-case `data/...` spelling and the recipe is allowed to make it. Give
    `expect_sha256` (none for `new`) and `sha256`, both computed by running the loader's own recipe on the game's own
@@ -1159,12 +1165,12 @@ Built by `make_hodmods.py` `shield_rod` and `shield_rod_files` (lines 676-862). 
    - `expect` and `write` are the same length;
    - guest writes stay in module data;
    - writes are ordered so each step alone is harmless.
-5. `builds` lists the builds you tested, both `wrexxial-v0.6.0-2d977c2` and `wrexxial-v0.6.0`, with `tested` set
+5. `builds` lists the builds you tested, both `harmonyrecomp-v0.6.0-2d977c2` and `harmonyrecomp-v0.6.0`, with `tested` set
    honestly.
 6. Packages are standalone content only: no overlays or groups in the same mod, numbered names carry `built_package`,
    no chapter files.
 7. Carry none of the game's or another game's files. Use recipes and a `resources` block.
-8. Set `online` honestly (it only affects the set code). Add `backup: ["saves"]` and a `warning` if saves may hold
+8. Keep a character's scripts and items its own, so that others don't need the mod online (3.4). Add `backup: ["saves"]` and a `warning` if saves may hold
    your items.
 9. Run `hodmod.build_patch` (it parses with the loader's parser) and `hodmod.check` against a game copy. Fix every
    `PatchError`.
@@ -1175,7 +1181,7 @@ Built by `make_hodmods.py` `shield_rod` and `shield_rod_files` (lines 676-862). 
 ## 18. A minimal complete example (verified)
 
 This mod adds a Mace (weapon 65) to the boss chest of stage 00_00 on Hard, made from the player's own file. It only
-uses third-party capabilities (`file-overlay`, `table-edit`). The hashes are those of Wrexxial v0.6.0's game data on
+uses third-party capabilities (`file-overlay`, `table-edit`). The hashes are those of HarmonyRecomp v0.6.0's game data on
 the test machine. Compute your own the same way (section 15), because a player with other game files gets "potential"
 instead of "compatible".
 
@@ -1183,6 +1189,7 @@ instead of "compatible".
 {
  "format": "hodmod",
  "format_version": 1,
+ "uuid": "5b0c7e9a-3f1d-4c62-9a8e-1d2f3b4c5d6e",
  "id": "mace-chest",
  "version": 1,
  "title": "A Mace in the first boss chest (Hard)",
@@ -1203,14 +1210,14 @@ instead of "compatible".
 }
 ```
 
-Save it as `hodmod.json` and zip it alone (no `files/` needed) as `mace-chest.hodmod`.
+(The `uuid` is this example's: mint your own.) Save it as `hodmod.json` and zip it alone (no `files/` needed) as `mace-chest.hodmod`.
 
 **How it was verified (2026-11-24).** A scratch script:
 1. read the game's own `data/stage/stage00_00_set_hard.dat` (its one style-4 chest has pools 5 and 6) and checked
    that base weapon text 69 is "Mace";
 2. ran `recipes.run("chest-items", ...)`, and ran it again on its own result (no change);
 3. built the zip with `hodmod.build_patch` (which parses it with `parse_manifest` through `hodmod.Patch`);
-4. ran `hodmod.check` against Wrexxial v0.6.0 (`wrexxial-v0.6.0-2d977c2`), with only the capabilities a third-party
+4. ran `hodmod.check` against HarmonyRecomp v0.6.0 (`harmonyrecomp-v0.6.0-2d977c2`), with only the capabilities a third-party
    mod gets.
 
 Result: `compatible`, "made for the game's own files", and the made file's sha256 equals `sha256`.

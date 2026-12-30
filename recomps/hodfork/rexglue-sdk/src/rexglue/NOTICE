@@ -1,0 +1,11 @@
+The rexglue tool includes the PowerPC disassembler of GNU binutils
+(thirdparty/disasm/ppc-dis.c), which is licensed under the GNU General Public
+License version 2 or, at your option, any later version. The rexglue tool as a
+whole is distributed under GPL 2.0 or later. The SDK libraries and the runtime
+stay under the SDK license, and titles built with the SDK do not link this code.
+This is a changed copy (HoD Tools, OpenHoD); its corresponding source is the folder
+recomps/hodfork/rexglue-sdk of the repository
+https://github.com/diabloterrorgf/Castlevania-Harmony-of-Despair-Tools at the release's tag.
+
+The install puts the license text in bin/rexglue-COPYING.txt and
+licenses/disasm/COPYING, and this notice in bin/rexglue-NOTICE.txt.

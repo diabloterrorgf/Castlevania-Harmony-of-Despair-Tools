@@ -19,7 +19,7 @@ import tempfile
 import threading
 import urllib.request
 
-from . import library
+from . import library, saveio
 
 URL = "https://download.microsoft.com/download/E/C/6/EC68782D-872A-4D58-A8D3-87881995CDD4/XNAGS40_setup.exe"
 PAGE = "https://www.microsoft.com/download/details.aspx?id=27599"
@@ -76,8 +76,7 @@ def set_path(path):
         raise XnaError("no XactBld3.exe there: choose the folder with XactBld3.exe (XNA Game Studio 4.0's "
                        "Tools folder), or that file itself")
     os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
-    with open(SETTINGS, "w", encoding="utf-8") as f:
-        json.dump({"path": path}, f)
+    saveio.write_whole(SETTINGS, json.dumps({"path": path}).encode("utf-8"))
     return find()
 
 

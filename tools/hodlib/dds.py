@@ -106,7 +106,24 @@ def encode_dxt1(rgba):
 
     Per 4x4 block the endpoints are the block's extreme colours along its luminance axis;
     each pixel takes the nearest of the four interpolated colours.
+    In strips: the background of a large level (5632 x 5632) took 4 GB in one go, and Android ended the app's Mod Loader.
     """
+    h, w = rgba.shape[:2]
+    H, W = (h + 3) // 4 * 4, (w + 3) // 4 * 4
+    hdr = bytearray(128)
+    hdr[0:4] = b"DDS "
+    struct.pack_into("<7I", hdr, 4, 124, DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PIXELFORMAT, H, W, 0, 0, 0)
+    struct.pack_into("<3I", hdr, 76, 32, 0x4, 0)
+    hdr[84:88] = b"DXT1"
+    struct.pack_into("<I", hdr, 108, 0x1000)
+    return bytes(hdr) + b"".join(_dxt1_blocks(rgba[y:y + DXT1_STRIP]) for y in range(0, h, DXT1_STRIP))
+
+
+DXT1_STRIP = 128   # (rows of pixels, whole blocks: no block needs its neighbours)
+
+
+def _dxt1_blocks(rgba):
+    """encode_dxt1's blocks of one strip."""
     h, w = rgba.shape[:2]
     H, W = (h + 3) // 4 * 4, (w + 3) // 4 * 4
     img = np.zeros((H, W, 3), np.int32)
@@ -134,13 +151,19 @@ def encode_dxt1(rgba):
     out = np.zeros((len(blocks), 4), ">u2")        # 16-bit words, big-endian on the 360
     out[:, 0], out[:, 1] = c0, c1
     out[:, 2], out[:, 3] = bits & 0xFFFF, bits >> 16
+    return out.tobytes()
+
+
+def argb_header(w, h, mips):
+    """The 128 bytes before the pixels of a 32-bit A8R8G8B8 DDS with `mips` levels, as the stage layers have them."""
+    flags = DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PIXELFORMAT | (DDSD_MIPMAPCOUNT if mips > 1 else 0)
+    caps = 0x1000 | (0x400008 if mips > 1 else 0)
     hdr = bytearray(128)
     hdr[0:4] = b"DDS "
-    struct.pack_into("<7I", hdr, 4, 124, DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PIXELFORMAT, H, W, 0, 0, 0)
-    struct.pack_into("<3I", hdr, 76, 32, 0x4, 0)
-    hdr[84:88] = b"DXT1"
-    struct.pack_into("<I", hdr, 108, 0x1000)
-    return bytes(hdr) + out.tobytes()
+    struct.pack_into("<7I", hdr, 4, 124, flags, h, w, 0, 0, mips)
+    struct.pack_into("<8I", hdr, 76, 32, 0x41, 0, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000)
+    struct.pack_into("<I", hdr, 108, caps)
+    return bytes(hdr)
 
 
 def encode_argb(rgba, mips=2):
@@ -152,12 +175,5 @@ def encode_argb(rgba, mips=2):
         ph, pw = p.shape[0] // 2 * 2, p.shape[1] // 2 * 2
         q = p[:ph, :pw].astype(np.uint16)
         levels.append(((q[0::2, 0::2] + q[1::2, 0::2] + q[0::2, 1::2] + q[1::2, 1::2]) // 4).astype(np.uint8))
-    flags = DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PIXELFORMAT | (DDSD_MIPMAPCOUNT if mips > 1 else 0)
-    caps = 0x1000 | (0x400008 if mips > 1 else 0)
-    hdr = bytearray(128)
-    hdr[0:4] = b"DDS "
-    struct.pack_into("<7I", hdr, 4, 124, flags, h, w, 0, 0, mips)
-    struct.pack_into("<8I", hdr, 76, 32, 0x41, 0, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000)
-    struct.pack_into("<I", hdr, 108, caps)
     body = b"".join(l[:, :, [3, 0, 1, 2]].tobytes() for l in levels)
-    return bytes(hdr) + body
+    return argb_header(w, h, mips) + body

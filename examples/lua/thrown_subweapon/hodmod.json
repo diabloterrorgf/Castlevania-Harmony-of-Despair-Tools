@@ -1,0 +1,103 @@
+{
+ "format": "hodmod",
+ "format_version": 2,
+ "id": "example-thrown-subweapon",
+ "uuid": "7a509fcd-d60e-5edd-98b6-b32bd24ad575",
+ "version": 1,
+ "title": "Example: a thrown sub-weapon as a script",
+ "summary": "Example for mod makers: a new sub-weapon whose throw is a Lua script: a spinning star that flies, hits each enemy once and bursts. Its art comes from the player's own Rusty (PC-98) .hdi or .nhd disk image. Nothing of the other game is shipped. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "items": [
+  {
+   "id": "blade",
+   "uuid": "4e43abda-ad3d-52bb-b847-7a15c33a003d",
+   "kind": "subweapon",
+   "copy_of": "game:subweapon/knife",
+   "name": "Star Blade",
+   "description": "A spinning star.\nIt bursts on what it hits.",
+   "art": {"art": "star"},
+   "set": {"power": 30, "mp": 30},
+   "shop": {"price": 1, "unlock": "always"}
+  }
+ ],
+ "characters": [
+  {"id": "game:character/jonathan", "equips": {"items": ["blade"]}},
+  {"id": "game:character/richter", "equips": {"items": ["blade"]}},
+  {"id": "game:character/julius", "equips": {"items": ["blade"]}},
+  {"id": "game:character/simon", "equips": {"items": ["blade"]}}
+ ],
+ "art": [
+  {
+   "id": "star",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "PC98-RUSTY",
+    "sources": {"p2": {"format": "pc98-tbl", "tbl": "PAGE2.TBL", "rgb": "BG1.RGB", "origin": "center"}},
+    "template": {"opd": "opd/skill/rbc/p_rbc08.opd", "csr": "opd/skill/rbc/f_rbc08.csr", "col": "opd/skill/rbc/c_rbc08.col"},
+    "sprites": [
+     {
+      "opd": "p_star.opd",
+      "pages": "f_star",
+      "col": "c_star.col",
+      "to": "package:data/rusty/",
+      "pack": "rows",
+      "palettes": [{"src": "p2"}],
+      "frames": [
+       {"src": "p2", "frame": 51},
+       {"src": "p2", "frame": 40},
+       {"src": "p2", "frame": 41},
+       {"src": "p2", "frame": 42},
+       {"src": "p2", "frame": 43}
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
+ "resources": {
+  "sources": [
+   {
+    "id": "rusty",
+    "kind": "pc98-hdi",
+    "label": "Rusty (PC-98) hard-disk image",
+    "accept": [
+     {
+      "id": "jpn",
+      "label": "Japanese (C-Lab)",
+      "game_code": "PC98-RUSTY",
+      "folder": "RUSTY",
+      "files": {"JO.EXE": "25c21c494bb8b7eb1f6664ba13d34ea4042a6ee3a9596169b72e6df3d9b6b111"}
+     },
+     {
+      "id": "en",
+      "label": "English patch (46 OkuMen v1.0.3)",
+      "game_code": "PC98-RUSTY",
+      "files": {"JO.EXE": "94a543108e0770ad92ead333334672bdfe851569d5fcac4119db123ac8596804"}
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/rusty/PAGE2.TBL",
+    "from": "rusty",
+    "get": {"path": "PAGE2.TBL"},
+    "sha256": "5077db2b3dbc248e44708b1c76ff2b9092c0e5bf4c80da421100241a62f24395"
+   },
+   {
+    "name": "raw/rusty/PAGE2.DAT",
+    "from": "rusty",
+    "get": {"path": "PAGE2.DAT"},
+    "sha256": "68a7c8a7d5a35a543346a7748806ac55e57100d6029742fe9d54254140c4758a"
+   },
+   {
+    "name": "raw/rusty/BG1.RGB",
+    "from": "rusty",
+    "get": {"path": "BG1.RGB"},
+    "sha256": "9c6933fb2b5a72e30445b8367f579bb8b9915f10681edc020faca829ba0e522f"
+   }
+  ],
+  "make": []
+ }
+}

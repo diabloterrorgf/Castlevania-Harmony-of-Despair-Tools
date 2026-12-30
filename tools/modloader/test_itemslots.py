@@ -2,7 +2,7 @@
 references, the registry and each start's numbers, segments and host packages, the loader's tables and text, the
 references resolved in recipes, feature settings and behaviour rows, the loader's scan with two mods adding glyphs,
 every key an item's UUID (piece C1: v1 registry migration, the seed, legacy pins, owners from the catalog),
-and the built glyphs and familiars mods on the dev Wrexxial game when it is here (read only). Nothing is installed and
+and the built glyphs and familiars mods on the older PC build when it is here (read only). Nothing is installed and
 the game is never started.
   .venv/Scripts/python.exe -I tools/modloader/test_itemslots.py"""
 import hashlib
@@ -18,6 +18,7 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import behaviourmod, hodmod, identity, itemslots, recipes, stage, txrc  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from modloader import hodmods  # noqa: E402
 
 FAILS = []
@@ -156,7 +157,10 @@ def test_block():
           b[1]["text"]["ja"] == ["アルマ", "ＳＴＲ"], "two glyphs; a language left out takes the English text")
     raises(lambda: parsed(glyph("a", kind="armour")), "an unknown kind", "kind is one of")
     raises(lambda: parsed(glyph("a", tested=7)), "a tested index among the official glyphs", "tested_index")
-    raises(lambda: parsed(glyph("a", tested=100)), "a tested index past the glyphs", "tested_index")
+    check(parsed(glyph("a", tested=100))[0]["tested_index"] == 100,
+          "a tested index past the stock glyphs parses (made on OpenHoD with extension ids)")
+    raises(lambda: parsed(glyph("a", tested=100 + itemslots.EXT_SPAN)), "a tested index past the extension span",
+           "tested_index")
     raises(lambda: parsed(glyph("a", set=[[0x04, "u32", 3]])), "a set on its text", "its text")
     raises(lambda: parsed(glyph("a", set=[[0x00, "u32", 3]])), "a set on the row before's word", "belongs to the row before")
     raises(lambda: parsed(glyph("a", **{"from": "data/player/soulset.dat"})), "from a soul table", "glyph table")
@@ -267,7 +271,8 @@ def test_max_index():
     check([it["max_index"] for it in gate] == [163] * 3 and parsed(wpn("x", 150))[0]["max_index"] is None,
           "max_index parses (None when left out)")
     raises(lambda: itemslots.parse_block([wpn("low", 161, max_index=160)]), "max_index below tested_index", "max_index")
-    raises(lambda: itemslots.parse_block([wpn("big", 161, max_index=500)]), "max_index past the kind's range", "max_index")
+    raises(lambda: itemslots.parse_block([wpn("big", 161, max_index=500 + itemslots.EXT_SPAN)]),
+           "max_index past the extension span", "max_index")
     raises(lambda: itemslots.parse_block([wpn("t", 161, max_index=True)]), "max_index true", "max_index")
     taken = {"weapon": set(range(145))}
     A, B, C = (IU("dana", n, "weapon") for n in ("arcus", "ascia", "scutum"))
@@ -824,7 +829,7 @@ def test_shop():
               "the step's subweapon table: sold, placeholder (a copy with mask 0, class 0), not sold (%s)" % m)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    swt = os.path.join(REPO, "recomps", "wrexxial", "game", "assets", "data", "player", "subweaponset.dat")
+    swt = os.path.join(gamefiles.DATA, "player", "subweaponset.dat")
     if os.path.exists(swt):   # (the game's own rows: character masks at +0x22, as sub_823C98B0 reads record +30)
         b = open(swt, "rb").read()
         k = itemslots.KINDS["subweapon"]
@@ -834,14 +839,14 @@ def test_shop():
               sorted(hex(x) for x in ms))
 
 
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.TEST_EXE
 
 
 def mod(mid, items, chest=None, settings=None, behaviour=None, files=None, **kw):
     m = {"format": "hodmod", "format_version": 1, "id": mid, "version": 1, "title": mid.title(),
          "needs": ["item-slots"], "item_slots": items}
-    if behaviour and os.path.isfile(EXE):   # (a proxy feature runs on the builds the mod names: the dev game's)
-        m["builds"] = [{"name": hodmod.identify(EXE)["build"], "family": "wrexxial", "sha256": "", "tested": True}]
+    if behaviour:
+        m.update(gamefiles.old_builds())
     if chest:
         m["needs"] += ["file-overlay", "table-edit"]
         m["overlays"] = [chest]
@@ -942,7 +947,7 @@ def test_patch():
               "no pinned, fixed, reserved or seeded number is official; BASE_COUNT covers every kind")
         # behaviour rows and the items data file
         lua = b"local IT = hod.data('items')\n"
-        bh = {"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}], "families": ["wrexxial"],
+        bh = {"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}], "families": ["harmonyrecomp"],
               "rows": [{"item": REFECTIO, "default": "refuse"}],
               "items": {"refectio": {"item": REFECTIO}, "luminatio": {"item": REFECTIO, "kind": "glyph"}}}
         pb = mod("glyphs", [glyph("refectio")], behaviour=bh, files={"files/behaviour/main.lua": lua})
@@ -957,7 +962,7 @@ def test_patch():
                            behaviour=dict(bh, rows=[{"item": IU("glyphs", "pot", "consumable")}], items=None) if False else
                            {k: v for k, v in dict(bh, rows=[{"item": IU("glyphs", "pot", "consumable")}]).items() if k != "items"},
                            files={"files/behaviour/main.lua": lua}), "a row for a consumable", "no cast kind")
-        exe = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+        exe = gamefiles.TEST_EXE
         if os.path.isfile(exe):
             res = hodmod.check(pb, exe, gd, None, None, root, hodmod.Stack(gd, None, root), None, s)
             check(res["status"] != "incompatible" and res["plan"]["behaviour"]["rows"] == [(6, 12, False)] and
@@ -973,7 +978,7 @@ def test_patch():
                 b = {k: v for k, v in dict(bh, items=entries).items() if k != "rows"}
                 m = {"format": "hodmod", "format_version": 1, "id": "giver", "version": 1,
                      "needs": ["behaviour"], "behaviour": b}
-                m["builds"] = [{"name": hodmod.identify(exe)["build"], "family": "wrexxial", "sha256": "", "tested": True}]
+                m.update(gamefiles.old_builds())
                 return hodmod.Patch(hodmod.build_patch(stamp(m), {"files/behaviour/main.lua": lua}))
             po = official({"sword": {"official": 5, "kind": "weapon"}})
             res = hodmod.check(po, exe, gd, None, None, root, hodmod.Stack(gd, None, root), None,
@@ -998,16 +1003,16 @@ def test_patch():
             got = json.load(open(os.path.join(out, "behaviour", "glyphs", "items.json")))
             check("data items" in txt and got == {"refectio": {"index": 12}}, "write_mods: items.json and its data line")
         else:
-            print("(no dev Wrexxial game here: check(slots=) was skipped)")
+            print("(no older PC build here: check(slots=) was skipped)")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_scan():
     print("-- the loader's scan: two mods adding glyphs, the registry")
-    exe = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+    exe = gamefiles.TEST_EXE
     if not os.path.isfile(exe):
-        print("(no dev Wrexxial game here: the scan test was skipped)")
+        print("(no older PC build here: the scan test was skipped)")
         return
     tmp = tempfile.mkdtemp(prefix="islots_")
     try:
@@ -1079,8 +1084,11 @@ def test_scan():
             os.path.join(tmp, "none.json")).problem, "a good registry, or none: no problem")
         hodmods.Mods.redirects_ready = classmethod(lambda cls: False)
         mods, stack = m.scan({"exe": exe, "content_root": tmp})
-        check(all(x["status"] == "incompatible" and "file redirects" in x["reason"] for x in mods),
-              "without the proxy's redirects: a mod with items can't be on")
+        if gamefiles.OLD_BUILD:
+            check(all(x["status"] == "incompatible" and "file redirects" in x["reason"] for x in mods),
+                  "without the proxy's redirects: a mod with items can't be on")
+        else:
+            check(mods and all(x["status"] == "compatible" for x in mods), "OpenHoD serves the files itself: no proxy needed")
         hodmods.Mods.redirects_ready = classmethod(lambda cls: True)
         # a mod naming another mod's item, whose mod fails its own check: not on either (no placeholder used)
         broken = {"format": "hodmod", "format_version": 1, "id": "alpha", "version": 1, "title": "Alpha",
@@ -1132,7 +1140,8 @@ def test_scan():
         store["hodmods.json"]["fox"] = {"enabled": True, "order": 4}
         mods, stack = m.scan({"exe": exe, "content_root": tmp})
         by = {x["id"]: x for x in mods}
-        check(by["fox"]["status"] == "incompatible" and "Other has no seat on this start" in by["fox"]["reason"],
+        check(by["fox"]["status"] == "incompatible" and
+              ("Other has no seat on this start" if gamefiles.OLD_BUILD else "Other is not on this start") in by["fox"]["reason"],
               "a card naming a character without a seat: its mod is not on (%s)" % by["fox"]["reason"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1335,12 +1344,12 @@ def test_characters():
     check(struct.unpack_from(">I", sw, 0x22 - 4)[0] == 0x804, "ORed into the mask its set gives (0x4 | 0x800)")
     raises(lambda: parsed({"id": "potion", "kind": "consumable", "tested_index": 70, "blank": True,
                            "characters": both, "text": {"en": ["P", "p"]}}), "a consumable", "not consumable")
-    raises(lambda: parsed(card(chars=[])), "an empty list", "a list of 1 to 4")
+    raises(lambda: parsed(card(chars=[])), "an empty list", "a list of 1 to 256")
     raises(lambda: parsed(card(chars=[{"character": HOSTC, "as": "id"}])), "an \"as\" (always the bit)",
            "the bit is always the seat's")
     raises(lambda: parsed(card(chars=[{"character": HOSTC}, {"character": HOSTC.upper()}])), "one character twice",
            "twice")
-    raises(lambda: parsed(card(chars=[{"character": "c%d" % n} for n in range(5)])), "five", "a list of 1 to 4")
+    raises(lambda: parsed(card(chars=[{"character": "c%d" % n} for n in range(257)])), "257: a broken file", "a list of 1 to 256")
     # this start's bits
     seats, own = card_seats()
     tmp = tempfile.mkdtemp(prefix="islots_")
@@ -1395,6 +1404,41 @@ def test_characters():
                "the same without characters: refused as before", "character mask")
         row = itemslots.item_row(lambda _p: None, w[0], bits=0x1000)
         check(struct.unpack_from(">I", row, 0x38 - 4)[0] == 0x1000, "its row at the start: the seat's bit")
+        raises(lambda: itemslots.item_row(lambda _p: None, w[0], bits=0), "seats given but no bit: refused",
+               "no character can use it")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    # a seatless OpenHoD start (B-ml-seatless-sold-item): no bits, the sold item is made with mask 0 and goes into its
+    # character's equips (the game asks those for the shop's list: sub_82435418 -> sub_823C98B0, chars/equip.h)
+    from hodlib import charmodules, identity as ident
+    tmp = tempfile.mkdtemp(prefix="islots_")
+    try:
+        st, gd, _root = stack_of(tmp)
+        with open(os.path.join(gd, "data", "player", "weaponset.dat"), "wb") as f:
+            f.write(weapon_table())
+        who = [{"uuid": HOSTC, "name": "Host"}]
+        ball = sword("ball", set=[[0x38, "u32", 0]], characters=[{"character": HOSTC}], shop={"price": 1000})
+        seatless = charmodules.seatless_seats([(MU("cards"), "cards", who)], {ident.parse(HOSTC): "simon"})
+
+        def start(*its):
+            s = itemslots.assign({}, [W("cards", parsed(*its, mod="cards"))], {"weapon": set(range(145))})
+            itemslots.plan_hosts(s, st, (), new_folders=False)
+            itemslots.seat_bits(s, seatless, {MU("cards"): who})
+            return s
+        s = start(ball)
+        _f, rows, _w = table(itemslots.build(s, st.get), "weapon", 1)
+        key = IU("cards", "ball", "weapon")
+        check(not s.errors and struct.unpack_from(">I", rows[0], 0x34)[0] == 0 and rec_shop(rows[0], "weapon") == (1, 1000)
+              and seatless.equip_items == {ident.parse(HOSTC): [ident.parse(key)]},
+              "seatless: a sold weapon naming its character is made (mask 0, sold), listed in the character's equips")
+        src = weapon_table(mask=0)
+        with open(os.path.join(gd, "data", "player", "weaponset.dat"), "wb") as f:
+            f.write(src)
+        lone = sword("lone", 201, from_sha256=sha(src), shop={"price": 5})
+        st2 = hodmod.Stack(gd, None, _root)
+        s = start(dict(ball, from_sha256=sha(src)), lone)
+        raises(lambda: itemslots.build(s, st2.get), "seatless: a sold weapon with mask 0 naming nobody is still refused",
+               "item lone: it is sold, but its character mask")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     # the manifest: references checked as the seat registry checks them

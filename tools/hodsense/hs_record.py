@@ -1,6 +1,6 @@
 """hodsense part: video recordings of a game window, with the game's own sound (H.264 + AAC MP4).
 
-  hodsense.py record [--window harmonyrecomp] [--seconds 60] [--out F.mp4] [--fps 30]   a named window (title part;
+  hodsense.py record [--window OpenHoD] [--seconds 60] [--out F.mp4] [--fps 30]   a named window (title part;
                                                                                          default the game)
   hodsense.py record --pid N | --hwnd N ...                                              a process's / a window handle's
   hodsense.py record --build                                                             (re)build the helper
@@ -93,6 +93,8 @@ def build(force=False, out=print):
         raise RuntimeError(why)
     if not force and _built():
         return EXE
+    if os.path.isjunction(os.path.dirname(OUT_DIR)):
+        raise RuntimeError("tools/bin is a link into another checkout here: `py -3 -I tools/worktree_data.py on` gives this worktree its own")
     os.makedirs(OUT_DIR, exist_ok=True)
     bat = os.path.join(OUT_DIR, "build_hsrec.cmd")
     script = ('@echo off\r\ncall "%s" || exit /b 1\r\n'
@@ -504,8 +506,11 @@ def run(args):
         return 0
     pid = args.rec_pid or getattr(args, "pid", None)
     if not (args.window or pid or args.hwnd):
-        args.window = "harmonyrecomp"                   # (default: the game)
+        args.window = "openhod"                   # (default: the game)
     hwnd, pid = find_window(args.window, pid, args.hwnd)
+    if not hwnd and args.window == "openhod":   # (a build from before train-23 has another title)
+        args.window = "harmonyrecomp"
+        hwnd, pid = find_window(args.window, pid, args.hwnd)
     if not hwnd:
         raise SystemExit("record: no such window")
     out = args.out or os.path.join(ROOT, "work", "recordings", "%s_%s.mp4" % (

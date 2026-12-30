@@ -1311,6 +1311,106 @@
       "note": "keeps the buttons, drops state 53 (as Simon's): its enter asks for the idle state (setState 1)"
     }
   ],
+  "commands": [
+    {"state": 37, "kind": "martial_art", "art": 4, "input": ["0x40", 2, 8, 1]},
+    {"state": 38, "kind": "martial_art", "art": 5, "input": ["0x40", 2, 8, 1, 4]},
+    {"state": 39, "kind": "martial_art", "art": 8, "input": ["0x40", 2, 1, 8, 2]},
+    {"state": 40, "kind": "martial_art", "art": 0, "input": ["0x40", 4, 8]}
+  ],
+  "groups": [
+    {
+      "group": "mp_skill",
+      "title": "MP skill",
+      "states": [
+        {
+          "state": 41,
+          "motions": [
+            234
+          ],
+          "remap": {
+            "42": "@42"
+          }
+        },
+        {
+          "state": 42,
+          "motions": [
+            235
+          ],
+          "remap": {
+            "41": "@41"
+          }
+        }
+      ],
+      "trigger": {
+        "kind": "press",
+        "button": "0x100",
+        "ground": "@41",
+        "air": "@42",
+        "from": {
+          "ground": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            17,
+            18,
+            19,
+            20,
+            21
+          ],
+          "air": [
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        }
+      },
+      "tag": "code",
+      "note": "TryMpSkill 0x1CB98. Open (the design's R8, R9): what the states produce, and the cost (his init sets no cost item, so none is given)"
+    },
+    {
+      "group": "jonathan_uppercut",
+      "title": "Uppercut",
+      "caps": "0x1",
+      "states": [{"state": 40, "motions": [33]}],
+      "trigger": {"kind": "command"},
+      "tag": "code",
+      "note": "asks entry 279 for the voice: silent on frames whose module has none"
+    },
+    {
+      "group": "danger_knee",
+      "title": "Danger Knee",
+      "caps": "0x1",
+      "states": [{"state": 37, "motions": [2, 218]}],
+      "trigger": {"kind": "command"},
+      "tag": "code",
+      "note": "asks entry 279 for the voice, as his Uppercut"
+    },
+    {
+      "group": "sonic_strike",
+      "title": "Sonic Strike",
+      "caps": "0x1",
+      "states": [{"state": 38, "motions": [224, 226]}],
+      "trigger": {"kind": "command"},
+      "tag": "code"
+    },
+    {
+      "group": "forward_roll",
+      "title": "Forward Roll",
+      "caps": "0x1",
+      "states": [{"state": 39, "motions": [217]}],
+      "trigger": {"kind": "command"},
+      "tag": "code"
+    }
+  ],
   "patches": [
     {
       "name": "id",

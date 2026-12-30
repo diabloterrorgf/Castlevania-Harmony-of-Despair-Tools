@@ -13,6 +13,7 @@ TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
 from hodlib import behaviourmod, hodmod  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 import hodmods  # noqa: E402
 import make_hodmods  # noqa: E402
 
@@ -50,15 +51,15 @@ def main():
     game = os.path.join(os.path.dirname(TOOLS), "game", "game-data")
     tj, kick = read("charlotte-triple-jump"), read("charlotte-jump-kick")
     m, files = make_hodmods.charlotte_triple_jump()
-    check(tj.m["version"] == m["version"] == 8 and tj.uuid == OLD_UUIDS[tj.id], "triple jump: version 8, the old UUID")
+    check(tj.m["version"] == m["version"] == 10 and tj.uuid == OLD_UUIDS[tj.id], "triple jump: version 10, the old UUID")
     check(tj.m["needs"] == ["behaviour"] and not tj.m["groups"] and
           tj.files[make_hodmods.CHARLOTTE_TJ_SCRIPT] == files[make_hodmods.CHARLOTTE_TJ_SCRIPT],
           "triple jump: behaviour only, no code writes, the builder's script")
-    check(tj.m["summary"].startswith("Idea: Dana (Discord: danacrysalis)"), "triple jump: Dana's credit first")
+    check(tj.m["summary"].startswith("Idea: Dana (GitHub: DanaCrysalis)"), "triple jump: Dana's credit first")
     s = files[make_hodmods.CHARLOTTE_TJ_SCRIPT].decode()
     check('stat = "air_jumps", add = 1' in s and "CHARLOTTE = 7" in s, "triple jump: air_jumps add 1 for character 7")
     km, kfiles = make_hodmods.charlotte_jump_kick(game)
-    check(kick.m["version"] == km["version"] == 7 and kick.uuid == OLD_UUIDS[kick.id], "kick: version 7, the old UUID")
+    check(kick.m["version"] == km["version"] == 8 and kick.uuid == OLD_UUIDS[kick.id], "kick: version 8, the old UUID")
     check(set(kick.m["needs"]) == {"behaviour", "file-overlay", "sprite-edit"} and not kick.m["groups"] and
           kick.files[make_hodmods.CHARLOTTE_KICK_SCRIPT] == kfiles[make_hodmods.CHARLOTTE_KICK_SCRIPT],
           "kick: no memory writes, the builder's script")
@@ -67,7 +68,7 @@ def main():
     check([(x["base"], x["action"]) for x in mo] == [("charlotte", 45), ("charlotte", 46)], "kick: motions 45, 46")
     check([x["values"] for x in mo] == [[([("frames", "new")], {"overlay": "frames", "new_anim": k}),
                                           ([("frames", "slide")], 16)] for k in (0, 1)], "kick: option values parsed")
-    exe = os.path.join(os.path.dirname(TOOLS), "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+    exe = gamefiles.EXE
     if os.path.isfile(exe) and os.path.isdir(game):
         for choice, want in (("new", [("charlotte", 45, 53), ("charlotte", 46, 54)]),
                              ("slide", [("charlotte", 45, 16), ("charlotte", 46, 16)])):
@@ -94,7 +95,9 @@ def main():
     raises(lambda: P([{"base": "charlotte", "action": 4, "anim": 65536}]), "parse: anim past 65535", "anim")
     raises(lambda: P([{"base": "charlotte", "action": 4, "anim": 1}] * 2), "parse: twice", "twice")
     raises(lambda: P([{"base": "charlotte", "action": 4}]), "parse: no anim", "{base, action, anim}")
-    raises(lambda: P([{"base": "charlotte", "action": i, "anim": 1} for i in range(17)]), "parse: 17", "at most 16")
+    many = P([{"base": "charlotte", "action": i, "anim": 1} for i in range(17)])   # (any number since the engine's lists grow)
+    check(len(many) == 17 and behaviourmod.list_needs({"characters": {}, "motions": many}) == ["17 changed motions (16)"],
+          "parse: 17 are read, and what an older engine can't take is said")
     raises(lambda: P([{"base": "charlotte", "action": 4, "anim": {"overlay": 3, "new_anim": 0}}]), "parse: bad overlay",
            "{overlay, new_anim}")
     check(behaviourmod.motion_lines([("charlotte", 45, 53)]) == ["motion charlotte 45 53"], "lines: one")

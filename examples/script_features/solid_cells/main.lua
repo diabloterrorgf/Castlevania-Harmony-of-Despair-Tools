@@ -1,4 +1,4 @@
--- Example: a platform made of script-made solid cells. Needs a HoD proxy after 0.6.1.
+-- Example: a platform made of script-made solid cells.
 -- A new press of Y (0x40 in p.held) by this machine's live player makes a 3-cell wide platform below the body that
 -- stands 5 s. Every walker (players, enemies, Extended collision) treats the cells as terrain.
 --

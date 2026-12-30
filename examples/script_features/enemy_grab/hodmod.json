@@ -1,0 +1,12 @@
+{
+ "format": "hodmod",
+ "format_version": 2,
+ "id": "example-enemy-grab",
+ "uuid": "2f3cacfb-6301-430f-ad3e-ff6982dbf61e",
+ "version": 3,
+ "title": "Example: throw enemies and candles",
+ "summary": "Example for mod makers (OpenHoD only): land on a small enemy to ride it, Jump throws it, Down + Jump climbs off; hold Down beside a candle to lift it, Jump throws it. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "needs_features": ["enemy-grab", "enemy-info"],
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
+}

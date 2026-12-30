@@ -34,11 +34,15 @@
 // --user_data_root (its command line; without one Documents\harmonyrecomp, as the runtime), compared with stores.txt's
 // root after GetFullPathNameW, case-insensitively; the XUID is the profile folder under it that holds
 // 58410A7A\00000001\dchd_savedata\savedata.dat (the SDK's fixed profile B13EBABEBABEBABE first, else the only one).
-// Wrexxial has one profile per run (design §8b.2), so this is the save the game opened; it never asks XamUserGetXUID.
+// the older PC build has one profile per run (design §8b.2), so this is the save the game opened; it never asks XamUserGetXUID.
 //
 // Transactions (v0.22 D): a mod's entries (bh_lua.h lm_call, bh_wasm.h wm_call_fn) open one; nested same-mod entries
 // join it; the outermost end commits, or rolls back when any of them failed. The committed state is what a snapshot
 // takes (a snapshot during an open transaction takes the state before it). flush() commits the transaction so far.
+//
+// A replay (OpenHoD: store_hold at its start, store_release after its stage_end's handlers): the scripts run and may
+// write, but a recording is no progress. The state at the start is put aside and comes back at the end; nothing of the
+// replay reaches the disk. The game does the same with its own save model.
 //
 // Locks: each store's SRW lock guards its maps and flags (taken by the mod's own entries under the mod lock, and by
 // the hooks without it); g_store.io serializes the file writes; nothing here runs a script or raises.
@@ -66,7 +70,11 @@ static const uint32_t kStoreMaxBytes = 1048576;   // serialized data (v0.22 C: 6
 static const int kStoreMaxKeys = 16384;            // (v0.22 C: 1,024; 16,384 from hodstores 3)
 static const size_t kStoreKeyMax = 64;
 static const size_t kStoreStrMax = 4096;
+#ifdef HOD_FORK_HOST   // (OpenHoD: any number in one table: the 1 MB of the whole store is the bound)
+static const int kStoreTableMax = INT32_MAX;
+#else
 static const int kStoreTableMax = 256;
+#endif
 static const size_t kStoreFileMax = 1048576 + 4096;   // a whole store.json (modstores.FILE_MAX)
 static const int kStoreMaxFrom = 4;
 static const uint64_t kStoreFlushMs = 10000;
@@ -101,7 +109,8 @@ struct ModStore {
   int nfrom;
   bool debug_store;
   // under lk
-  uint8_t status;     // the last load's (SS_OK / NEW / BACKUP / LOST / NEWER; SS_OFF for a refused folder)
+  uint8_t status;     // the last load's (SS_OK / NEW / BACKUP / LOST / NEWER; SS_OFF for a refused folder; SS_IN_USE:
+                      // a file of it can't be read now)
   bool loaded;        // files read (or a new save started it empty)
   bool deliver;       // store("loaded") pending
   bool ready;         // the event was delivered
@@ -115,6 +124,9 @@ struct ModStore {
   uint32_t snap_len;
   int32_t snap_ver;
   uint64_t snap_gen;
+  bool held;                  // a replay plays: `kept` (generation kept_gen) is the player's own state
+  StoreMap kept;
+  uint64_t kept_gen;
   uint8_t* copy_src;          // store_from: the source's file, placed as store.json at the first write
   uint32_t copy_len;
   uint64_t last_flush;        // GetTickCount64 of the last flush() write
@@ -134,12 +146,21 @@ struct StoreGlobal {
   wchar_t xuid[17];
   char xuid8[17];
   HANDLE lock;                // store.lock (kept to the end of the process)
+  bool write_failed;          // the last write failed (store_on_written; the save's worker; a load and the title forget it)
+  bool failed_fresh;          // ...and whether the first of those in a row was to make a new save
   volatile LONG lock_state;   // 0 pending, 1 held, 2 not got
   HANDLE lock_done;           // (set when the boot worker ends)
   SRWLOCK io;                 // one file write at a time
   volatile LONG pending;      // some store's event waits for delivery
   void (*sink)(const char*);
   const wchar_t* test_save_root;   // (tests: the root the game runs with, instead of the command line)
+  // A host that knows more than the command line (set before the first load; null / nullptr: the proxy's own way).
+  // OpenHoD (src/hod/behaviour/bh_host.cpp): its save folder is the runtime's user root, which its settings file
+  // chooses (harmony.save_location, [app] user_root) and --user_data_root only overrides: the Mod Loader starts it
+  // without that argument. Its writes: a refused save (src/hod/ports/savefile.h Refused) has every game write
+  // skipped while the game is told it was done, so the stores must not commit past a save that was not written.
+  const wchar_t* host_save_root;   // the root the game runs with (full path)
+  bool (*host_save_skipped)();     // true: this run's game save writes are skipped (the stores' commit is not made)
 };
 static StoreGlobal g_store = {};
 
@@ -571,8 +592,17 @@ static bool store_map_from(const DataSet* ds, uint32_t root, StoreMap& m, const 
 enum StoreDecode { SD_OK, SD_NEWER, SD_BAD };
 // raw: a whole store.json. SD_OK: m (empty on entry) holds its data, its version the data_version; *stamp (when
 // given) the header's mod_version (missing: 0; not an integer 0-1,000,000: a bad header, v0.24)
+static StoreDecode store_decode_1(const uint8_t* raw, size_t n, StoreMap& m, char* why, size_t whyn, int32_t* stamp,
+                                  bool* newer);
 static StoreDecode store_decode(const uint8_t* raw, size_t n, StoreMap& m, char* why, size_t whyn,
                                 int32_t* stamp = nullptr) {
+  bool newer = false;
+  const StoreDecode got = store_decode_1(raw, n, m, why, whyn, stamp, &newer);
+  return newer && got != SD_OK ? SD_NEWER : got;
+}
+// As format 1, whatever number it has; *newer: that is a higher one.
+static StoreDecode store_decode_1(const uint8_t* raw, size_t n, StoreMap& m, char* why, size_t whyn, int32_t* stamp,
+                                  bool* newer) {
   const char* w = nullptr;
   if (n > kStoreFileMax) {
     snprintf(why, whyn, "too big for a store (%zu bytes)", n);
@@ -602,10 +632,8 @@ static StoreDecode store_decode(const uint8_t* raw, size_t n, StoreMap& m, char*
     snprintf(why, whyn, "the header has no format");
     return SD_BAD;
   }
-  if (f->i > 1) {
-    data_free(hs);
-    return SD_NEWER;
-  }
+  // (a newer one's check covers its own number: one that is good as format 1 is a format 1 file with a damaged number)
+  *newer = f->i > 1;
   const DNode *db = field("data_bytes"), *dv = field("data_version"), *cr = field("crc32"), *mv = field("mod_version");
   bool ok = db && dn_type(*db) == DT_INT && db->i >= 0 && db->i <= (int64_t)kStoreMaxBytes && dv &&
             dn_type(*dv) == DT_INT && dv->i >= 0 && dv->i <= INT32_MAX && cr && dn_type(*cr) == DT_STR;
@@ -688,11 +716,20 @@ static uint8_t* store_encode(const char* mod_id, int32_t mod_version, int32_t ve
 
 // --- file system ----------------------------------------------------------------------------------------------------------
 
+// A whole file. False and not *missing: it is there but can't be read now (another program holds it): that says nothing
+// about its data, so it is never taken for a damaged one. A few retries first.
 static bool store_read_file(const wchar_t* p, uint8_t** out, size_t* n, bool* missing) {
   *out = nullptr;
   *n = 0;
   *missing = false;
-  HANDLE h = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  HANDLE h = INVALID_HANDLE_VALUE;
+  for (int attempt = 0; attempt < 5; attempt++) {
+    if (attempt) Sleep(50);
+    h = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) break;
+    DWORD e = GetLastError();
+    if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED && e != ERROR_LOCK_VIOLATION) break;
+  }
   if (h == INVALID_HANDLE_VALUE) {
     DWORD e = GetLastError();
     *missing = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
@@ -725,7 +762,7 @@ static bool store_write_atomic(const wchar_t* p, const wchar_t* backup, const ui
   }
   HANDLE h = CreateFileW(tmp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (h == INVALID_HANDLE_VALUE) {
-    snprintf(why, whyn, "can't create the temp file (error %lu)", GetLastError());
+    snprintf(why, whyn, "can't create the temp file (error %lu)", (unsigned long)GetLastError());
     return false;
   }
   DWORD put = 0;
@@ -734,7 +771,7 @@ static bool store_write_atomic(const wchar_t* p, const wchar_t* backup, const ui
   CloseHandle(h);
   if (!ok) {
     DeleteFileW(tmp);
-    snprintf(why, whyn, "can't write the temp file (error %lu)", e);
+    snprintf(why, whyn, "can't write the temp file (error %lu)", (unsigned long)e);
     return false;
   }
   for (int attempt = 0; attempt < 4; attempt++) {
@@ -751,7 +788,7 @@ static bool store_write_atomic(const wchar_t* p, const wchar_t* backup, const ui
       break;
   }
   DeleteFileW(tmp);
-  snprintf(why, whyn, "can't replace the file (error %lu)", e);
+  snprintf(why, whyn, "can't replace the file (error %lu)", (unsigned long)e);
   return false;
 }
 
@@ -794,7 +831,12 @@ static bool store_root_checks(const wchar_t* root, char* why, size_t whyn) {
   bool drive = n >= 3 && ((root[0] | 0x20) >= L'a' && (root[0] | 0x20) <= L'z') && root[1] == L':' &&
                (root[2] == L'\\' || root[2] == L'/');
   bool unc = n >= 3 && (root[0] == L'\\' || root[0] == L'/') && (root[1] == L'\\' || root[1] == L'/');
-  if (!drive && !unc) {
+#if defined(_WIN32)
+  const bool full_path = drive || unc;
+#else   // (OpenHoD: a path from the system's one root; a mod store's root may be written with either separator)
+  const bool full_path = drive || unc || (n >= 2 && (root[0] == L'\\' || root[0] == L'/'));
+#endif
+  if (!full_path) {
     snprintf(why, whyn, "not a full path");
     return false;
   }
@@ -906,7 +948,7 @@ static void store_write_lock_info() {
   if (!en || en >= _countof(exe)) exe[0] = 0;
   store_w2u(exe, exe8, sizeof exe8);
   store_utc(when, sizeof when);
-  int n = snprintf(line, sizeof line, "exe %s\npid %lu\ntime %s\ntools %s\n", exe8, GetCurrentProcessId(), when,
+  int n = snprintf(line, sizeof line, "exe %s\npid %lu\ntime %s\ntools %s\n", exe8, (unsigned long)GetCurrentProcessId(), when,
                    g_store.tools);
   char why[160];
   if (n > 0 && (size_t)n < sizeof line && store_path(p, _countof(p), nullptr, 0, false, L"store.lock.info") &&
@@ -944,7 +986,7 @@ static DWORD WINAPI store_lock_worker(void*) {
     ok = false;
   }
   if (ok && !CreateDirectoryW(dir, nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
-    store_log("store: %s\\hodmods can't be made (error %lu): stores read-only", g_store.root8, GetLastError());
+    store_log("store: %s\\hodmods can't be made (error %lu): stores read-only", g_store.root8, (unsigned long)GetLastError());
     ok = false;
   }
   HANDLE h = INVALID_HANDLE_VALUE;
@@ -975,7 +1017,7 @@ static DWORD WINAPI store_lock_worker(void*) {
 static void store_boot(const wchar_t* feature_data, void (*sink)(const char*)) {
   g_store.sink = sink;
   InitializeSRWLock(&g_store.io);
-  wchar_t p[MAX_PATH + 64];
+  wchar_t p[1300];
   uint8_t* b = nullptr;
   size_t n = 0;
   bool missing = false;
@@ -1015,9 +1057,11 @@ static bool store_lock_held() {
 
 // --- the save's root and the profile ----------------------------------------------------------------------------------------
 
-// The root the game runs with: its --user_data_root (=value or a separate argument), else Documents\harmonyrecomp
+// The root the game runs with: the host's (OpenHoD's runtime user root), else its --user_data_root (=value or a separate
+// argument), else Documents\harmonyrecomp
 static bool store_game_root(wchar_t* out, size_t n) {
   if (g_store.test_save_root) return store_full(g_store.test_save_root, out, n);
+  if (g_store.host_save_root) return g_store.host_save_root[0] && store_full(g_store.host_save_root, out, n);
   HMODULE sh = LoadLibraryW(L"shell32.dll");
   if (!sh) return false;
   auto argv_of = (LPWSTR*(WINAPI*)(LPCWSTR, int*))GetProcAddress(sh, "CommandLineToArgvW");
@@ -1133,6 +1177,7 @@ static ModStore* store_new(const char* uuid, const char (*from)[33], int nfrom, 
 }
 static void store_free(ModStore* st) {
   if (!st) return;
+  smap_free(st->kept);
   smap_free(st->live);
   smap_free(st->saved);
   free(st->snap);
@@ -1145,7 +1190,7 @@ static uint8_t store_status_of(const Mod& m) {
   const ModStore* st = m.store;
   if (!st || !g_store.on || g_store.late_off) return SS_OFF;
   if (g_store.lock_state == 2) return SS_IN_USE;
-  if (st->status == SS_OFF || st->status == SS_NEWER) return st->status;
+  if (st->status == SS_OFF || st->status == SS_NEWER || st->status == SS_IN_USE) return st->status;
   if (st->debug_store) return SS_DEBUG;
   if (st->newer_mod && (st->status == SS_OK || st->status == SS_BACKUP)) return SS_NEWER_MOD;
   return st->status;
@@ -1154,7 +1199,7 @@ static uint8_t store_status_of(const Mod& m) {
 // the mod went off (v0.22 E)
 static bool store_writable(const Mod& m) {
   const ModStore* st = m.store;
-  return st && st->ready && st->status != SS_NEWER && st->status != SS_OFF && !st->newer_mod && !m.off.load() &&
+  return st && st->ready && st->status != SS_NEWER && st->status != SS_OFF && st->status != SS_IN_USE && !st->newer_mod && !m.off.load() &&
          g_store.on && !g_store.late_off && g_store.lock_state == 1;
 }
 // A write refused because a newer version of the mod wrote the store (under st->lk): true, and the start's one line
@@ -1178,6 +1223,12 @@ static bool store_refused_replay(Mod& m, bool replay) {
     mod_log(m, "store: write refused (is_replay)");
   }
   return true;
+}
+
+// Forgets what a replay's start put aside (under st->lk: another save, or none, is the store's now)
+static void store_drop_kept(ModStore* st) {
+  smap_free(st->kept);
+  st->held = false;
 }
 
 // --- transactions (bh_lua.h / bh_wasm.h entries) ----------------------------------------------------------------------------
@@ -1294,7 +1345,7 @@ static bool store_write(Mod& m, ModStore* st, const char* data, uint32_t dn, int
     return false;
   }
   if (!store_make_dirs(*st)) {
-    mod_log(m, "store: write failed (its folder can't be made, error %lu)", GetLastError());
+    mod_log(m, "store: write failed (its folder can't be made, error %lu)", (unsigned long)GetLastError());
     return false;
   }
   wchar_t sp[1300], bp[1300];
@@ -1355,6 +1406,7 @@ static void store_load_one(Mod& m) {
     free(b);
     if (ds == SD_OK) status = SS_OK;
     else if (ds == SD_NEWER) status = SS_NEWER;
+    else if (!rs && !miss_s) status = SS_IN_USE;
     else {
       smap_free(fresh);
       fresh.bytes = 2;
@@ -1365,6 +1417,8 @@ static void store_load_one(Mod& m) {
       if (db == SD_OK || db == SD_NEWER) {
         status = db == SD_OK ? SS_BACKUP : SS_NEWER;
         if (db == SD_OK) mod_log(m, "store: store.json %s: loaded store.json.bak", why);
+      } else if (!rb && !miss_b) {   // (store.json is no good and the .bak can't be read now)
+        status = SS_IN_USE;
       } else if (miss_s && miss_b) {
         smap_free(fresh);
         fresh.bytes = 2;
@@ -1377,7 +1431,12 @@ static void store_load_one(Mod& m) {
             if (!store_links_ok(src.uuid) || !store_dir(fp, _countof(fp), src, k ? L"store.json.bak" : L"store.json"))
               break;
             bool fm;
-            if (!store_read_file(fp, &b, &n, &fm)) continue;
+            if (!store_read_file(fp, &b, &n, &fm)) {
+              if (fm) continue;
+              status = SS_IN_USE;   // (an import now would go without its data for good: the next load tries again)
+              i = st->nfrom;
+              break;
+            }
             StoreMap got = {};
             got.bytes = 2;
             if (store_decode(b, n, got, why, sizeof why) == SD_OK) {
@@ -1401,7 +1460,7 @@ static void store_load_one(Mod& m) {
         const wchar_t* bad[2] = {miss_s ? nullptr : sp, miss_b ? nullptr : bp};
         for (const wchar_t* f : bad)
           if (f && _snwprintf_s(to, _countof(to), _TRUNCATE, L"%s.bad-%s", f, stamp) > 0 && !MoveFileExW(f, to, 0))
-            mod_log(m, "store: a bad file could not be set aside (error %lu)", GetLastError());
+            mod_log(m, "store: a bad file could not be set aside (error %lu)", (unsigned long)GetLastError());
         mod_log(m, "store: lost (store.json: %s; store.json.bak: %s): started empty", why, why2);
         status = SS_LOST;
       }
@@ -1412,12 +1471,18 @@ static void store_load_one(Mod& m) {
     fresh.bytes = 2;
     mod_log(m, "store: written by a newer HoD Tools (format > 1): read-only, left alone");
   }
+  if (status == SS_IN_USE) {
+    smap_free(fresh);
+    fresh.bytes = 2;
+    mod_log(m, "store: a store file is held by another program (or can't be read): read-only, left alone until the next load");
+  }
   if (status != SS_OK && status != SS_BACKUP) stamp = 0;
   if (copy) stamp = 0;
   bool newer_mod = stamp > st->mod_r;
   AcquireSRWLockExclusive(&st->lk);
   smap_free(st->live);
   smap_free(st->saved);
+  store_drop_kept(st);
   st->live = fresh;
   st->saved = {};
   st->saved.bytes = 2;
@@ -1434,7 +1499,7 @@ static void store_load_one(Mod& m) {
   free(st->copy_src);
   st->copy_src = copy;
   st->copy_len = copy_n;
-  st->loaded = status != SS_OFF;
+  st->loaded = status != SS_OFF && status != SS_IN_USE;
   st->deliver = st->loaded && !st->ready;
   if (st->deliver) InterlockedExchange(&g_store.pending, 1);
   ReleaseSRWLockExclusive(&st->lk);
@@ -1443,28 +1508,37 @@ static void store_load_one(Mod& m) {
 }
 
 // The mods whose stores the hooks walk (bh_loader.h fills it)
-static Mod* g_store_mods[64];
+static Mod* g_store_mods[0x10000];   // (one a mod at most: every mod index)
 static int g_store_nmods;
 
 // --- the hooks' entry points (features.h) ---------------------------------------------------------------------------------
+
+// Off for good: its store is left alone. (A level script that sleeps is off too, but the save is loaded in the menu, where
+// every one of them sleeps: its store is read then, or it would never be ready.)
+static bool store_mod_gone(const Mod& m) {   // (asleep twice: it may fall asleep or wake between the reads)
+  return !m.asleep.load() && m.off.load() && !m.asleep.load();
+}
 
 // 8259CF98's return with result 0 (the game loaded its save; a pool worker)
 static void store_on_loaded() {
   if (!g_store.on) return;
   DWORD e = GetLastError();
+  g_store.write_failed = false;
   if (store_lock_held() && store_resolve())
     for (int i = 0; i < g_store_nmods; i++)
-      if (g_store_mods[i]->store && !g_store_mods[i]->off.load()) store_load_one(*g_store_mods[i]);
+      if (g_store_mods[i]->store && !store_mod_gone(*g_store_mods[i])) store_load_one(*g_store_mods[i]);
   SetLastError(e);
 }
 
 // 8247FE00 (the title's constructor): unwritten changes dropped, not ready until the next load
 static void store_on_title() {
   if (!g_store.on) return;
+  g_store.write_failed = false;
   for (int i = 0; i < g_store_nmods; i++) {
     ModStore* st = g_store_mods[i]->store;
     if (!st) continue;
     AcquireSRWLockExclusive(&st->lk);
+    store_drop_kept(st);
     smap_free(st->live);
     smap_free(st->saved);
     st->live.bytes = st->saved.bytes = 2;
@@ -1487,7 +1561,7 @@ static void store_on_request() {
     ModStore* st = g_store_mods[i]->store;
     if (!st) continue;
     AcquireSRWLockExclusive(&st->lk);
-    if (st->ready && st->status != SS_NEWER && st->status != SS_OFF && st->gen != st->disk_gen) {
+    if (!st->held && st->ready && st->status != SS_NEWER && st->status != SS_OFF && st->status != SS_IN_USE && st->gen != st->disk_gen) {
       uint32_t n = 0;
       int32_t ver = 0;
       char* b = store_committed(st, &n, &ver);
@@ -1521,11 +1595,12 @@ static void store_new_save() {
           mod_log(m, "store: a new game save: the old %sstore set aside (%s.old-%s)", d ? "test " : "", g_store.xuid8, stamp8);
         else
           mod_log(m, "store: a new game save: the old %sstore could not be set aside (error %lu)", d ? "test " : "",
-                  GetLastError());
+                  (unsigned long)GetLastError());
       }
     }
-    if (m.off.load()) continue;
+    if (store_mod_gone(m)) continue;
     AcquireSRWLockExclusive(&st->lk);
+    store_drop_kept(st);
     smap_free(st->live);
     smap_free(st->saved);
     st->live.bytes = st->saved.bytes = 2;
@@ -1549,6 +1624,15 @@ static void store_new_save() {
 static void store_on_written(bool ok, bool fresh) {
   if (!g_store.on || g_store.lock_state != 1) return;
   DWORD e = GetLastError();
+  if (ok && g_store.host_save_skipped && g_store.host_save_skipped()) {   // (the host skipped the game's write)
+    ok = false;
+    store_log("store: the game's save write was skipped (a refused save): the stores' commit is not made");
+  }
+  // after a failed write the game's own answer (+0xE8) says nothing about the next one: a write that failed late leaves a
+  // new save known, one that failed while its file or folder was made forgets a loaded one. The first failed one decides.
+  if (g_store.write_failed) fresh = g_store.failed_fresh;
+  g_store.write_failed = !ok;
+  g_store.failed_fresh = fresh;
   if (ok && fresh && store_resolve()) {
     AcquireSRWLockExclusive(&g_store.io);
     store_new_save();
@@ -1599,6 +1683,10 @@ static bool store_flush(Mod& m) {
   if (!store_writable(m)) return false;
   uint64_t now = GetTickCount64();
   AcquireSRWLockExclusive(&st->lk);
+  if (st->held) {   // (a replay plays: nothing of it is written)
+    ReleaseSRWLockExclusive(&st->lk);
+    return false;
+  }
   bool changed = st->has_saved || st->gen != st->disk_gen;
   bool soon = st->last_flush && now - st->last_flush < kStoreFlushMs;
   char* b = nullptr;
@@ -1629,6 +1717,50 @@ static bool store_flush(Mod& m) {
   ReleaseSRWLockExclusive(&g_store.io);
   free(b);
   return ok;
+}
+
+// A replay starts (the game thread): every store's committed state is put aside. Held already: the first one stays.
+static void store_hold() {
+  for (int i = 0; i < g_store_nmods; i++) {
+    Mod& m = *g_store_mods[i];
+    ModStore* st = m.store;
+    if (!st) continue;
+    AcquireSRWLockExclusive(&st->lk);
+    const bool failed = !st->held && !smap_copy(st->has_saved ? st->saved : st->live, st->kept);
+    if (failed) store_drop_kept(st);
+    else if (!st->held) st->held = true, st->kept_gen = st->gen;
+    ReleaseSRWLockExclusive(&st->lk);
+    if (failed) mod_log(m, "store: no memory to put it aside for a replay");
+  }
+}
+// The replay's stage is over, its handlers too: the state put aside is the store's again, with what of it still waits for
+// a write. Every mod gets store("loaded") again, also one that stored nothing meanwhile: what its scripts counted in
+// memory is the replay's, and they would write that later. Nothing held: nothing done.
+static void store_release() {
+  for (int i = 0; i < g_store_nmods; i++) {
+    ModStore* st = g_store_mods[i]->store;
+    if (!st) continue;
+    AcquireSRWLockExclusive(&st->lk);
+    if (st->held) {
+      smap_free(st->live);
+      smap_free(st->saved);
+      st->live = st->kept;
+      st->kept = {};
+      st->saved.bytes = 2;
+      st->has_saved = false;
+      st->epoch++;   // (a transaction still open must not roll back into the replay's data)
+      if (st->loaded) {
+        // (nothing was read: "new", "lost" and "backup" were the last load's news. A handler that sets a new player's
+        //  values must not do that over what was stored since; gen starts at 0 with each load)
+        if (st->kept_gen && (st->status == SS_NEW || st->status == SS_LOST || st->status == SS_BACKUP)) st->status = SS_OK;
+        st->deliver = true;
+        InterlockedExchange(&g_store.pending, 1);
+      }
+      st->gen = st->kept_gen;
+      st->held = false;
+    }
+    ReleaseSRWLockExclusive(&st->lk);
+  }
 }
 
 // The pending store events (bh_events.h delivers them): the mods whose store just loaded become ready. out: their

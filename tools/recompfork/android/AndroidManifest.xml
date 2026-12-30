@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- android_app.py fills in the @...@ names. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="@PACKAGE@"
+    android:versionCode="@VERSION_CODE@" android:versionName="@VERSION_NAME@">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Online play: whether the network is Wi-Fi or mobile data, and when it changes; the Wi-Fi's quick mode (OnlineService.java). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- A long build goes on behind another app, with a notice (LoaderService.java). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- allowNativeHeapPointerTagging: Android 11 and later put a tag in the top byte of heap pointers on arm64. Two
+         places compare addresses as numbers and would go wrong: the fork's VirtualQuery (src/hod/platform/wincompat.h,
+         it looks an address up in /proc/self/maps) and WAMR's aot_reloc_aarch64.c (it refuses a set top byte).
+         extractNativeLibs: the SDK looks for its drivers and the game's modules as files in a folder.
+         allowBackup: the app's folder holds the player's game files, which must not go to a cloud backup. -->
+    <application android:label="@LABEL@" android:icon="@mipmap/icon" android:debuggable="@DEBUGGABLE@"
+        android:allowNativeHeapPointerTagging="false"
+        android:extractNativeLibs="true"
+        android:allowBackup="false"
+        android:appComponentFactory="dev.openhod.app.Components"
+        android:enableOnBackInvokedCallback="false"
+        android:hardwareAccelerated="true"
+        android:appCategory="game"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        <meta-data android:name="openhod.library" android:value="@LIBRARY@" />
+        <!-- SDL handles every change below itself; one that is missing would restart the screen and with it the game. -->
+        <activity android:name="dev.openhod.app.GameActivity" android:exported="true"
+            android:alwaysRetainTaskState="true"
+            android:launchMode="singleInstance"
+            android:screenOrientation="sensorLandscape"
+            android:preferMinimalPostProcessing="true"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|density|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <!-- The game's files: starts the game when they are there, else lets the player choose the zip (FilesActivity.java). -->
+        <!-- The pages are made anew for another font size, density or light and dark; a turned phone only lays them out again. -->
+        <activity android:name="dev.openhod.app.FilesActivity" android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight"
+            android:configChanges="layoutDirection|locale|orientation|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <!-- Mods, and Settings: two pages, opened from the files screen (SettingsActivity.java). -->
+        <activity android:name="dev.openhod.app.SettingsActivity" android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight"
+            android:configChanges="layoutDirection|locale|orientation|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <!-- One mod's options, opened from the mods' list there (OptionsActivity.java). -->
+        <activity android:name="dev.openhod.app.OptionsActivity" android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight"
+            android:configChanges="layoutDirection|locale|orientation|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <!-- Mod profiles, overlaps, newer versions, the characters' order, chapter music (ExtrasActivity.java). -->
+        <activity android:name="dev.openhod.app.ExtrasActivity" android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight"
+            android:configChanges="layoutDirection|locale|orientation|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <!-- Records in the save that can be cleared, opened from the settings (RecordsActivity.java). -->
+        <activity android:name="dev.openhod.app.RecordsActivity" android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight"
+            android:configChanges="layoutDirection|locale|orientation|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <!-- Where the buttons on the screen are moved, opened from the settings (TouchMoveActivity.java). -->
+        <activity android:name="dev.openhod.app.TouchMoveActivity" android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|fontScale|density|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <!-- Play online, opened from the files screen (OnlineActivity.java). -->
+        <activity android:name="dev.openhod.app.OnlineActivity" android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight"
+            android:configChanges="layoutDirection|locale|orientation|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <!-- What the app holds, by whom, under which licence (AboutActivity.java). -->
+        <activity android:name="dev.openhod.app.AboutActivity" android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight"
+            android:configChanges="layoutDirection|locale|orientation|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <!-- The Mod Loader's Python, in a process of its own (LoaderService.java). -->
+        <service android:name="dev.openhod.app.LoaderService" android:exported="false" android:process=":loader"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Unpacks the player's own game files and compiles the game's program from them on the device" />
+        </service>
+        <!-- The game goes on in an online room while the player looks at another app (OnlineService.java). -->
+        <service android:name="dev.openhod.app.OnlineService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the player in an online game with others while they look at another app for a moment" />
+        </service>
+        <!-- The icon: FilesActivity for the game, GameActivity for the test app. -->
+        <activity-alias android:name="dev.openhod.app.Start" android:targetActivity="@START@" android:label="@GAME_LABEL@" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <!-- A second icon that always shows the files screen: the game's files, mods, settings, saves, online play. The names of the
+             two aliases stay: icons already on a home screen, the notices and our kits use them. -->
+        <activity-alias android:name="dev.openhod.app.Files" android:targetActivity="dev.openhod.app.FilesActivity"
+            android:label="@LABEL@ Settings" android:icon="@mipmap/icon_settings" android:enabled="@FILES@" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>

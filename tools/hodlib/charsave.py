@@ -39,9 +39,10 @@ import datetime
 import json
 import os
 import struct
+import time
 import uuid
 
-from . import charseats, identity, saveremap
+from . import charseats, identity, saveio, saveremap
 
 SEATS = charseats.SEATS
 # (save offset of id 1's field, bytes per id): SAVE_NUMBER_KEYED_FIELDS §3.2; 290 bytes per id
@@ -59,6 +60,7 @@ SOMA = 1
 KIND = charseats.KIND
 NATHAN_MOD = "bdfa65ec-5776-56e0-aff3-5faf57048e5b"   # (make_hodmods.BUILTIN_UUIDS["nathan"]; test_charsave checks it)
 ROWS_FILE = "character_rows.bin"
+UNCLAIMED = "the rows found on id "   # (the name of an entry whose character nobody knows: mover)
 INVENTORY = 0x03E8                # (u8 per item: high nibble copies, low nibble flags; 0x13 = 1 copy, owned)
 INVENTORY_COUNT = 8331
 INITIALISED = 0x2628              # (u8 per id: 1 once the game gave the character its def's equipment)
@@ -112,15 +114,27 @@ def item_numbers(numbers):
     return {k: dict((numbers or {}).get(k) or {}) for k in saveremap.ITEM_KINDS if (numbers or {}).get(k)}
 
 
-def remap_rows(rows, items_from, items_to, cid):
+def _weapon_id(index):
+    from . import itemslots
+    return itemslots.value("weapon", index, "id")
+
+
+def remap_rows(rows, items_from, items_to, cid, char=None):
     """Rows A and F from the item numbers `items_from` (stored with the rows) to `items_to` (this start's record):
     a moved item follows its UUID; an item `items_to` doesn't have becomes 0 (empty slot, mastery 0); official and
     pinned numbers are never touched. items_from None (rows stored without their item map): A and F become zeros.
-    -> (rows, [note])."""
+    char: whose rows they are; the weapons of a host character's own table are in no older numbering, and one in its hands that
+    items_to names stays there. -> (rows, [note])."""
     if items_from is None:
         return _blank(_blank(rows, ROW_A), ROW_F), ["its equipment and mastery were stored without their item "
                                                     "numbers, so they start empty"]
     fr, to = item_numbers(items_from), item_numbers(items_to)
+    if char:
+        weapons, hands = fr.setdefault("weapon", {}), struct.unpack_from(">II", rows, 0)
+        for u in [identity.host_item(char, k) for k in range(9)]:
+            n = (to.get("weapon") or {}).get(u)
+            if n is not None and u not in weapons and n not in weapons.values() and _weapon_id(n) in hands:
+                weapons[u] = n
     p = saveremap.plan(fr, to)
     fixed = saveremap.fixed_numbers()
     for kind in saveremap.ITEM_KINDS:   # (gone: an item stored with the rows that this start's record doesn't have)
@@ -192,10 +206,10 @@ def decode_file(raw, what=ROWS_FILE):
     return out
 
 
-def load_file(path):
+def load_file(path, most=FILE_MAX):
     """-> {character uuid: entry} ({} when there is no file). Raises CharSaveError when it can't be read."""
     try:
-        if os.path.getsize(path) > FILE_MAX:
+        if os.path.getsize(path) > most:
             raise CharSaveError("%s is too big" % path)
         with open(path, "rb") as f:
             raw = f.read()
@@ -266,12 +280,22 @@ def load_characters(save_path, xuid):
     if path is None:
         return None
     try:
+        with open(save_path, "rb") as f:
+            sha = saveremap.sha256(f.read())
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise CharSaveError("%s could not be read (%s)" % (save_path, e)) from None
+    return _listed(path, sha)
+
+
+def _listed(path, sha):
+    """load_characters for the characters.json at `path` and a save's sha256."""
+    try:
         if os.path.getsize(path) > FILE_MAX:
             raise CharSaveError("%s is too big" % path)
         with open(path, "rb") as f:
             raw = f.read()
-        with open(save_path, "rb") as f:
-            sha = saveremap.sha256(f.read())
     except FileNotFoundError:
         return None
     except OSError as e:
@@ -279,6 +303,139 @@ def load_characters(save_path, xuid):
     live = read_characters(raw, path)
     live["file_sha256"] = saveremap.sha256(raw)   # (which file this is: its bench rows are filed once, FILED_FILE)
     return live if live["save_sha256"] == sha else None
+
+
+def _readable(path, tries=10):
+    """Waits up to 2 s for a file another program holds for a moment. Raises OSError when it can't be read; none: fine."""
+    for n in range(tries):
+        try:
+            with open(path, "rb") as f:
+                f.read(1)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if n == tries - 1:
+                raise
+            time.sleep(0.2)
+
+
+def seated_in(numbers, live):
+    """The numbering with the seats as the game last saved them. live: load_characters()."""
+    there = {u for u, _m in live["seats"].values()} | set(live["bench"])
+    seats = {u: s for u, s in (numbers.get(KIND) or {}).items() if u not in there and s not in live["seats"]}
+    return dict(numbers, **{KIND: dict(seats, **{u: s for s, (u, _m) in live["seats"].items()})})
+
+
+def relisted(save_path, xuid, before, after, gone=(), mods=()):
+    """For a change the tools make in a stock save (Clear Save Data): the game's list of characters says which save it describes by the
+    save's sha256, so it has to say the new one, or the seats swapped in the game since the last start would be forgotten. -> a function
+    that writes it (after the save), or None when there is none for the save `before`. before, after: the save's bytes. gone: characters
+    whose progress without a seat is cleared, mods: the mods all of whose is. Raises OSError when the list can't be read now."""
+    path = characters_path(save_path, xuid)
+    if path is None or bytes(before) == bytes(after) and not gone and not mods:
+        return None
+    _readable(path)
+    try:
+        live = _listed(path, saveremap.sha256(before))
+    except CharSaveError:   # (damaged: no start reads it either)
+        return None
+    if live is None:
+        return None
+    with open(path, "rb") as f:
+        d = json.loads(f.read().decode("utf-8"))
+    d["save_sha256"] = saveremap.sha256(after)
+    for u, e in (d.get("bench") or {}).items():
+        if identity.parse(u) in gone or e.get("mod") and identity.parse(e["mod"]) in mods:
+            e["rows"] = bytes(ROW_SIZE).hex()
+    raw = (json.dumps(d, indent=1) + "\n").encode("utf-8")
+    at = os.path.getmtime(path)
+
+    def write():
+        if _filed_in(os.path.dirname(path), live):   # (both, first: cut off after it, either list counts as filed)
+            _mark_filed(save_path, xuid, {"file_sha256": live["file_sha256"] + "\n" + saveremap.sha256(raw)})
+        saveremap._write_atomic(path, raw)
+        try:
+            os.utime(path, (at, at))   # (what is newer than what is told by the files' times)
+        except OSError:   # (the list itself is right)
+            pass
+    return write
+
+
+def kept_rows(root, xuid, save_path, numbers, have=(), since=""):
+    """The characters of a save of the old route beside its record, for its conversion to OpenHoD (saveconvert.to_openhod), read
+    only: (numbers with the seats' holders as the game last saved them, [(character uuid, 290 bytes, the numbering they are in)]
+    of the characters that had no seat, [note]). A numbering of None: nobody knows whose those rows are (found on a seat with no
+    record, filed under a made-up UUID). have: the characters an OpenHoD save kept aside has, since: when it was kept ("Y-m-d
+    H:M:S"). Their files are read again at every conversion, so an entry from before then is an old life of the character, which
+    may have been cleared or replaced since: left out. Raises OSError when another program holds a file. The rows come from the mods' -SAVES folders (the mover's files) and, newer than
+    those, the roster's bench (characters.json) when it is this save's."""
+    from . import modstores
+    with open(save_path, "rb") as f:
+        sha = saveremap.sha256(f.read())
+    numbers, filed, notes = rows_in(modstores.base(root), xuid, characters_path(save_path, xuid), sha, numbers, have, since)
+    return numbers, [(u, rows, items) for u, rows, items, _written in filed], notes
+
+
+def rows_in(folder, xuid, listing, sha, numbers, have=(), since=""):
+    """kept_rows for a hodmods folder (or a backup's copy of one, savebackups.MOD_DATA), the characters.json at `listing` and the
+    save's sha256; the characters have when their rows were written, too: (uuid, rows, numbering, "Y-m-d H:M:S")."""
+    from . import modstores
+    notes, filed, old_lives = [], {}, 0
+    there = listing
+    if there:
+        _readable(there)
+    try:
+        live = _listed(there, sha) if there else None
+    except CharSaveError as e:
+        live = None
+        notes.append(str(e))
+    if live is not None and live["seats"]:
+        numbers = seated_in(numbers, live)
+    elif live is None and have:   # (the game's list is another state of the save's: a seat it gives somebody else than the record
+        # does may hold that one's rows, which then don't stand against what the character has in the kept save)
+        try:
+            with open(there or "", "rb") as f:
+                seats = read_characters(f.read(), there)["seats"]
+            # (only a list written after the record: every start that seats somebody else writes the record, a swap in the game only
+            # this list, and it stays there, out of date, once nobody is on the bench)
+            if os.path.getmtime(there) <= os.path.getmtime(os.path.join(os.path.dirname(there), saveremap.SNAPSHOT_FILE)):
+                seats = {}
+        except (OSError, CharSaveError):
+            seats = {}
+        doubt = {u for u, s in (numbers.get(KIND) or {}).items() if u in have and s in seats and seats[s][0] != u}
+        if doubt:
+            numbers = dict(numbers, **{KIND: {u: s for u, s in numbers[KIND].items() if u not in doubt}})
+            notes.append("the seats of %d character(s) changed in the old game, and it isn't known whose the rows there are: they "
+                         "keep what they had in OpenHoD" % len(doubt))
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.upper().endswith(modstores.SAVES_SUFFIX.upper()))
+    except OSError:
+        names = []
+    fallback, when = os.path.join(folder, FALLBACK, xuid.upper(), ROWS_FILE), {}
+    for p in [fallback] + [os.path.join(folder, n, xuid.upper(), ROWS_FILE) for n in names]:
+        _readable(p)
+        try:
+            for u, e in load_file(p).items():
+                written = e.get("written") if isinstance(e.get("written"), str) else ""
+                written = (written, struct.unpack_from(">I", e["rows"], 60)[0])   # (and its play time)
+                if u in have and written[0] <= since:
+                    old_lives += 1
+                    continue
+                if u in filed and written < when[u]:   # (the newer of two, wherever it is)
+                    continue
+                unknown = p == fallback and str(e.get("name") or "").startswith(UNCLAIMED)
+                filed[u], when[u] = (e["rows"], None if unknown else e["items"] or {}), written
+        except CharSaveError as e:
+            notes.append(str(e))
+    if live is not None and not _filed_in(os.path.dirname(listing), live):
+        at = datetime.datetime.fromtimestamp(os.path.getmtime(listing)).strftime("%Y-%m-%d %H:%M:%S")
+        for u, (_m, rows) in live["bench"].items():
+            filed[u], when[u] = (rows, item_numbers(numbers)), (at, 0)
+    if old_lives:
+        notes.append("%d character(s) keep what they had in OpenHoD: their files of the old game are from before that" % old_lives)
+    seated = set(numbers.get(KIND) or {})
+    return numbers, [(u, rows, items, when[u][0]) for u, (rows, items) in sorted(filed.items()) if u not in seated and any(rows)], notes
 
 
 def _filed_path(save_path, xuid):
@@ -290,9 +447,14 @@ def _filed_already(save_path, xuid, live):
     """Whether this characters.json's bench rows were filed at an earlier start (the game wrote no save since: a start
     that renumbers items without moving rows keeps the save's bytes, so the file still matches; filed again, its rows
     would be read in the newer numbers)."""
+    path = characters_path(save_path, xuid)
+    return bool(path) and _filed_in(os.path.dirname(path), live)
+
+
+def _filed_in(profile, live):
     try:
-        with open(_filed_path(save_path, xuid), encoding="utf-8") as f:
-            return f.read().strip() == live["file_sha256"]
+        with open(os.path.join(profile, FILED_FILE), encoding="utf-8") as f:
+            return live["file_sha256"] in f.read().split()   # (relisted: two)
     except (OSError, TypeError, ValueError):
         return False
 
@@ -302,7 +464,7 @@ def _mark_filed(save_path, xuid, live):
     if path:
         with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
             f.write(live["file_sha256"] + "\n")
-        os.replace(path + ".tmp", path)
+        saveio.replace(path + ".tmp", path)
 
 
 # ------------------------------------------------------------------ the move (a saveremap hook)
@@ -340,7 +502,7 @@ def mover(root, seats_now, owner_of=None, name=None, lock=None, now=None, bench_
     unclaimed = {}   # (key -> seat: rows found with no record to name their holder)
 
     def label(u):
-        return "the rows found on id %d with no record" % unclaimed[u] if u in unclaimed else name(u)
+        return UNCLAIMED + "%d with no record" % unclaimed[u] if u in unclaimed else name(u)
 
     def fn(data, old, after, xuid, save_path):
         notes = []
@@ -434,7 +596,7 @@ def _bench_rows(data, moves, bench_now, items_now, xuid, owner, root, notes, nam
             e = files[fb].get(u)
         if e is None:
             continue
-        rows, more = remap_rows(e["rows"], e.get("items"), items_now, SEATS[0])   # (a scratch save's seat 12: ids
+        rows, more = remap_rows(e["rows"], e.get("items"), items_now, SEATS[0], u)   # (a scratch save's seat 12: ids
         # 17-31 have no rows in a save)
         notes += ["%s: %s" % (name(u), t) for t in more]
         if any(rows):
@@ -496,7 +658,7 @@ def _move(data, moves, items_now, xuid, owner, name, stamp, root):
             if e is None:
                 rows = bytes(ROW_SIZE)
             else:
-                rows, more = remap_rows(e["rows"], e.get("items"), items_now, seat)
+                rows, more = remap_rows(e["rows"], e.get("items"), items_now, seat, b)
                 notes += ["%s: %s" % (name(b), t) for t in more]
         write_rows(data, seat, rows)
         if data[SELECTED] == seat:

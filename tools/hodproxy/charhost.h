@@ -1,1587 +1,416 @@
-// charhost.h: host characters, the guest half (spec v0.23 C-F; CHARACTER_HOST_DESIGN.md §4, H5). Included by
-// features.h in behaviour builds; the engine half is behaviour/bh_character.h, the templates charhost_tmpl.h.
-//
-// A host player is a player whose character id (its ctrl vtable entry 144, read through whatever `li r3,N; blr` stub
-// the entry points to: Simon's patched id function, or Soma's private stub at rva 0x21468) is a seat 12-15 that a
-// loaded mod's `character` line names. At its first update (before the game's), per player object:
-//   1. the seat's clone is checked against its template: the ctrl vtable at image base + the template's rva (the base
-//      64 KB aligned), and the fingerprints (code_sig, lis/addis immediates masked) of the state-object constructor,
-//      TryHurt, the no-floor check and the martial query in the clone. Any miss: the character fails closed (one log
-//      line), its mod's scripts never run for it, and the player plays the bare host;
-//   2. state_replace (v0.23 C, decided here: a vtable copy, not SetFunction): the seat gets a 5-word state vtable in
-//      the engine's guest block, words 0-2 the engine's thunks (enter, update, exit), words 3-4 copied from the
-//      template's slot vtable (accepts no attack; resets the attack fields). Every slot gets an object with it: the
-//      empty slots a new one (the clone's own allocator word, so teardown frees it; the clone's own constructor), a
-//      slot with a native object (Simon's 37) has its object's vtable pointer replaced. No native state's functions or
-//      vtable change, so a live native state (Soma's 39) is never touched;
-//   3. the `command` kind: the clone's ctrl vtable word for the martial query points to the engine's thunk (only when
-//      the mod has answers, or a native command's state is a script slot: Simon's weapon-skill command -> 37); it
-//      answers from the mod's table, else "no command" for a command into a slot, else calls the stock function;
-//   4. native_off clear_bits groups, move.* scales, the named motions (word 0 of the player's own motion table copy at
-//      entity+0x74: the .opd animation index; word 1 = 2 for `"loop": true`, 0 for `"loop": false` or a new motion
-//      without it, kept for a remap without it), then the engine's character_spawn.
-// The voice cue (hod.mute_native_voice, per player object): each update, the clone's voice_cue vtable word points at
-// the engine's voice thunk while any player of the seat is muted, else at its stock function (only when the word holds
-// one of the two and the template's "silent" answer checks out); the thunk answers "no cue" for a muted player.
-// A script state's enter writes its `motion` id to ctrl+584 before the handlers, on every copy.
-// Every update after: native_off (pressed bits taken out of the input object before the game reads it; a next state
-// a suppressed group would start, or a redirected one, becomes the template's target), the air-jump counter, the
-// fallback (CH-2: a fallen mod's player in or entering a slot goes to the idle state), and state changes (exit of a
-// script state the game left without calling exit, state_enter/state_exit/land).
-// A remote copy's script-state enter runs its display handler with the owner's state record (bh_character.h): at
-// once when the record came first (≤1 s before), else when it comes, or without args after 6 updates; never once the
-// copy left that state. A record that comes after its display ran is dropped.
-// The update thunk first runs the template's TryHurt and no-floor check, as every native state update does (spec
-// question Q1): on either it zeroes body+336..348, calls the state's vt[4] and skips the script (TryHurt already
-// called vt[2], the exit thunk). A script state with `air = true` skips only the no-floor check.
-// vt[2] is also the game's motion-end call (ctrl entry 98, from the draw, every frame while ctrl+4 is set): the exit
-// thunk runs the script's exit only inside the update thunk's own TryHurt call (the player marked with that thread's
-// id under g_lk); any other call is a motion end: the state's optional motion_end(p), once per (state, motion) until
-// ctrl+4 clears. Every other leave is the after-update's (ctrl+572 changed), or the enter thunk's (a script state
-// entered over a script state the game left without the after-update seeing it: A -> B, or A -> A).
-#pragma once
-#include "charhost_tmpl.h"   // (already included by the engine: ::charhost)
-
-namespace chg {   // (the guest half; inside features.h's namespace)
-using namespace ::charhost;
-
-// (the player's controller, its stats and state words: gcfacts.h's player_ctrl / player_ctrl_stats / player_ctrl_state,
-//  _prev_state, _next_state)
-static const uint32_t kJumpAt = 0x88, kLocalAt = 556, kNextArgAt = 588, kInputEntry = 271, kVelAt = 336;
-static const uint32_t kHurtKindAt = 692;   // (ctrl: the hit's hurt kind 1-13, TryHurt's `lwz r11,692(r11)`; 0 no hit)
-static const int kMaxHostPlayers = 16;
-
-struct SeatClone {         // a seat's clone, checked once (under g_lk)
-  uint32_t base;           // its image base (0: not checked yet)
-  bool ok;
-  uint32_t vt_copy;        // the slots' state vtable (guest block), 0 until made
-  uint32_t input_off;      // ctrl entry 271's `lwz r3,N(r3)`: the input object's offset (0: unknown)
-  bool command_said;       // the martial query word's refusal logged (each set-up checks the word again)
-  volatile uint32_t id_vt; // base_id_sites: the ctrl vtable whose id word (entry 144) points at the char_id thunk (0:
-                           // none); the id of a ctrl with this vtable is the seat (character_id, the thunk)
-  bool id_said;            // the id word's install line logged (once per set-up that changed it)
-  bool voice_ok;           // the voice cue word holds the stock function and the silent answer checks out
-  bool start_ok;           // the template's start-motion function checks out in this clone (held rules call it)
-  uint32_t setstate_stock; // the setState word's stock function, once checked (the word is re-checked each set-up:
-                           //  a module image loaded again at the same base has the stock word back)
-  int held_said;           // the set-up's held line: what was logged last (0 none, 1 installed, 2 refused, 3 none now)
-  volatile LONG refusal_said[4];   // the thunk's first refusal per rule since the last install (bh::kMaxCharHeld)
-  volatile LONG first_call_said;   // the thunk's first call since the last install was logged
-  volatile LONG exit_said[3];      // the thunk's silent exits logged once each: 0 no stock, 1 not local, 2 no rules
-  uint32_t word_said;      // the per-update check: the last foreign word value logged (0 none)
-  uint32_t reinstalls;     // the per-update check: how often the word read stock again and was re-installed
-  int nborrow;             // borrowed moves (spec v0.31) whose donor object the last set-up put in a slot
-  volatile LONG remap_said;   // the setState thunk's first borrow remap logged
-  volatile LONG hurt_said;    // the setState thunk's first TryHurt call since the last install logged (hurt_react)
-  volatile LONG cmd_slot_said;   // the martial query thunk's first refusal of a native command into a slot logged
-};
-// ctrl vtable entry 86, setState(r3 ctrl, r4 state, r5 arg): both templates' stock code, word for word (no immediates
-// that move with the base): `if (0 < r4 < 54) { ctrl+580 = r4; ctrl+588 = r5 }`
-static const int kSetStateEntry = 86;
-static const uint32_t kSetStateCode[7] = {0x2F040000, 0x4C990020, 0x2F040036, 0x4C980020, 0x90830244, 0x90A3024C, 0x4E800020};
-static const uint32_t kCtrlProbeAt = 612;   // (a ctrl word the setState thunk checks is readable before it reads ctrl)
-struct HostPlayer {
-  uint32_t entity, ctrl;
-  int seat;
-  int index;
-  bool spawned;
-  int last_state;          // the state its last after-update saw (0: none yet)
-  int in_slot;             // the script state's base id it entered (0: none)
-  bool exit_done, need_enter;
-  uint32_t hurt_tid;       // the thread inside the update thunk's TryHurt call (0: none): only that vt[2] call exits
-  int me_state, me_motion; // the motion_end already run for (state, ctrl+584) while ctrl+4 stays set (0: none)
-  int exit_pending, exit_to;   // (a script exit whose mod lock was busy: retried at the next after-update)
-  int aj_count;            // air jumps since the last reset state (move.air_jumps_max)
-  // the state record (remote copies, bh_character.h): the last one seen, and a display waiting for one
-  bh::CharRecord rec;
-  uint64_t rec_ms;         // when it came (0: none waiting)
-  int await_base;          // a script state this remote copy entered with no record yet (0: none)
-  int await_updates;       // after-updates since (6: display runs without args)
-  // the held record (request 7c, bh_character.h char_held_send): this machine's player, what it sent
-  int held_rule1;          // the rule (+1) its last held-1 record named (0: none, nothing to release)
-  uint64_t held_sent_ms;   // that record's time (the keep-alive's base)
-  uint8_t held_seq;        // the next record's sequence number
-  uint64_t held_times[6];  // the last sends (at most kHeldPerSecond a second)
-  // a remote copy: the last held record it took
-  int got_rule;
-  bool got_held;
-  uint8_t got_seq;
-  uint64_t got_ms;         // when it came (0: none)
-  // a borrowed move (spec v0.31): the one whose fields are written now, and the host's values they replaced
-  int borrow_on;           // its index + 1 (0: none)
-  int borrow_state;        // its base state
-  int nsaved;
-  uint16_t saved_at[bh::kMaxBorrowFields];
-  uint32_t saved_val[bh::kMaxBorrowFields];
-};
-static const uint64_t kRecFreshMs = 1000;   // a record older than this at the enter is not this enter's
-static const int kRecWaitUpdates = 6;       // a display waits this many updates (~0.1 s) for its record
-static const uint64_t kHeldKeepMs = 500;    // the held record's keep-alive while the hold lasts
-static const uint64_t kHeldFreshMs = 1000;  // a copy keeps a held record this long (the fail-safe: the stock change after)
-static const int kHeldPerSecond = 6;        // held records per player per second (a tap costs two: held 1, then 0)
-static uint64_t g_ms_skew;                  // (the offline tests move the held record's clock with it)
-static uint64_t held_ms() { return GetTickCount64() + g_ms_skew; }
-static SRWLOCK g_lk = SRWLOCK_INIT;
-static SeatClone g_seat[4];
-static HostPlayer g_hp[kMaxHostPlayers];
-
-static uint64_t code_sig(uint8_t* b, uint32_t a, int words) {   // (tools/charhost/template.py code_sig)
-  uint64_t h = 0xCBF29CE484222325ull;
-  for (int i = 0; i < words; i++) {
-    uint32_t w = hubcore::rd(b, a + 4u * (uint32_t)i);
-    if ((w >> 26) == 15) w &= 0xFFFF0000u;
-    for (int s = 24; s >= 0; s -= 8) h = (h ^ ((w >> s) & 0xFF)) * 1099511628211ull;
-  }
-  return h;
-}
-static bool sig_ok(uint8_t* b, uint32_t base, const Sig& s) {
-  return hubcore::block_ok(b, base + s.rva, (uint32_t)s.words * 4) && code_sig(b, base + s.rva, s.words) == s.sig;
-}
-
-// The seat whose id word was pointed at the char_id thunk, by its ctrl vtable (-1: none)
-static int seat_of_id_vt(uint32_t vt) {
-  for (int i = 0; vt && i < 4; i++)
-    if (g_seat[i].id_vt == vt) return 12 + i;
-  return -1;
-}
-
-// The character id: ctrl vtable entry 144's stub, `li r3,N; blr`, or the char_id thunk of a seat's clone (base_id_sites:
-// the seat) (-1: neither)
-static int character_id(uint8_t* b, uint32_t ctrl) {
-  uint32_t vt = ctrl ? hubcore::rd(b, ctrl) : 0, fn = vt ? hubcore::rd(b, vt + 144 * 4) : 0;
-  if (fn && fn == hub::thunk("behaviour", "char_id")) return seat_of_id_vt(vt);
-  uint32_t w0 = fn ? hubcore::rd(b, fn) : 0, w1 = fn ? hubcore::rd(b, fn + 4) : 0;
-  if ((w0 & 0xFFFF0000u) != 0x38600000u || w1 != 0x4E800020u) return -1;
-  int id = (int16_t)(w0 & 0xFFFF);
-  return id >= 0 && id < 64 ? id : -1;
-}
-
-// The template of an ordinary (base-game) player's module (the air_jumps modifier, features.h): the ctrl vtable sits
-// at a template's vtable_rva in a 64 KB-aligned module whose state-object constructor and TryHurt match that
-// template's fingerprints. nullptr for a host character's seat (ids 12-15; it has move.air_jumps_max) or a module no
-// template matches. A small cache by vtable address (a module's base can change between stages: each new vtable is
-// checked again; a full cache checks every time)
-struct BaseTmplCache {
-  uint32_t vt;
-  const Template* t;   // (nullptr: checked, none matched)
-};
-static BaseTmplCache g_base_tmpl[16];
-static SRWLOCK g_base_tmpl_lk = SRWLOCK_INIT;
-static const Template* base_template(uint8_t* b, uint32_t ctrl) {
-  uint32_t vt = ctrl && hubcore::block_ok(b, ctrl, 4) ? hubcore::rd(b, ctrl) : 0;
-  if (!vt) return nullptr;
-  int id = character_id(b, ctrl);
-  if (id >= 12 && id <= 15) return nullptr;
-  AcquireSRWLockShared(&g_base_tmpl_lk);
-  const Template* hit = nullptr;
-  bool seen = false;
-  for (const auto& e : g_base_tmpl)
-    if (e.vt == vt) hit = e.t, seen = true;
-  ReleaseSRWLockShared(&g_base_tmpl_lk);
-  if (seen) return hit;
-  const char* code = "plain";
-  for (int i = 0; i < kNumTemplates && !hit; i++) {
-    const Template& t = kTemplates[i];
-    uint32_t base = vt - t.vtable_rva;
-    if (base & 0xFFFF) continue;
-    if (sig_ok(b, base, t.ctor) && sig_ok(b, base, t.tryhurt)) {
-      hit = &t;
-      break;
-    }
-    // (the six modules the title update patches run their TU2 code: other rvas, the same data and vtable rva;
-    //  kBaseTu2, gen_charhost.TU2. The plain fingerprints above stay for clones made from the plain module)
-    for (int k = 0; k < kNumBaseTu2; k++)
-      if (kBaseTu2[k].tmpl == i && sig_ok(b, base, kBaseTu2[k].ctor) && sig_ok(b, base, kBaseTu2[k].tryhurt)) {
-        hit = &t, code = "TU2";
-        break;
-      }
-  }
-  bool stored = false;
-  AcquireSRWLockExclusive(&g_base_tmpl_lk);
-  for (auto& e : g_base_tmpl)
-    if (!e.vt || e.vt == vt) {
-      stored = !e.vt;
-      e = {vt, hit};
-      break;
-    }
-  ReleaseSRWLockExclusive(&g_base_tmpl_lk);
-  if (stored) {   // (one line per new ctrl vtable; a full cache checks every time and says nothing)
-    if (hit)
-      logf("behaviour: player module (character %d, ctrl vtable %08X): base template %s (%s code)", id, (unsigned)vt,
-           hit->name, code);
-    else
-      logf("behaviour: player module (character %d, ctrl vtable %08X): no base template matches: air_jumps, can_kick "
-           "and air_backdash modifiers skip its players", id, (unsigned)vt);
-  }
-  return hit;
-}
-
-// The clone of seat s behind ctrl, checked against template t (under g_lk): false = fail closed
-static bool seat_check(uint8_t* b, int s, uint32_t ctrl, const Template& t, char* why, size_t whyn) {
-  SeatClone& sc = g_seat[s - 12];
-  uint32_t vt = hubcore::rd(b, ctrl), base = vt - t.vtable_rva;
-  if (sc.base == base) return sc.ok;
-  sc = SeatClone{};
-  sc.base = base;
-  if (base & 0xFFFF) return snprintf(why, whyn, "its ctrl vtable %08X is not at the template's rva", (unsigned)vt), false;
-  const Sig* sigs[] = {&t.ctor, &t.tryhurt, &t.nofloor, &t.command};
-  static const char* const kNames[] = {"the state-object constructor", "TryHurt", "the no-floor check", "the martial query"};
-  for (int i = 0; i < 4; i++)
-    if (!sig_ok(b, base, *sigs[i]))
-      return snprintf(why, whyn, "%s at %08X differs from host %s's", kNames[i], (unsigned)(base + sigs[i]->rva), t.name),
-             false;
-  if (!hubcore::block_ok(b, base + t.slot_vtable_rva, 20) || !hubcore::block_ok(b, base + t.alloc_word_rva, 4))
-    return snprintf(why, whyn, "its slot vtable or allocator word can't be read"), false;
-  uint32_t fn271 = hubcore::rd(b, vt + kInputEntry * 4), w0 = fn271 ? hubcore::rd(b, fn271) : 0;
-  if ((w0 & 0xFFFF0000u) == 0x80630000u && hubcore::rd(b, fn271 + 4) == 0x4E800020u) sc.input_off = w0 & 0xFFFF;
-  sc.voice_ok = t.voice_entry > 0 && t.voice_entry < t.vtable_entries &&
-                hubcore::rd(b, vt + 4u * (uint32_t)t.voice_entry) == base + t.voice_stock_rva && sig_ok(b, base, t.voice_silent);
-  sc.start_ok = t.start_motion.rva && sig_ok(b, base, t.start_motion);
-  if (t.slot_accept.rva && !sig_ok(b, base, t.slot_accept))   // (else the script states would accept native attacks)
-    return snprintf(why, whyn, "the slot accept answer at %08X differs from host %s's", (unsigned)(base + t.slot_accept.rva),
-                    t.name), false;
-  sc.ok = true;
-  return true;
-}
-
-// `held` rules, borrow remaps and hurt_react: point the clone's setState word (ctrl vtable entry 86) at the thunk when
-// the seat's character has any of them and the word holds the stock code (at every set-up); each outcome is logged
-// once until it changes
-static void held_install(uint8_t* b, int seat, const Template& t, SeatClone& sc) {
-  bh::CharHeld hr[bh::kMaxCharHeld];
-  int nh = bh::char_held(seat, hr, bh::kMaxCharHeld), declared = bh::char_held_declared(seat);
-  int nr = bh::char_borrow_remaps(seat);   // (v0.31: a borrowed move's remap runs in the same thunk)
-  bool hurt = bh::char_hurt_wanted(seat);   // (spec v0.44: TryHurt's reaction is chosen in the same thunk)
-  uint32_t word = sc.base + t.vtable_rva + 4u * kSetStateEntry, fn = hubcore::rd(b, word),
-           th = hub::thunk("behaviour", "char_setstate");
-  if (nh <= 0 && nr <= 0 && !hurt) {
-    if (declared && sc.held_said != 3)
-      sc.held_said = 3, logf("behaviour: seat %d: setState rules: none now (the mod is off): setState word left", seat);
-    return;
-  }
-  if (th && fn == th && sc.setstate_stock) return;   // (installed, and this image's stock function known)
-  bool stock = fn && fn != th && hubcore::block_ok(b, fn, sizeof kSetStateCode);
-  for (int k = 0; stock && k < 7; k++) stock = hubcore::rd(b, fn + 4u * (uint32_t)k) == kSetStateCode[k];
-  if (stock && th) {
-    sc.setstate_stock = fn;
-    bool landed = hubcore::wr_image(b, word, th);   // (the image page is read-only: made writable for the store)
-    uint32_t back = hubcore::rd(b, word);   // (the install line shows what is there)
-    for (auto& r : sc.refusal_said) InterlockedExchange(&r, 0);
-    InterlockedExchange(&sc.first_call_said, 0);
-    InterlockedExchange(&sc.hurt_said, 0);
-    sc.held_said = 1, sc.word_said = 0;
-    logf("behaviour: seat %d: setState rules: %d held, hurt_react %s, setState word %08X -> thunk %08X (read back %08X, "
-         "stock %08X)%s%s", seat, nh, hurt ? "on" : "off", (unsigned)word, (unsigned)th, (unsigned)back, (unsigned)fn,
-         landed ? "" : ": the WRITE DID NOT LAND (page protection): setState rules can't run",
-         sc.start_ok ? "" : ", no start-motion function: a bare motion write");
-    if (nr > 0) logf("behaviour: borrow: seat %d: %d remap(s) through the setState thunk", seat, nr);
-  } else if (sc.held_said != 2) {
-    sc.held_said = 2;
-    logf("behaviour: seat %d: the setState word is %08X, not host %s's%s: setState rules (held, remaps, hurt_react) off",
-         seat, (unsigned)fn, t.name, th ? "" : " (no thunk)");
-  }
-}
-// hurt_react (spec v0.44): is lr the return address of TryHurt's one setState call (TryHurt + kTryHurtRet) in template
-// t's code? The recompiled bctrl sets ctx.lr to the module's own address (recomp_base: the id thunk relies on the same,
-// gc::lr), and a clone at clone_base might report its own; TryHurt's plain or TU2 start (kBaseTu2) in either. Only the
-// seat clones' setState words point at the thunk, so a base-game player's TryHurt never gets here
-static bool tryhurt_call(const Template& t, uint32_t clone_base, uint32_t lr) {
-  uint32_t rva[2] = {t.tryhurt.rva, 0};
-  int ti = (int)(&t - ::charhost::kTemplates);
-  for (int k = 0; k < ::charhost::kNumBaseTu2; k++)
-    if (::charhost::kBaseTu2[k].tmpl == ti) rva[1] = ::charhost::kBaseTu2[k].tryhurt.rva;
-  for (uint32_t r : rva)
-    if (r && (lr == t.recomp_base + r + ::charhost::kTryHurtRet || (clone_base && lr == clone_base + r + ::charhost::kTryHurtRet)))
-      return true;
-  return false;
-}
-
-// The setState word points at the thunk (the release check and the thunk run only then). Checked at every update of
-// the seat's local player, as the voice word is: a word that reads the stock function again (the module image written
-// again after the set-up) while the seat has rules is re-installed and logged (the first time, then at each power of
-// two of the count); any other value is logged once per value and the rules are off for that update.
-static bool held_on(uint8_t* b, int seat, const Template& t) {
-  SeatClone& sc = g_seat[seat - 12];
-  if (!sc.setstate_stock || !sc.base) return false;
-  uint32_t th = hub::thunk("behaviour", "char_setstate"), word = sc.base + t.vtable_rva + 4u * kSetStateEntry;
-  if (!th) return false;
-  uint32_t cur = hubcore::rd(b, word);
-  if (cur == th) return true;
-  bh::CharHeld hr[bh::kMaxCharHeld];
-  if (bh::char_held(seat, hr, bh::kMaxCharHeld) <= 0 && bh::char_borrow_remaps(seat) <= 0 && !bh::char_hurt_wanted(seat))
-    return false;   // (no rules now: the word is left as it is)
-  if (cur == sc.setstate_stock) {
-    hubcore::wr_image(b, word, th);
-    uint32_t back = hubcore::rd(b, word);
-    uint32_t n = ++sc.reinstalls;
-    if (!(n & (n - 1))) {   // (the thunk's first-call and refusal lines anew only with a logged re-install: no per-frame lines)
-      for (auto& r : sc.refusal_said) InterlockedExchange(&r, 0);
-      InterlockedExchange(&sc.first_call_said, 0);
-      InterlockedExchange(&sc.hurt_said, 0);
-      logf("behaviour: seat %d: setState word %08X reads %08X (stock), not thunk %08X: re-installed (read back %08X; "
-           "%u time(s) for this image)", seat, (unsigned)word, (unsigned)cur, (unsigned)th, (unsigned)back, (unsigned)n);
-    }
-    return back == th;
-  }
-  if (sc.word_said != cur) {
-    sc.word_said = cur;
-    logf("behaviour: seat %d: setState word %08X reads %08X, neither thunk %08X nor stock %08X: setState rules off", seat,
-         (unsigned)word, (unsigned)cur, (unsigned)th, (unsigned)sc.setstate_stock);
-  }
-  return false;
-}
-
-// A record is live while its entity is still a player object holding its ctrl (player objects come and go per stage;
-// a gone one's record is reused)
-static bool rec_live(uint8_t* b, const HostPlayer& p) {
-  return p.entity && gc::is_player(b, p.entity) && gc::get(b, gc::F::player_ctrl, p.entity) == p.ctrl;
-}
-static HostPlayer* player_rec(uint8_t* b, uint32_t entity, bool make) {
-  HostPlayer *free_one = nullptr, *stale = nullptr;
-  for (auto& p : g_hp) {
-    if (p.entity == entity) return &p;
-    if (!p.entity && !free_one) free_one = &p;
-    if (p.entity && !stale && p.ctrl && !rec_live(b, p)) stale = &p;
-  }
-  if (!free_one) free_one = stale;
-  if (!make || !free_one) return nullptr;
-  *free_one = HostPlayer{};
-  free_one->entity = entity;
-  return free_one;
-}
-static HostPlayer* player_by_ctrl(uint8_t* b, uint32_t ctrl) {
-  for (auto& p : g_hp)
-    if (p.entity && p.ctrl == ctrl && rec_live(b, p)) return &p;
-  return nullptr;
-}
-// A remote copy's fresh held record (held 1, at most kHeldFreshMs old): its rule index, else -1
-static int held_got(uint8_t* b, uint32_t ctrl) {
-  int k = -1;
-  AcquireSRWLockShared(&g_lk);
-  uint64_t now = held_ms();   // (read under the lock: a record stored meanwhile is never newer than now)
-  if (HostPlayer* p = player_by_ctrl(b, ctrl))
-    if (p->got_ms && p->got_held && now - p->got_ms <= kHeldFreshMs) k = p->got_rule;
-  ReleaseSRWLockShared(&g_lk);
-  return k;
-}
-
-// The engine's guest block "behaviour-charhost": the 4 seats' slot vtables (32 bytes each), then the borrowed moves'
-// vtable copies (spec v0.31: kBorrowVtBytes per seat and borrow, borrow_one)
-static const uint32_t kBorrowVtAt = 4 * 32, kBorrowVtBytes = 48, kBorrowVtWords = 10, kBorrowVtOrig = 40;
-static const uint32_t kBlockBytes = kBorrowVtAt + 4u * (uint32_t)bh::kMaxCharBorrows * kBorrowVtBytes;
-
-// The slots' objects and their vtable (the first update of a player object); false: the character fails closed. The
-// slots in `skip` (a bit per slot index: the borrowed moves' objects, put there by borrow_setup) are left alone.
-static bool make_slots(void* c, uint8_t* b, const Template& t, SeatClone& sc, uint32_t ctrl, uint32_t th_enter,
-                       uint32_t th_update, uint32_t th_exit, uint32_t skip, char* why, size_t whyn) {
-  if (!sc.vt_copy) {
-    uint32_t blk = hub::block("behaviour-charhost", kBlockBytes, c, b);
-    if (!blk || blk == hub::kRefused) return snprintf(why, whyn, "no guest memory for the slot vtable"), false;
-    int s = (int)(&sc - g_seat);
-    uint32_t v = blk + 32u * (uint32_t)s, tv = sc.base + t.slot_vtable_rva;
-    hubcore::wr(b, v, th_enter);
-    hubcore::wr(b, v + 4, th_update);
-    hubcore::wr(b, v + 8, th_exit);
-    hubcore::wr(b, v + 12, t.slot_accept.rva ? sc.base + t.slot_accept.rva : hubcore::rd(b, tv + 12));   // (accept)
-    hubcore::wr(b, v + 16, hubcore::rd(b, tv + 16));
-    sc.vt_copy = v;
-  }
-  uint32_t alloc = hubcore::rd(b, sc.base + t.alloc_word_rva);
-  for (int i = 0; i < t.nslots; i++) {
-    if (skip >> i & 1) continue;
-    int st = t.slots[i];
-    uint32_t at = ctrl + kStatesAt + 4u * (uint32_t)st, obj = hubcore::rd(b, at);
-    if (obj) {   // (a native object: its vtable is the template's slot vtable, or ours already)
-      uint32_t ov = hubcore::rd(b, obj);
-      if (ov == sc.vt_copy) continue;
-      if (ov != sc.base + t.slot_vtable_rva)
-        return snprintf(why, whyn, "state %d's object has vtable %08X, not the template's", st, (unsigned)ov), false;
-      hubcore::wr(b, obj, sc.vt_copy);
-      continue;
-    }
-    if (!in_list(t.made, t.nmade, st)) continue;
-    uint64_t args[2] = {t.slot_size, 0}, r3 = 0;
-    if (!alloc || !hub::call(c, b, alloc, args, 1, &r3) || !(uint32_t)r3 ||
-        !hubcore::block_ok(b, (uint32_t)r3, t.slot_size))
-      return snprintf(why, whyn, "the clone's allocator gave no object for state %d", st), false;
-    obj = (uint32_t)r3;
-    args[0] = obj, args[1] = ctrl;
-    if (!hub::call(c, b, sc.base + t.ctor.rva, args, 2)) return snprintf(why, whyn, "the constructor did not run"), false;
-    hubcore::wr(b, obj, sc.vt_copy);
-    hubcore::wr(b, at, obj);
-  }
-  return true;
-}
-
-// ---- borrowed moves (spec v0.31, CHARACTER_PARTS_DESIGN.md §9) ----------------------------------------------------------
-// A borrow runs another player module's native state in one of the host's script slots: the donor module is loaded
-// through the game's own loader, the donor's state object is built for the host's ctrl the way the donor's init builds
-// it (charhost_borrow.h, read from the module's code: size, constructor, the init's own stores, vtable) and put in the
-// slot. Its vtable is a per-seat copy of the donor's whose enter / exit words are the engine's thunks (the borrow's ctrl
-// fields, then the donor's own function). Nothing per character is compiled in: the module, its state and the fields
-// come from the mod's data and the generated tables.
-// The game's loader, not per character (exe): the character table (808-byte records: +0 the id, +5 the module's path),
-// XexLoadImage's wrapper (r3 path, r4 min version -> the handle, 0 failed), the export lookup (r3 handle, r4 ordinal;
-// export 1 = a player module's factory), XexUnloadImage's wrapper (r3 handle), and the allocator / free pair every
-// module's factory stores in its allocator words (stage start's 8245BD98 does the same).
-// Unload: never at stage end. The donor's objects sit in the host's ctrl until the game's teardown frees them (the host
-// clone's teardown, entry 5, frees all 54 slots through its free word: no donor code runs), and stage_end fires before
-// the game's own leave, while the players may still update. So each donor module is loaded once per game session (its
-// handle kept per template: later stages, seats and borrows reuse it; one reference, never a second load) and stays
-// loaded; the unload wrapper only drops a reference that this code took when the image then fails its checks.
-static const uint32_t kCharRecBytes = 808, kLoadImage = 0x826565F0, kGetExport = 0x82656568,
-                      kUnloadImage = 0x82656530, kGameAlloc = 0x82441500, kGameFree = 0x8245BE70;
-struct DonorModule {
-  uint32_t handle;         // our reference's handle (0: not loaded by this code)
-  uint32_t factory_obj;    // the ctrl the factory made when it ran here (kept: one per module per session)
-  int tu2;                 // the kBaseTu2 row when the image runs the title update's code (-1: the plain code)
-};
-static DonorModule g_donor[kNumTemplates];
-static SRWLOCK g_donor_lk = SRWLOCK_INIT;   // (one loader call at a time; only the set-up takes it)
-static volatile uint32_t g_borrow_vt0;      // the guest block's first borrow vtable copy (0: none made yet)
-
-// The donor image at base: -1 the template's plain code, k >= 0 the title update's code (kBaseTu2 row k: the six base
-// modules the game loads with their .dllp applied, whose functions sit at other rvas; data and vtables keep theirs),
-// -2 neither
-static int donor_image_code(uint8_t* b, const Template& dt, uint32_t base) {
-  if (!hubcore::block_ok(b, base + dt.alloc_word_rva, 8)) return -2;
-  if (sig_ok(b, base, dt.ctor) && sig_ok(b, base, dt.tryhurt)) return -1;
-  for (int k = 0; k < kNumBaseTu2; k++)
-    if (&kTemplates[kBaseTu2[k].tmpl] == &dt && sig_ok(b, base, kBaseTu2[k].ctor) && sig_ok(b, base, kBaseTu2[k].tryhurt))
-      return k;
-  return -2;
-}
-// The donor state's constructor rva in the image's code (charhost_borrow.h reads the plain modules): the template's
-// state-object constructor moves to its TU2 start; any other constructor's TU2 start isn't known (0: refuse)
-static uint32_t donor_ctor_rva(const Template& dt, const BorrowState& bs, int tu2) {
-  if (tu2 < 0) return bs.ctor_rva;
-  return bs.ctor_rva == dt.ctor.rva ? kBaseTu2[tu2].ctor.rva : 0;
-}
-// The donor module loaded (or already loaded by this code), its image checked at the template's base; false and *why
-static bool donor_load(void* c, uint8_t* b, int d, char* why, size_t whyn) {
-  const Template& dt = kTemplates[d];
-  const BorrowModule* bm = borrow_module(dt.name);
-  if (!bm) return snprintf(why, whyn, "no module data for %s", dt.name), false;
-  AcquireSRWLockExclusive(&g_donor_lk);
-  DonorModule& dm = g_donor[d];
-  bool ok = false;
-  if (dm.handle) {   // (loaded earlier: the image is still ours, at its base)
-    ok = donor_image_code(b, dt, bm->image_base) == dm.tu2 && hubcore::rd(b, bm->image_base + dt.alloc_word_rva);
-    if (!ok) snprintf(why, whyn, "module %s (handle %08X) no longer checks out at %08X", dt.name, (unsigned)dm.handle,
-                      (unsigned)bm->image_base);
-    ReleaseSRWLockExclusive(&g_donor_lk);
-    return ok;
-  }
-  uint32_t tab = gc::global(b, gc::G::char_table), path = 0;
-  uint32_t rb = tab && hubcore::block_ok(b, tab, 12) ? hubcore::rd(b, tab + 4) : 0, re = rb ? hubcore::rd(b, tab + 8) : 0;
-  for (uint32_t r = rb; r && r + kCharRecBytes <= re && r < rb + kCharRecBytes * 64 && !path; r += kCharRecBytes)
-    if (hubcore::block_ok(b, r, kCharRecBytes) && hubcore::rd(b, r) == (uint32_t)dt.base_id) path = r + 5;
-  char ps[64] = {};
-  for (int i = 0; path && i < 63; i++)
-    if (!(ps[i] = (char)hubcore::rd8(b, path + (uint32_t)i))) break;
-  uint64_t a[2] = {path, 0}, h = 0, ex = 0, obj = 0;
-  int code = -2;
-  if (!path) {
-    snprintf(why, whyn, "no character table record for %s (id %d)", dt.name, dt.base_id);
-  } else if (!hub::call(c, b, kLoadImage, a, 2, &h) || !(uint32_t)h) {
-    snprintf(why, whyn, "the game's loader did not load '%s' (is its DLC installed?)", ps);
-  } else if ((code = donor_image_code(b, dt, bm->image_base)) == -2) {
-    snprintf(why, whyn, "'%s' loaded (handle %08X), but its code at %08X is not template %s's (plain or TU2)", ps,
-             (unsigned)h, (unsigned)bm->image_base, dt.name);
-  } else {
-    uint32_t aw = hubcore::rd(b, bm->image_base + dt.alloc_word_rva);
-    if (!aw) {   // (no player of it in the game yet: its factory stores the allocator words, as at stage start)
-      a[0] = (uint32_t)h, a[1] = 1;
-      if (hub::call(c, b, kGetExport, a, 2, &ex) && (uint32_t)ex) {
-        a[0] = kGameAlloc, a[1] = kGameFree;
-        if (hub::call(c, b, (uint32_t)ex, a, 2, &obj)) dm.factory_obj = (uint32_t)obj;
-      }
-      aw = hubcore::rd(b, bm->image_base + dt.alloc_word_rva);
-    }
-    if (!aw) snprintf(why, whyn, "'%s': its factory (export 1 %08X) set no allocator word", ps, (unsigned)ex);
-    else ok = true;
-  }
-  if (ok) {
-    dm.handle = (uint32_t)h, dm.tu2 = code;
-    logf("behaviour: borrow: loaded '%s' (%s, handle %08X, image %08X, %s code%s)", ps, dt.name, (unsigned)h,
-         (unsigned)bm->image_base, code >= 0 ? "TU2" : "plain", dm.factory_obj ? ", its factory ran" : "");
-  } else if ((uint32_t)h) {   // (our reference dropped: the image stays only if the game holds one)
-    a[0] = (uint32_t)h;
-    hub::call(c, b, kUnloadImage, a, 1);
-  }
-  ReleaseSRWLockExclusive(&g_donor_lk);
-  return ok;
-}
-// One borrow (seat's borrow i, in host slot index bo.slot) built for ctrl; true: its object is in the slot (made now, or
-// by an earlier set-up of the same ctrl). False and *why: refused (the slot is the engine's empty script state)
-static bool borrow_one(void* c, uint8_t* b, int seat, const Template& t, SeatClone& sc, uint32_t ctrl, int i,
-                       const bh::CharBorrow& bo, uint32_t blk, uint32_t th_enter, uint32_t th_exit, char* why, size_t whyn) {
-  const Template& dt = kTemplates[bo.donor];
-  const BorrowModule *hm = borrow_module(t.name), *dm = borrow_module(dt.name);
-  const BorrowState* bs = dm ? borrow_state(*dm, bo.state) : nullptr;
-  if (!th_enter || !th_exit) return snprintf(why, whyn, "the engine's borrow thunks were not made"), false;
-  if (!blk || blk == hub::kRefused) return snprintf(why, whyn, "no guest memory for its vtable"), false;
-  if (!hm || !bs) return snprintf(why, whyn, "no construction data for it"), false;
-  if (bs->why) return snprintf(why, whyn, "its construction could not be read from the module (%s)", bs->why), false;
-  if (bs->tail && strcmp(dt.name, t.name)) {   // (the ctrl past the common 840 bytes is each module's own)
-    if (bs->tail + 1u > hm->ctrl_size)
-      return snprintf(why, whyn, "its code uses ctrl+0x%X, past host %s's %u-byte ctrl", (unsigned)bs->tail, t.name,
-                      (unsigned)hm->ctrl_size), false;
-    return snprintf(why, whyn, "its code uses ctrl+0x%X, which is host %s's own private field", (unsigned)bs->tail,
-                    t.name), false;
-  }
-  for (int k = 0; k < bo.nfields; k++)
-    if (bo.field_at[k] + 4u > hm->ctrl_size)
-      return snprintf(why, whyn, "field 0x%X is past host %s's %u-byte ctrl", (unsigned)bo.field_at[k], t.name,
-                      (unsigned)hm->ctrl_size), false;
-  int st = t.slots[bo.slot];
-  uint32_t at = ctrl + kStatesAt + 4u * (uint32_t)st, cur = hubcore::rd(b, at),
-           vtc = blk + kBorrowVtAt + ((uint32_t)(seat - 12) * (uint32_t)bh::kMaxCharBorrows + (uint32_t)i) * kBorrowVtBytes;
-  if (cur && hubcore::block_ok(b, cur, 8) && hubcore::rd(b, cur) == vtc) return true;   // (this ctrl's earlier set-up)
-  if (cur)
-    return snprintf(why, whyn, "state %d's slot already holds an object (vtable %08X)", st,
-                    (unsigned)(hubcore::block_ok(b, cur, 4) ? hubcore::rd(b, cur) : 0)), false;
-  if (!donor_load(c, b, bo.donor, why, whyn)) return false;
-  uint32_t dbase = dm->image_base, dvt = dbase + bs->vtable_rva, ctor = donor_ctor_rva(dt, *bs, g_donor[bo.donor].tu2);
-  if (!ctor)
-    return snprintf(why, whyn, "its constructor (plain rva %X) has no known address in %s's title-update code",
-                    (unsigned)bs->ctor_rva, dt.name), false;
-  if (!hubcore::block_ok(b, dvt, 4 * kBorrowVtWords)) return snprintf(why, whyn, "its vtable %08X is not readable", (unsigned)dvt), false;
-  for (uint32_t j = 0; j < 3; j++) {
-    uint32_t w = hubcore::rd(b, dvt + 4 * j);
-    if (w < dbase + 0x10000 || w >= dbase + 0x100000)
-      return snprintf(why, whyn, "its vtable %08X word %u (%08X) is not the module's code", (unsigned)dvt, (unsigned)j,
-                      (unsigned)w), false;
-  }
-  uint32_t aw = hubcore::rd(b, dbase + dt.alloc_word_rva), hw = hubcore::rd(b, sc.base + t.alloc_word_rva);
-  if (!aw || aw != hw)   // (the host's teardown frees every slot through the host clone's free word)
-    return snprintf(why, whyn, "its allocator %08X is not the host clone's %08X", (unsigned)aw, (unsigned)hw), false;
-  for (uint32_t j = 0; j < kBorrowVtWords; j++) hubcore::wr(b, vtc + 4 * j, hubcore::rd(b, dvt + 4 * j));
-  hubcore::wr(b, vtc, th_enter);
-  hubcore::wr(b, vtc + 8, th_exit);
-  hubcore::wr(b, vtc + kBorrowVtOrig, dvt);   // (the thunks call the donor's own enter / exit through it)
-  g_borrow_vt0 = blk + kBorrowVtAt;
-  uint64_t args[2] = {bs->size, 0}, r3 = 0;
-  if (!hub::call(c, b, aw, args, 1, &r3) || !(uint32_t)r3 || !hubcore::block_ok(b, (uint32_t)r3, bs->size))
-    return snprintf(why, whyn, "the allocator gave no %u-byte object", (unsigned)bs->size), false;
-  uint32_t obj = (uint32_t)r3;
-  for (uint32_t k = 0; k < bs->size; k++) hubcore::wr8(b, obj + k, 0);   // (the game's heap doesn't zero)
-  args[0] = obj, args[1] = ctrl;
-  if (!hub::call(c, b, dbase + ctor, args, 2)) {
-    args[0] = obj;
-    hub::call(c, b, kGameFree, args, 1);
-    return snprintf(why, whyn, "its constructor %08X did not run", (unsigned)(dbase + ctor)), false;
-  }
-  for (int k = 0; k < bs->nstores; k++) {   // (the donor init's own stores after the constructor)
-    const BorrowStore& s = bs->stores[k];
-    uint32_t v = s.kind == 1 ? ctrl : s.val;
-    if (s.bytes == 4) hubcore::wr(b, obj + s.off, v);
-    else if (s.bytes == 2) hubcore::wr16(b, obj + s.off, (uint16_t)v);
-    else hubcore::wr8(b, obj + s.off, (uint8_t)v);
-  }
-  hubcore::wr(b, obj, vtc);
-  hubcore::wr(b, at, obj);
-  return true;
-}
-// The seat's borrowed moves at a set-up, before make_slots; returns the slot indices filled (make_slots leaves those
-// alone; a refused borrow's slot gets the engine's empty script state, whose enter goes to idle). Logs each outcome.
-static uint32_t borrow_setup(void* c, uint8_t* b, int seat, const Template& t, SeatClone& sc, uint32_t ctrl) {
-  bh::CharBorrow bo[bh::kMaxCharBorrows];
-  int n = bh::char_borrows(seat, bo, bh::kMaxCharBorrows);
-  sc.nborrow = 0;
-  if (n <= 0) return 0;
-  uint32_t te = hub::thunk("behaviour", "char_borrow_enter"), tx = hub::thunk("behaviour", "char_borrow_exit"),
-           blk = hub::block("behaviour-charhost", kBlockBytes, c, b), filled = 0;
-  for (int i = 0; i < n; i++) {
-    char why[200] = {};
-    const char* dn = kTemplates[bo[i].donor].name;
-    int st = t.slots[bo[i].slot];
-    if (borrow_one(c, b, seat, t, sc, ctrl, i, bo[i], blk, te, tx, why, sizeof why)) {
-      filled |= 1u << bo[i].slot, sc.nborrow++;
-      logf("behaviour: borrow: seat %d: %s state %d in slot %d (fields %d, remaps %d)", seat, dn, (int)bo[i].state, st,
-           bo[i].nfields, bo[i].nremap);
-    } else {
-      logf("behaviour: borrow: seat %d: '%s' (%s state %d in slot %d) refused: %s", seat, bo[i].name, dn,
-           (int)bo[i].state, st, why);
-    }
-  }
-  return filled;
-}
-// The borrowed move's ctrl fields: written at its enter (the host's values saved once, at the first enter since the
-// last restore), put back once the player has left its state. Under g_lk.
-static void borrow_fields_off(uint8_t* b, HostPlayer& hp) {
-  for (int k = 0; k < hp.nsaved; k++) hubcore::wr(b, hp.ctrl + hp.saved_at[k], hp.saved_val[k]);
-  hp.borrow_on = 0, hp.borrow_state = 0, hp.nsaved = 0;
-}
-static void borrow_fields_on(uint8_t* b, uint32_t ctrl, const bh::CharBorrow& bo, int i, int st) {
-  if (bo.nfields <= 0) return;
-  AcquireSRWLockExclusive(&g_lk);
-  if (HostPlayer* hp = player_by_ctrl(b, ctrl)) {
-    if (hp->borrow_on && hp->borrow_on != i + 1) borrow_fields_off(b, *hp);   // (another borrow's: its host values back)
-    if (!hp->borrow_on) {
-      hp->nsaved = bo.nfields;
-      for (int k = 0; k < bo.nfields; k++)
-        hp->saved_at[k] = bo.field_at[k], hp->saved_val[k] = hubcore::rd(b, ctrl + bo.field_at[k]);
-    }
-    hp->borrow_on = i + 1, hp->borrow_state = st;
-    for (int k = 0; k < bo.nfields; k++) hubcore::wr(b, ctrl + bo.field_at[k], bo.field_val[k]);
-  }
-  ReleaseSRWLockExclusive(&g_lk);
-}
-// A borrowed weapon attack's enter on this machine's player (the borrow's "attack": kind 0 / 1): the exe's attack
-// record started as its own attack input does once the ctrl took the attack (TryAttack 82450860, after ctrl entry 112):
-// player+2476 = kind, the attack direction (82451610), +2736 = kind, +2728 = 1, +2496 = 0 (not a combo). The record
-// is what the game's weapon swing runs from (82450FA8: the swing's hit record at +2480-2492 renewed at the state's
-// phase 1, the weapon object; ended at phase 3 by the donor's own reset) and what keeps the attack from being cancelled
-// (824470B8: the ctrl's lock, entry 113, set while +2476 is not 6). Without it the borrowed swing ends after a few
-// frames and its hits count as the last real attack's (CHARACTER_PARTS_DESIGN.md §9.5). Remote copies get +2476 from
-// the owner's PAMA record (824626F0), as for the game's own attacks.
-static const uint32_t kAtkKindAt = 2476, kAtkComboAt = 2496, kAtkSentAt = 2728, kAtkKind2At = 2736,
-                      kAtkDirFn = 0x82451610;
-static void borrow_attack_start(void* c, uint8_t* b, uint32_t ctrl, int kind) {
-  if (kind < 0 || kind > 1 || hubcore::rd(b, ctrl + kLocalAt) != 1) return;
-  uint32_t p = 0;
-  AcquireSRWLockShared(&g_lk);
-  if (HostPlayer* hp = player_by_ctrl(b, ctrl)) p = hp->entity;
-  ReleaseSRWLockShared(&g_lk);
-  if (!p || !hubcore::block_ok(b, p + kAtkKind2At, 4) || gc::get(b, gc::F::player_ctrl, p) != ctrl) return;
-  hubcore::wr(b, p + kAtkKindAt, (uint32_t)kind);
-  uint64_t a[1] = {p};
-  hub::call(c, b, kAtkDirFn, a, 1);
-  hubcore::wr(b, p + kAtkKind2At, (uint32_t)kind);
-  hubcore::wr(b, p + kAtkSentAt, 1);
-  hubcore::wr(b, p + kAtkComboAt, 0);
-}
-// The player left the borrowed state (ctrl+572 is another state, or another one is asked for at ctrl+580): the host's
-// values back. Under g_lk.
-static void borrow_fields_left_locked(uint8_t* b, HostPlayer& hp) {
-  if (!hp.borrow_on || !hubcore::block_ok(b, gc::addr_of(b, gc::F::player_ctrl_next_state, hp.ctrl), 4)) return;
-  int cur = (int)gc::get(b, gc::F::player_ctrl_state, hp.ctrl), next = (int)gc::get(b, gc::F::player_ctrl_next_state, hp.ctrl);
-  if (cur != hp.borrow_state || (next && next != hp.borrow_state)) borrow_fields_off(b, hp);
-}
-static void borrow_fields_left(uint8_t* b, uint32_t ctrl) {
-  AcquireSRWLockExclusive(&g_lk);
-  if (HostPlayer* hp = player_by_ctrl(b, ctrl)) borrow_fields_left_locked(b, *hp);
-  ReleaseSRWLockExclusive(&g_lk);
-}
-
-// The state a native command starts, when that state is one of the template's script slots (T-api-script-only-states,
-// 2026-12-07): the module's command list (ctrl+332, count ctrl+340, init's) and the state per command (ctrl+336, a u32
-// table): ctrl entry 89 stores (ctrl+336)[command] as the request (ctrl+356) and the starter (Simon rva 0x1D610, in the
-// neutral states' updates) enters it and pays the cost. Simon's one command (table rva 0x2648 = 37) is his weapon skill
-// (the matcher's type 9 through 82451CB0: the equipped weapon's skill), so on a host seat it started the mod's first
-// script state. 0: the command starts no slot (or the tables can't be read).
-static int command_slot(uint8_t* b, const Template& t, uint32_t ctrl, int32_t cmd) {
-  if (!ctrl || cmd < 0 || cmd >= 64 || !hubcore::block_ok(b, ctrl + 336, 8)) return 0;
-  uint32_t table = hubcore::rd(b, ctrl + 336), count = hubcore::rd(b, ctrl + 340);
-  if (!table || (uint32_t)cmd >= count || !hubcore::block_ok(b, table + 4u * (uint32_t)cmd, 4)) return 0;
-  int st = (int)hubcore::rd(b, table + 4u * (uint32_t)cmd);
-  return slot_index(t, st) >= 0 ? st : 0;
-}
-static bool commands_reach_slot(uint8_t* b, const Template& t, uint32_t ctrl) {
-  for (int k = 0; k < 64; k++)
-    if (command_slot(b, t, ctrl, k)) return true;
-  return false;
-}
-
-}  // namespace chg
-
-// ---- features.h's side: the bridge fields, the per-update work, the thunks ----------------------------------------------
-
-// A host player's field object (FieldObj) from the player object
-static uint32_t charhost_obj(uint8_t* b, uint32_t p, int obj) {
-  uint32_t ctrl = gc::get(b, gc::F::player_ctrl, p);
-  switch (obj) {
-    case ::charhost::FO_ENTITY: return p;
-    case ::charhost::FO_CTRL: return ctrl;
-    case ::charhost::FO_BODY: return ctrl ? gc::get(b, gc::F::player_ctrl_stats, ctrl) : 0;
-    case ::charhost::FO_JUMP: return ctrl ? gc::rd(b, ctrl + chg::kJumpAt) : 0;
-    default: return 0;
-  }
-}
-static bool behaviour_host_rd(uint8_t* b, uint32_t p, int obj, uint32_t off, int type, double* out) {
-  uint32_t o = charhost_obj(b, p, obj), a = o + off;
-  if (!o || !hubcore::block_ok(b, a & ~3u, 4)) return false;
-  switch (type) {
-    case ::charhost::FT_I32: return *out = (double)(int32_t)gc::rd(b, a), true;
-    case ::charhost::FT_U32: return *out = (double)gc::rd(b, a), true;
-    case ::charhost::FT_U8: return *out = (double)hubcore::rd8(b, a), true;
-    case ::charhost::FT_F32: {
-      float f = gc::rdf(b, a);
-      return std::isfinite(f) && (*out = f, true);
-    }
-    default: return false;
-  }
-}
-static bool behaviour_host_wr(uint8_t* b, uint32_t p, int obj, uint32_t off, int type, double v) {
-  uint32_t o = charhost_obj(b, p, obj), a = o + off;
-  if (!o || !hubcore::block_ok(b, a & ~3u, 4) || !std::isfinite(v)) return false;
-  switch (type) {
-    case ::charhost::FT_I32: gc::wr(b, a, (uint32_t)(int32_t)v); return true;
-    case ::charhost::FT_U32: gc::wr(b, a, (uint32_t)v); return true;
-    case ::charhost::FT_U8: hubcore::wr8(b, a, (uint8_t)v); return true;
-    case ::charhost::FT_F32: gc::wrf(b, a, (float)v); return true;
-    default: return false;
-  }
-}
-
-static void charhost_idle(uint8_t* b, uint32_t ctrl, const ::charhost::Template& t) {
-  gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, (uint32_t)t.idle);
-  gc::wr(b, ctrl + chg::kNextArgAt, 0);
-}
-static bool charhost_local(uint8_t* b, uint32_t ctrl) { return gc::rd(b, ctrl + chg::kLocalAt) == 1; }
-
-// The held record (request 7c), this machine's player p at its update: want = the rule whose hold it is in now (-1
-// none). Held 1 when a hold starts (or moves to another rule) and every kHeldKeepMs while it lasts; held 0 once when
-// it ends (retried each update while the pacing or the game call refuses, until the copies' own fail-safe has run).
-static void charhost_held_out(void* c, uint8_t* b, uint32_t p, int seat, int want) {
-  if (want < 0 && !bh::char_held_declared(seat)) return;   // (a character without held rules: nothing to send)
-  AcquireSRWLockExclusive(&chg::g_lk);
-  uint64_t now = chg::held_ms();
-  chg::HostPlayer* hp = chg::player_rec(b, p, false);
-  int was = hp ? hp->held_rule1 - 1 : -1, rule = -1, slot = 0;
-  bool send = false, on = false;
-  uint8_t seq = 0;
-  if (hp) {
-    if (want >= 0 && (want != was || now - hp->held_sent_ms >= chg::kHeldKeepMs)) send = on = true, rule = want;
-    else if (want < 0 && was >= 0) {
-      if (now - hp->held_sent_ms > chg::kHeldFreshMs) hp->held_rule1 = 0;   // (the copies have let go by themselves)
-      else send = true, rule = was;
-    }
-    for (int i = 1; i < chg::kHeldPerSecond; i++)
-      if (hp->held_times[i] < hp->held_times[slot]) slot = i;   // (the oldest of the last sends)
-    if (send && hp->held_times[slot] && now - hp->held_times[slot] < 1000) send = false;
-    seq = hp->held_seq;
-  }
-  ReleaseSRWLockExclusive(&chg::g_lk);
-  if (!send) return;
-  bool sent;
-  {
-    bh::GameScope scope(c, b);
-    sent = bh::char_held_send(seat, p, rule, on, seq);
-  }
-  if (!sent) return;
-  AcquireSRWLockExclusive(&chg::g_lk);
-  if ((hp = chg::player_rec(b, p, false))) {
-    hp->held_times[slot] = now ? now : 1, hp->held_seq = (uint8_t)(seq + 1);
-    if (on) hp->held_rule1 = rule + 1, hp->held_sent_ms = now;
-    else hp->held_rule1 = 0;
-  }
-  ReleaseSRWLockExclusive(&chg::g_lk);
-}
-// A remote copy at its update (request 7c): in a rule's state playing the rule's motion with nothing asked for, it keeps
-// going while the owner's held record is fresh and lets go (the rule's release, as the owner's let-go) otherwise: a
-// lost release or a stale record ends the spin, at worst early, never one that goes on for ever
-static void charhost_held_copy(uint8_t* b, uint32_t ctrl, int seat) {
-  bh::CharHeld hr[bh::kMaxCharHeld];
-  int nh = bh::char_held(seat, hr, bh::kMaxCharHeld);
-  if (nh <= 0 || !hubcore::block_ok(b, ctrl + chg::kNextArgAt, 4)) return;
-  int next = (int)gc::get(b, gc::F::player_ctrl_next_state, ctrl), cur = (int)gc::get(b, gc::F::player_ctrl_state, ctrl),
-      mo = (int)gc::rd(b, ctrl + ::charhost::kMotionAt), got = chg::held_got(b, ctrl);
-  for (int k = 0; k < nh && !next; k++) {
-    if (cur != hr[k].state || mo != hr[k].motion) continue;
-    if (got == k) {
-      if (hr[k].phase_at) gc::wr(b, ctrl + hr[k].phase_at, (uint32_t)hr[k].phase_held);
-    } else {
-      gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, (uint32_t)hr[k].release), gc::wr(b, ctrl + chg::kNextArgAt, 0);
-      if (hr[k].phase_at) gc::wr(b, ctrl + hr[k].phase_at, (uint32_t)hr[k].phase_release);
-      next = hr[k].release;
-    }
-  }
-}
-// The spawn-event hook saw an engine held record (kind 11 / sub 1, r9 0, r10 a mod tag) on player p: a remote host
-// copy keeps it when it is newer than the last one (the sequence number; any record once the last is stale)
-static void charhost_held_record(uint8_t* b, uint32_t p, uint32_t r4, uint32_t r7, uint32_t r8, uint32_t r10) {
-  AcquireSRWLockShared(&chg::g_lk);
-  chg::HostPlayer* q = chg::player_rec(b, p, false);
-  chg::HostPlayer hp = q ? *q : chg::HostPlayer{};
-  ReleaseSRWLockShared(&chg::g_lk);
-  if (!hp.entity || !hp.ctrl || !hubcore::block_ok(b, gc::addr_of(b, gc::F::player_ctrl_state, hp.ctrl), 4) || charhost_local(b, hp.ctrl)) return;
-  int rule = -1;
-  if (!bh::char_held_check(hp.seat, r4, r10, &rule)) return;
-  AcquireSRWLockExclusive(&chg::g_lk);
-  uint64_t now = chg::held_ms();
-  if ((q = chg::player_rec(b, p, false)) && q->ctrl == hp.ctrl) {
-    uint8_t seq = (uint8_t)r8;
-    if (!q->got_ms || now - q->got_ms > chg::kHeldFreshMs || (int8_t)(uint8_t)(seq - q->got_seq) > 0)
-      q->got_rule = rule, q->got_held = (r7 & 1) != 0, q->got_seq = seq, q->got_ms = now ? now : 1;
-  }
-  ReleaseSRWLockExclusive(&chg::g_lk);
-}
-
-// Before the game's update (the player update hook, outside the engine's scope): the first update's set-up, then
-// native_off and the fallback. Returns the host player's seat (-1: not a host player).
-static void charhost_mmap_forget(uint32_t p);   // (hod.motion_map's record, below)
-static int charhost_before(void* c, uint8_t* b, uint32_t p) {
-  if (!p || !gc::is_player(b, p)) return -1;
-  uint32_t ctrl = gc::get(b, gc::F::player_ctrl, p);
-  int seat = ctrl ? chg::character_id(b, ctrl) : -1;
-  const ::charhost::Template* t = seat >= 12 && seat <= 15 ? bh::char_seat_template(seat) : nullptr;
-  if (!t) return -1;
-  int32_t index = bh::owner_of_number(gc::number(b, p));   // (the engine's owner slot: online numbers are 32+)
-  bool spawn = false, failed = false, setup = false;
-  char why[160] = {};
-  // (a player object rebuilt at the same entity and ctrl addresses, a new stage: its first made slot is empty again or
-  //  not the engine's object, so the set-up runs again; one guest read per update)
-  int m0 = 0, nb = bh::char_borrow_count(seat);   // (the first made slot that no borrowed move holds: v0.31)
-  while (m0 < t->nmade && ::charhost::slot_index(*t, t->made[m0]) >= t->nslots - nb) m0++;
-  uint32_t vt_copy = chg::g_seat[seat - 12].vt_copy,
-           slot0 = m0 < t->nmade ? gc::rd(b, ctrl + ::charhost::kStatesAt + 4u * (uint32_t)t->made[m0]) : 0;
-  bool rebuilt = vt_copy && m0 < t->nmade && (!slot0 || gc::rd(b, slot0) != vt_copy);
-  AcquireSRWLockExclusive(&chg::g_lk);
-  chg::HostPlayer* hp = chg::player_rec(b, p, true);
-  if (hp && (hp->ctrl != ctrl || (rebuilt && hp->spawned))) {   // (a new player object, or the first look: set up below, unlocked)
-    *hp = chg::HostPlayer{};
-    hp->entity = p, hp->ctrl = ctrl, hp->seat = seat, hp->index = index;
-    setup = true;
-  }
-  ReleaseSRWLockExclusive(&chg::g_lk);
-  if (!hp) return -1;
-  // (the set-up calls the game, so no lock is held; a seat is set up by one worker at a time: a seat is one character,
-  //  and the game seats each character once)
-  static volatile LONG busy[4];
-  if (setup && InterlockedExchange(&busy[seat - 12], 1)) {
-    AcquireSRWLockExclusive(&chg::g_lk);
-    if ((hp = chg::player_rec(b, p, false)) && hp->ctrl == ctrl) hp->ctrl = 0;   // (another worker has the seat: next update)
-    ReleaseSRWLockExclusive(&chg::g_lk);
-    return -1;
-  }
-  if (setup) {
-    chg::SeatClone& sc = chg::g_seat[seat - 12];
-    uint32_t te = hub::thunk("behaviour", "char_enter"), tu = hub::thunk("behaviour", "char_update"),
-             tx = hub::thunk("behaviour", "char_exit");
-    if (!te || !tu || !tx) snprintf(why, sizeof why, "the engine's state thunks were not made"), failed = true;
-    else if (!chg::seat_check(b, seat, ctrl, *t, why, sizeof why)) failed = true;
-    else {   // (v0.31: the borrowed moves' donor objects first; make_slots leaves their slots alone)
-      uint32_t borrowed = chg::borrow_setup(c, b, seat, *t, sc, ctrl);
-      if (!chg::make_slots(c, b, *t, sc, ctrl, te, tu, tx, borrowed, why, sizeof why)) failed = true;
-    }
-    // (the clone's vtable words: checked at every set-up, not once: a module image loaded again at the same base has
-    //  its stock words back, and the seat's cached check would otherwise never point them at the thunks again)
-    if (!failed) {   // (the martial query: the clone's vtable word, when the mod answers any, or when a native command
-                     //  starts a script slot: the thunk refuses those the mod doesn't answer, chg::command_slot)
-      int32_t ty, art;
-      bool any = chg::commands_reach_slot(b, *t, ctrl);
-      for (int k = 0; k < 64 && !any; k++) any = bh::char_command(seat, k, &ty, &art);
-      uint32_t word = sc.base + t->vtable_rva + 4u * (uint32_t)t->command_entry, th = hub::thunk("behaviour", "char_command"),
-               cur = gc::rd(b, word);
-      if (any && th && cur == sc.base + t->command.rva && hubcore::wr_image(b, word, th)) sc.command_said = false;
-      else if (any && th && cur == sc.base + t->command.rva && !sc.command_said) {   // (an image page it could not write)
-        sc.command_said = true;
-        logf("behaviour: seat %d: the martial query word %08X could not be written (page protection): native answers", seat,
-             (unsigned)word);
-      } else if (any && cur != th && cur != sc.base + t->command.rva && !sc.command_said) {
-        sc.command_said = true;
-        logf("behaviour: seat %d: the martial query word is %08X, not host %s's: native answers", seat, (unsigned)cur, t->name);
-      }
-    }
-    if (!failed && t->nid_sites > 0) {   // (base_id_sites: the id word answers the template's own id at its exe sites)
-      uint32_t word = sc.base + t->vtable_rva + 4u * (uint32_t)::charhost::kIdEntry, th = hub::thunk("behaviour", "char_id"),
-               cur = gc::rd(b, word), w0 = cur && cur != th ? gc::rd(b, cur) : 0, w1 = w0 ? gc::rd(b, cur + 4) : 0;
-      if (th && cur == th) {
-        sc.id_vt = sc.base + t->vtable_rva;   // (still installed: a set-up on the same image)
-      } else if (th && w0 == (0x38600000u | (uint32_t)seat) && w1 == 0x4E800020u) {
-        sc.id_vt = sc.base + t->vtable_rva;   // (before the word: character_id reads the seat through it at once)
-        if (hubcore::wr_image(b, word, th)) {
-          if (!sc.id_said) logf("behaviour: seat %d: the id word answers %d at %d exe sites (host %s), %d elsewhere", seat,
-                                t->base_id, t->nid_sites, t->name, seat);
-          sc.id_said = true;
-        } else {
-          sc.id_vt = 0;
-          logf("behaviour: seat %d: the id word %08X could not be written (page protection): host %s keeps id %d at its "
-               "exe sites", seat, (unsigned)word, t->name, seat);
-        }
-      } else if (!sc.id_said) {
-        sc.id_said = true;
-        logf("behaviour: seat %d: the id word is %08X, not li r3,%d: host %s keeps id %d at its exe sites", seat,
-             (unsigned)cur, seat, t->name, seat);
-      }
-    }
-    if (!failed) chg::held_install(b, seat, *t, sc);   // (`held` rules: the clone's setState word)
-    if (!failed) {
-      uint32_t off = bh::char_off_groups(seat, charhost_local(b, ctrl));   // (clear_bits groups: once, after init)
-      for (int g = 0; g < t->noff; g++)
-        if ((off >> g & 1) && t->off[g].kind == ::charhost::OK_CLEAR_BITS)
-          gc::wr(b, ctrl + t->off[g].at, gc::rd(b, ctrl + t->off[g].at) & ~t->off[g].mask);
-      float scale[bh::kCharMoveScales];
-      static const char* const kScaled[bh::kCharMoveScales] = {"walk_base", "jump_vy", "jump_g"};
-      if (charhost_local(b, ctrl) && bh::char_spawn_move(seat, scale))
-        for (int k = 0; k < bh::kCharMoveScales; k++)
-          if (const ::charhost::Field* f = scale[k] > 0 ? ::charhost::field_named(*t, kScaled[k], strlen(kScaled[k])) : nullptr)
-            behaviour_host_wr(b, p, f->obj, f->off, f->type, f->def * scale[k]);
-      charhost_mmap_forget(p);   // (hod.motion_map: an older object's record at p is not this table's)
-      bh::CharMotionWrite mw[bh::kMaxCharMotions];   // (named motions: word 0 of the player's own table copy)
-      int nmw = bh::char_motion_writes(seat, mw, bh::kMaxCharMotions);
-      uint32_t tab = p + ::charhost::kMotionsAt;
-      if (nmw && hubcore::block_ok(b, tab, 8u * (uint32_t)t->motion_count))
-        for (int k = 0; k < nmw; k++)
-          if (mw[k].id >= 0 && mw[k].id < t->motion_count) {
-            gc::wr(b, tab + 8u * (uint32_t)mw[k].id, (uint32_t)mw[k].anim);
-            if (mw[k].loop >= 0 || !mw[k].remap)   // (word 1: 2 loops (Dana's value), 0 plays once)
-              gc::wr(b, tab + 8u * (uint32_t)mw[k].id + 4, mw[k].loop > 0 ? 2u : 0u);
-          }
-      spawn = true;
-    }
-    InterlockedExchange(&busy[seat - 12], 0);
-    AcquireSRWLockExclusive(&chg::g_lk);
-    if ((hp = chg::player_rec(b, p, false)) && hp->ctrl == ctrl) {
-      if (failed) hp->entity = 0;   // (not a host player: the record is dropped; the seat's check is cached)
-      else hp->spawned = true;
-    }
-    ReleaseSRWLockExclusive(&chg::g_lk);
-    if (failed) {
-      static volatile LONG said[4];
-      if (!InterlockedExchange(&said[seat - 12], 1)) logf("behaviour: seat %d (host %s) off: %s", seat, t->name, why);
-      return -1;
-    }
-    bh::GameScope scope(c, b);
-    bh::char_spawn(p, index, seat);
-  }
-  (void)spawn;
-  uint32_t th_voice = chg::g_seat[seat - 12].voice_ok ? hub::thunk("behaviour", "char_voice") : 0;
-  if (th_voice) {   // (hod.mute_native_voice: the clone's voice cue word, every copy's update; the thunk asks which
-                    //  player speaks, so one player's mute never silences another on the same seat)
-    uint32_t base = chg::g_seat[seat - 12].base, word = base + t->vtable_rva + 4u * (uint32_t)t->voice_entry,
-             stock = base + t->voice_stock_rva, cur = gc::rd(b, word);
-    bool mute = bh::char_voice_muted(seat);
-    bool ok = true;   // (image words: read-only pages)
-    if (mute && cur == stock) ok = hubcore::wr_image(b, word, th_voice);
-    else if (!mute && cur == th_voice) ok = hubcore::wr_image(b, word, stock);
-    if (!ok) {   // (never retried each update: the slow path's cost)
-      chg::g_seat[seat - 12].voice_ok = false;
-      logf("behaviour: seat %d: the voice cue word %08X could not be written (page protection): native voice stays", seat,
-           (unsigned)word);
-    }
-  }
-  if (nb > 0) {   // (v0.31 borrowed moves, every copy: a next state the donor's code asked for through its own setState,
-                  //  not the clone's vtable word, remapped; the host's field values back once the player left the state)
-    int nx = (int)gc::get(b, gc::F::player_ctrl_next_state, ctrl);
-    if (nx > 0) {
-      int to = bh::char_borrow_remap(seat, (int)gc::get(b, gc::F::player_ctrl_state, ctrl), nx);
-      if (to != nx) gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, (uint32_t)to);
-    }
-    if (hp && hp->borrow_on) chg::borrow_fields_left(b, ctrl);   // (an unlocked peek; the check itself is locked)
-  }
-  bool fallen = bh::char_seat_off(seat), local = charhost_local(b, ctrl);
-  if (!local) {   // (request 7c: a remote copy's spin lasts while the owner's held record says so)
-    if (!fallen && chg::held_on(b, seat, *t)) charhost_held_copy(b, ctrl, seat);
-    return seat;
-  }
-  int next = (int)gc::get(b, gc::F::player_ctrl_next_state, ctrl), cur = (int)gc::get(b, gc::F::player_ctrl_state, ctrl);
-  if (fallen) {   // (CH-2: out of the script states, to the template's idle state)
-    if (::charhost::slot_index(*t, next) >= 0 || (!next && ::charhost::slot_index(*t, cur) >= 0)) charhost_idle(b, ctrl, *t);
-    return seat;
-  }
-  uint32_t off = bh::char_off_groups(seat), mask = 0;
-  uint32_t input = chg::g_seat[seat - 12].input_off ? gc::rd(b, ctrl + chg::g_seat[seat - 12].input_off) : 0;
-  int hold = -1;   // (request 7c: the rule whose hold this player is in, for the held record)
-  if (chg::held_on(b, seat, *t) && input && hubcore::block_ok(b, input, 8)) {   // (`held`: let go -> release)
-    bh::CharHeld hr[bh::kMaxCharHeld];
-    int nh = bh::char_held(seat, hr, bh::kMaxCharHeld), mo = (int)gc::rd(b, ctrl + ::charhost::kMotionAt);
-    uint32_t held = gc::rd(b, input);
-    for (int k = 0; k < nh && hold < 0; k++)
-      if (cur == hr[k].state && (held & hr[k].mask) && (mo == hr[k].swing || mo == hr[k].motion)) hold = k;
-    for (int k = 0; k < nh; k++)
-      if (cur == hr[k].state && mo == hr[k].motion && !next) {
-        if (held & hr[k].mask) {
-          if (hr[k].phase_at) gc::wr(b, ctrl + hr[k].phase_at, (uint32_t)hr[k].phase_held);   // (A5: only when named)
-        } else {
-          gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, (uint32_t)hr[k].release), gc::wr(b, ctrl + chg::kNextArgAt, 0);
-          if (hr[k].phase_at) gc::wr(b, ctrl + hr[k].phase_at, (uint32_t)hr[k].phase_release);
-          next = hr[k].release;
-        }
-      }
-  }
-  charhost_held_out(c, b, p, seat, hold);
-  for (int g = 0; g < t->noff; g++) {
-    if (!(off >> g & 1)) continue;
-    const ::charhost::NativeOffGroup& og = t->off[g];
-    if (og.kind == ::charhost::OK_SUPPRESS) {
-      mask |= og.mask;
-      if (og.also_stops && next == og.also_stops) charhost_idle(b, ctrl, *t), next = t->idle;
-    } else if (og.kind == ::charhost::OK_REDIRECT && next == og.from) {
-      gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, (uint32_t)og.to), next = og.to;
-    }
-  }
-  if (mask && input && hubcore::block_ok(b, input, 8)) gc::wr(b, input + 4, gc::rd(b, input + 4) & ~mask);
-  return seat;
-}
-
-// hod.motion_map (K7 C4 prep; the engine half: bh_character_api.h api_motion_map): word 0 of the player's own motion
-// table copy (entity+0x74) for each id in that player's map, written each update right after the engine's
-// before_update (features.h), every copy (each has its own table). An id that leaves the map gets back the word it
-// held before the first change (a named motion's, or the native one). One record per player object
-// (B-proxy-motion-map-per-seat, 2026-12-07: two players on one host character each have their own map and record, as
-// features.h's g_bmo_rec for base-game players); a record whose map is empty again is freed, a full table reuses the
-// record seen longest ago (a gone object's). The set-up of a new or rebuilt player object drops its record (its table
-// is a new copy). The record keeps the table's size, so a player whose mod went away still gets its words back.
-struct CharhostMotionMap {
-  uint32_t entity;   // (0: a free record)
-  int count;         // (the template's motion_count when the first word changed)
-  int n;
-  int32_t id[bh::kMaxMotionMap];
-  uint32_t orig[bh::kMaxMotionMap];
-  uint64_t seen;     // (its last update's tick)
-};
-static const int kMmapRecs = 16;   // (chg::kMaxHostPlayers)
-static CharhostMotionMap g_mmap[kMmapRecs];
-static SRWLOCK g_mmap_lk = SRWLOCK_INIT;
-static CharhostMotionMap* charhost_mmap_rec_locked(uint32_t p) {   // (g_mmap_lk held)
-  for (CharhostMotionMap& r : g_mmap)
-    if (r.entity == p) return &r;
-  return nullptr;
-}
-static void charhost_mmap_forget(uint32_t p) {   // (a new player object at p: its table is a fresh copy)
-  AcquireSRWLockExclusive(&g_mmap_lk);
-  if (CharhostMotionMap* r = charhost_mmap_rec_locked(p)) *r = CharhostMotionMap{};
-  ReleaseSRWLockExclusive(&g_mmap_lk);
-}
-static void charhost_motion_map(uint8_t* b, uint32_t p, int seat) {
-  if (seat < 12 || seat > 15 || !p) return;
-  int32_t id[bh::kMaxMotionMap], anim[bh::kMaxMotionMap];
-  int n = bh::char_motion_map(seat, p, id, anim, bh::kMaxMotionMap);
-  if (!n) {   // (the common case: nothing mapped and nothing to give back)
-    AcquireSRWLockShared(&g_mmap_lk);
-    CharhostMotionMap* r = charhost_mmap_rec_locked(p);
-    bool owed = r && r->n;
-    ReleaseSRWLockShared(&g_mmap_lk);
-    if (!owed) return;
-  }
-  const ::charhost::Template* t = bh::char_seat_template(seat);
-  AcquireSRWLockExclusive(&g_mmap_lk);
-  CharhostMotionMap* r = charhost_mmap_rec_locked(p);
-  if (!r && n) {   // (a free record, else the one seen longest ago)
-    for (CharhostMotionMap& e : g_mmap)
-      if (!r || (r->entity && (!e.entity || e.seen < r->seen))) r = &e;
-    *r = CharhostMotionMap{}, r->entity = p;
-  }
-  if (r) {
-    r->seen = GetTickCount64();
-    if (!r->n && t) r->count = t->motion_count;
-    uint32_t tab = p + ::charhost::kMotionsAt;
-    if (r->count > 0 && hubcore::block_ok(b, tab, 8u * (uint32_t)r->count)) {
-      for (int i = 0; i < r->n;) {   // (ids no longer mapped: their words back)
-        bool keep = false;
-        for (int j = 0; j < n && !keep; j++) keep = id[j] == r->id[i];
-        if (keep) {
-          i++;
-          continue;
-        }
-        gc::wr(b, tab + 8u * (uint32_t)r->id[i], r->orig[i]);
-        r->n--;
-        r->id[i] = r->id[r->n], r->orig[i] = r->orig[r->n];
-      }
-      for (int j = 0; j < n; j++) {
-        if (id[j] < 0 || id[j] >= r->count) continue;
-        uint32_t word = tab + 8u * (uint32_t)id[j], cur = gc::rd(b, word);
-        bool known = false;
-        for (int i = 0; i < r->n && !known; i++) known = r->id[i] == id[j];
-        if (!known) {
-          if (r->n >= bh::kMaxMotionMap) continue;
-          r->id[r->n] = id[j], r->orig[r->n] = cur, r->n++;
-        }
-        if (cur != (uint32_t)anim[j]) gc::wr(b, word, (uint32_t)anim[j]);
-      }
-    }
-    if (!r->n && !n) *r = CharhostMotionMap{};   // (every word back: the record is free again)
-  }
-  ReleaseSRWLockExclusive(&g_mmap_lk);
-}
-
-static void charhost_exit_pending(uint8_t* b, uint32_t p, int st, int to) {
-  AcquireSRWLockExclusive(&chg::g_lk);
-  if (chg::HostPlayer* hp = chg::player_rec(b, p, false)) hp->exit_pending = st, hp->exit_to = to;
-  ReleaseSRWLockExclusive(&chg::g_lk);
-}
-static void charhost_display(void* c, uint8_t* b, const chg::HostPlayer& hp, uint32_t ctrl, const bh::CharRecord& rec,
-                             bool have);
-// After the game's update: script-state exits the game skipped, the air-jump counter, the state events, a remote
-// copy's display that waited for its state record
-static bool behaviour_air_jumps_owned(uint32_t ctrl);   // (features.h: an air_jumps modifier counts for ctrl)
-static void charhost_after(void* c, uint8_t* b, uint32_t p, int seat) {
-  const ::charhost::Template* t = bh::char_seat_template(seat);
-  if (!t) return;
-  AcquireSRWLockExclusive(&chg::g_lk);
-  chg::HostPlayer* hp = chg::player_rec(b, p, false);
-  uint32_t ctrl = hp ? hp->ctrl : 0;
-  int cur = ctrl ? (int)gc::get(b, gc::F::player_ctrl_state, ctrl) : 0, old = hp ? hp->last_state : 0;
-  bool changed = hp && cur != old, run_exit = false;
-  if (hp && ctrl && hubcore::block_ok(b, ctrl, 728) && bh::char_air_jumps(seat, charhost_local(b, ctrl)) >= 0)   // (every update: a landing that enters no
-    bh::move_air_jumps_ground(gc::rd(b, ctrl + 308), hubcore::rd8(b, ctrl + 724) != 0, &hp->aj_count);   // state, e.g. from an air attack)
-  int exited = 0;
-  bool mirror_exit = false;
-  if (hp && hp->borrow_on) chg::borrow_fields_left_locked(b, *hp);   // (v0.31: a borrowed state left in this update)
-  if (changed) {
-    hp->last_state = cur;
-    if (hp->in_slot && cur != hp->in_slot) {
-      run_exit = !hp->exit_done && charhost_local(b, ctrl), exited = hp->in_slot;
-      mirror_exit = !charhost_local(b, ctrl);   // (v0.59: a remote copy's `mirror` state runs its exit as a replay)
-      hp->in_slot = 0, hp->exit_done = true;
-    }
-    int aj = bh::char_air_jumps(seat);
-    // (move.air_jumps_max: the engine counts the air-jump state's enters; while an air_jumps modifier is live for this
-    //  player, features.h counts from this value instead and writes the byte, so this one stays out)
-    if (aj >= 0 && charhost_local(b, ctrl) && !behaviour_air_jumps_owned(ctrl)) {
-      if (cur == t->aj_reset[0] || cur == t->aj_reset[1]) hp->aj_count = 0;
-      if (cur == t->aj_state && ++hp->aj_count < aj) hubcore::wr8(b, ctrl + 598, 0);
-      if (aj == 0 && (cur == t->aj_takeoff[0] || cur == t->aj_takeoff[1])) hubcore::wr8(b, ctrl + 598, 1);
-    }
-  }
-  int pending = 0, pending_to = 0;
-  if (hp && hp->exit_pending && !run_exit) pending = hp->exit_pending, pending_to = hp->exit_to, hp->exit_pending = 0;
-  bool remote = ctrl && !charhost_local(b, ctrl), late_display = false;
-  if (hp && remote && hp->await_base) {   // (a display waiting for its record: given up after a few updates; never
-    if (cur != hp->await_base) hp->await_base = 0;                   //  once the copy left that state)
-    else if (++hp->await_updates >= chg::kRecWaitUpdates) hp->await_base = 0, late_display = true;
-  }
-  chg::HostPlayer snap = hp ? *hp : chg::HostPlayer{};
-  int32_t index = hp ? hp->index : -1;
-  ReleaseSRWLockExclusive(&chg::g_lk);
-  if (late_display) charhost_display(c, b, snap, ctrl, bh::CharRecord{}, false);
-  if (!changed && !pending) return;
-  bh::GameScope scope(c, b);
-  if (mirror_exit && bh::char_state_mirror(seat, exited))   // (once; a busy mod lock skips it: a replay keeps nothing)
-    bh::char_state(p, index, seat, 6, exited, cur, 0);
-  if (run_exit || pending) {   // (exit runs once: a busy mod lock keeps it pending for the next after-update)
-    int st = run_exit ? exited : pending, to = run_exit ? cur : pending_to;
-    if (bh::char_state(p, index, seat, 2, st, to, 0) == bh::CRUN_BUSY) charhost_exit_pending(b, p, st, to);
-  }
-  if (changed) bh::char_state_change(p, index, seat, old, cur, remote);
-}
-
-// The state thunks (r3 the state object; +4 its ctrl, +8 its body)
-static bool charhost_thunk_player(uint8_t* b, uint32_t obj, uint32_t* ctrl, chg::HostPlayer* out,
-                                  const ::charhost::Template** t) {
-  *ctrl = hubcore::block_ok(b, obj, 16) ? gc::rd(b, obj + 4) : 0;
-  AcquireSRWLockShared(&chg::g_lk);
-  chg::HostPlayer* hp = *ctrl ? chg::player_by_ctrl(b, *ctrl) : nullptr;
-  if (hp) *out = *hp;
-  ReleaseSRWLockShared(&chg::g_lk);
-  *t = hp ? bh::char_seat_template(out->seat) : nullptr;
-  return hp && *t;
-}
-static void charhost_set(uint8_t* b, uint32_t ctrl, int in_slot, bool exit_done, bool need_enter) {
-  AcquireSRWLockExclusive(&chg::g_lk);
-  if (chg::HostPlayer* hp = chg::player_by_ctrl(b, ctrl)) hp->in_slot = in_slot, hp->exit_done = exit_done, hp->need_enter = need_enter;
-  ReleaseSRWLockExclusive(&chg::g_lk);
-}
-static void charhost_mark_hurt(uint8_t* b, uint32_t ctrl, uint32_t tid) {
-  AcquireSRWLockExclusive(&chg::g_lk);
-  if (chg::HostPlayer* hp = chg::player_by_ctrl(b, ctrl)) hp->hurt_tid = tid;
-  ReleaseSRWLockExclusive(&chg::g_lk);
-}
-static void charhost_enter_run(void* c, uint8_t* b, const chg::HostPlayer& hp, const ::charhost::Template& t, uint32_t ctrl,
-                               int st) {
-  bh::CharRun r;
-  {
-    bh::GameScope scope(c, b);
-    r = bh::char_state(hp.entity, hp.index, hp.seat, 0, st, (int)gc::get(b, gc::F::player_ctrl_prev_state, ctrl), 0);
-  }
-  if (r == bh::CRUN_NONE) charhost_idle(b, ctrl, t);
-  charhost_set(b, ctrl, st, false, r == bh::CRUN_BUSY);
-  AcquireSRWLockExclusive(&chg::g_lk);   // (a new enter: its motion_end may run again)
-  if (chg::HostPlayer* q = chg::player_by_ctrl(b, ctrl)) q->me_state = 0, q->me_motion = 0;
-  ReleaseSRWLockExclusive(&chg::g_lk);
-}
-// A remote copy's display run: the record's motion (else the slot's default stays), then display(p, a, b)
-static void charhost_display(void* c, uint8_t* b, const chg::HostPlayer& hp, uint32_t ctrl, const bh::CharRecord& rec,
-                             bool have) {
-  if (have && rec.motion >= 0) {
-    gc::wr(b, ctrl + ::charhost::kMotionAt, (uint32_t)rec.motion);
-    gc::wrf(b, ctrl + ::charhost::kRateAt, bh::char_motion_speed(hp.seat, rec.motion));   // (its speed, v0.26)
-  }
-  bh::GameScope scope(c, b);
-  bh::char_state(hp.entity, hp.index, hp.seat, 3, have ? rec.base : (int)gc::get(b, gc::F::player_ctrl_state, ctrl),
-                 have ? rec.a | rec.b << 8 : -1, 0);
-}
-// The spawn-event hook saw an engine state record (kind 11 / sub 1, r10 0) on player p: a remote host copy keeps it,
-// or runs the display that waits for it
-static void charhost_record(void* c, uint8_t* b, uint32_t p, uint32_t r4, uint32_t r7, uint32_t r8, uint32_t r9, double f1) {
-  AcquireSRWLockShared(&chg::g_lk);
-  chg::HostPlayer* q = chg::player_rec(b, p, false);
-  chg::HostPlayer hp = q ? *q : chg::HostPlayer{};
-  ReleaseSRWLockShared(&chg::g_lk);
-  if (!hp.entity || !hp.ctrl || !hubcore::block_ok(b, gc::addr_of(b, gc::F::player_ctrl_state, hp.ctrl), 4) || charhost_local(b, hp.ctrl)) return;
-  bh::CharRecord rec{};
-  if (!bh::char_record_check(hp.seat, r4, r7, r8, r9, f1, &rec)) return;
-  bool now_run = false, mirror_now = false;
-  AcquireSRWLockExclusive(&chg::g_lk);
-  if ((q = chg::player_rec(b, p, false)) && q->ctrl == hp.ctrl) {
-    bool in_it = (int)gc::get(b, gc::F::player_ctrl_state, hp.ctrl) == rec.base;
-    now_run = in_it && q->await_base == rec.base;
-    if (now_run) q->await_base = 0, q->rec_ms = 0;
-    else if (!in_it) q->rec = rec, q->rec_ms = GetTickCount64();   // (ahead of the state: kept for its enter)
-    else q->rec_ms = 0, mirror_now = true;   // (its display already ran: not run again, never an older enter's
-  }                                          //  for the next one; a `mirror` state takes its bytes, v0.59)
-  ReleaseSRWLockExclusive(&chg::g_lk);
-  if (now_run) charhost_display(c, b, hp, hp.ctrl, rec, true);
-  else if (mirror_now && bh::char_state_mirror(hp.seat, rec.base)) bh::char_mirror_put(hp.entity, true, rec.a, rec.b, false);
-}
-// The spawn-event hook saw an engine stream record (kind 11 / sub 1, r9 0, r10 bh::kStreamTag) on player p: a remote
-// host copy queues it for its updates (v0.68, bh_character.h char_stream_check)
-static void charhost_stream_record(uint8_t* b, uint32_t p, uint32_t r4, uint32_t r7, uint32_t r8, double f1) {
-  AcquireSRWLockShared(&chg::g_lk);
-  chg::HostPlayer* q = chg::player_rec(b, p, false);
-  chg::HostPlayer hp = q ? *q : chg::HostPlayer{};
-  ReleaseSRWLockShared(&chg::g_lk);
-  if (!hp.entity || !hp.ctrl || !hubcore::block_ok(b, gc::addr_of(b, gc::F::player_ctrl_state, hp.ctrl), 4) || charhost_local(b, hp.ctrl)) return;
-  bh::char_stream_check(hp.seat, hp.entity, r4, r7, r8, f1);
-}
-static void charhost_thunk_enter(void* c, uint8_t* b) {
-  uint32_t obj = (uint32_t)reg(c, 3), ctrl = 0;
-  chg::HostPlayer hp{};
-  const ::charhost::Template* t = nullptr;
-  if (!charhost_thunk_player(b, obj, &ctrl, &hp, &t)) {   // (not a host player any more: the idle state)
-    if (ctrl && hubcore::block_ok(b, gc::addr_of(b, gc::F::player_ctrl_next_state, ctrl), 12)) gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, 1);
-    return;
-  }
-  int st = (int)gc::get(b, gc::F::player_ctrl_state, ctrl);
-  int motion = bh::char_state_motion(hp.seat, st);   // (the state's `motion`, before its handlers: enter may change it)
-  if (motion >= 0) {
-    gc::wr(b, ctrl + ::charhost::kMotionAt, (uint32_t)motion);
-    gc::wrf(b, ctrl + ::charhost::kRateAt, bh::char_motion_speed(hp.seat, motion));   // (its speed, v0.26)
-  }
-  if (!charhost_local(b, ctrl)) {   // (a remote copy: its display handler; PAMA brings its state changes)
-    charhost_set(b, ctrl, st, true, false);   // (in_slot = st: the after-update sees no change, so a script state left
-    if (hp.in_slot && hp.in_slot != st && bh::char_state_mirror(hp.seat, hp.in_slot)) {   //  for this one exits here)
-      bh::GameScope scope(c, b);   // (v0.59: the old `mirror` state's exit as a replay, before its bytes go)
-      bh::char_state(hp.entity, hp.index, hp.seat, 6, hp.in_slot, st, 0);
-    }
-    bh::char_mirror_put(hp.entity, false, 0, 0, false);   // (v0.59: the last state's bytes are not this one's)
-    bh::char_stream_reset(hp.entity);                     // (v0.68: nor its stream word)
-    bh::CharRecord rec{};
-    bool have = false;
-    uint64_t now = GetTickCount64();
-    AcquireSRWLockExclusive(&chg::g_lk);
-    if (chg::HostPlayer* p = chg::player_by_ctrl(b, ctrl)) {   // (its record came first: display now; else wait)
-      have = p->rec_ms && now - p->rec_ms <= chg::kRecFreshMs && p->rec.base == st;
-      if (have) rec = p->rec, p->rec_ms = 0, p->await_base = 0;
-      else p->await_base = st, p->await_updates = 0;
-    }
-    ReleaseSRWLockExclusive(&chg::g_lk);
-    if (have) charhost_display(c, b, hp, ctrl, rec, true);
-    return;
-  }
-  if (hp.in_slot && !hp.exit_done && !hp.need_enter) {   // (a script state left for this one with no exit yet)
-    charhost_set(b, ctrl, 0, true, false);
-    bh::GameScope scope(c, b);
-    if (bh::char_state(hp.entity, hp.index, hp.seat, 2, hp.in_slot, st, 0) == bh::CRUN_BUSY)
-      charhost_exit_pending(b, hp.entity, hp.in_slot, st);
-  }
-  charhost_enter_run(c, b, hp, *t, ctrl, st);
-}
-static void charhost_thunk_update(void* c, uint8_t* b) {
-  uint32_t obj = (uint32_t)reg(c, 3), ctrl = 0;
-  chg::HostPlayer hp{};
-  const ::charhost::Template* t = nullptr;
-  if (!charhost_thunk_player(b, obj, &ctrl, &hp, &t)) {
-    if (ctrl && hubcore::block_ok(b, gc::addr_of(b, gc::F::player_ctrl_next_state, ctrl), 12)) gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, 1);
-    return;
-  }
-  uint32_t base = chg::g_seat[hp.seat - 12].base;
-  int st = (int)gc::get(b, gc::F::player_ctrl_state, ctrl);
-  // Q1: the native interrupts first (hurt, death; no floor), as every native state's update does
-  uint64_t args[1] = {obj}, r3 = 0;
-  charhost_mark_hurt(b, ctrl, GetCurrentThreadId());   // (its vt[2] call is the real exit)
-  bool hit = hub::call(c, b, base + t->tryhurt.rva, args, 1, &r3) && (r3 & 0xFF);
-  charhost_mark_hurt(b, ctrl, 0);
-  if (!hit && !bh::char_state_air(hp.seat, st)) {
-    r3 = 0;
-    hit = hub::call(c, b, base + t->nofloor.rva, args, 1, &r3) && (r3 & 0xFF);
-  }
-  if (hit) {
-    uint32_t body = gc::rd(b, obj + 8);
-    if (body && hubcore::block_ok(b, body + chg::kVelAt, 16))
-      for (uint32_t k = 0; k < 16; k += 4) gc::wrf(b, body + chg::kVelAt + k, 0.0f);
-    uint32_t vt = gc::rd(b, obj), reset = vt ? gc::rd(b, vt + 16) : 0;
-    if (reset) hub::call(c, b, reset, args, 1);
-    return;
-  }
-  if (!charhost_local(b, ctrl)) {   // (a remote copy: no script update, but a `mirror` state's update as a replay)
-    if (bh::char_state_mirror(hp.seat, st)) {
-      double dt = gc::rdf(b, ctrl + ::charhost::kDtAt);
-      if (!(dt > 0 && dt <= 0.25)) dt = 1.0 / 60;
-      bh::GameScope scope(c, b);
-      bh::char_stream_frame(hp.entity, hp.index, hp.seat, st);   // (v0.68: a stream state's frame record, input replay)
-      bh::char_state(hp.entity, hp.index, hp.seat, 5, st, 0, dt);
-    }
-    return;
-  }
-  if (!hubcore::rd8(b, ctrl + ::charhost::kEndedAt) && hp.me_state) {   // (the motion end cleared: motion_end re-armed)
-    AcquireSRWLockExclusive(&chg::g_lk);
-    if (chg::HostPlayer* q = chg::player_by_ctrl(b, ctrl)) q->me_state = 0, q->me_motion = 0;
-    ReleaseSRWLockExclusive(&chg::g_lk);
-  }
-  // a busy enter, retried (never after an exit: only the game's own change enters again, through the enter thunk)
-  if (hp.need_enter || (!hp.exit_done && hp.in_slot != st)) charhost_enter_run(c, b, hp, *t, ctrl, st);
-  double dt = gc::rdf(b, ctrl + ::charhost::kDtAt);
-  if (!(dt > 0 && dt <= 0.25)) dt = 1.0 / 60;
-  bh::CharRun r;
-  {
-    bh::GameScope scope(c, b);
-    r = bh::char_state(hp.entity, hp.index, hp.seat, 1, st, 0, dt);
-  }
-  if (r == bh::CRUN_NONE) charhost_idle(b, ctrl, *t);
-}
-static void charhost_thunk_exit(void* c, uint8_t* b) {
-  uint32_t obj = (uint32_t)reg(c, 3), ctrl = 0;
-  chg::HostPlayer hp{};
-  const ::charhost::Template* t = nullptr;
-  if (!charhost_thunk_player(b, obj, &ctrl, &hp, &t) || !hp.in_slot || hp.exit_done) return;
-  if (hp.hurt_tid != GetCurrentThreadId()) {   // (not TryHurt's call: the motion end, ctrl entry 98)
-    int st = (int)gc::get(b, gc::F::player_ctrl_state, ctrl), mo = (int)gc::rd(b, ctrl + ::charhost::kMotionAt);
-    if (hp.need_enter || st != hp.in_slot || !charhost_local(b, ctrl) || (hp.me_state == st && hp.me_motion == mo)) return;
-    bh::CharRun r;
-    {
-      bh::GameScope scope(c, b);
-      r = bh::char_state(hp.entity, hp.index, hp.seat, 4, st, mo, 0);
-    }
-    if (r == bh::CRUN_BUSY) return;   // (the next draw's call tries again)
-    AcquireSRWLockExclusive(&chg::g_lk);
-    if (chg::HostPlayer* q = chg::player_by_ctrl(b, ctrl)) q->me_state = st, q->me_motion = mo;
-    ReleaseSRWLockExclusive(&chg::g_lk);
-    return;
-  }
-  charhost_set(b, ctrl, 0, true, false);
-  if (!charhost_local(b, ctrl)) return;   // (never a remote copy: its exit_done is set at its enter, so the first
-                                          //  line returned; charhost_after runs a `mirror` state's exit, v0.59)
-  bh::GameScope scope(c, b);   // (the game calls it before its own change: to = nil)
-  if (bh::char_state(hp.entity, hp.index, hp.seat, 2, hp.in_slot, 0, 0) == bh::CRUN_BUSY)
-    charhost_exit_pending(b, hp.entity, hp.in_slot, 0);
-}
-// A borrowed move's vtable copy (chg::borrow_one; r3 the donor's state object, +4 the host's ctrl): words 0 and 2 come
-// here, word 10 is the donor's own vtable. Which seat and borrow, from the copy's place in the guest block.
-static bool charhost_borrow_of(uint8_t* b, uint32_t obj, uint32_t* ctrl, uint32_t* dvt, int* seat, int* bi) {
-  uint32_t vt = hubcore::block_ok(b, obj, 8) ? gc::rd(b, obj) : 0, v0 = chg::g_borrow_vt0;
-  *ctrl = vt ? gc::rd(b, obj + 4) : 0;
-  if (!v0 || vt < v0 || (vt - v0) % chg::kBorrowVtBytes || (vt - v0) / chg::kBorrowVtBytes >= 4u * bh::kMaxCharBorrows)
-    return false;
-  uint32_t k = (vt - v0) / chg::kBorrowVtBytes;
-  *seat = 12 + (int)(k / bh::kMaxCharBorrows), *bi = (int)(k % bh::kMaxCharBorrows);
-  *dvt = gc::rd(b, vt + chg::kBorrowVtOrig);
-  return *dvt != 0;
-}
-// The donor's own enter / exit (word 0 / 2 of its vtable), r3-r5 passed on, its r3 back
-static void charhost_borrow_call(void* c, uint8_t* b, uint32_t fn) {
-  uint64_t args[3] = {(uint32_t)reg(c, 3), (uint32_t)reg(c, 4), (uint32_t)reg(c, 5)}, r3 = 0;
-  if (fn && hub::call(c, b, fn, args, 3, &r3)) reg(c, 3) = r3;
-}
-// enter: the borrow's ctrl fields and, for an "attack" borrow on this machine's player, the game's attack record (when
-// the object is still this seat's borrow i: the mod's data can change with a reload), then the donor's enter
-static void charhost_thunk_borrow_enter(void* c, uint8_t* b) {
-  uint32_t ctrl = 0, dvt = 0;
-  int seat = 0, bi = 0;
-  if (!charhost_borrow_of(b, (uint32_t)reg(c, 3), &ctrl, &dvt, &seat, &bi)) return;   // (cannot happen: only our copies)
-  bh::CharBorrow bo[bh::kMaxCharBorrows];
-  int n = bh::char_borrows(seat, bo, bh::kMaxCharBorrows);
-  const ::charhost::Template* t = bh::char_seat_template(seat);
-  if (bi < n && t && ctrl && hubcore::block_ok(b, ctrl, 840)) {   // (every module's ctrl has at least 840 bytes)
-    const ::charhost::BorrowModule* dm = ::charhost::borrow_module(::charhost::kTemplates[bo[bi].donor].name);
-    const ::charhost::BorrowState* bs = dm ? ::charhost::borrow_state(*dm, bo[bi].state) : nullptr;
-    if (bs && dvt == dm->image_base + bs->vtable_rva) {
-      chg::borrow_fields_on(b, ctrl, bo[bi], bi, t->slots[bo[bi].slot]);
-      chg::borrow_attack_start(c, b, ctrl, bo[bi].attack);   // (v0.31 "attack": the game's attack record, local player)
-    }
-  }
-  charhost_borrow_call(c, b, gc::rd(b, dvt));
-}
-// exit (TryHurt's call, or the motion end's, ctrl entry 98): the donor's exit, then the host's field values back if
-// that left the state
-static void charhost_thunk_borrow_exit(void* c, uint8_t* b) {
-  uint32_t ctrl = 0, dvt = 0;
-  int seat = 0, bi = 0;
-  if (!charhost_borrow_of(b, (uint32_t)reg(c, 3), &ctrl, &dvt, &seat, &bi)) return;
-  charhost_borrow_call(c, b, gc::rd(b, dvt + 8));
-  if (ctrl) chg::borrow_fields_left(b, ctrl);
-}
-// setState (r3 ctrl, r4 state, r5 arg) on a seat with `held` rules: in a rule's state, with its button held, the
-// state's own change to `release` is refused (the rule's phase field, if it names one, gets `held`) and the rule's
-// motion starts if the swing still plays:
-// through the state's own start-motion function (its vt[5], when it is the template's: ctrl+584, the restart flags
-// ctrl+7/+8, the motion timers; as Dana's hook does), else a bare ctrl+584 write; then its speed, as hod.play_motion.
-// Anything else is the stock function; the first refusal per rule since the install (in the rule's state, asked for its
-// release) logs one line naming what did not match
-// hurt_react (spec v0.44): TryHurt's own call (its return address, chg::tryhurt_call) with a reaction (26-30) on this
-// machine's player asks the mod (bh::char_hurt_react: its hurt_react handlers, then its `hurt` rules); an answer
-// replaces the state before the stock function stores it, and the held rules and borrow remaps are skipped for it.
-// Death (31, the same call) and a remote copy's call (it takes the owner's state) pass through
-static int charhost_hurt_react(void* c, uint8_t* b, uint32_t ctrl, int seat, int32_t st) {
-  const ::charhost::Template* t = bh::char_seat_template(seat);
-  chg::SeatClone& sc = chg::g_seat[seat - 12];
-  uint32_t lr = (uint32_t)gc::lr(c);
-  if (!t || !chg::tryhurt_call(*t, sc.base, lr) || !bh::char_hurt_wanted(seat)) return 0;
-  chg::HostPlayer hp{};
-  bool have = false;
-  AcquireSRWLockShared(&chg::g_lk);
-  if (chg::HostPlayer* p = chg::player_by_ctrl(b, ctrl)) hp = *p, have = true;
-  ReleaseSRWLockShared(&chg::g_lk);
-  int kind = (int)gc::rd(b, ctrl + chg::kHurtKindAt), from = (int)gc::get(b, gc::F::player_ctrl_state, ctrl), to = 0;
-  if (have) {
-    bh::GameScope scope(c, b);
-    to = bh::char_hurt_react(hp.entity, hp.index, seat, kind, (int)st, from);
-  }
-  if (to <= 0 || to >= 54) to = 0;
-  if (!InterlockedExchange(&sc.hurt_said, 1))   // (which lr a clone reports: the game check reads this line)
-    logf("behaviour: seat %d: hurt_react: setState(%d) from TryHurt (lr %08X = %s + 0x%X), kind %d, from state %d -> %d%s",
-         seat, (int)st, (unsigned)lr, lr - t->recomp_base < 0x100000 ? "module" : "clone",
-         (unsigned)(lr - (lr - t->recomp_base < 0x100000 ? t->recomp_base : sc.base)), kind, from, to ? to : (int)st,
-         have ? (to ? "" : " (no answer: the native reaction)") : " (no player record: the native reaction)");
-  return to;
-}
-static void charhost_thunk_setstate(void* c, uint8_t* b) {
-  uint32_t ctrl = (uint32_t)reg(c, 3);
-  int32_t st = (int32_t)reg(c, 4);
-  int seat = ctrl && hubcore::block_ok(b, ctrl + chg::kCtrlProbeAt, 4) ? chg::character_id(b, ctrl) : -1;
-  uint32_t stock = seat >= 12 && seat <= 15 ? chg::g_seat[seat - 12].setstate_stock : 0;   // (kept per image check)
-  int hurt_to = stock && st >= 26 && st <= 30 && charhost_local(b, ctrl) ? charhost_hurt_react(c, b, ctrl, seat, st) : 0;
-  if (hurt_to > 0) {   // (the mod's reaction: straight to the stock function, as TryHurt's own call would be)
-    uint64_t args[3] = {ctrl, (uint64_t)(uint32_t)hurt_to, (uint32_t)reg(c, 5)};
-    hub::call(c, b, stock, args, 3);
-    return;
-  }
-  int nremap = stock ? bh::char_borrow_remaps(seat) : 0;
-  if (nremap > 0 && st > 0) {   // (v0.31: in a borrowed move's state, the donor's own state ids become the mod's targets)
-    int cur = (int)gc::get(b, gc::F::player_ctrl_state, ctrl), to = bh::char_borrow_remap(seat, cur, st);
-    if (to != st) {
-      if (!InterlockedExchange(&chg::g_seat[seat - 12].remap_said, 1))
-        logf("behaviour: borrow: seat %d: setState(%d) in state %d remapped to %d (logged once)", seat, (int)st, cur, to);
-      st = to;
-    }
-  }
-  bool local = stock && charhost_local(b, ctrl);
-  int got = stock && !local ? chg::held_got(b, ctrl) : -1;   // (request 7c: a remote copy's fresh held record)
-  bh::CharHeld hr[bh::kMaxCharHeld];
-  int nh = local || got >= 0 ? bh::char_held(seat, hr, bh::kMaxCharHeld) : 0;
-  if (seat >= 12 && seat <= 15) {   // (diagnostics: the first call since each install, and each silent exit once)
-    chg::SeatClone& sc = chg::g_seat[seat - 12];
-    if (!InterlockedExchange(&sc.first_call_said, 1)) {
-      uint32_t off = sc.input_off, input = off ? gc::rd(b, ctrl + off) : 0;
-      logf("behaviour: seat %d: setState thunk's first call since the install: ctrl %08X, state %d -> %d, motion %d, "
-           "held %08X, local %d, rules %d, lr %08X (clone base %08X)", seat, (unsigned)ctrl,
-           (int)gc::get(b, gc::F::player_ctrl_state, ctrl), (int)st, (int)gc::rd(b, ctrl + ::charhost::kMotionAt),
-           (unsigned)(input && hubcore::block_ok(b, input, 4) ? gc::rd(b, input) : 0), local ? 1 : 0, nh,
-           (unsigned)gc::lr(c), (unsigned)sc.base);
-    }
-    int ex = !stock ? 0 : !local && got < 0 ? 1 : nh <= 0 && nremap <= 0 && !bh::char_hurt_wanted(seat) ? 2 : -1;
-    if (ex >= 0 && !InterlockedExchange(&sc.exit_said[ex], 1))
-      logf("behaviour: seat %d: setState thunk: %s", seat,
-           ex == 0 ? "no stock function known for this seat: a bare state write"
-           : ex == 1 ? "not this machine's player (ctrl+556), no fresh held record: the stock function"
-                     : "no held rules now: the stock function");
-  } else {
-    static volatile LONG s_noseat;
-    if (!InterlockedExchange(&s_noseat, 1))
-      logf("behaviour: setState thunk: ctrl %08X has no host seat (character id %d): a bare state write", (unsigned)ctrl, seat);
-  }
-  if ((local || got >= 0) && nh > 0) {
-    int cur = (int)gc::get(b, gc::F::player_ctrl_state, ctrl), mo = (int)gc::rd(b, ctrl + ::charhost::kMotionAt);
-    uint32_t off = chg::g_seat[seat - 12].input_off, input = off && local ? gc::rd(b, ctrl + off) : 0,
-             pad = input && hubcore::block_ok(b, input, 4) ? gc::rd(b, input) : 0;
-    for (int k = 0; k < nh; k++) {
-      const bh::CharHeld& h = hr[k];
-      if (cur != h.state || st != h.release) continue;
-      uint32_t held = local ? pad : got == k ? h.mask : 0;   // (a copy: the owner's record stands for the button)
-      if (!(held & h.mask) || (mo != h.swing && mo != h.motion)) {
-        if (k < 4 && !InterlockedExchange(&chg::g_seat[seat - 12].refusal_said[k], 1))
-          logf("behaviour: seat %d held rule %d: setState(%d) in state %d passed on: held %08X (mask %08X), motion %d "
-               "(swing %d, spin %d)", seat, k + 1, (int)st, cur, (unsigned)held, (unsigned)h.mask, mo, h.swing, h.motion);
-        continue;
-      }
-      if (mo == h.swing) {
-        const ::charhost::Template* t = bh::char_seat_template(seat);
-        uint32_t base = chg::g_seat[seat - 12].base, obj = gc::rd(b, ctrl + ::charhost::kStatesAt + 4u * (uint32_t)cur),
-                 vt = obj && hubcore::block_ok(b, obj, 4) ? gc::rd(b, obj) : 0,
-                 fn = vt && hubcore::block_ok(b, vt + 20, 4) ? gc::rd(b, vt + 20) : 0;
-        uint64_t args[3] = {obj, (uint64_t)(uint32_t)h.motion, 0};
-        bool started = t && chg::g_seat[seat - 12].start_ok && fn && fn == base + t->start_motion.rva &&
-                       hub::call(c, b, fn, args, 3);
-        if (!started) gc::wr(b, ctrl + ::charhost::kMotionAt, (uint32_t)h.motion);
-        gc::wrf(b, ctrl + ::charhost::kRateAt, bh::char_motion_speed(seat, h.motion));
-      }
-      if (h.phase_at) gc::wr(b, ctrl + h.phase_at, (uint32_t)h.phase_held);   // (A5: the rule's phase, when named)
-      return;
-    }
-  }
-  if (!stock) {   // (cannot happen: the word points here only once the stock function checked out; do what it does)
-    if (st > 0 && st < 54 && ctrl && hubcore::block_ok(b, ctrl + chg::kNextArgAt, 4))
-      gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, (uint32_t)st), gc::wr(b, ctrl + chg::kNextArgAt, (uint32_t)reg(c, 5));
-    return;
-  }
-  uint64_t args[3] = {ctrl, (uint64_t)(uint32_t)st, (uint32_t)reg(c, 5)};
-  hub::call(c, b, stock, args, 3);
-}
-// The id word of a seat with base_id_sites (r3 ctrl; ctrl vtable entry 144, vt+576): the template's own character id
-// when the call returns to one of its exe sites (gc::lr: the recompiled bctrl sets ctx.lr first), the seat elsewhere
-static int charhost_seat_of_id_vt(uint32_t vt) { return chg::seat_of_id_vt(vt); }   // (features.h's p.character)
-static void charhost_thunk_id(void* c, uint8_t* b) {
-  uint32_t ctrl = (uint32_t)reg(c, 3), vt = ctrl ? gc::rd(b, ctrl) : 0, lr = (uint32_t)gc::lr(c);
-  int seat = chg::seat_of_id_vt(vt), id = seat;
-  const ::charhost::Template* t = seat >= 12 ? bh::char_seat_template(seat) : nullptr;
-  for (int i = 0; t && i < t->nid_sites && i < 16; i++)
-    if (t->id_sites[i] == lr) id = t->base_id;
-  reg(c, 3) = (uint64_t)(int64_t)(id >= 0 ? id : 0);
-}
-// The martial query (r3 ctrl, r4 command, r5 &type, r6 &art): the mod's answer; else, for a command whose state is a
-// script slot (chg::command_slot), "no command" (type 0, art -1: the matcher 82449A40 acts only on types 9 and 10, so
-// no request, no state, no MP; the slot's object is the engine's, never the native state's); else the stock function
-static void charhost_thunk_command(void* c, uint8_t* b) {
-  uint32_t ctrl = (uint32_t)reg(c, 3), type_at = (uint32_t)reg(c, 5), art_at = (uint32_t)reg(c, 6);
-  int32_t cmd = (int32_t)reg(c, 4), ty = 0, art = 0;
-  int seat = ctrl ? chg::character_id(b, ctrl) : -1;
-  const ::charhost::Template* t = seat >= 12 && seat <= 15 ? bh::char_seat_template(seat) : nullptr;
-  bool out_ok = hubcore::block_ok(b, type_at, 4) && hubcore::block_ok(b, art_at, 4);
-  if (t && bh::char_command(seat, cmd, &ty, &art) && out_ok) {
-    gc::wr(b, type_at, (uint32_t)ty);
-    gc::wr(b, art_at, (uint32_t)art);
-    return;
-  }
-  if (int st = t && out_ok ? chg::command_slot(b, *t, ctrl, cmd) : 0) {
-    gc::wr(b, type_at, 0u);
-    gc::wr(b, art_at, 0xFFFFFFFFu);
-    if (!InterlockedExchange(&chg::g_seat[seat - 12].cmd_slot_said, 1))
-      logf("behaviour: seat %d: the host's command %d would start state %d, a script slot: no command (the mod's "
-           "`commands` don't answer it)", seat, (int)cmd, st);
-    return;
-  }
-  uint32_t base = t ? chg::g_seat[seat - 12].base : 0;
-  if (!base) return;   // (cannot happen: the word points here only on a checked seat)
-  uint64_t args[4] = {ctrl, (uint64_t)(uint32_t)cmd, type_at, art_at};
-  hub::call(c, b, base + t->command.rva, args, 4);
-}
-// The voice cue (ctrl vtable entry 276, r3 ctrl, r4 the voice index 0-113 -> r3 the cue name, 0 none; every
-// template's stock code reads only r4, `li r3,0; blr` is the "silent" answer): "no cue" while the player object whose
-// ctrl this is has hod.mute_native_voice on (B-proxy-mute-voice-per-seat: one switch per player object, so two players
-// on one host character never mute each other); any other player, or a ctrl with no host player record, gets the stock
-// answer. The word points here only while some player of the seat is muted (charhost_before)
-static void charhost_thunk_voice(void* c, uint8_t* b) {
-  uint32_t ctrl = (uint32_t)reg(c, 3);
-  int seat = ctrl && hubcore::block_ok(b, ctrl, 4) ? chg::character_id(b, ctrl) : -1;
-  const ::charhost::Template* t = seat >= 12 && seat <= 15 ? bh::char_seat_template(seat) : nullptr;
-  uint32_t base = t ? chg::g_seat[seat - 12].base : 0, entity = 0;
-  if (t) {
-    AcquireSRWLockShared(&chg::g_lk);
-    if (chg::HostPlayer* hp = chg::player_by_ctrl(b, ctrl)) entity = hp->entity;
-    ReleaseSRWLockShared(&chg::g_lk);
-  }
-  if (!base || (entity && bh::char_voice_muted(seat, entity))) {   // (no base: cannot happen, the word points here
-    reg(c, 3) = 0;                                                 //  only on a checked seat: the silent answer)
-    return;
-  }
-  uint64_t args[2] = {ctrl, (uint32_t)reg(c, 4)}, r3 = 0;
-  if (!hub::call(c, b, base + t->voice_stock_rva, args, 2, &r3)) r3 = 0;
-  reg(c, 3) = (uint64_t)(uint32_t)r3;
-}
-// The martial-art launcher's view of the same answer (features.h behaviour_martial_find): a host seat's `commands`
-// entry for cmd, as charhost_thunk_command answers it; false: none (the stock query answers)
-static bool behaviour_martial_host(uint8_t* b, uint32_t ctrl, int32_t cmd, int32_t* ty, int32_t* art) {
-  int seat = ctrl ? chg::character_id(b, ctrl) : -1;
-  return seat >= 12 && seat <= 15 && bh::char_seat_template(seat) && bh::char_command(seat, cmd, ty, art);
-}
-// Whether a host seat's stock command cmd starts one of its template's script slots (chg::command_slot): the launcher
-// (features.h behaviour_martial_find) then skips it, as the martial query thunk answers "no command" for it, so
-// hod.cast_skill can't start the mod's first script state through the stock answer (Maria: command 0 -> 37, type 10).
-static bool behaviour_martial_slot(uint8_t* b, uint32_t ctrl, int32_t cmd) {
-  int seat = ctrl ? chg::character_id(b, ctrl) : -1;
-  const ::charhost::Template* t = seat >= 12 && seat <= 15 ? bh::char_seat_template(seat) : nullptr;
-  return t && chg::command_slot(b, *t, ctrl, cmd) != 0;
-}
+//@game-copies c641d02db3648d3ba2cf634a0b33e824a8f439ad425026c356d86531531293c6
+//@game-file default sub_823F82A0
+// (2208 lines that follow the game's function closely: packed, your own game opens them)
+//@game-like rJn9rH2lIUbXyCQg1U0gYQI+giKxBeeksD4t00PZDksF0YPpKz69MNwWKBqx4cnfiWLWnN60Ph3z5ArU32WF27xKDmYUPNb/ObDYxyvhZscHilE8+cL1J56r
+//@game-like 3Bt965HGB4JXrpfed+eMLDsOVkaXW8IkPR5AcWLoMEfM+Z4yQ/c5J5vdsbrE3+yz+qMqeabAI/BGC7hcC8W81dJihwFRmQcSWLKCC+EjL2Npf9nKicA0z79P
+//@game-like NmL1XVU3rccnV5nXCFEHl0XQJD9LLHJg9J74Lf/C0AXEuNrNEKlmNLF+asBnjCNJTVAZfH+TNrXoDw1SA2iM9SCURZTeepcK67oSkALwlT0cKhcgleSZvAgt
+//@game-like uSEtumTRYchgtQNRQIAbdBhPC67S914obfbC/YISVloyBY7cgieH7iXRPcY3yQ1H4MYxxuQRD/V28KVBiSU3va4byDXkJmpD2F7CiiUVw5GbIdaz0e2xX+WF
+//@game-like +SvQbOYD/8lvE35l1UG16CFQ+QQeXF9b+wXJG+SrDRkGZ1tHxjfJweBPsZb3vHCoP+3x6ASvfGNpF+hsdF+peEeQvr30qvVkz4nTGUwg00xKVtaPep7vY+sr
+//@game-like O6gw2mwCWH9fATY4WAMFeDiEnlqAXzxT2/OWN9IScTbZ/uuONRHNNl3c2IidfFSTDaZifDnt9AXzJ/ieo8MR9uOTIvL35eoV/9NMizLQAzskCuPdRh0kmash
+//@game-like B3rAm7fstKe7QfFTwAJU+GAQozvcytrR6A/geEjqE6OqNZYPeGStr6+gey22uZuwXDVvv6459ROkRBKWxvnifbQz0iCdncg0BbzDkFm+0rq5Ik9fSvyFiBk4
+//@game-like EzT9wH6QbyoqPs1rAcJzoGDz8kncNF/qagndv9QK7g/3KzfinVCIgcFpDLHJC0CCrEfJSQUnalVBY/7LunsLcE/0DCUGLIaFJ4w2IZ90Dp3PGYLvXhuvZxko
+//@game-like V+OspjfKvjskpDKnKZZC1mhU7JvCnI73bhavwzhkbhkDz2iVsYjDFk4dxAYp9jhUijBZO3s5mxmq6rpDb35D4p/o0wTVfjMUTkLnp3Wq7sMiYznvqKP/dwBt
+//@game-like ihjC1ldwPPfU//CuLC9aMffxjyxUVvgkZDDfGo1Z/NlsyErMkvPKn+7Ty0J4vfMSzfFzi2hxHESXJ3tIRj0XFmndJamC6fVaOY4sKUmvB50KrweKd3HUOiqA
+//@game-like yxMLwYTHBsocHrbIgFnM8i1wfHSfm29aiCkox4MVM0XyG1AYSRp/K/dn2c7sGnyxPng62wGT1ZOpEV7rMCkf2t8QuOvfS1rU2Rwhqynk7PP+mDf0eNp0fffb
+//@game-like N+rpmAvnHwWKXBVG3jRvYbSEWop/kBo9XqSyQJXdqMUii98+n7z/lsX0kdleD+yiSC+gEN9r2zXz2nR3OFIcSyEvyIq6YQ+NhMukEXVA3CmDlLDY3noy3OQM
+//@game-like A6wRjK6TkLrE0FbUDhT8FULoNDAqulzTK+2/fbgAU393PnMma9XdGp4qF2C2bxvN8iyhQpUd6xZ/2HqRGsbHt2DH5IgsnAY8QGic9gzpem3XbF0izaWcuUdm
+//@game-like gbu6GCx/vU36YFZRAqHvvbL2TvwVIF8rBjENd6mms8tnAeC7PMyFJKEJZM8f1U/lxtfUdfTomHfweH33A2EPp73nyxGAGQRzgNWwdt5rUR7QaJZhw4anU1e5
+//@game-like V4z5uq+YFMvUwjEAwP57U4fcGBVj1iaAycQciCPz7vLK8X4QnfCaN+5NKvx2j2zQ0Fj2fnfEdby1CtQh5zFHWrLDp3pgQTnoQKamJ2MN8s36JX4ClJN1XPTw
+//@game-like 8fTdYGkMz6rmUTHnIYiWIyxVj70PHtnwSS9IKlPkPodvmjV5TDOrzdzkRsVy5Ziy1pRj8M86YM16TnMWTRku599E3vXlgXmxRRf5Y6kwwmZQOxWjC3NuBzbQ
+//@game-like 2HoSa/BDbGyZXNANyMGaTYgTdE8lE97A7ltdNQTwicRSdgkwiMO1HzcB3fwra5YgCzik24qD9GyTfMvEEYRlr14Wu8C20R639CKViyyQw3e68UvClzKv+8gi
+//@game-like iBuqEOcP8+nbH6hjjn0CFrdUifPvGpjJW7J7Ra0a6vGv1eHwZhqoPhYIWLBhduz4OgLGcrR6SmL6+gHKCivpvxOhMO/t2anuiBG6k/YXzg0Yn6W9pSFQ8W/j
+//@game-like IkZoO144KdFnMEtJ+ElBtBBEqKWRygiT7yK/q1yz82XwjZUubNxeAqPS6UI3GmBk2Ji9UUylmH1gV/Bs7wHQdJ0tTNxxFFvFo0XGV3SznYDJ4qtHU/tGNMx1
+//@game-like PR8N61PWCanT9rPoGHAR3hXeLedQvXsQbERbn7rA2TOpPYyBjyFy63pSuoWAIOBQvhAjdqEj1kY9HpaMmx3lMv2FwJVjDc7sLDXcuYIPnGE0svLRSPUcmaw6
+//@game-like q2YxLJameF2UiZ6zrfzjofF10GopzIAIXikSsL2WLC4VzDDsbXV26SvRpnRdqdqKWYc27kaSJNnBCYEv2gmrUAgQPVDSrQmgHNNamaB6GIf4X6YXlNYB0eCP
+//@game-like ZmoBZW8bPtMNZpqcDC6QjCZasxCXNhGwxhq+kO+B9JARGN4RWghNnxn2QSJ+8ze+aslgZHr5qnYRKSlEEgD3EV8hu+i6yPYpfmGoCuBQn6Am9fKmyzH6x+VK
+//@game-like qYHZE3jV/9YGJJlrf7XMaAioGWoR2jSjuFeAI5VF95i2WcJPSK91g4tYoF+XpPRfhJLVpzX1PG657ZiGzyspJPI6BpaSLCn/V6TVKN6jp3bCCl/sxsdtIHgY
+//@game-like 41PL/P84Tz+469xiE5XBa+sR0LaCy57u/8bqVYLubnQJb25lmirLnYgJ/TVTFlONX4w+7vlqPODYB+A9wqDHmI+wrMJfVDxSxQQTfcM9cgfHufCI0ArWWFbZ
+//@game-like zcPMkfWkuoVT3hBr+Y9eo31EctXBykBt3ewRzSAvplD3DTfdVWMGW6To7x7yCWxcoe+NWHR9LLK+VmRw3juQPZIQdnnww/eCWbwaOcFjO8pw/KVdhdnRPMIM
+//@game-like 8q9U6/2PBugCiCPNg8cnR3ja0Kfmcn+uCm/0NskEDOVL778Qs/AdSEmvg6QeLyyJ9rshsTMbKhnX1yFgABGCZidKiBIIxHo6Ya0354g7MUs3PELs+Nq25ATr
+//@game-like A0pvrTklOaTiuDF62HWlJnD08Mx7ODgRVuXRLjMAAdw90h9K6UgtzEsxDnfzhly5cN6VOxHZjZg0UiWB2+W/+I9fx5C4nUCQhHoaufI4h76wRjID5ypHu2U8
+//@game-like Lm46zUXJxtPn5wyOfc9Vm809sI9vmpAN8ngxRu3ovvfGS6wQbyRGEufxy5UxfDSU3EsH3q+vMIrOHDLMaRBLDjvAHhjtC1MuX4nfQr7JUmvyy2c0xCJASr6n
+//@game-like sHYev7CrmhwnA4vZyyIFhw9FEPvFcxZqucwmB0M+QOi2SqhKsFQrJv1h6pJL3q+nM7i/IfxMF2YuFOU6LaVkfe/X53TMJ9vv8t5gBbLeG5PLge58M4vsKE29
+//@game-like sZRmoKUloz//ArJvjth295S0ZHkNtixG/+TZJt18ZORnXA88UY8UgXUfNhE20csCSb1iON/9Ixj7EaYZF39RFiA4JqzjMdxIHxxsUF4CR+tzLcxcTMrA2QYl
+//@game-like iXh7T1rDXAIRkzq5AxxG7YVVyK/0LtUiyn5yOmHr+O/AXQl8RTnbQJeywRXoPHUy/aSzAQMrbGjSmbMgytmy2LX9eEdECa3FU1cDJ/NusRGfJ+8kjLD5/UFy
+//@game-like EvWH/Vwq976SwIHqMfMnL4VBEccSnH/E551kKg2i8NsbvLxpbkkgdHIdlSHX93b/0lSraXMu+R8ETeAHD+/PhPPEAFAgJfnEX/QhbC2++87xRx09dwrY/x+V
+//@game-like VXKdhDI3LukKqQsNk85unFYdktinJ3nTvZGWDTyXUBp+BtShsCQO1jAC8awVekS1/1NpPayUIu8dQSdyokv9wsP0LsLHFDVGWwRGDBshOMq4SYC7i/JzMaSW
+//@game-like Gl9P938ior89SM3PneL1jm1+ZUZNkIk847avQlyz8AqTGHBuajCCvKcZklCFos9jHqSiVwRewF4gRKSyxRx144breR2ZAfasoz2Gd0eM2Ct1QQbOrvbzqhMz
+//@game-like 2aGyf0Q6bdPzTj7skFR8L58FIVwdYsUPF1smhkLZ34exBFb0IMmzU7clWCRJB1rwOemscd1FKGBBkeG4n1AtYIDGYSDyEa7JHx7qU9dynrQ1Lk35b1iU6CbS
+//@game-like zmZA/7XOShah+Aq3lZozTyby2vlFUmTxkn13KVlOqV6BEDH31s0737BVi18J32rz8X5Ayyy95GOjkN5lWEvmGwJBiPtNFVdIS2AVlNH+2SQj44SPGbbI8gbV
+//@game-like fNlyMokzExbvtjDgrHCyYOuj3QeUzfDMR0O5XhstgObvi0+gM1yK+TJsxaSHKsQu9V8jXpWjpGW+ggWd3M6BcyKg8v66GyTafxfKZtqJgNBj5fJq4FHQPOo7
+//@game-like 7BRUM/H2Xxd3xr7/gA/qifSv6xZssL1AmT4arnEBDLEgLzH/px+1OsMQEXYo3nwoiNNoOeUt5k9wijZPHAu31E8Y+pOxIPgMC4x+TWf2X7kmnOZh04VlyjqU
+//@game-like lQPG89heH5xggat+kLvlC9qhohGHGCdRiKuiAFamIEYKMYERYlqqy5Hb1m5p8lVlxKSl5n9CCeOnbYJe01wHHyEs2L+mId1j4zgESXf+qJOsikh+oNi4oBdb
+//@game-like Qz4/XiZ4Q753uXpmir2LwYh99MRwHSdkAWTMNtVNd53JUoC8EkIS+5zcSkdCQRpf3JsO8Vllnpt/9OmNfnd2z+OexBWGmhDZ0kIgt8yWBCXcVn+CNdfdmE/q
+//@game-like e/ZgMw0lcfQieaIORY4W7oObeL90ayh/BnTsniT20q5GQjxOtXWeORYpCAwjiLtny3Tq9FzNa6VEDD4ny1cHLUgLzFquAI+BhLOSKetDkJL/F1oBsNJUDocX
+//@game-like M2VLa9KCUNfI78LQHXEEfN5FNQYF4ef77ZgspUR2s91/4SPSl4k9mmtIJBZI3BCuuafXJu9u2RKItgODJOl57ky+PgLL0JxEv9qF8FyRjoWlL7373DZYphDu
+//@game-like zwXhWVbc/XDwJopYSvwDJZFQxJz9IxT2tFnkc4of93NubuTKGUbs6h8W4pSsP+FiM90XLZe5coTEtGNmfxhNUg81vgFGDg9VG1dVrrdY46SQcuKqjO6iVuaN
+//@game-like nEdBNi8VgBOMXfIj6LTjVdmBt1ueQtPAOQok25fmQPVCF1oGt19XK4G2K0dgtWGh/T/IKAk7DTopU8XaB10qb6q4Rp3T4AD2FluEU0UW/9mUlJdGP31VZXnN
+//@game-like mByZsvx21JuCId+ToHIACzAGw6LkgPcEZtdilboOWJ7othNA9pJMkRfwU9mnNLUI3SH7wWMVxwzfWzT8rtgniqxoY8WviKKqOOLD2gWhaOdt+ZiFxQjwn/IX
+//@game-like zJfPL0Ai+cJr9I6TK4QPq3tzaFeFPBwKsJ/ebjj3rip2nlmCUXd1cPb5Tc9OOhVVL7NBpBeGcvG1oaKyZ+hwKnzYR8k5g7VYs4hhAwfDRLH+XuisdimjpS29
+//@game-like QbifriI++jFUv3Jn9idt/K53U4N8yQmPOa8t8aVRlY6rVmPcd0hO9niBqygU0axoAWK+6KHtYhRqrgTn0Ca8WuDp/sSCCA3CkOo69i08UKrkmdmE5zDQesp8
+//@game-like ybeqLd1kFf1zskak+MZi54lKzGHfxqJXITHgZ3qjWqHIyc8UmyaBSDV5ZSq6uSi/bJPZEzVEvW8ZHvRS5/Jmnjug/JSIMyJHWXtKBTMfjNbjkDMCubhE996K
+//@game-like 1urbXr0Ktr3hh+mqr8Y9IXfCJvqY2ntodW5olPnvGCdlgK6kKWNDcu4F/PL+VFg8uK1OWZFY25aPq3TRoiyIIkjNaqLuat3E0zGZFaw4DS6NT5Gjy0VOL3Hd
+//@game-like l5akdzgkytAyxTFh3419x4CEkg28NH79lcdkTLt+TxIOnBicxvf4Y3QzQnCBrLx9LnWOeuwgw0xMdLUJ1f8LlkyyZlTy2XG4mZOQtDI3vlxmdn6p7hVNIWmv
+//@game-like cH5T7xmVr4/eqj7cxS81wjF7ycrY+k+7bN03GGqqyoHrO4Vf1o4zXveDQXb/4VBKTsO3nIaI8ojaBB+GidccJhlbyjmqIpSVauLnJWKtztEBoP/63zg2xDWI
+//@game-like y6TY7RPOQxmLoA0T/Elp21cD3VXnBBJXnlhyrP4ZGYL9YFr03BW603eaWEpUiaNYD069Baewc+H6z6nNF+ETI6Z6ucCrEBCU9b1KsVPcEKzjMVT3yHBGJT8J
+//@game-like Ec0BoBS6pO7Q4eza2WfL01IhmAo8qj6kbBppuebsLHN513VBVJDLCmWPnOHO+XDGNAMArlml4qkmFIrmDhjUjZR+Kv3WVkDKjcueie/MV0A2RVMHZEunKxPY
+//@game-like dmSFDOMxDxXC0l3AEIoTKFBbH6zAvPPEMnSzzFPo8tGPT8aM9ly4sGOI+aQPQNJkpnMVfLhXZYt8mwqTijhXkwcsIhlb/ewZ/oQQXO+7uQF4hQjTPEFJFNxK
+//@game-like SCD1MHlSyKLGcfobgTP8vXnagMaRi5ZElGUqRELWZt3xtSn1hiiblXc9vYnMO7kLLD50uZZhR44CnMO42Fusj1fBCb7q48Pbj9FrjrxsbpV4aLlWU4qqDYMW
+//@game-like HloElJDh9v3wVbcVG2KGcASho9UJoxKGoSEmpR447e5SmQKbMtg2FvNnj9cJdytPzNvZ+nAB7Vb7iPFtKDh7krrgHxgv74LxnagKSuxJTb2nrEru1bCmtej7
+//@game-like OwmUhv7iyzKDk6wXE2f9k7joGY1sx8vokrU5Evri1sKjvbNjlfVLLwxDQ7F7UTO3D/G9OTjhRF2L2IA6+Famzi6JXIxFoCE7hy57ZV5JIIi2slH4A7onzvAk
+//@game-like poNOv7j5kGVdDghU+ThLDf11zazIzQqpG4KRPW/JAdNqIbH8a6UIeGXH7kvdvU1LHlHVhsrussMRkTXU9DAUS8ui4C14sfxUfxB3F+hVKtLRcIUhz+HPxd1N
+//@game-like 8irb5ew7jnfkvN2k7IsSr4wXF8ZaCv2eWi/D+2VhPFBbAU7iyfQSFgqoNUe9ITOr0LZUJRCXlZoGZLBCFDjfs75gelQjDtFhIjhr8SRmYxjW/U8Vx+OAyYD0
+//@game-like Zf8OglxMYoZh4FTF9DbAHX2/EwYGFLZLNONtuW+T1U0pb4jWDmMgUhBKlc6sVTzEAQ1O/Ie6jiGObktjmRTp/dj4rlvuMgMgjqlMwzJCun4J9u7aQzUqvII/
+//@game-like nRkl1KIYNH5v9H5Gwjie5uqdMTwCGHDTXSzMCZ13t3Pf2sUOdtGpGQfwJSmD/iHnAKgwwwjnOqokNULD4ajmp9U5/9L7/FKEq/tLYjht38AZlL2pWM14vap8
+//@game-like ovLpbZZOTY3gcdHvqIRiaWdCq1Rxjt+RZqv1kw+lZbPsz0ZTpG9TlfXqoS/eAXy6J8J63ejnqLQMU0FafgSn/rLfCIWZ+VHq+Z2pTRT7dUS3dkb6iFMDz8tR
+//@game-like y5mhknXYpI26jvHQ5DRvC0HwImAAuSiAaiyoQ2VrwUA/FnoxIGf6atJxovvxNeS95BEAMr+B6VMLMwf0owW41BuaBK2xqiq3U8JWH2qqPhkHzRD8c4WyzZJc
+//@game-like 1wKHv+/BdQsSSnY0O4sKT/sHdTyafMP5TwWiuOG0XPDS/II6hDrypwGa1COy6SAZKCuU0QA0pIkD3B0AC3af9LDhded7a6IdEwOkuU0TCPlqnJD0/27KClXq
+//@game-like mME+TQxDCq8dloFGSbiyT/q/JuQtonoORssXdfe9DH9qD4XLdYrJCvabFUk198odKKyocTBLmB0AAjyL9aD4Ow0AxzuJZmIZkr7J0kPsmB3e4IbyfDNIWKpv
+//@game-like X+n0U2xXv97X2H0HZhEJ/NYJUTBJqQC/52OegRnb3ygDdrTKqKAQOduvfFu+dO27UbotL8PpW9waEGku4+fUVlktSYOvEGq/0bJdEa0iYm9mZsY4OYkZ3p9q
+//@game-like QWrMojlNpuYJ/gLQG2a/mk8z1xcQ4D5xmbVTjgHJXvyOe9en1HpKe0NyGsWZ+XtXaz2KWC9OWOwEzJjCPEiaJd0FrzAvwgjzbgCML9T0Zz645BIqy1605eQQ
+//@game-like CxOvNIq8ZjUyOVUz2q8z+eyfHzb6EuBhUVm1WlK4pPgmCNfWXkdJzeQKM0d3SQx4TZZ0BcG4q3/CXSZ2pBpO8pCN7kfpgK13ancZlazF2wFZ5BxXSiUBdk9N
+//@game-like TmhYkJRPpmh2QgpcV/huYg9Epl/pSAdVYBdjo5YGspHZs8irWFE+QyVYtJS6v8H9jE47bbT8xCW5iFzOJHlrzMaO/sdMbikb+MlpSFMjAVdtJfyZ78g23m82
+//@game-like AfQUZHKStcmNMB51//F4o45sDMcOwiRVtzq2crpgKovl3XIOv+DW3NJ4eAK/BEQjBu88l1wV8Z4HlVvj6eAyK8fK9KsrwC0Jf7EepMHqqYnFmgZKBZOlnDJ3
+//@game-like NRGH/YeDhaNnK8uEjmmYcsFWJCsydoZ4ujE7yxSg6h0iHFqQAJWka9K894JcvOOWnNwKQZ/pSXAVNHUh6cBLltWtsm9TiCGa1H7euIaAA/KFFXo6nLIPVzYD
+//@game-like wwTXuVRmOghmYXiBx8ZFxePPk+dg3sFputsFnI0lg7gr4Nx3mUVbsyR27aFvgmPvhopMiNIuGYNvGmiU24oKcnRVmV8dqEtb7nnSBjec1kPYDNpYuYLzi9z7
+//@game-like EnwCtaah15SPLyNDdH7yRxqIxP/+5hOM5331yNGmuuJjhfCqBn6BmXknWdBzDhtMdjd/TWrhwA2G5VlN3Pv/LqG2Sr5ehJfnvAslWvsfcUSeb3iHGU4D1xy+
+//@game-like OSxsDnpWKiKM2fv8OEIMfNeWsBZ2yz2qBOhkB/UygQ3GmE/GgXNM9wzCbD6qH+ujECqpcSyiwT+ClfjoPKjDMhF1+KBq+pTviQkGVi8u8gU6Jt3YsjZAvpdm
+//@game-like RqR5aBbM83L8nE4vq2vexpdH8GicTt4BIH11FcDi114qjY1vOdx5RluGpARPHLQIgEiLACbQeKKIbDmcQl7zSKFju9ZMWHsI/s3CmkqPm2+OW8F7F8l9Ndwm
+//@game-like aqA426KgldS1JC33vpzAEUmILcPwRrvuYoFvNz420rXHs877c5mCRZ/OYlxwD2RTkt2lC0RiR+3QdRVcA/IKG62CG/gdP1L7A2AaY192hW859R6Yfz8huYXj
+//@game-like FEoFugoS2YzuuUJbjPknMns6+5y4/+p20xhqjZoo8JPcPr9IYebfPHlfGcX9HRMJfXa9qDZ+jbzXgLUuV5TJTxbGjFM/ZFx3r6EeZc725q6NzAzUoRCGgYc9
+//@game-like AwV5FJ6hZ/Im+vxh6DcIWF6Fe/q82f1HGdj3MAp0ukpliRzoDAS5oWt2er1q86kv608JOqDe111dIpp+IoozADjE4iDuS9K/VOTEwgwy8vBHSmEGqBQfFEkq
+//@game-like ghetpTLeO6hA/3wRQddYf2GHIRaKutUHeETGWbjK00zMTXDHLH5FoZZJJpQH5bThTFiMvt/97qmz5XifANEuwgHqoPumBJkyJUDcXca2fMiT866FIEBNRufS
+//@game-like uYCpalB1Gw42898OmzZ9Vc9CLfbFnJBug9OKGb8UNhO9btSzBIW6QKsmugoziZnAYjg3QqXlVOVWgX9H+MBT58TD08uzh5mSBDL2uDsP2iEPehd6DapwgmSr
+//@game-like ceIYstOUVzJgfFoj6DgOnu+JpH/dRusYxkAXkPem6BnyRliejkJOGkcq56r2bs7Poh6faDDUonboz7hT+gpyRQSDmQKAn8+tpcqhoK8ctYjzexggi+7PDIDu
+//@game-like rQXknRPgkZtZAjd6RzU0hdhbvZcHvHBluP0aTBvq/9CmKTj/41RooQH8+aQ9NCkTG6zMOVGSQYMrK8aobnSDXXaYwAMpGiXmPapMnQgVBAabbMKve6PN1iwB
+//@game-like JDX/bDfcjp1wS49Pp7xZ3DPq9CIkmSvK01ZjnAc6S8qqVuRK3rcdWaKNoFlxRJacByj6WaM7KdVuxQApJjb1uX5+7IxU0dPdl+fyKXwP91ovSmAAXcsbEZUT
+//@game-like 7ZvcRCSGDZ63b1MBZnz4/OgEvGmyVn4AIqey5xiBg1hK9R0+QR8zCqTnMeNbLSIH9N3O4Up+Y3ZlzNisTHNp0IkSEwCdZDmHTAfp1NaBo+OZNmJmxnMNHN0j
+//@game-like H/3msxU9BsDJsRDf6YwPpUOYlVpxMNKbPhUx8gtSMpKBnUe7AH1vV2GCjUCGagrQ2FBQeT6RHvMaG+XyTEXtu0bk+L8bNsBni6YyG77e4Vktrew7dKaGToWF
+//@game-like jCgqACuumKZE9e5JbsalhzKVbTdUz7KdfGBn6UI58TQEVaxFkYAPqVsQEuAIDVG5KlbOv7UdloFS5RHWQgrsbGDplXEJPt2Xae9tS8KI6sreTE3vY9Uk18SN
+//@game-like C0tq+V675clBpff8pnxFJ827pMb2oqFapQ2AICiVjFtKMAbwwoclKYUeAb/pxuKSz+aeRpUFncgnXmKyLYmVyPHVVoBX4eZNAtiI69hNhfvkCENftl53kN95
+//@game-like Ozy4YKSZYhJK3x/Y0A36+BqxbLzFINn3kjcfRsQJPCWd+feG6Gvc+R+TGj1yOsC40M9THmNKPC2Ai2ghz+6hLeqSgDkMj5GFH8tGlb55gXqkma9j1Mm+ydYW
+//@game-like KGI2txQS3ydZTKotT/bvHCVOGKuyPX7l7TECrTEaKcp06ORy8Yd8KmlEjCdKr447RRin+VXFLqXeZFFYttB17x1wf6DhTsyiEqUaZQMyEhoXHm1oW0BygRa7
+//@game-like MFyLMudWA3JUQLlbyVJvt5oADuvBs9BKGd1sLN7kMPywrLNpjotMXaD8bYtHJ/sco4etMNiPmjYX8WoYuQjK+CxwPRERsPWA5nTHYa+Uk+wME9d7i8sy9nDK
+//@game-like QkTq9TP8m1Sp/5iNkGY/JBA0M+1Ov2bu5Watk+zKD1UnYX0I11bvyGg5QXSbWhyDoFTt2LQ5yLskXC0/Si+ohXo7Gg/eYp3D4h/FZbpiME63OTOQAdqk9ucx
+//@game-like r6XB73Z1RSQiknCAZ+Qjvxthddbq/oO2pDy88KTaDdN+p18jCij574aGZhv9bnOB4UjGK2V+WvZ9trEwjUbnwc7wQ8upP23gSsF6URgrUuFrN9r+BnNtH1wO
+//@game-like Hub24J5WRMPr38+tPXo4mb+tRFvNzHY72/bg4MWWKxvHHnpedcVemRf7GqR73BmOWAcxqUpZspVNHsrB2TjWIEHkNPhYNm0MY89bMgm/p1f/yf0tstH0ERfj
+//@game-like yzm7KMgVrMST4qvDbwrBh3KOH6D2WxgxsDRjMR4F8ohAtu10KQIpwWz1Exp+mJH2Aw4vm4WkV88jrvygw/EC+6srz0bTgFqUzu10LFoUDd4LLZylqQMGYuTV
+//@game-like Uayhpev/wtY3mvJzkdpDZXDVm93EssJCsjTocSUXvqlVjgcoAWhMmjTf5/IpcOKDYES43tX6L+h/5R+s2YklJGfOgWgjaRtAjnAktIiYbxStCZMQtpv3CgPW
+//@game-like bJwgBPnbR3t3AabLGDIcdXdwD42dtMjmtaDultKD2BpHNP/UvSYRMlMlU8WMA2+Gjq25diHBMnojijGUZI219DruZAJYXBZxW4Xff8BOCrMPiSQ6Xl0dTujI
+//@game-like zodgnjE6vVV3mLmw/N5Rv2HqoBk+AP8Nxq3+HJovqvvsRIBp+MDCCczBnsL3GQnREPoCzFQIlyMimYAc01MgudnfP+mmT1TG+HY3VPHpQqqAnpehTQ/2VKgW
+//@game-like NsgKIa3vJ+ixAmefFpQ9NrCoPRd1SW2QkbSKRwdjI7vIn/ei2HQ7A1vJ1gIq8+7lPZWBFARhVvL7sknMK9a5TEpfxG7g48GrLEJzR6IaTi6M93nmVYW1jCR/
+//@game-like wFJP6E6rMlMKMoE0l6cGHvkIpIXTo8XSA9Iv4sMKRIOoQ/ZjAw57d6Wr1wc2T4eAr2cNVO7S4Ayp8ybHsi97UivBqtMZUUyQxDDo5gz9BYTNOtwljQ3xEYdG
+//@game-like ZJN2jk+P62S2KX82gsEET/TJPizQQQ2Z3eleaAvfYcpV9y/8WC1aLuVbfM9SVpe/XY9R/dt6dsAuolmORE/5mqGHuEqMSkNjrQI9OJRqt3w7hAi5WoGGWq4w
+//@game-like 07nGwEB6+S8hY98axstQmuTEHN4ELPbeNfrFOVyTQJ6qED1t+qBDkv7Gv2AzCxmiuqBcqD9xF7rPiA49W62NrH3HK1wx/E9HUmQe5U8yp0sE7NJnoUGdLlYX
+//@game-like jOzspTSS1y0VS22gjihqZREaOGMHrL3oDCnmsY9jWkIUaRMVWPLAb3lAfaNyP8iTDbqVU/TGU+KPIJFsInr7rl9xuab5rUA5rGKcfagyQtrz83mRgDUyQGpH
+//@game-like HG4qTe5U38Z4mvgRR94LdJ4TZc/To5CAoxyHiQtlm0cbjYnp3YipZQfEX+R3AXLxUHf5QbRIlxt3XuIXQW+TkGSfOQEs6p2CpFjXBBkEhLvDwSlBEDj/0iF4
+//@game-like 4ANkPdvz9AYaSdf5gcSAk6AfgMKz9j5oERZWOff6GNMRAcUakyD8TaSfZVXnGfEQ7vjbBQg0/NHmSuMJ4JP++3MN2Y3rtQLYwHXiv2a68YLj3XnVZdUtrV1/
+//@game-like mpngtVXHHGfa4to/XQOfjq14Ohp+NDX/noj6gvVC08xOnT2XIJOlhCiEBd3yuM1Lkyn8jqzNg2H5rRSOkcBQ4DtJ9Lqji8cuJ8fWQfAj/Lw3ZT9ncDs1hsAA
+//@game-like fTOLLg6PZ/En+6PcRoEsg0MRLt6QXucvc4apicibKyAo2iRSfdvhTgqUrNOSswlp5giZ3kqH98JTM6kwC7H3HxnsX1FA1Q7gWUvukGdNf66s+yKacgRNzzWX
+//@game-like NBHLEsouPdbIvMy/j/kSkHEOLIw9bhxakJuSDmPGz+i1clbKSSr9bLZWqubHxlYPoJsalqg3KYnNMG3MrEfi2ry3g7mS/nQen/fwi3bwjUO4eyWar6xboql6
+//@game-like tkwu6avO24hD1Bo9S84ygwqExqSf4C8MScTLBnVnl4wCeByVos5CUcoQ2oKLiSWOGfwCKNWX5A3TWlQWQrzLDOF2sbyFUoxO7R/oiIu4LDWtdshb9JhWOlu0
+//@game-like 3JjxPsUDzjfT0tM4kqRCWMOKtl6NnIWtJvdaR1W5cgeq7TzCnLwYJKPXeGleGpduaISg8keFmWT3B1iMkxuZoHW8Np/61vMBFiv7Py1JUDpxzsdHh5dXTvZ3
+//@game-like 4mqQxV2O4CM/3I0Rgi2UIZNLZaSMMhLrl7GuJLN1KNIJ92IGQdEV5jU2QUynyycDyD9TUHksVdEipPSnu4Ol+hoXKFBYSaHzOaQEo8mSxPxSgn2tKg0ELuXI
+//@game-like iLfb86t9HSWpc/pPJnh8d0Ap5q3toyqSjkSbXBqG4aJjAwDyDq6xWNtjc2Bm7U74zeldJZmLzMTWlui6RmZnVYJGK8L58lRKhlPxj0qHPjXWDQwlGVY7m4GC
+//@game-like RlYZ/doBToaixEWE8OQCFCLk2dWHxQd3FGob9EOI4UzT5Bw+iE9Ko9SLYLDU0lH/Sv2q1q9Eqoyg1o+U1BknnXOimm/B8hR3X7LAZvm+UT8yuPyitMZnathk
+//@game-like Uk6jefhkxQDPhmPFC4ZSOAW71EaeJFTXA2a2mWefwAEpVQHw3uQyQmTni2qWFgZmg1Iw+V7aUQK6GXzG5VjwjSvgn1DBcsJRg+r5zFIuOEnnjBqQfbv83rze
+//@game-like ahIYf8/5mk86aXEltrPVHf2YrXqa4gK9uk9/qlx5Jv5njn8aayYSQN7mu4wGZNMiIC25PcX8o6LlPMlEXc3lqQe9mqA4TWBmAh3HrVyaqHYZiUV4Yd54melF
+//@game-like zjJapNQame5SEV6MG3KRFBGBGvvZQunfRfBPTTh7WBPxP9nTv8i5mvUbq040IxPrv1HF3Dl5TknAEoT2W3uAYBdTpwKw/K54C+tk5W58Gb3rzvqrVp3kMSor
+//@game-like OdKn4ri8fe9ZtGlZ76KF26bZ1Emm6l7wqEs5Gw51RWSWac10RHqnK/HlgRJXqgI1NkMCe+r9CbLcONXu5PRoqrsx57TZLjvrLqGS5bHgKhBFYHOvqVK/cIdx
+//@game-like MPPcAVZZLfJk+1ieMCrdu3zmhiCKq/H9Y3A0KEzlnBlfLRa4kmcApuzp47oBqm8gQPZt2lMI8kwq6t7a8pV9YK/OCe10L17m2toxPugrUlPi7Sdjhgb2ZVeg
+//@game-like pURvgvct/+270fuSWeTUCsz1qlcP1rjC1k/Fgt5dAZlTZw8etStF36fbRq110aaWm7bMZyDRiwbWokazz3SZbRi+nwCW2nF2UJfvZGXZNUIYbluGP8Lfbsrc
+//@game-like yqMYxSJGNJ+Sdl5bEX0j2CVihuu1r+l10PTDOejPjtypKN9ZWA+Sl6gknwtudFbHNtAaO9tBoH2onT+zViriayrDlfg9r1QGdczjfAFx8EBg+aM/xG9bPXSW
+//@game-like VCavUXU/Hm6l3OvFp7arilo6Y10xgqE0L7Popmj7+dIdi5QeVPacm4/bHa/XF3PXcZA9+Fukjo0T66TiuPoGJwdxCUI1Cy9Ek2q1NseOkQcPEGOON45dwt7u
+//@game-like vMRRq7QY0MqBbvU9+Kaxl/hS4oan/gEVW0/UXOBzErkiE7ifAoFhpef8CrLVtTbBnpmSu1dGpMKK6V0VNSY9Ng1Hom+qLT8GeH6rPdUcd18B63IawTyNSV9D
+//@game-like Cq7cJJEmKne5Vlx3P8yae1HCgomg4KRXuFdZneFh+I4P1cPEdR6T0BOZwXeFXm7YkF6L04xJEY7ux1uuVPNWBRzszB8o5A9CD5lC4jdYEb5ogMNB81fL+Btq
+//@game-like ftpLNes4KpxZNz6GS+cjkhZ29muAtJ7ctZu80n8qPj5Os02Oq6y38xM/f3ZUhSIsX16FqzqOBnPCHM1lSgsvSNx13EPP23EFyXQYKKlaHuNSJwfgnqKppPKo
+//@game-like 9QGKOko6v9fpi0QAG964+c/0HBN4av5Vn+qlfMDqvKtbfXCXl673fLOSp8RFA+Nw+mhS1hGHF85ul0mzkSqVpqbu6E0ApeGFcUKgkC6vm0qxdNsnlemza+h4
+//@game-like PGtBVbShx+IaanXH96X8jOm8D9m+tByg84tjXRGMr2xNoM268oAweZ+dY+7B6lGBZ82MRY48oQV3hg1mT5SWDRIe48yHLD+HZxVc22/UezDrcVXWtNMK5LWj
+//@game-like 2tnLvfQQ+Ny6cAe+Lt8r8YHt15RXzUsoorqe5Hb9xOwxKySg2HqWmGRMhBM7Y3E+4oLM3WJ6s9xDg8l18wDt6A3/aDiqahfHH68goTx2RYepSH01cKXct+ys
+//@game-like KJDqgvmaak6dFFCnVb3DKBRLdnbyoVRq5ro+fbffx2jrxwnMcM6uRYYEW5PpOn6NJtOzGSBSP2DdZB+e89hTnXLutkoC3nGw+/Dtc5Ks96F8aAASDuWamNyN
+//@game-like f5mocYx1aAzWM39N+Ck1d6a9ZTL1k8vgwnavKolDJeUsnAi0au8cJgpJTVUsxWvWB5bCRbghdlPRIRpmDQ8VnCIJwob8YEfkpETopWXsQdl2Wu5BB2uOFgmx
+//@game-like VsKJnDwAPal4mq8T78TXtSM6iLW+L/oUrdbrmC3ZTy2GkQDp17C96U06ldQBL/MnarauwOvdG1TJKTgS40bnb/XRw1K8v9B/CEgDDPwFOKiQGbMivJp2E21I
+//@game-like k7I0jFwJliYI5T4H48fEtUCTRCv3JpopMdyeHcaEk4YaNrqqjUHcHba8VNsyMGf44BWGETsv6GlyVceR8IeniPnEZcebpdlOBclcMvyMrs2WV2WAm9g4D6H8
+//@game-like eK5+unqJ3HFn4L4Qmj/6B1ZdiPrFc67m5qiZBK4v86U9PQ8r1X5+BBXLh6TFSw/KN+ZZ0ME7QaZnGhB/IJNCvquYfv7UApHYwME707cx/aYFwR+6PQ8y7dPd
+//@game-like t5esfvQROYtlhQKQA0fdGLCTl7lFBe+THadZa6+JzaRTA3qG5kqoB68TOq71pINDuI0WvNXeuI80ATZT000vsk7KqXgzy/UsWINMo3UbN1ejeJt52SgXK4NE
+//@game-like 63G0NTXF2Twu68VS+b4yCXiTh4pAoccQCHuozOVhohiAPtUSf/jf4w7s50G1SG1H9sGFXu7A+lSjoum25LkOI967sv0B5T7gXGsJyc4RrHjNNmaLNgOk4aPq
+//@game-like 7alQcG97zW65AQxv7PCdro462+ZWxGUPTI6JHw3Y5Aw+utBgQB5H4+hCksHa4wVtEh7sV4ozG5rmaGCon6jGH3NfJHoq2Ho6MZVjAcNR68D9Vugai0KAhi4R
+//@game-like mu2W86RPVTLfq3HgMjrWMJ/ZtsZ1ccAP/wqUBleJfQ8t8scj0N7nJFqNO1vLEy6mtfwUhqNYKSwkgcdogdnhNWzFRR9atR5g/z/7sBCCTe8Phm9/3fw2U2kn
+//@game-like A+MdF2h6Zt+OyK2xuR6eOj72O0ZuKtXg/KY8eo20m7Cjn/gmjeTFtLdt+2gexqUyc6EBUENv47RbqGMtdOYvv8sf5ZfCCGahsHr0Cq+ZKTIHifuV8mR7YLfI
+//@game-like dIZusNWbDSJPydpotEPBHtDLpS+al3EIfzkhVmioITKStLk6GJgRHKma3Jbot3njgApS2khB9zm4OcNjYJMcquA9iQRSJo7rhWm4kPwjh9uHFz2e+3Ap8sCY
+//@game-like O4Dvd2HguwehHebPpB7+tFJxbDPXMUS4P0mfHRkfgFciZqHySzelhLG+pPDP6DJtvAILTqzl3aykUoMjyCfinjzkC1+V5Y5Tn/NSsgG7hqWQ3ZzRHmzcFnbA
+//@game-like JCu9LefzV6BJpA2TbKNxl0uGAZVmmiloWgBsbfLbjvDQPa1EVnuaHFn1Mk6VUxgYY1i6U0xSCZ+kcvoQI54aIK92OESBY2y9JC/QRojmPmojNIUeLLccrcsH
+//@game-like UrSQHpb6XySiTwszhsd9RyR3GsdMhcTEulV8YK1h/xVFr5E4YopAhfCMrW+u8UpnLslmc3B8eLzdkNjTfK3KtLJz8bfpGKGCT/e8HocfFHPSMfBpMGKLuTTf
+//@game-like Ev1VHYCIVwKGjvML5cZxMu89zXNkKrCGY9xU4VjMcqTjMiRqJPkwngYKa1o1CNGOKwhu7teXX+CYKasdBSO+41epyxXpSkM3FloQa7dogHcUm1/uJxi+v6Yz
+//@game-like aMqNA77iWmEJ0xkhcuj/MgT+S9lReDEOntB0UY9+S3wumUYcZXVqUvKLsswE5Nt3LVfrWMqeOreBiOV5qLxeu/bCpxqKi4GIrJ5xn9Kc22qDI/vLJbxE33mD
+//@game-like mbbnGPFpRFqAzYIIVfTmhTtMmEqjGCBjuMBVOtbK3B0RMMm+DDKPMct50CngqReXu4s/FnnzU044Ic/rtYR+5e4MspflSOPN66L7Ta+WgWjdIncf9K6f8ZP1
+//@game-like xUV7pSRF5R5lwAzelJofdg449NIxgg4/g6NmLj1Y71NbXNmuYuDyM/PdH85aCzoqMdONTNYA1hNSlGIdRyLviuJ1ERtIl4JeQyccIFMjSvJVnm2w7nF8Zpl3
+//@game-like RA/MbEk6ynofISuHfg16oicx11KwPrCM4Yf/wbVSfL22s1pJm/wjIn0VIsqBtb9MyUBrYjPL4/E+Y2AX38UtS+Q1k/RSBZ9y9u1mjgx35JYNPHKGQIxtzBqv
+//@game-like zxSPBJCFWnAIFZlfMUvTs06iU2dJmQOBdX8Nu2fFIc53pOg84RThBNlqOdmqNLr/bcBoijxr7Q96cqKfX023EXcXK6fc8Zm2wxBLRzHyFUMaZsjN9G6cpo+u
+//@game-like 0PCc0L8P3qUT/b5Ti0dVFI3azkCKmyD0ab4V/Yb95xSNyBTWE6iuq8STwbgRmMxZ6GV2uTUcPDEBFH7MtOiyJ8FPm7CsfpmthtdTz4/2ie0H8lN9FaKD0wW2
+//@game-like CAZUAvUdlCkcaxngl8+Rv+835wS1lZZXt+u53wseDdAKPZPNLJ+HFoHXuTedr99tysel12yOLiI4a/DiqFSZ0pPunuZ3xd2WDzc+Tq7hNlGvCGu5m5m2kC7E
+//@game-like ZL0QRmxHQf7aIFVvnBbNJQmFp3gJWBsAk6G+oleu33TYlMjSRstTIMu+ekLz/UQUOuAQFP/WgBKMdZavojUuSk2WgC6tbWdc8TKu2hzbmROptGi1r6yEpGZE
+//@game-like dHYJzwnIzkNhN5oYQsC/9oBiYT0/TQCjV2V4zGlMPWZF4ssC6ZtLys5KNMz/O9EeVEO1nO89G6TfgCtQvLia/9NE3tDgrcIn7IFW4crvx6N8ON26MqQbETUN
+//@game-like bY0lu3SUdH1rPqHdc61cjWGwf2xjO3SE/1YxdxnJfamBdlTxfd2OSQPSFMl8OOJPbWOGaxr3L8FBQh/RZmMNYscrq7jv2vaWZU+vK5vNnVr/3t5BDVRoC3SY
+//@game-like bbbs7xnVLTmi/zclnVyRr0TzA3IcpCD3CBhEqiIFKaG+f9ykdrWICX8AO/Q3saIrJi9j2q3t9feSNpdF/+mmTM0ZwHDn8laD6quuIqv+mfg+kbWsrNg6wNrc
+//@game-like wY+f+Q/HmV3VaDSL/T7cjTTr2VId3xiEQIOIUlwhaFJirAuzHTeeGLp4J8biRw6i3+mtf2D6oqgforo95qtmYyz/J9EUiOsNl6Z1nP6TJ5LoLwqAmtqUeqct
+//@game-like KSkxId+tcyjWOdHhy/jfnAIZ3AHjokTpwu4KDk9q8Zx+ZTBKfvdYAwGLy0dxNktiBTS64kKqBlrHNvsepSxZj/hcR2G83qysw7+o3xMMkrDlZfZkjxVeJk9S
+//@game-like ZUYZWGrell0sY8nopeRkz5bro6XNBrW9gh5OR/86e1PqVrspedldg9yUwLXxIIaXX8jp2yQ8mW1bb6VMO96VM5gk18KPAMCvhAx1uQ6ZkgKMGTdE0RSF+xjj
+//@game-like OZvVxfAkPKEkVOXbdXS9mkEGQLeVhPzXEimOYeInWH4TuZTKCEZboGBDubne0Tk5w8uiaxCCY7LPWrlHs4QNpVh5NPp5+gPgKLAF/Gnv0Hxia5G3wfZiDQqT
+//@game-like fF+H2J81SiQXHgoVNi5tVer81fg8iJqjzTQOQ3ZhskCmXwX8+7KPHh1/dVFmD2gTxtVQRv1c4VjfCXgLPF+1R+u0OFGuO8ABnor2G9zTgb9ayZ8UlZQnlfVg
+//@game-like ukC/DgoOuE9b0LpB2vpgZHrAXqmOfSNLcNFGbjrNZxLgPEeRiNfQpXajJlgXc3Fs2+au2v0J5sEyKUU41dqRzhauflx0B+VJY5I7tdK05bZLHe0Si0hocE/k
+//@game-like f73IzSJKGMxW+KIGnlFl6buJ6Y3VmpxD4LXi5bzh5TppkKi98dBTZfSnrSg/1EJo223TF+0vSkhEBAgJFjgpnTn7BxHWMgvgO0hMpD07fRlUPa2hrHL4zKCf
+//@game-like 2zx4GYAlk1tX2VPMVYioy7XuCVNDFuumgr0P7aOGq+Yl99VSqxrRLSLHg1VvLGuhE5erFvlMxc0by1v1svV4CoGJr9U8BGxBiwQUS/U27Ra82ezMi7nlku18
+//@game-like CmxABtK5rzYGR2kUreTLN9GOiHM2xFWFbYMxUZDREWg3CH+QH+waHPpg+/GVGh3Cw9Z+/W65W9O2prUdbQSPtRTw/YAEZkZ6j0Yy4QnEipdlx/JiQAP9cI0K
+//@game-like Ip4CurC/Y17b9tTVk0kV5FzqzNSAF/4FVomiYQit4ZHuai8wEPJrA88RcKOY2q4AUcV9DdYN9ceiESyv5ocIjhG0FSbkM/DR1nIWUyChEMwi9LXg2I7juroJ
+//@game-like OqKrLxAPm5u6SbFBLrALpzOfJwCtYCh44Zq2ki1UlnspPGPZ0lR2bok5yzhlLsDJHGcY/tZOHLwDEwKdCV8hdPYiUclxXyHrUa+deu1BH0d7DVOwDBdL9Am9
+//@game-like fZ8HsYJvykprJ+zGXegp0JGYbZKY7GRCSp8TWHfpbnz20Ey4q1U2wu4kJbIWQpXuW2hQKwNEcIY+T9tN0AAB9OtOzqhT2lh29YI/AoecXlZLB6/m4DQeELMw
+//@game-like 6NNzewUHkGh0S9FCr1h7iMIg2tWjOCBmFk5gWX8Ft0gTwuiNOaJ9GhYM184P0dHW/CWl79F9nqeQiYK+2KGwSyV9+O+uoHAhWdqyyV690IsLywLKvDF7yfsS
+//@game-like koO8RP+U+981rXND8xO54qxHx7/A8guld9Nz6P7z4tuJQrUETd77BbgOkWYFZCTe8DubcXZk06jd31lIIxUew1x9LLNUOo9MyJQSH/x/7Euw7iRDODQiznI9
+//@game-like 1LfRPCqj5fNebWZo4eKCBRdwvOB04LDnBox8bBGqdW1KaSORAcdLHKp/9ed9/nbkNb/qIkPtHkt82lEJKJxrAPNqer4W/pjBqMA4mC2rmbmbNy/vv6FB2Le3
+//@game-like +2Y0NZRiwhETV1gVUWHLi8MzkNpMcZuVDWqBmjEvEsnoghzJxwg6/EjuF0OZbdwHei5kEHVZr9ecN+0+RIOKk/3kyj0YfOfxhsmU88oGe544aHnBeD6txCcc
+//@game-like NG3IU48nO6VooSWJuTnRsgobPUnVO5F1QQU8lI1tHgwDYey404gFY91xbKjJ5SfOkUCXyZhvTaVz+5ZeINzEZjiLGpciIdO4OCJVIFDkLzI9kekEZbkfvFM4
+//@game-like WwIYe2JJDVLaXVbJnQPtacD0s/jLE0wYeS1GckrMHu7X9VVlOQjcHaWBXhIzLC3OEYMBTYbwY8NktOQdhJZp/3jeVOeefmBaK7VuGthZvgfCekmnACuv0tv9
+//@game-like /AkQr+1sPwjScvSPEaO/Vgbb9kfBRtiBaKPa1bmndi/62Siu789uCCbZ7ErOycys0TEU3YHeW2gBueft3b0krVaWA1Bo2dexSRXECGkMe/o5mOdF3rZUzevG
+//@game-like pP4TZZcuZbKnIIalDWswXmjMDdhskGZx3oNMucdIuWdnWsZ2pkKNtkJcNqU+bXdEq2Okh6m0ftLKgoYPCc7l/p4G97Ey+v3iXAslz4m0lkNGLJlQ+LmCoX0v
+//@game-like nyic1lSMOvE7JLzV9jC7utOFQoSib6/gYawqvC3S8eaAeb4ei8FJu6BPxL6hLBgW1bXnqsCS3geqNmMOzgJlBi+dgquIAEgXlJEh+4kzC4NAjLAAbQppEGw0
+//@game-like YZ+BNLJM5Ut3/nELZGXtZB7jusQr+glTcYm0jusMStFjANWktqxiuhMV2iH/8tvYA/x62UZbxCwD7i3Ywxhh3xPp6UiKvNjOvV/BTgD3ieo8PpGJTIAdTyYG
+//@game-like /GvbR0YcTusM+spwJoBR5EEnemJiT5KMEyWDz5KXYNqv3Cg9Zddv0BgTC4+WeXOmYTej8zHYNDx9VUqVxPfsUZY+TTT8sbDvKTQiEXqQqbxnqOJ0moE2UN3t
+//@game-like iWeKJrOT0BerHnm7dwqcRcd8eKuY0H8aO4cJ2duAY0og6i+kRQu65NYOJYdwMRfLiDJsg4qWF0gW5Z9mwctQa5Vi3OEo1KtufIDlbKdvx3qFrBMODBNlH7VC
+//@game-like BVjH8s6wqQWVvCFlhrIOhbldYUz4oTwdPdCCGIm9a66X9/ijL01a6Jefl6pLLMXYxikFJ2LuBBnMpBWyQIPZjSODj8pJf0xr9DGZHcCAyZpu2OcM1cqamqTS
+//@game-like jzFow1vkl1yDxgS9OgHRxxvmFZRjFJQZxH0l4I85AVSFRTgiVsIUOA6Q5Lk7kW1eCBzp5VV6XZGGFI6Oeovo5mlRDdCAuQaSUQZcPhbOK2NEFALUIPviDZlQ
+//@game-like 6bo5XU5LFcvHWEpHPI3xIEiVdA6xHenRV075D9dEZR8bATFkjSfVtk7FClUS8o77wo7C1CDHb4inAkXxl+uNioVk7QvsQ20JJu5ZK0K/PghHBAdZQGc/zrLW
+//@game-like Q7hUlSgx/RJl2a/BSAzqnmD4gBekZeJVJF7gvI8f5mhwE4CPVuElWG/ANkfK2ju2l5b1vM2BNBJWSUF3Ng/oJBUE+ipmlJVU+uqdWdCZ71gMt9VgdJuImH4S
+//@game-like iMwQyJfZPDFPAW5uJAqI43VFrDWpv23dYgNd3ehndv7WapZO1hqlOlF0jZX177TAhCuXMhWh14y86yHIe4bMTZLJOXOtA7vA7WukSUdUtiylnali3iyJWwBC
+//@game-like Xsn4K8zbxW2YfqKCXZ++hxZJ6cAbr2T2p+l49XZStyDx+8shRPMIpnFR0UgZF9LkWyt40uORXk8XIvBl+o3iZJqv/uEp8BzerMzE9K9e7bPvWP6W7PfWOnKY
+//@game-like 8X4vNNVCB5Xxc0MLKJdL0Aq9NOPzJWR0AvKGubw/cB7AgAQPp/EXWeEJMb1kfoCRjQ3WZKLu5pAtX3kgTwVHA7/Nu8ASl1PdGp5bbkBngdCgK2liDEQLR/ta
+//@game-like SwaSusvkJyRKFwSgWovQRtt5WQ+FytKwCoBKltmZU5ZUbMc9W/NX7XxX9QkwiRqjc8To4UubLtISQ7hDHGOsjPAIgsWmA10HGUyFrV46wV1Nj4YE0qID/Ge9
+//@game-like xc1ofkG4NG3rJiIs+CoifY0iacKDY7m0Dfr6fZXekAJRdeTwgEX3+3UQYuYof8ASyYfia5d5PUZtkOFX4LEr4ZQpwQfhL6+ajeGK2aj4LL6jmg13Np7RK6XN
+//@game-like Wx5PeMu0ibj3Lineh8l2n0WnKlJl+TBng35AENr0JuMHC4d6sQRc3/hBYLmObiafAhKd1luu8M2HWm7rVQpE7ISWEHi/SMjSjrlv1r6sTCRpI1vH8ldDpJ5A
+//@game-like aj6OWn534PjF6nmDZ+zKDupqY4b4z033wyNYnE3RXCTt6HqpWvI0N/2iJFsyhAyZ4omVEhWCdnhDyEMt/vUbrp07D+w1OPfpO6AoCo42RAXeg92OfNAQl/3s
+//@game-like dNjGgGW3+zUu2+sarG0bmNQhFZNHaldq8C2e1ZqPRU6ZIFH7ydnnIK33L5pSrapdtiUSrIZSD8LbrlvkxXTNnqYqqJGKFV55nI9oxWAi/p4vLYH4LWuA7oo4
+//@game-like KkmUg29aI7XIYlOBA99LxfKvpOZSIIvyDyumHEm8Cv1PhVx5oe1un2955r+IYipE6lfOl9LVtudYqrR/E2qClPymapg9zPopLVowctxCaSud0dY+eZyZ2/IA
+//@game-like EbhCIgLahUTzlIawxm0MTybM2vcab7ob61+L2OkmPCDan2Vr3j+aHgn3mFJXN35ULn9+b3JEc9BDikXTq9UeTJ2m//qYAyL2fYbF6Xg+J0M05Tq/+XZhRbTF
+//@game-like Zc5OvYfVwF1kW4ErzSkocAuMlJxaISoKo8PcoeZ9xyb2f+BodvMpsCTU7SbcQUPPz0MrxmPrOi1xcIIiyZaNF7PGftqey17WfQ+M7g1arSuRTFjncvgbQaha
+//@game-like uf5DjiOu4ZuCUYz/EhpymVT4rnAMDpY0YPCPjDQZvQQq7uoGiiLx4moaya4QOvmFvmv6vwnXZCyz6xcUAXe6YbHBruGlxVBbnRQzAwrkxdmSNqRITkxIje3i
+//@game-like 8pdGSqbUsc0NFJUmFzBFCHP4lCgapdc7qs+8313JE1qj5wL5wr+XZ8Q6tV9opoU97Ue58NvzY6nAP/vBq30dBK075jWIsO8A4Km+cCDht02v8pDzouzdicJp
+//@game-like El21KXE3hg0/BKemQLgfTqkSfKHzhmaBktgsSUS4V5MhAk9Ee1Kf0ZJczF/3keUhVILtt1C2/f5Hho3JX5qg0XqyOF7IgaoofThDKc/o4Rtxnxl1VKCdV9Ty
+//@game-like erzgTzP5htQbJ3iM2sbOSVf+FfZHFGkkFIWqEGfA1XkKAQXgzF2DU//jMDubMyzdwSvbU8+uPBlHm8KsMHun/lnzOHHOW45LLH0fPGFofJURA3pS/Feh9POb
+//@game-like SfyvznGoP9DKQf/hhVJ84xzKnUVY1BDUaz+3RnKz3iS9NZZQnyqhx9H8LxVrUhPMUwYhEzTkJEFwV2Y2PAeW4BU8wAFzbPpEmakaZ0Bsh9jnUf4DMVmFBPd+
+//@game-like pwRhycoWJl+90ONMFu2scuYLQmx/W+LdToGIzK4GiXJV+sgVo6zy2bYSNpAXTqXPMKBa01scWLOtAnrU2s/CnI3oWBOJV67WsJjDhJ8D2FyN1FCVapM0cWsL
+//@game-like r+LeOI/0MDj71W+THlVibUo5gV/Ypydotmtslm9l2pWWosih/NXG6Sa+vJaxaH2kYQQ8HqSCxnEh0adUI46K6NQRAi/0jWGirYjkG4i8AsdO28jKSTy7DCly
+//@game-like E0dZ3aR8R8vCPiITcknyyGQLXgjOT/Cr+k9fuRUtZ3mrmGGxoxHmPjDxJOwUQ8ujm68KtLxuAklKG22Fxu1D0ZgKvblHSPrb8iYfXTOQpTvbazTSlx6434eM
+//@game-like H9GQ93XBwVThoqr1f2adbzq4XtweZU5QL7QsVMbKpuh0rYqcg9Ezu06V9koAlVw9gukO/Ijb078/JbA+5IMAbJiz+uG/6MYflQRkn/10r3ebTIKsgjeEjhDM
+//@game-like SBB1DuBWc8GbiBPXImfsp9Yr5UT3ssJRUZsAqg/XNNSp4Mt+GIWWdCq4d/OGvlSRwrWyTDefwidGknRNR0+ox8/cO4j04KJxsM5ehK0QMKdLIEXTATaM3vu9
+//@game-like FHkHQGS521p2vrf7zspFv4u3qvf8DaUNFRUj4X51qLHaMovSbjiUwskz5k8mhGtu/i5ImzbUp3REEU/AehfiSJ/64mjhcPh8EE+9MU4pgZlMiImR63Tkdy4b
+//@game-like QC5g2tovSb/1xauBJ/ToGc/UFiJK6SGVdMVO4HsYCwwTOAqog3lTfVJ+O8TxGk9fHu71LbG9yOx7RZiQTS25iGDi1o7kG6cOKZ7et1WBnaCS1pkbKRgfdJs1
+//@game-like UYu13Q5YCGkwOg198EI5K5Tqh2nhgEvVic3rOM1fH15vZWG/Uv5LfGUjz0KeInpXtF/H9AVXW3Ralk2pKCEBfG7IybwX/Im3gHmPx/mOOSMgL8MECT+XdORB
+//@game-like 0bALUE5xUtaz+RH7wFr/E8wFCmLzieN6Xc67YqDxpbK1nLTPcANPd6VoO6LvRE4dHBM4Lk46b2yBMzzRttS1jLU6Ar2ZpZ5ha8VXIHUzjK3WfNti7rHP3Gox
+//@game-like QjXj5CztAkg8YXu078+ZZF1GjHzLpThl9a08IqKH6OhqNMGDmNPkf4CP5Iphabj3sEEbGTtXuMfP2bUgVQw/WNHkckgNQFeXJrwAA6Rvu2Y0etu0tfw6pB6v
+//@game-like fWvtq9WFWsIxCUSYw/IiZj4dS4UirkR1IT49N0Z14u0VaWl5yWESXxa+WdAAbzdtRsqQBRURg4mBJ65W+av8vjRMabfJLMY8esWE23o2DhteNMoZuh29BDAW
+//@game-like jyrPgr2j/cJbE1z20AVi16hgJ3z2Na1a7SQU0h5ys5YzTTgxGY6F+OkFPoyT+hce38ApnCfW1FlZCUBG3SCRLDDtqPigzuoOgwrvK49fiTFpbrjMkJWtO1FV
+//@game-like qN/iedZRW7bHZ8soXxW3E7eA9Ea40oSbLtTmLA1UMoBnVmYGbKBAsyVIsc/A40RMZQN7jmJW3pugXEBzxatgDOwl54E+DUJ39AYO1IPGzrF0pgkwQlTT2q01
+//@game-like mOYGzRMzQuUwMHh1R2SiF4IPd84zkJYMmv1M2oYPeM09sRutC+kZMQtQiOrrIToSeK1iqtqa9ZrHzrhr65Jv1i+dwYC8fh84gMvFoQWlA2YE/xHJ3XmCUkpp
+//@game-like fisIKNxxd2Ywm1OAtlEJp1OIuz6nDOUrAWIVSEJX6lJyv8MhD7F+azbjB/4zLnROdAvDCcWOCUeHqU5RGIB/zdlhl6FaBJ3NIC+/RX4QPUDXdDwx78Cyrv2c
+//@game-like gQWwxu20LsaX7VY8aqF64SzTeNyg5o9F7pW3SUU7sK48Ry5ez7gS0nAUIyErc23d+5cgtXaEcHl1dAdm4Mj/YwATDs3RqJScojTF7J2gfyGe/ZS8aMsmIX1K
+//@game-like yn32OStgucPkg4Y7nr/gEqwn3HWCgwInLA2vf0d8X4pH06677frFdKi4F+qkDSqF886searNARtuhMQPkWBq6Qdnwfg5AM8EY3aIzrp0NPmCmg1PWcCaNE/O
+//@game-like oQmMtgnOswinz0mnkUxu3e2TTTK1ZVFrskWSWXD+yt2NMyOC1pvpDwng1/FWM6ZwHsy8O6eREfhw/I3hePCOXOvgpDiIlblme++UYMqPRBGlPAuE1t4/gwoK
+//@game-like eCussx6jCNMkAYKrdE7ghkll3adgrJoc9dX6LhLP6XI6fMNILFfISrmY+4FyvvVuwNmI/d+1L22gXl1rqnZ09AcDM9FDUC0AxNt1BiCZmRKDOrofD5JuwTks
+//@game-like dkF17NRjovY1yh7LsONi18ewUXKVWv5BQhyDSsBb+18ZS5oCrcXnPh8ckVr5y6bGUV9bQUsbWwOi6pfV5cMOyoWSoazem60/93lhr5pETJYeNhDkvaDt273D
+//@game-like rJ7oSRCbhIhXWIhkux5kTMA5UF7NiosQC9XEgv8Ti6lpptC3fAAdi24lOqQPWqhyfI/tO4sV5m6FQdKXVoWBhIMX0Fil3DKhiZc6lzgPjmRuEIGO3dfA6ZOB
+//@game-like 7gVMWPJDh33+MaKF5Nfu64fWVOsKo5LCZ8V7Vhu0pCleLtoUSF9vUCfc0pntGFPBIzC8NCEqs6+H4wXQPvF+YX2A68g/3MQ21WPR3ikp36fPhudVh5EH5ecB
+//@game-like sWtJJnRDipM4qUQHMOA+jnfFKAufTv3ThPWw1ihagqa8SDUn69Jgrdie7iRuxkeatLJNS8oMxi7dwqqS7zM+EooIVBtuMnGoSkkisS17HlV23bFPg2rdURir
+//@game-like +uvkHdpnqd8lzVH+kVkye2y/Vk4wfJ1XsqYd1o6VGtljSoN/Wwkdnofi0g8ESYFHaWljjnwt8AKzeDEOe0HDkUWFXi01ra/Mcs4Y5wSQl6KeCmCeR8Xu8APu
+//@game-like VL7wDGhduE4YVNBVYhVdCc2C89JPbVeRCHJrWaqGivj47wMZY1LNbfSuMjGKcduS2bKv8QBK0Z9kEop8/1WnTIGDr6dnPzhZT0nGJS8sg47fAxtsGtdueLef
+//@game-like iG6LKDQ8qhT6haxzfFxYBMonhaxGBIb/P6hABKofFWnN8uzgEXlq/pRHsrdyD4byes+oKP8JWZQMCOUZ7+kRI/BjL2i1eoqmz2HNG05Ip4vpEjCWiRKLgSeN
+//@game-like rBoSSoxYdwkamg3C69xFI7TsY1yFnL+GsyijbCWPaUWCOPNh6C28Ths0M+1nXTuW4oUmuQZgkUexyVUZFQ0LwIU+P/rz3zUHqFu/tmBTr/h49xqjqyGjob0F
+//@game-like qg4Bl9HWNHj8+pyya1R2OsNrZsdg3jdL4bw+F4lcRP9yi1TjuRqHJxFet/dvliodt0/KUS/DH4Fqis7W/vxVIu4abOTdrIkcErKw2vkYXw/vw/UCXSlZXjJE
+//@game-like gJLne7ZcULcZo0F94e4gXoOjhSPA33BzSzJbCHRHOt9Iz6bzPTkSBKOFLIiWTV+XA7asLyb5AaPxvjBDoL3SXXxs2HOkMaMiLOIVFZoEGP7IKO/2RewyMLOa
+//@game-like UQefYxiFBc4BaUWChhJj0JRIdeHuFuAfl/etTgNc+KYr9iLD+pOkY0N6PRAuJ/xred7I/gHUnL8V1X8qtHrv+mT5hQhhEteLRPhc0VVKkp8Pg6W0OHMbBaOg
+//@game-like rtvee1DQ919bdyQHNxbRJBUUnzVt6gtilGrMOidsJBkLYIW/mx6Y2ayJxwaQT3ygfXdWRT+AH0xxss8TW59rGnPEsWQwDIlET3Vz+5/3RAodbAL9hMRhz6Un
+//@game-like D+nJ93ymFaQaIqKRcU3mJpTezo3ye4b7ccoQyf17QOiLgH9JrP1TyVO9OVgUbKd2Yi7scXyjZp/ITaDJ1Nnd33YNkMW/yB8ID6zcIMgexsNxvMZGOZPUmdiM
+//@game-like 3nx63x3CDja0e4Z3YR76a/lgGKHu0YTyDV3bYYLd0o9lAvxMsbijyirnApwMpzqOkkuzUAKq66jsL+RiWZ5UzoLnCX2r4viwXmBFS2OWmTvOX4iWuB85cbnE
+//@game-like MHXilJFJPzChNQecr3RxsLZqGRbHGquDgz3NOSi4hDOsTIVF8K+Bp0FkqqaSoCE3xU9rp8VaLN9s43sPID5HpG/hbNkE2mFM6jSXqlNF6XU9vGVDMOgSoQvn
+//@game-like XbpSVl8Fwew1hRCPQjXOLYdy1QAfjH4LKv4JX3KfgeQYWgPxKsfGLc8wYDGAsE1b3sLxLC27J/uTiznMr2OQY5NcOacN2m5GWkAifPdNiiwixS870ywMjR+h
+//@game-like oPA9y6WzwfDMON6kEK9uzccn55lJxHFPao3PpwRmyL9AV/IIu7BoM3dZ88bwuC4WPk/LZAnECBSsPK+vol+bJlcHpnF4kFgN3zZUy4599XfZXkFFSjmlmU70
+//@game-like N4sD4YmbR6U23rFbIQcmAx40XuKgSFtxoHeWVfm63jjuz6IRXnlVKsI7Hi+6E0/hTlPiVbfpw0PYg8atc6BMi/OvippafOPMai9EB0H7Ese9qZ18BGgW/7XX
+//@game-like HNTW67GlmdVsFkZTs2Wwg0RqQpapR+MxOd2QnIsm3619tbTFFLZtyaEaePknRXp4rsx729+D3wYIfuhcglh8zEXqCJFTldBUG73/+A5b7/Whj102NosehThZ
+//@game-like LKbH7C5tvoURv/XjaqPSy6+4ixfA9JK3roPId9fJwsMchaK1s6OAXcGR+FA4Kme842lsOpk7wVmHWqvaJ3AUv4D8jMLW86RrN0vJgA74uM8UXvgBGbpMETnm
+//@game-like 9d4AzO88VdJyKgHxJD3VoVPwpQsiKTBFjv2tGB1peLX5w76cxnb06UY0OdgXeOWiYBps4PfxfxIGeF3xoYUzpI4cunLRFTXY3G5vRzjA15rRNtBCBA8uRhju
+//@game-like 8/xsLL2vhGQ9Yuxo8KKH3vZKJuBK7XcAPzFYxnneSkgOP9rWOI7V/EyCHqSdVKgyUs9mshaZkwy/EtrnefMYtrNNVTEgvjhTTO/9ZqY5hFHsZUJ3JHIbgSI5
+//@game-like ad1AKy/9ZUk2tENIE5lOWhlTVrHPplGplC2TTewMkEgOOjYFfH/m6m2UsOYvfy1Qql7pbiA+oyesqoAqRZhTX0d0Tw2CroFmPdxKC/ZGR+LIf8T9sXlVJXz9
+//@game-like t/koO0osPXez9rPq0Oc5c2V+UPqmo09dGxth962zLdVxVe/IaLwd0C54twO/OVrn8LwBMfX2U+VrIb/axY8jIL/+AHx1HcF2DrAsnw3zV785fLbPE6DQi4MZ
+//@game-like 8s80PbLuQadoXIEjQpSDyQiXKCQrv0tLJdpVcSSC0U57KNuYWFL9XC58vlrFdxuxkPK3Ib9ogP9GA5Jk5K2GfgNe5tXySxxK794NKfnNjOwaNHZso9jM1YoP
+//@game-like UvRaxCchhO++iIiv2Rr3W2HITe5X46TVzAXHky7S48RA+kkFbHXiFrfkvf1RlD90sykquBh8bnRAX+z8GB3L66n9h2btmS8D5c9wi8mMH3E2P09vxaQKXVcv
+//@game-like DMUVnSxvvLwY8xBOAf74bVyCu5jWruW42gWDHyt/asJyVlvxkEZCOCB5ks1r3PtxSIsFpKJlOc8t+6uO6KIVUNLaTHpAFbsuSnwEKEQva/LYc3KJ1Mt7MpFG
+//@game-like q2oubk0dKBOkpNzOs/RzhYbTDF30uMwXKIbMS3Cgtl7UCFMNlnKibgZHnm14Mv1pzkw3ZOYqyB3cgt6cravAP6y5HqYG8DBG4gHNC0XdaXEsyvM3bmz9qoTR
+//@game-like q4q7u2jAjKKPJSv/nOi+O88XNudzNqzzLyiixZxnntE8+A12mds0x6GMGGjUg4RfVql5VcQmGVorVDUGeR9ZdWhM9P5KJqb6++SnlJDIgt/i0NUf+VsAeDHq
+//@game-like pficOoBN17XVo2/szfqu+sG6UMYfPiddqSy5a6pWxSQwBSJu+R9VgfwVT0aGm9TBSIMgmLLWSDgbfy9jizlPwAkBk8ALTOSCrKVmCNLu80+L7HkuEjTdOrfh
+//@game-like S5JIoG+ufqC/1hqEMM5G8xc6Q6sg21WulN6x1dxnryl0NvSmlq9R6m/bVMkw2fNHBdvpr2gp1zu9fkPJaG43jgswyGP81XXxzwkEqtod9xcwYu6zYc3p+09p
+//@game-like zcdCHDA9aBDBBBmTprW/BqknlwSOcb18ej0tmkwMeeeF3Z+keLKvl/Qf3IBryhWzFK3+N/zqSa6sh66YKx3q+7IXkMMNWqpVJkbP3eLgFbyhC7JdKga6nC3A
+//@game-like UH+3kaUSoqajBqHDWSYjKrRA77Po0q2tGeqxiWqpMwjUde98LNu32/Hqw3zitexCl6MwMwYmPuykf0Ix3VIaabp6JiTwp6+KH3Lz5tjsCO5AUr8uWX38OfEZ
+//@game-like r+kLLxCPfvIQkGEx5Ju1LNxYn8B02MBLkeL54UZsvK2V0s/ExP/PU2yryfy6h3boZrCUq9iFh6PoLOczpcZcZzVJRsFUDAqHonpZJiY0N39wieIAF2oSyby6
+//@game-like eZCawtNPtGtK9kT9yCK1r0yTToVKyghh51i4K2a5J+lhsPwUu7LE879NwDboHUv+Tn0uN//BqAa19c2NI/tQOvUfbURmKRT1S64S7mHuz/RtAlL8objNfV4g
+//@game-like LCDooCo5b7wgotUFUMIglOCn5j8XUI2cyEk5T5gWb1DzxrMyJysmh3MBAnu4C6n3iadr0ebjepa4GRS3qz3FsrIeDF8LNU6Y21yiEvIFnKPlBSlfrP+0+YzC
+//@game-like C90hJ7M92/U9cocqtRywrYNfUZo1kU532r5dJv03iQvom+lSHLSoet8FGR3SkKR0ok9NKZSK9EK5TF1N7bNuBKVvtYtisofysDfDH67h3XaT6mAj0+nUaQyF
+//@game-like M1lxtoMXyCDAHhZOS2U2C3JxOSIoBKPonOX2jc+YkZ77+AyD1elcm9eC1MSzilkweVyX6YYFFb8oSPJBzsxMtCdZXwG7sS4i/E/84dC1p0CHem0lVGoK6rUx
+//@game-like yd67tiTq++eRrwxdmEDaOe2jeDKmEJymX/DtrO+yBfgIJmwgvMgLlZar3xy6o+dBZ+uvHNJoeGlWXOphw9vdNLTi8JqIiWdbnziTdvHUc64z0Q0rwVNLFu5x
+//@game-like jQ+QO7mXFM/HHacmaest1Z47t468YfmEYFHNo/OwKtwWda7Ycp0h0sQvcQ9spL2pgIZ3c+vkgf31qHSODW3B/v6p1WYIJlDdAOm8hx36odboIox2wgKrpV54
+//@game-like TnS6pWeEAkjuti/ECVNpZdzB41tyPbRB3bzbkneiuunlPDW1vKlYk7wOKh16UCdbaK0msy6IAPFDRpIVsnjuvRlnzBYhZ0KixdZRp5Qfs2GF16Fv/HzPtQp2
+//@game-like o36u0PdT5A1z6Vb+SD/kgT66KQZnWna6kEN87WyzputiNoAkVXq4MxQCbb0L/llDdfCZP2RFb+3jSYnn5Krwl8pSiHzE2d+sKmztAw6cg7vgWYZ4OXWsITOE
+//@game-like 23VtBTjvBYzNL5AigDE7ykDAGPUjA0/+GjYqjrnCDYqd/f9ccwYRVZ+L/hUWhMYcfZ46ZjSd9Lv2cw+Fb0jGXbcxANUiibX5EQ1GeEAdwmJH1PSctsSjIjVE
+//@game-like u9rJQywxJGkiXc80oJNFrqNA7WHAQezvPqVqq1WXYoIkHR875ZLu0ZYXpStQDoOyibejP0N8rgVP3jU8M0FxqA64gtgSL24PQGPCQxHOc7X6PbZ367mHu3SV
+//@game-like FXA9IHdlxKS73F5rpthT2L2hPAIQM1hwS1kjqZNCYZOveNmplq8W6wqAJwvlv+Jdp31N/XgfBHH/i3oKweoudqjhiL9lB31QnkL4m/awAUeJ/4q7jQWyVZph
+//@game-like QEhZjVzWOv3pEKg2oVf9BCuzgAJ0kd1IxZ2FwQa/84Ir6oU6ih8yYEOy+rRHYk43xMNb6Ckw1CotJwdx4caN1d8s16EK4V/IDLGioqN2YdyVLWBzzSvJvYS/
+//@game-like qu4GkMeLCDrj6nRGl3FuxPpkq7LbK/kc6SF0rhLYtFMliRCe0sZyZE9MFJoqbQKCLIg1pfEiP24dW2NgO21zpTJYDvb7fkvtnglrqk7YjF2omXRg+iC98sTu
+//@game-like Y9wv3ifWnh5piE2LSIZM+daA+Z/mdwfuuOO9adYOD2mQzPkc//zrcKjdGXZRqv/LVthmZmKnCQvyfzRZ90NpNkH8VmsF7GodBC6wVnAXL2F2YD9INGj/jY6Z
+//@game-like LgEnaDCOzVyTdFzTUW1f5C9agiiX2aQOyHCHP2WBg9Mbyv/UEphz1Ux0I6GktGDTno/Ot4L2j5DgOidmneB1LfugEGhncxk83sPhWM1SF58OMDjuO/vEUWKG
+//@game-like Yg30vkc5nSzspf1eNM3rviK+MxGtWjkhJYKfv+irY2CrL7gPLvpSgfYmOsZ7uuQi6y27ZxdcehFArKLw25147ouf2NnRcdLmd4HeIlt0VRwDIrEAe1z7jHrj
+//@game-like eIUG+Oqtv/F4d7TacC75Bp3ktNOfOou/p9h4xasKmXym5iOU0Y+5vR5IaLR0/dRvG8irSO3YGUqq+O+c4P+rZU4Me4619pQ5TJtF6Pti5WnRvG1bMzsnLp80
+//@game-like CeFN9JuhiXeH+JnwJtV3ifSRkrGU3eFZZqDzL3BywwsPmhBO0nURBWi0AnFk+f9P3+jWoHswpioL0CXnKfv2R60hHMBFj4Ln8uZpoyc6bmGruUGJ1UZxKI3e
+//@game-like 2rJUMWi6dAPjNLB9RyXPgiVsjFms2X04eyzyBCxlrrZFzdtd5t/0P38qMGquIIbI/EB1BLa5iVnfGN5Pg53XVT0et1Sg3LAzbBY4mKXxnhdMb6vc/EpZMKNF
+//@game-like fmPZv9TIuIRoNWWUVEFjOuKUqSEIoO+Fik7mjQr68nmYdHhBIb1Cz1XNguwEP+Lsn1vLcdZlDF3bAEwLqQyq9ZNDld1YTCogZf1a62ZnuFttfq3wZGgRufOl
+//@game-like na4AuHrE6IaUNVMLkhxwTO2HpwprhpDw4DSzwzzZp8jAmIw3TXQcWynA2Yn3aN6y8+6iELCMhHl3HOALIdMzUo5Pwjm1RBk7149sY7ZdUgrRXM6/oyWkoPU9
+//@game-like IfVaBESPKJTvyHFGOJ8SosE+O3N3cn9b0wvgcQ8co+mZyHbNZbRgb2GRAABsJG/ABLKh/A1HY0G3qtPqfQPQupWggkIdZSm2EJKq61VFgLJSbEQyTDLbfN2a
+//@game-like Umqm7MgDkkrB1FU5GX3zx/xAvRNaY/vZnYfBmLDg0LMHJ2GHW0eamICKQXAtB1gt5KP2J9wCK5m8v3SaObM8dwVEOi1rmqoK/UpNekPD7q4GT1WSD7tq5KWI
+//@game-like cfOD+aEBRpamyXVmKYeGTMgh0y45WG+2y54snbDuQ4rffPAMH4/IIXX3ISeFlNi3vbws/cpzrH06EeIeIHX3ymjbX52RCCgog6hOWOOk2dnmrtMxnvGoJXML
+//@game-like VWvZeqZ/uidPgXGDEtoago4QWBZT41dfHyO45N0zqOxz2/igVU6eYdIk6Xlyo1cMhEBjBKKyqewewVZaqhLhf4ySDxNChxrjmMiYqd4w9z8XEmkGYGyautRp
+//@game-like hC7Xhcqd/rmcENlizVxSHOZxFfeXltCS6t+fNUseCWyq95Vg8h6ic7K8Ysy2NE+ObgxFidCSXU7X3Z2J3lAujpKiOe0HN7LzMc5lkb21E6h4iVTUK4vc9D/I
+//@game-like u7IZRzCft8yQLCVXCwPs9E22Uyu0FXYlH58zNCdd9SE9BZv1SKGI5xVz0LdHIyXrXmyLM5vlZ/2kYD1ztdobucW5ikMXJ5AUhvC9KJWxFOufGFX/LAxMPEEz
+//@game-like bfsUM3RNtJoGwvhENO+wTdbXUpctXf9s7x+toOO7rFzBzna5XleN2tVhHL6SRBHZQ20XyKtUnQC1rEAqefhYLnSidR0lmpNq2TY3f+pXhsHmeodWdMs+IUzs
+//@game-like ACVAScBmdQLgK5YB3ZOYCGPcqemH2CVvwQYsg7tItFPztXJFxvtUfUluYZYX8vpqADrRmz+gLwhcaYmmHQxx9XUh0dcOTkoRF7H1zrtJH28fpeS/zesXICpa
+//@game-like AAbkJs3woS0d58gRKX6mGvVQs7Sso26aclF9LLWykFF4/SfgRMrqCwOEC8T2M1RiNV8YhSxJuL3MX+E2TzM/ep5ItyHBqXHOTVWg7+8okFGUajQLa7uJXZzU
+//@game-like Q+b49U5oKcj0Hey+MnmZ73K4Gff+DIEzJ4qS6wVmwI5BrW9epjp2Sxe0BouD4BsMANjm0mptEw70VeCB04gCFrO0r5Cc/UGsFBlxo2pRMYk3vpuuRSZ+fGW8
+//@game-like L3yWYMrmX9Wh3UfeeNSnYKAFWaVw1J4tDe5uipRHAbBrGai6GFd2WV91DSc+7a6HMYGTHomMeoAej8Td9I/AaCyAa1mWrwyCNWtHpPW2nXfNwFJPbhyP5sIs
+//@game-like w6bQocYr2Trowi9MoN1LQlFesVnmS1riEKg3lNfiVVTi3BCJwN/4MzCKoParW/3YkPS/nJFgVL4GmZ7cWQOxCc8zie0wAg9/TkEzhnu8xcEUJQt4sbHuq2tu
+//@game-like vBsPZE+bEXr+C9vBEE6lsHZoixsj5dpMOzXu/wR34bHKc5pI8iDHr2iFcbZBB7GAuZcy72u6z6pU/c8ly+aimLfX3U6lmT9YPA7ZFosB7i7D5TbrTZ7+eRip
+//@game-like zKp2d5AFghVJe3NywtGmWJ+AnzfDVuxEuWibn8XIUJuUQ88mIwWWEcEmlvhp2A/2qjgBVuXAuKI0lcq1tJS1SS+Di9SMHqsQUty1YKYvLFh7WQeFgJdVNYUR
+//@game-like MU0GpRvaQ+1AZF/da9XT30sVjIPCExnIZtzLm2mFp43elHmcmeDhaAu114bZphy5gPdFHNqWgo2fAgB3edO2UegVF27RGyl/7OsUY59ugiyJwM03ljOh2Ugg
+//@game-like r7yXM1G7dYbCJt9d6re+G0u90GnEAbHPxhv7iHkpxSPYDxiOW67TSzkL5PIgOc9mhFFDqiECfKyaaEHB2B4VnQf6akPctpr0Cz54lK1ltRKmHrFpOQZpJrvW
+//@game-like UmeIDuoGc+SsZiY9H2WoSx8C4TLLAkrK2ibWPh+1N2GcSBVLBsKUkgLCIxJC0rE51GmQnSj0+U/t9LbrYT598w2qbldYPxZWH2uI/lRdgpktldBjCqxAn5kC
+//@game-like aW9yO/a3TcJsIwo5BIaP9ONtEoWmjvtXT/DbHurDvftgvtYE+MrDZaRaNp5Nxp1GCR7PxghNHc+/XW7/R1hLEUaSbG1UFt7tWET0IBv4wpsfoXkPuGn0JsjP
+//@game-like h1D/Of3iu1VsS+mcEPz4ZhIPWc4xe6eW49QEYu7A9QljwJpmcXowSTbjLJZhCmWlHLba3PbMf/K+uImbMWPEHGUsMtA9lgxnitE3uUUF3UV/ZR0sVWH0HION
+//@game-like 6dYhr/hU3xX/KvIKdX+gnmYeHcmNlFTgNjm7Tdb4WXbnvju2L2nUbuDAgNalAcLLca5Q7Ua3mHMXtEuFxU/3P3ChpBmiLNpIHXq74Xaoa81DbtqhtQ5vvjvM
+//@game-like MZZcTOAGv03FgtvlflCcNT5pJ8UAdEuireDxSQzYWVukCSsHt7kJPO3VglK6SgEEmqb/PkzA0B497f2UrCovii/WrzelZ4NrMr7BnXsdblKQ1JTxPkCz9eT7
+//@game-like 32o5DSxXLViOxUtnh+/DD6vEoowOhEGWROPtWgfn+15f/bHE6YU4FChvZjWAgr+WjnXLzk4amkpQ8XH6VgsWi/ZT/FcsTfJqM+kY6yoLYwoD/ourT5oN5cad
+//@game-like II0StFwKXUJryrT5Uh73TZiYRDpRS2Mf3ow28666GrMolhuGaiQleBJwiKmdmTWu0ySTl5Z6q5bofbIH3bLlAv6H7VVKdn+2ykkX8qtB9kOG1jG+TclBkXcH
+//@game-like bnaeAD27A5guxJ80W7tZqOnwSXY+EePJJz6PaQHEIgH4ZpQsVjOw9FEgvruDC33UEKVLJspjNwMy9vz7ywx81XdbYr44fZptIg5Bapow39ks4H9Dg0g3nijD
+//@game-like 28mlnhZ40xqZ40b7QYpnalA8LQ+BFtG49CWIqXNObXkVuCXKnvBGtLdXHziDh2Kl26gX9Cmp+7bYuyz5P8sMDY/zVUA7RGdCIRAmSUkooiFZfAr2lowUWumF
+//@game-like HSS6fTkI+I+jrTrt9xsDtAJSa0FL6GYAws0oEjPXrJYGBVTv1h5yOEUN3/1gFoMAjEboTcUaGVJBxF9nO1bHEKCoe1/ovct0NQnfhJIth/o8gjh9KpBgY8A2
+//@game-like g6Ln+h85TrwDNjBNEjn0x4Tnxe1a2FvrbQX4rKcRTHEij8GUrTnXPATxVOzxjHy7RFPS5gBQgv7P/iyuSpzuW5VB/HcrAttwKj4bIfuFz+MYZOfyxY8ygg6G
+//@game-like X4CmjoqVuKyhAIBuDESYYsOdyZEZM5R8LaKggi3jPC2nlGyGhGYKs/e0y5pocihojdQNEuxtamONUutUpYnTxcnDYTz3w6GoowRUu1ghd+aGRIJe8IhJtvHF
+//@game-like taY6Twx+tjl8IJR63giQpR27H6yuQkGsNIFYuRD5AIx0g8Xk0qh/MqoBb+drzvcTpQPmPzmKOzuX1Z5bJ39PxAvsEmGX/16iF1qGQm0xXvWexRYFMhRAj73u
+//@game-like YzR+rtfjmDGqbc+gEbQd5u1iKNS7DKY7gvzdlz932wrQ5xU7CLY9nNa8UTlCavnJsm08XbeWv9tAyWIgexOyi4pa417BfCRiJ7hDMGLBxqwGwFkqzUl04+y4
+//@game-like +9A1vUsEgE+Ji1oh9Dil6EG2rF634OoWFovCSVxaCLH/dJXwdgo0YfDsx1gsVIjcXPONxPtolVrGQJ/j4SeNettwd7DIYst5fQcWf6V6gCB3BsedgJ/iuLze
+//@game-like KG09Te1XCI2kBmF745oXLOUPVS3EPJR2VRcic/h2l6lqIE05MNshqxB5eAH35Sz4jPLyKgNFBPQeS/ZYsQ26U+7yxLPkY6UhLuHGXYy3VcBNRQ3//tK0BpCM
+//@game-like LIrUc7Z+zln8RHuwbwgqHP3kr9twY5llwDfw/fS0QIq7WK0oEU5GPjEd4LFzsLSo6sAL3zHT3DCD01QVTZWHB0DaUzNu0aLbG2E9yjO01iJKt6G9EbM4GCdn
+//@game-like uaQn0TMnSyYldUPkKX0CkmxMYRFwyVuvAj5T54UC1hZU40JMClG8fcb4KTT03rF6KD5llZgbzntkUQL8Nal3PFLEToyLOZc9xW9LpkIx40nq6hyX5FlOKNpF
+//@game-like MpQSnDGs/144N981BIhPXcFkBYG+NXVPfUJV8PTAmK1WUahsO+fkeVSC4G6j1mB6Iya59aglQUVOWumELY//5h9QD8JwDdAuDiZOViB1OqDH9ByEz8hJvFeR
+//@game-like Yf6id1IqEACLkedysTmFbq0vuiEADHi+xG6Z0kuJcJDoPvUB8CNpr//pv6CFzd6HU4B3xdvmplyFlNqA1pPvBoAWijTuTHPkckB98m4AgXcM5bf6+cLMXFZd
+//@game-like CdjJ8+cJi8cf/zvavWDtuChdcdvZ4pnzIGCeM/FDxUfK7JeGTV6hMPRT5eF2iH5+EIyf6zT6yFEr3kyeKEIKiC8xhHoM6AYr/Nnk5wGjlRiRrdmYMH6utNVa
+//@game-like AlLGknR9U7PrIosHO7PxCKV8wgJ0nIfllwT/YLKrW1TTUIxk9npuadBhoa7VNPD0V/WK9MS4uu6Y2UdcgMXCnXo0oHFrqz6mBoOz97B0af/ITnWqfbgSE/ZI
+//@game-like dxyrbvunOObtQDTJCs3Nl6XgLCmgXrB5GAvm5KVaSN56/CMz2TNRqEmZZ1r8EfT3hHu3e1K6Yj8+iwaeO/M5hKxJd+GqqA0reYHAp8rtXS1gkzqcVMoSIOSj
+//@game-like GUt28HDxf/FxFjETXtZOT5sN3kzDbqEE5ByHimPW9610S7Gg4qCu025177i0LRoWQ2WWxvw0DhhAKBoy2CZ/DAVAP+fU2UdNz0rUs9Pch3hsnK4Pcq2S3HBb
+//@game-like WZik8TTsXK15/7/vW5iejYlD7apoA6JFZpINK+pggmfcGRHu6wUsJlyLbKwNaboMOcum8kMzwhHQxkjjymp2FXaoQqZdApQmIbjoK1G6mHZfXVsBzCdoQhKy
+//@game-like 6S6ZvNVWoEM/aUfgqp70LmAmu3NGHG1aCaH9sXpM6gaRVJcbL3A3KsS87jx5Ar6i8v5dSEaPmMTEII5wAQxlebwAsKCTm+Twd33GjiL+FfLG6/it7x4hzshB
+//@game-like rEeY3TS8byRpZRwwmNSSVsWbuEsXAHSAuuIShfJ7brm+l6pGMCO/lpqHWULUd7/LmgqajS+ksBXzzD+3vcBs+sICLjpkW5o76oJ93fl49ThrP0RSC8xsu2Hm
+//@game-like 8vBdIty84fH27OD/olbLhaE7uNgSU0yuxD1v63UekOx8bXvdABG/cwW5VycTirHwJguP/Jt/ASKEl+ilgBTWBsE09d/mhJHcwsv6V8q2S8SAm+sSADsVRNs9
+//@game-like IrGXLvkfKcGTx/8MyqnAgotaKJlcelJLSktsS267MPZ7G6j+IaD6EFlYfyh0U3kn+lFRziFynTgXHAmLB7TPi+PqF/dY536uCyvdt157E1cuAaylmEY5fSCX
+//@game-like O7NsJVZ+mnwbylydlzWf/FnhmHOUjjHC4kGToNCIQpTFfKwLA83K4h+s2FS2z+0P3vvM9eLwRnlXpjAlc4PrhUvXQlUZNsNvHva0oSi6UCml1beW2c9fAdb3
+//@game-like xi/g+s4eHmqhmTxN9uFJGUb3/hn9lHVJ/Y67Nc3ZnHLHdbvLNgXmuixsc/mk7RGC+bkWR+USkPw5Cs+LEJ1QKgsgSlpOIHopGRdVX9cES2SXwLEH6QHoz3KX
+//@game-like VetI7Uh/F4eCFswYv+9KKUmXQLYfXIIU9mYelK9PzSrInPL3JUgJCkFLSf3qbbqCh/9b8+HscmxdM5t8smzirVDZbC/ArPH8J7LfxHfQ4NMkwnQJfMgUwSmY
+//@game-like ab2paPIDxYMhF/Aj2paBcKAjGx3lj3FY1H0PMe0rCK3F0/O2BQ3JjAZlnXg1PWOt/g5i7EEz/c1KfT4tu0oUg39L0JhExtJAa11aUAwdf8vU7Jx2SRd05Gvi
+//@game-like Lu4ZSyz5LlBBreHePYhJQSHyeWA3Nj7mP/UJXwBovNHQeuwhviendWFmoFT2mFO/ptv5Hb0bXXrAXQNqKggKMrVdvXdB0GGHdF8dCjcbpwzqlOp2Mr2iZXlV
+//@game-like uPLGIRP6MgigF0Li8HLW6UyUYoEvtY0jJU3RcYduaP5g5CQOo8gkCCoj7mwMWO8ARcMhJ8756gE8nGlFo71SRpJRPdetmCg9IjehPbzAcbzGx1U0nDZYwjqJ
+//@game-like 2i73O0axOuO61l6aX/FIuvk8W8Ouxq3fXpxoNlCa6/GnMwYcJDH5Y1JbPvuGCAHINmGeuQ0wvE9QcaOSS5u63LMzSB1PYJ4TF+ibQZNPd9A3XtYnJWpZBt5J
+//@game-like AF8jf4UxrummcVErwbhmE6dF3nPdb1WtCZmzIoFHYhFxLW9sbVLXnmKgs5po3gg/zXQ/40zyXFrkTpZRtZ/y3fY+vv4VwfjK+mRUzU9Fa2zF+TzNPox3GEGH
+//@game-like XwFzyabR7VT5gB5sVeDZnsJQk+gLo46Yfw9MlsdSdfZfi2EFTRUEoH4rnxNv3nIHVRGmxKsN79nLAl30mAD7D054fL9hUTsrHS3zPnMyHDlG9tXHyFOCMnc7
+//@game-like jWeP7pj8SIhK0Hqw0zHlINS45ngqmyhalUeIGVZJG/CzJC67xZvDaTgVzYX/xrtuVOWxI9BJ01muOhKpVT9qjeSMsckKk8VilvNd+MjJXhZjm9ZotwE4YZZo
+//@game-like pF7HnD7VMJtlm/1XJb3T6OzRqjWEM1fVIlSTkzUzbFMScY4KMCCxByds0N5je+VjKQVq7BL9K+TpZl9B9qH3LllUzdjAIJzRxtVX6/sVkXx2/FKyTYVLiicC
+//@game-like u3ofoi3Zc4RVO+8Tj71rZD/VM8AEgprVIJCrfBGalq7pirRzkfTBYE/Nqpf/vwqMn3CmsdXB1sNPIhlyNy9qMXvRaFJYf5Hbyg09zKjSNkJNCOWBDFRlsujm
+//@game-like 5qWwYKmn+VGjaT34YtJbn/m1p9e4jdzHB+CVN7Yz8kEgkbRp8gzSjTo2S/k2QC0gkPwjf+01mJUkX6M1lOgoimoOU4BIElbyq66Jvld3q86WkURcJM4RkaId
+//@game-like 9hq3OA86Gzd3sbqXem5zCVcY0w9K/3gJVjpzWvxQdniXNu62C/dd/t18/9PKvhrX3CSYRWGBspAer67aoa9zw8/CkGONY2Qd4sUt6BZPIO+HHzH4DYM6C2su
+//@game-like EyBj2Wy4dxDkOX/IL0sEaN9/DWsAJ4awGYoI5eD8EaMyF4Pet/FpA17oNBbvHKID04f5vuAJCzY5bsOpPmBO9JIQquM7dkNFp9k9l9jrexMcDMQ/2Y4lyi9f
+//@game-like Ye1Ei3+UBTnCFuygKlRlcdCSZKTqmaa4szVB0vxb4XA6Hi5fuBJk9NVjRCY7oAgoGMgb/34YZd/WYvbXLcGMwZrEq2KK9VRi2gBpzbJiqRbImnEmUDEWZwDd
+//@game-like TiMd26EsZr+r7/LGLyPGuEEuam+dTRbdtg1zgVS9HPA0Y5PG/BVtqcqGJ4rAuK3lOs0hXuu3LmzbRL9md2SwR2hfVNKlIJocQHBo+D0kFdc7wO9xj0ZZp1C0
+//@game-like kUGI1r+sht2uubVlXb/P4vOXZqx945hjDLCdLE1on+axP8XUDAI0P79KCrw1pKYjUZzE47mBiCXVC2P7zXjptsaYDbiN4Ja0JXewBex1lPO3PeorHmLx6KC/
+//@game-like S/DB/jYudiDM4xGtxNkpsvELXP8Vfx5ksxbuvJT92Qi2OIUWz6DFVnaXSqiFjkOlbzbAQLBzJjaNaJIpn4D0DZRMkkER0DY7mEbOvOyETyNSEkyP+Wr/8mER
+//@game-like oiRJqo3WEjzD1GTT/yUcPPkjZBCNBVoaddnKsa6vMY3oi0Duc43c6A38tDlXlOI/PHCQRMLNdvRuDmRSuFJCOELtTYVdppU4oljjMTr8IpBsweAe+no9+FMA
+//@game-like Na4umqzYkotXzshCpGi7WocDDvGP9e3WJ3T+xn/uLOGw2ilPrZxpAm98njJhYQ5bjlQvnevagvrrqX6oj3Lkfs7HDNQ5uaz/TWD2uySXJDFuh1hwAOh7weZ/
+//@game-like yj//p0Epkkwq60MHgvm1l30nDETyartm4TOmd6gLhY7KKgsuoBOOZXTz/8Wz9l8kYCVvC23bLGVc9F9Zl6RMbqXlaYtxsU84Eo/Eusj3AXz+7E+XpD6DQrlw
+//@game-like o4th5/OkhnOdtbSaL6JCLg/hZ6b40uThXr2Qnx27SRbGfyxEBFd2YG1oUCav0gRHZUnuqO7VaWO8IEqOp/wUg81O1LRY1rtqxQWP3+SImuStJxRaEz+IDGcb
+//@game-like le7bx5je+MsxbgoI0o0B/GYw7w1Jo9rA5expSGVSpVGQtQQQqqTItkn4sGcbrQiI0LyjeBXUJLFxZiaN3qSf/jM9Shjyfl7K79DYH6QcTV3HrcY59DRt61/t
+//@game-like BJnz0RuTdaeegABiVxEGEeGZuhO75N4HK1B8sXxIBDEMKqqa3dcjnN94kKdkGqzIyokj9Na1Sd+a4K4Z/qLvastGuH0uxwit+4Cyba3PYKgUHslM4B4o4uIh
+//@game-like 0YiUhD6kzqZbrl3UvjgS/1iWeDqRJdlyI+Akuymj67RIYHJgB8I4eWX+kzduW95ITfaEzRiXZJAVUoHXZcwpfcoliH12apXAmBbXeLqAnQqSu3y3ADhXUR9E
+//@game-like WLXVOh6OXLOeDbjdhvWCPG0PY4iAapIggtnVYhm17qS9Xgge8lIZA6fbwMrKB+SM9fjpAuARP78x8nkzPZy/zKibhwrKIJAog4EbqAmF+U61OrsZGp4yCAhF
+//@game-like rdCcZqjf5yZ00/NWG59AsxYzE8z57/qiVnvvfKCy7F2KPWSZxpEleGYRUsHu3qaWNGoxdG5NhDsarw/NPx85IPVuZZvw3p8mFWvl9swvuSSbjOhQEBaXRj8k
+//@game-like WiK31jN+hcGKPp7qBCNcYACpT9Fg77GVzrPxPo0hTR/WmP0V2WDbBz1ORluBs7jnaKQXQ89SCC45koHZPth2AZokpugNpnEiNSDKU6rPo6FVQw+GPswI4nAM
+//@game-like MH8BMJmdGFQ5XZZ7cPU5UyN/iWZe4Y+uS10prbtXSH0Ar1beVVTgS4E6TGoQRx6FD0nMH/EKf2pZUiLKlu1fvZuontXLOGLVrmf/CRDzzCGRJ2EFh0vhlz3j
+//@game-like bzHzdDTlDxSAiNUW1NM7CONYBw/hrZgFb/uYgm2/lGuuRRmTq42VdCnuBUydwKCeCkT6hhse/3tTAdM6qgkBZoNyBDmAL1uk722oI2izMXcbkrAzjXrq5d3O
+//@game-like /2x0O6jkCYNfhIrZVoHZIUnMXtN3Zd/djdoh7YEUNPF+wuCMwUgdNtni+PU7n1PK2CUlPV8eprIF1XlKnbU6bPdHcfpqMRSlFDmU8huO5/VxBreB7r+1nR6+
+//@game-like pI3MFWC8/hYrGgDfCPUi319W7XUBcO3rSKT14Z+L3v6XM5IqgyZ+CK4+hFPlGEA/nWY33abdIqyNDBxvYSCNMrEqBQ4Q+CKQUsLx2t6z3ziA8Ck8bbDk4aV3
+//@game-like 9fz+xQ0ZB7/B4Y/kvyZW3lO5k9Ma9HkzpstBygB6MrcylqueZJxcaqaHmc69/ZHnjhqj+09daHLCcox3/6xUBoyL1UhxhclJWjcg1SakkHbwGy6Yqcw7ynFQ
+//@game-like NZ1Ww5dpu7pQnrCNYrkMQ6unJzovKfP1/Ardn9nEFRe4/iW80iErxkwRRhD/hx4n28yBeNGtB4g6mYy2zRV/AJyWhGcS1ddcs6neaiqFwQoiYAZKg2oXoeRI
+//@game-like tkNDY6pcy4jZ8o9Xe8NUQT/T2O52YF+SxjbpnGmq21BjNWksoPN9L5HYU4W7TtiOVIah/ur9begONYE20IICw1yKUkP7D0d0+BED2xFvc6nEqxvOX4X9ytoX
+//@game-like r3ByYO802CL7+oxyl5u2wjZIfeDGEUUxxDMSuSYcGr4lkY1Nlc2MY/1AUxXNdPRi8Y31ZJ1SVIyKVGrfiMA8sT2l7iFB3NqujttG+zN/qfAEAlgzfMQ1c9Ie
+//@game-like C6Mq1tR1vv9GGgC6q42ls3hl0BzF/NhbINy3koptUqHDL9o+dVQ5lc2bvdadXGs1LpIviO0C2Mo5eqWXp8lqQMJz0zLICdgJwPtTXCcwt4swNiK+F3+TCAnn
+//@game-like 05VRLCaOPKQfXWLpEEw+QbQru6eI7gzSZBxa53ZfO7Pm+Z5Xhm7USYMResQ0rxSuxnh5TmYRI2+GLjJd8SFaPkJemZBmqExjjnLb/D8J/4ewhItL6j+fUt5J
+//@game-like NRCcHnXBoMoQ8pv9xRJXTZWBqeDysKlosC/x7INahTxa/XaWbBMCGw/WVRw31ybCwxfi5Ucz7vfzu4urUCPvBkp0ogITZ7li62/4mT8S6rJM3wk3sxciMbIr
+//@game-like xYPoF49v8BuzEkEVf8Yn1/xd49sbgBfx/7kFH+g4KI15WauXdqKGXdyEVoO/qeAUPP0ldRa6SaNKzEP5f4z2Sj817b/Kf+KNsELL6AiklX4oC402ZpL4D6TZ
+//@game-like mJyMXrBHeoVFJB4NsxzTTRHo3SnF0XmZA6vaFb1RCURDVGlZHS6QMvIlWH6XAGQwD2OaA2XQEygBaXLCDgQMM22hQYgKTiep39cTk9UluTqGEbOPTLVGqZFB
+//@game-like 9EJ2gWBWSWs5vQ2wF7WaIkfUld4wEUrNIH5/RNzOyXT6Nxd2RNFY8hNiNCvcCKtnZSyzXRUCQ//Wpe5rGpAjh4RvwBVYwLEKU6GEGvby5A1oz2MzXLJ7Bx8R
+//@game-like fhoMfpM0LYFYzj/ArfjLZlrROVelfXmnbUqGBe0EZLn+BbKSk+TxlAoDwpgrgoM37gjzP7DK+0NEnTFcAQiDv9/BF1q/CDzbNFuROnjC9YF2Q1efq1FJRekw
+//@game-like CmPjKcbe7/O4nIqPsFaekkPDtXRcix+8fBysu72bLa/N7fMlm1ZqMR9/1XZfRZ8cTXdu0S3b+dZzqlFdWUZBTvmL8QHz9ynpJUdC2VWXvGi2/pG112r8OoNx
+//@game-like mQYHmF7QdZ6OWyuiACZ5qYlVrNkQlWm0PQvNVBXOITAxnKE/Yi80zp7P16edKyTOpbszrHuxHsYnS9td1/Y1Zakrl7xC4f9BZ77V5R6f28yWl/KYj0+ycRUb
+//@game-like qWA7K1muwKC0F0EZkCXK3Sd/eQF+dJYps4rHFCY++5cYC4omu/y3EmYsa9l/9c1tOFh4ST+gb4XKgnZyJbmB2IaKHOswvMNOQT5PYGGWUHUSTjWCU6iWBoBB
+//@game-like ObA+oD1P/YztiYze70MD48kZANYx8XutPuCborZqWiZuTl3GnX4xIuyPfPOpLaMGAjbNMPNIoaLq21jm4R34rPT9s8mC/mRgnz9yS/RhA7kENgb0xWj+PvyS
+//@game-like b58TKqNCS3ovs2mwLP/BA8cgzSL7RRs0Hf7ma5uUMV7Z1c4YI+4RAtgZQRbAa4XoBrdmsC92xL80WKhuFSybK1hVdiQfQBYJO5S8fjC+MjeekXv9TSyAp8qO
+//@game-like jTtvQ+3ULa79onpG/cbicgpvLzHkgiAyuwOEpRYENtwwnJ6Ax8uYTUnx7r4XT1IZ/FXoDfzvP3tCAqrk7v2SXpC+uS7FJXmrm9ikM+wFFU4uds88L1VrNZag
+//@game-like eH9WVqEvukDgj3CDYCmOkQwM4pKPcypkOUotQa88sX51yM36dyCyawxnKo57nx+KdMhuOG2IIe/izl0LYKutvAcDLWo4iYl5ShHQqzP6rX97oml4Ve/Soj5r
+//@game-like C8O/jJp2yJEmoVp25rX7NVGSkSnFSUo6mzvU2lzOvGIlxSssjzEtGRpYyf+eLp/SqlXRTgdKHFzNhFsYwJeeGDXqN1Gc3qIzPGntzDA+8OG4ZYWTeOgRR1W/
+//@game-like oQswDlyFT07FtD5VLLigLafTZtzagRAbGaqfee44XrOwr8C1WhqyW04TLxTJLAyi9431L670AVKDKlGTgeq6nUow4gVo93KlK42400iBOYfxYpwq0m8E6CEu
+//@game-like 7dvTTwMJQ2a/ZPfDH6+tpegjUkar3JoAbPrG4azi/d8w3AMtKr/Khew73/bM2PZqwKASYBrhWmXHOCQBtEl2S7bZIRnajk+HiREN+a17pawZUgE1SrIWN1S8
+//@game-like sUTyJqyLMeNXgnmVuJjsWep2NkMy32vKf/cV2LWMo+wWWyobqbzgmIflpEMpi8xQ7+JxOfg/r/sNqy4OUqSmBly0wT+Nplm9SXKIJ0/WmybyvkQ7vz5BZbDX
+//@game-like 77/FhvrvbM/dIadfhiZnd2Ab+xM0TPAiwgfwcLx3n9nW/TkDANjpl17YGytOYTwihyX9R615Izzz31m9P7tZ4b1obSoe5TId5nlNZDw+BAoK3IEvXGxVZesW
+//@game-like kN3BqFi9AIw2CYsNGP6xbrOXy6ILaGm76vOTcs8j+K6ONJ/H4xofy/He1qfzMH/8Cqv4d3juM0U7VMFEgYCgzHfW06tIJ/yjaMEvsEpj14oA3tfOHV/XklMN
+//@game-like HDfZPmy0siyHqs9WI4wvkOiIrLjqIwvIsrio6AedJCEcqWFOIUwhWfPbOvWBmjJxsxoxpbm86ZDxzlnbz1gly9ONqm/WjTql0vGIbgkxmpY8a5BISqn1Tc0J
+//@game-like xBnj7MJMTJb5xSDXg4VxUedPz6Zzn7DRgqVqmV55so1vvHpeqJ4tPJklQUultHz+VzP6CzGvNGHgUeBWm4YDsZNqDk1Nt3SI2Ykhsm9jtc2CIxHH0TQxyHh+
+//@game-like 1u7mb0lqX0DsgNfDtruK4c8vNZqlq+8E/QAosyF6uKZXDozhUJOxFqsjYYhrtv7qnHHHiuVwAFLMQsSk4l2WFe2gNYx/resJBU5Eapa6hGtSfVcXkTk0manb
+//@game-like BN6CQ9E0Rs5CNikOOSRa9D31EBu+fFIHf3twmzQuNKPL97vqfN7IYW3Fn6nutq+XLD7MjQEfSVnNokb3IHw4r/Y/3WlYJY5T5M5bKn5+kuxFEHQyDDQE7cgS
+//@game-like k1rf0fHRUqrlYFPclBg7ll02S5JwiobRrwgJ5i509fIpnHHkpN1+WRyaTRHIzhPGeF4W6ftUrhTjQYcrdM6qg/lPWGwGnXWWXwml/kPQ1BSOGaqOFg3hukjB
+//@game-like UmpDT9q9WRED79OnV16JBFbh+WD/7ZgqUlMV+MBImpJVgEkpIMJatx7fqYsOvFIWCtdp8DAtsdPO8phaR5AAPO2DbuEsynrfi3r8DyXr4EfS7t0DvfQblYpt
+//@game-like 17CMMJ7qCCq5mgupgd0kSOULifKVlRet98xSnV53Yrkkp8W97W1eGIlXbMSWp7QVLyTf5mLgqoVqn0NQ2nISU/bRQJqjC2ifl2++rg0q+rWpcKyzITA5bzTt
+//@game-like cEP5WcQ4h5SCo3c3+LOp9y3YI+BpkkwlnOEbQZ/+0A/Rf1+RqCGV4DMUV5qEC7Zc9Gv0bzfQ07NfZEuuNMtvcE8qs9qm/qF5omag0QrHA0JAI7qbb0qWgI8h
+//@game-like K2yHq/MBxyQuwIykMM+MX40MP9KqDZZKep/nRMLuNjubFzXNDUtIRmrdDLn0bkC4s0PGFT7O3odhvKvVjde/jWBkmMcgD/Y1tw032kuuCr1X8RSlV/x47uUp
+//@game-like d9MJJlu1fo/Mds8R2CGq1Cxuy+udU6HXYdXO1dwStt6GWqDiOi+Obup8aBXX7usC9bce+iGH2af65ngfccjeUGQENx9lxe8xslWFwjtuF7J4PtsbJ3aDjsHX
+//@game-like IQpg7Ozt/EtHP38hgiPrC6BmiWQW9VcEjh+ScJfs2m1NQUdCjAyE9+5rUJo9rHjb/BqZ6BpUyzoK0zEnLmtvdqxcGMZvBl7j7WUFTtIKJW8mQSVCngCPJ0rC
+//@game-like ZayU5jFcCCfM1d5OeuaIVrZfWTC2DDiTN4oKMzoYYYsPnMPHIUBIjalHO4fyO7QesDMRLwcVuES26nJea4i8MhmudRfrSn8CGRZqJkwnUXQeadvdGrlIhgMK
+//@game-like mNSrlLXWkBJA63AzjMFEYivIzwv/KUvoRHLgXb/yYoCJoxnO7JIzp7JfoQ+ReCnE8gKcji/5wP4L0U0Vf3PPFSmkyn+gRDWIJIUjhdcOhWNpfal7xb5d34ZV
+//@game-like 3rCvWKK2DLP5EFK4nQibZbsnBe++AW+WXOydbuC0F5ulwjY/LE0Gkp7eVZcEX/E75VvR/A4d2LP1Fu4/oAzhGwTo8FKdiYRrMM/f25ZjGp78DugDSww2xuWx
+//@game-like qRcE33TEzc5PbJht6ZIb/hGlxdUQx5gYM9PWEE5p+ktncSlHZamwHvzzlcpSQvlEtv3uxLfmnnyIgVIn0i1ekSCsQFjo0bOuueDM7Iuv4U63X0W5N64JzbKl
+//@game-like MBFOqtuVQKXo+cEqppS3jxVzhwO8lNOhYGVWHdrOVzZ9v/rb5hm9bGatBan/zP5Svmfon72DxR9tpdQHHdjUV7wYprtX273zVAEZ5h2Y5HlN+cbK+zIhvYEQ
+//@game-like 1WXuU4UE1tbnOVKv5Avu6Nhad69M9TtCCtPJn5kI3f6+KNeivNdWE0kZSH39iSOqBFIOBZMCZd1DIh08ZVbqSdSr15R2piZexpki8X8uEKG6tQmpzjy9SOXW
+//@game-like e7pT57mk8UIHa6goR1GxitO1SIQCNufCapE80funFhnMiwy6VAmNE8xGr308s9/Jlxn6RklmSoa6YhcBNERrQh5pDCsdEYIVrigI5Bhz9Zua3ZBC5CW4qvWA
+//@game-like 6I8vi+sGM6ncyieLYJjvQRBGGY0MmXV34Va/wCUNkyeLCOby3cq+NiTEd9ln22LP4eXMvdAFVkO4eI4J2GxmIAzk/26ql20EPJFf5irJgTPwxerfru8Tjg7y
+//@game-like 02bq3A+pVOKtd4biR4XZiEIQqJ2/5E7/5StObLiO4tUPIPuNgoc66xtgmDZUJ/wgjlDg7XEeRQyK7/pC7xy3NdT2wd4UzOr+q1Z1Qcvt+P1IqnFvhbOegqH7
+//@game-like WMAaofYpdHptlAt+zQLg3YHrcRRNew+U4PK6iisk079ICio+p06qFtddPrnxvibWm52CNlAxb7zLOSMyJNnVESh6GsSVpQubAe4RxAHpem/EetbcIKz4xVII
+//@game-like tMvEm64oUxmKD1vZYvvG7RVklgdIzonQYZDt6gVSsgTME+ClDD3ZtRs0kQ+5sBE0j5V0U7KMSyEqEooH8k8RlwsCpHxtoByxGD5F0FrJXwSGw9ZQ4QPbNl/G
+//@game-like 7Ew8MKpyxXUiQmPGmsK5CqWnih34XyN24ta+ECEEGuN+8RUuh26UJ3/ACaY/YRoqs1q1m+lgCMNQ7xDuWB2NabIZrFiXWYTmteKE2VV4dmMSWii/bNaXyuPM
+//@game-like Yr/LqnPk8+dP8W6rrfhfrxDCS0FAhevLb5yy1fZvo9y4BNyZhK7RmzYIiDGfPo3HhGD1Xko2q8mpE9Qj633tPgoAhlBC8aXUCHW21R7bC/S/GnkbeLOt4I2w
+//@game-like 3T2jXofbHhTz5f/m26xlzwliQGfBPXQOvNr6Zb+3EQ3Njqm49nrLzjRarqFVFoStvhhU0T6Kl0eIPanSSy3GXw/zLoXSlOQO5umvBACyw6ATMn3mKYotbWfZ
+//@game-like /phchkLjPesJuEOPGG2gaIodRvfxKhCVd79L3IPvCyDSD7NX/FfaDkxluxnK9aUF0qcTsGaL6CBH80L5DzW9NV+/YBedi6zXdrFu1DZFEwRJFuGEwVxcJA6K
+//@game-like 0WhPiBra+3SB7WgUekX2SoV54HMU1utg8DSPQhCBBUxEe66VVlWJU9/KiUWo+XIN5hwX8HqwzZE9gGtJrWY85mpAUYjgC2VkOFY2Vh/WWXzgsWAS/4jUKFIz
+//@game-like bIpPVvku51rfpm4s/Kf4p764hCgkQlia8rgPfr/5PqZ/MwZqlHQ1J0vGsXAhgTvsw5NScAcw/lC/AMzCFkkzeQ0Cn4HW9HQWbsju8PRH949i/pynTpw95Zh+
+//@game-like +AJr+QkIkWvaT3DuBozi3+UBV4c5uesKS6G0etY3BQkh60LQiiu8G3tOPLhldDzlNiHG3PuMW5eEXwNszNkyx/fhNnvDj6POFS+SsH1a6NI2ZZXN8SsvCd9a
+//@game-like RCuIroYnbqpUgrg/Vy/W5BVrQ1Uviv3GiY7hftA6ExqpUWn4ffvAqMMAkAir4Lj0G5Vo8WQt+9BprAMIT7LN6vrXLBkX33M/USu75MfhRTi/3Uh/ihaq7Crs
+//@game-like Hh9O3VEweihAOsB47+R02daGGBkG6DH1OLk9bAtsnDsE1XwWeTyMF9CWIDs1a11pky3yxOxGGQdUEfNFCO5feXCyUu0g2hOBLBvAIObGoApwb+9T9yekNsbX
+//@game-like rwOxGHuFdzdhLWNOfJbxJvWoiBIk2TSJkgN22O3YXhb+GE4JZkHCyjjKuqEzQJi5Em72lw+0kZcIL0HJxQdWsG5Y3bI3ZfpEfkodAfoMDXc3QJZtTkkZpedY
+//@game-like M+tioexkE9zHI8onq6RNgE/tkcfFostiuaxkbcrc9h2WxUputWwXjNPHct9Fgze6P6c0brzkPGL/cmF24XE/dZavSp/C8BIqQTISV0AZuuQntzwQrvAoj2tI
+//@game-like 66pDbecmSdsVe0Hk63b6qwDpm88fNghUEEwoYkAew+3mteBt6inQ3rhAxkKoxUUGmHUKrsj/DLBgfsdEDmqnCug29naIsspqi6wyUCfP5jyyXId8n6PFsRAC
+//@game-like kzWo7oWR0CwdiSeaReWp8kFOtrTqygvb3+o3SgpMFBP+mUix6IgSjmIo95mG/8QIJFBRhTnzZqWaogY/8eSh4p/oolIBPRO6Bbw1wtEtMHcflXjytSiKc4vv
+//@game-like Qh8MIxMwbQbxSLQ1DGK4ys5+aHY0ZS7yQxQkvAYbAy1/FmxTFt1/Wj6FpbkQ6WhVPK9gw5InkqRWYgn0aCzBLwl+HtuK62Amr8SGdxyWmNtiAFdNyEZ0QMeh
+//@game-like UK94xkSJEZ98wbst+zjnvT3PfqeTYcxfT1KZMgcONRaOImLDasdugOW+yeHsTimPJEK3AnnYqFPJRXkeahCOD9s1h4w7YVagfQa7bOrg9MNBARvYhDPzkof2
+//@game-like rnX0y3+5TxEIetlO2c+7QEZeSgrmzBk3GG6gwZRu+PdHTJAsd4JUDNVLtKQq7S8Xus5tRZg+USx3UHeIBpX8bSGPjbYY/FaAKVEkCXInxg2UFhNT5Jf9LP04
+//@game-like cTcQVyl+iVHUKJdhbGLxRDf1Rkdyrumoqb/irhmhXe6lKYsNMpELLMRDtMBbqNt4pImEp8qF/MNyWCHVWmZYOYgvfIkJ6IO+bS7p5iox4RD8brPxVG/6xv0q
+//@game-like Hc9wanyOdga1ukvBRd6/5fZMhFTUWr3m2CoyRkq8InSxW031b5MwV4kCpOErfRg01EuZkaskn5yG1DhP0kW6EOZjddYe7G1O/tC5r4WgHTjdUp6GvJ3bu8wj
+//@game-like KfaJHRHWvHNdQunJ0g6fXOdKYFjM+/oQnpomjOW0bN89YxO5Tw==

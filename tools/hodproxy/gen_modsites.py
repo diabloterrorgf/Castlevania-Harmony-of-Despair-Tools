@@ -1,6 +1,6 @@
 r"""Print features.h's kModSpecs rows (hub late hooks, feature "wide-maps"): the official DLC bosses' functions that
 unpack a host-packed point (enemyclone.WIDE_POINTS), each with its guest check: gwords = the function's words to the
-next function start (Wrexxial's generated PPCFuncMappings, harmonyrecomp_init.cpp) and gsig = code_sig over them
+next function start (the older PC build's generated PPCFuncMappings, harmonyrecomp_init.cpp) and gsig = code_sig over them
 (FNV-1a 64 over the big-endian words, opcode-15 immediates masked: hodai_engine.cpp code_sig, hub.h code_sig), read
 from the user's own DLC module images (enemyclone.unpack). Read-only.
 
@@ -17,8 +17,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from hodlib import customenemies, enemyclone, library  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
-GEN = os.path.join(ROOT, "recomps", "wrexxial", "HarmonyRecomp", "generated")
+GEN = gamefiles.RECOMPILED
 # (base, guest): the row's display name; the order is wmap::kModSites'
 NAMES = {("DLL_FCdeath", 0x88393018): "Grim Reaper sickle spot",
          ("DLL_FCdeath", 0x883923E8): "Grim Reaper hop",

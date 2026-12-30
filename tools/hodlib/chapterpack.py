@@ -10,12 +10,25 @@ A .hodchapter is a zip:
                       "collision-shapes", before 2026-12-06 "music-zones"; musiczones.py),
                       "needs_object_heap_mib": MiB (optional: a busy level's object memory, needs "sound-heap" at
                       least that big; objheap.py),
-                      "boss_rules": [{"kind": "tag"|"need", "x", "y", "name"}] (optional: Target tags at the start and
+                      "boss_rules": [{"kind": "tag"|"need"|"boss", "x", "y", "name"}] (optional: Target tags at the start and
                       enemies that must be beaten, by placement, needs "collision-shapes"; bossrules.py),
+                      "enemy_grab": [{"x", "y", "name", "grab": "yes"|"no"}] (per layer) (optional: "Can be grabbed" per
+                      placement, written to kinds/enemy_grab.txt with the type rows, needs "enemy-grab"; enemygrab.py),
+                      "skeletons_go_on": true (optional: the stage goes on when every player is a skeleton, needs
+                      "skeletons-go-on"; skeletons.py),
+                      "next_chapter": {"uuid", "name"} (optional: the chapter that starts after this one is cleared, needs
+                      "next-chapter"; nextchapter.py),
+                      "pick_up_things": true (optional: players can pick up things, needs "maker-objects"; things.py),
+                      "boss_rooms": [{"room", "end", "camera", "bar", "label"?, "diff"?, "doors", "bind"}] (optional:
+                      OpenHoD's rooms that seal their doors, game room ids, needs "collision-shapes"; bossrooms.py),
+                      "script": {"lua": "script.lua"} (optional: the level's own Lua script, OpenHoD level scripts,
+                      levelscript.py; the file script.lua is in the zip's root and in the installed folder),
                       "made_with": {"tool": "HoD Level Editor", "version": "0.0.2-ALPHA", "level_format": 2}}
                      (made_with: which tool made it; packs from before it was written have none)
   package/...        the built content package (000info/, data/...) as the editor installs it
   package.header     its marketplace header (any installed DLC header works as the base on install)
+  links.json, links/ what package/ leaves out because it is the game's own, and how the player's game makes it again on install
+                     (hodlib/gamelinks.py; none in packs from before it, which carry those files)
 
 The built files carry the package number and stage name in file names and in a few fields, so installing under
 another package number rewrites them:
@@ -34,11 +47,12 @@ import time
 import uuid
 import zipfile
 
-from . import customenemies, identity, musiczones, objheap, ownwalls, stagetime, version, xact
+from . import bossrooms, customenemies, gamelinks, identity, levelmodules, levelscript, musiczones, objheap, ownfiles, ownwalls, pkgnum, relocmodule, saveio, stagetime, version, xact
 from . import safejson  # (JSON from outside: depth-checked)
-from . import survivalarena
+from . import ziputil  # (zips from other people: bounded reads)
+from . import survivalarena, toolcaps
 from .arc import read_arc, write_arc
-from .stage import SetFile, StageDef
+from .stage import WIDE_FEATURE, SetFile, StageDef, has_wide_table
 
 FORMAT = 1
 FORMAT_CUSTOM_ENEMIES = 2   # (a pack with custom enemies: a loader from before them would install it broken)
@@ -61,8 +75,26 @@ FORMAT_ADDED_MOD_ENEMIES = 11   # (enemies from a game mod a player added: needs
 FORMAT_ROM_TILES = 12   # (tiles or a far background from the player's own ROMs, package/romtiles.json: the pack leaves
 #                          that art out and the installing loader draws it from the player's ROM; a loader from before
 #                          it would install the level with holes where the ROM tiles go)
-FORMATS = (FORMAT, FORMAT_CUSTOM_ENEMIES, FORMAT_BASEGAME, FORMAT_MODULES, FORMAT_BASEGAME_AI, FORMAT_OWN, FORMAT_OWN_WALLS,
-           FORMAT_COLLISION, FORMAT_MOD_ENEMIES, FORMAT_COLLISION_SHAPES, FORMAT_ADDED_MOD_ENEMIES, FORMAT_ROM_TILES)
+FORMAT_COLLISION_CELLS = 13   # (per-cell collision shapes, collision_cells {w, h, cells}: more than 16 shapes in a room,
+#                                OpenHoD only, OPENHOD_LIMITS.md §5.3; a loader from before it would read those cells as
+#                                their room's code 0x10 shape or as air)
+FORMAT_LEVEL_SCRIPT = 14   # (the level's own Lua script, script.lua + manifest "script", OpenHoD level scripts: a loader from
+#                            before it would install the chapter without its script, silently)
+FORMAT_BOSS_ROOMS = 15   # (boss rooms, "boss_rooms": a loader from before it would install the chapter with doors that
+#                          never open)
+FORMAT_SCRIPT_ENEMIES = 16   # (enemies made from scratch as data and script, hodlib/scriptenemies.py: a loader from before them
+#                              looks for their code and says they were made the old way)
+FORMAT_SKELETONS = 17   # (the stage goes on when every player is a skeleton, "skeletons_go_on", hodlib/skeletons.py: a loader from
+#                         before it would install the chapter without saying so, and the stage would end)
+FORMAT_THINGS = 20   # (players can pick up things, "pick_up_things", or a thing among its enemies, hodlib/things.py: a loader from
+#                      before it would install the chapter with things that are enemies)
+FORMAT_LINKS = 19   # (what the level has from the game or an official DLC is linked, not carried: links.json, hodlib/gamelinks.py: a
+#                     loader from before it would install the chapter without its layers)
+FORMAT_NEXT_CHAPTER = 18   # (the chapter leads into another, "next_chapter", hodlib/nextchapter.py: a loader from before it would drop
+#                            that without saying so)
+FORMATS = (FORMAT_THINGS, FORMAT_LINKS, FORMAT_NEXT_CHAPTER, FORMAT_SKELETONS, FORMAT_SCRIPT_ENEMIES, FORMAT, FORMAT_CUSTOM_ENEMIES, FORMAT_BASEGAME, FORMAT_MODULES, FORMAT_BASEGAME_AI, FORMAT_OWN, FORMAT_OWN_WALLS,
+           FORMAT_COLLISION, FORMAT_MOD_ENEMIES, FORMAT_COLLISION_SHAPES, FORMAT_ADDED_MOD_ENEMIES, FORMAT_ROM_TILES,
+           FORMAT_COLLISION_CELLS, FORMAT_LEVEL_SCRIPT, FORMAT_BOSS_ROOMS)
 EXT = ".hodchapter"
 MOD_PREFIX = "HoDMod_"
 # Built-in game mods a chapter may say it needs (needs_hodmods): the Mod Loader shows it, and Start refuses while one is
@@ -95,8 +127,18 @@ def clean_shape_table(v):
             continue
         out.setdefault((room, code), {"room": room, "code": code, "mod": identity.parse(mod), "shape": shape})
     return [out[k] for k in sorted(out)]
+def clean_cell_table(v):
+    """A manifest's collision_cells (per-cell shapes, kinds.check_cell_table), cleaned: the dict, or None when it has
+    none or is damaged (the Mod Loader's own check then names it)."""
+    from . import kinds
+    try:
+        return kinds.check_cell_table(v)
+    except kinds.KindsError:
+        return None
+
+
 # A custom enemy from a game mod (CATACOMBS_PORT.md L2): its base names the mod and the mod's enemy
-MOD_BASE_RE = re.compile(r"^mod:([a-z0-9][a-z0-9-]{0,39})/([A-Za-z0-9_-]{1,32})\Z")
+MOD_BASE_RE = re.compile(r"^mod:([a-z0-9][a-z0-9-]{0,39})/([A-Za-z0-9_-]{1,40})\Z")
 
 
 def mod_of_base(base):
@@ -120,9 +162,11 @@ def needable(mod_id, builtin_titles=None):
 # (as HoDEditor_31, stage31_99). Everything else gets its numbers from the mod loader when it is installed.
 EDITOR_CHAPTER = 32
 EDITOR_PACKAGE = 31
-# Package numbers are the two digits of 000info/packageNN.dat: the game reads 1-99 (it caps nothing else: packages 45,
-# 77 and 99 loaded and were listed in the game). Names of their own show for 1-63 only; online play sees up to 31.
+# Package numbers are the digits of 000info/packageNN.dat: the game reads 1-99 (it caps nothing else: packages 45,
+# 77 and 99 loaded and were listed in the game); an OpenHoD build with toolcaps.ANY_FEATURE any (toolcaps.top_number).
+# Names of their own show for 1-63 only; online play sees up to 31.
 MAX_PACKAGE = 99
+TEXT_PACKAGES = 255   # (a text id names the bank of a package up to this one: wide_bank)
 NAMED_PACKAGES = 63
 ONLINE_PACKAGES = 31
 EDITOR_TEST_ID = "__playtest__"
@@ -130,6 +174,8 @@ MAX_BYTES = 512 << 20          # refuse absurd packs
 STAGE_RE = re.compile(r"^stage[0-9A-Za-z_]{1,10}\Z")
 MAP_RE = re.compile(r"^map[0-9A-Za-z_]{1,10}\Z")
 HEADER_SIZE = 332          # a marketplace content header
+HEADER_NAME = 0x108        # where it names the package's folder (42 bytes)
+TITLE_PREFIX = "HoD Mod: "
 
 
 class PackError(ValueError):
@@ -149,18 +195,22 @@ def retry(fn, *args, tries=20):
 
 
 # ---------------------------------------------------------------- export
-def export_package(package_dir, header_path, out_path, manifest, extra_files=None, private_modules=False):
+def export_package(package_dir, header_path, out_path, manifest, extra_files=None, content_dir=None, game_data=None, stages=(), dlc=(),
+                   notes=None):
     """Zip a built package folder (as build_package writes it) into a .hodchapter. extra_files: {name in the zip:
-    file} added as they are (the level editor's copy of the level; installs only take package/). private_modules:
-    keep this PC's private enemy modules (customenemies.PRIVATE_PROFILES) in the pack, for a pack that is
-    only installed here (the level editor's Install, Game-sense kits); every other pack leaves them out."""
+    file} added as they are (the level editor's copy of the level; installs only take package/). No enemy's code is ever in
+    it, compiled for a PC or for the Xbox: an install takes that of its PC (hodlib/levelmodules.py). Nor is a file or a tile of
+    the game or an official DLC (hodlib/gamelinks.py), as they are in content_dir and game_data (default: the tools' own). stages, dlc: as gamelinks.Maker
+    takes them; one that isn't here is a PackError. notes (a list): gets what the maker should know."""
     m = dict(manifest)
     m.setdefault("created", time.strftime("%Y-%m-%d %H:%M:%S"))
     m.setdefault("made_with", version.made_with(version.LOADER))   # (the editor passes its own, with the level format)
     m["format"] = FORMAT
+    if "script" in m and not (extra_files and levelscript.FILE in extra_files and levelscript.manifest_script(m)):
+        m.pop("script")   # (a script field without its file is no script)
     tmp = out_path + ".%s.tmp" % uuid.uuid4().hex[:6]
     try:
-        _write_pack(tmp, package_dir, header_path, m, private_modules)
+        _write_pack(tmp, package_dir, header_path, m, content_dir, game_data, stages, dlc, notes)
         if extra_files:
             with zipfile.ZipFile(tmp, "a", zipfile.ZIP_DEFLATED) as z:
                 for name, path in extra_files.items():
@@ -170,12 +220,6 @@ def export_package(package_dir, header_path, out_path, manifest, extra_files=Non
         if os.path.exists(tmp):
             os.remove(tmp)
     return out_path
-
-
-def bossrules_rows(v):
-    """A manifest's boss_rules, cleaned (hodlib/bossrules.py): [{"kind", "x", "y", "name"}], [] when it has none."""
-    from . import bossrules
-    return bossrules.clean_rows(v)
 
 
 def lacking_mod_ids(enemies, needs_hodmods, needs_mods=None):
@@ -201,7 +245,7 @@ def recipe_mods(package_dir):
 def recipe_format(package_dir):
     """The manifest format a package with custom enemies gets (made from base-game enemies, or with modules: a newer
     format, so an older loader says so instead of installing it broken): FORMAT_BASEGAME_AI when a base-game copy has
-    an AI, colours or gravity of its own, else FORMAT_MODULES with a clone, else FORMAT_BASEGAME with a base-game copy, else
+    an AI, colours or gravity of its own (FORMAT_SCRIPT_ENEMIES: one in Lua), else FORMAT_MODULES with a clone, else FORMAT_BASEGAME with a base-game copy, else
     FORMAT_CUSTOM_ENEMIES (the highest that applies)."""
     try:
         with open(os.path.join(package_dir, *customenemies.RECIPE.split("/")), encoding="utf-8") as f:
@@ -209,7 +253,12 @@ def recipe_format(package_dir):
         ens = [e for e in recipe.get("enemies") or [] if isinstance(e, dict)]
     except (OSError, ValueError, AttributeError, TypeError, RecursionError):
         return FORMAT_CUSTOM_ENEMIES
-    if any(e.get("base") == customenemies.OWN_BASE for e in ens):   # (made from scratch: the newest format)
+    from . import scriptenemies
+    if any(scriptenemies.def_of(e) for e in ens):
+        return FORMAT_SCRIPT_ENEMIES
+    if any(isinstance(e.get("ai"), dict) and e["ai"].get("level") == "lua" for e in ens):   # (a copy with an AI in Lua: the same tools read both)
+        return FORMAT_SCRIPT_ENEMIES
+    if any(e.get("base") == customenemies.OWN_BASE for e in ens):   # (made from scratch, the old way)
         return FORMAT_OWN
     bg = [e for e in ens if isinstance(e.get("base"), str) and e["base"] in customenemies.BASE_GAME]
     try:   # (what the install would give them: an AI of "its base's own AI" or empty colours are nothing of their own)
@@ -229,29 +278,18 @@ def recipe_format(package_dir):
     return FORMAT_BASEGAME if bg else FORMAT_CUSTOM_ENEMIES
 
 
-def holds_private_modules(path):
-    """Whether a .hodchapter carries private enemy modules (an install pack made with private_modules=True): such a
-    file is never handed out as it is (a mod list carries a pack made again from the install instead)."""
+def holds_modules(path):
+    """Whether a .hodchapter carries enemies' code (made by tools before 2026-12-22): such a file is never handed out as
+    it is (a mod list carries a pack made again from the install instead)."""
     try:
-        with zipfile.ZipFile(path) as z:
-            return any(n.startswith("package/%s/%s/" % (customenemies.MODULES_DIR, p))
-                       for n in z.namelist() for p in customenemies.PRIVATE_PROFILES)
+        with ziputil.SafeZip(path) as z:
+            return any(_old_module(n) for n in z.namelist())
     except (OSError, zipfile.BadZipFile):
         return False
 
 
-def _write_pack(tmp, package_dir, header_path, m, private_modules=False):
-    # cloned enemies' modules built before paths were mapped away hold the user folder: never shared (before writing)
-    from . import enemymodule
+def _write_pack(tmp, package_dir, header_path, m, content_dir=None, game_data=None, stages=(), dlc=(), notes=None):
     from . import titlepack   # (here: titlepack imports this module)
-    mods = os.path.join(package_dir, customenemies.MODULES_DIR)
-    try:
-        enemymodule.check_shareable([os.path.join(r, f) for r, _, fs in os.walk(mods) for f in fs
-                                     if f.lower().endswith((".dll", ".json"))
-                                     and os.path.basename(r) not in customenemies.PRIVATE_PROFILES],
-                                    fix="build that enemy's modules again in the Enemy Maker (Build modules)")
-    except enemymodule.PrivatePathError as e:   # (Export chapter and Install both come here: words for both)
-        raise PackError("the level's %s" % e)
     own_enemies = customenemies.has_recipe(package_dir)
     if own_enemies:   # (the mod loader needs to know: such a chapter fits only some package numbers)
         m = dict(m, custom_enemies=customenemies.recipe_count(package_dir), format=recipe_format(package_dir))
@@ -265,6 +303,34 @@ def _write_pack(tmp, package_dir, header_path, m, private_modules=False):
         m = dict(m, format=max(int(m.get("format") or FORMAT), FORMAT_COLLISION_SHAPES))
     else:
         m = {k: v for k, v in m.items() if k != "collision_shapes"}
+    if clean_cell_table(m.get("collision_cells")):   # (per-cell shapes, OpenHoD: an older loader would misread the cells)
+        m = dict(m, format=max(int(m.get("format") or FORMAT), FORMAT_COLLISION_CELLS))
+    else:
+        m = {k: v for k, v in m.items() if k != "collision_cells"}
+    if levelscript.manifest_script(m):   # (OpenHoD level script: an older loader would install the chapter without it)
+        m = dict(m, script=levelscript.manifest_script(m), format=max(int(m.get("format") or FORMAT), FORMAT_LEVEL_SCRIPT))
+    else:
+        m = {k: v for k, v in m.items() if k != "script"}
+    if bossrooms.clean_entries(m.get("boss_rooms")):   # (boss rooms, OpenHoD)
+        m = dict(m, boss_rooms=bossrooms.clean_entries(m["boss_rooms"]),
+                 format=max(int(m.get("format") or FORMAT), FORMAT_BOSS_ROOMS))
+    else:
+        m = {k: v for k, v in m.items() if k != "boss_rooms"}
+    from . import skeletons
+    if skeletons.on(m):   # (the stage goes on when every player is a skeleton, OpenHoD)
+        m = dict(m, format=max(int(m.get("format") or FORMAT), FORMAT_SKELETONS))
+    else:
+        m = {k: v for k, v in m.items() if k != skeletons.KEY}
+    from . import nextchapter
+    follows = nextchapter.key(m)   # (it leads into another chapter, OpenHoD)
+    m = {k: v for k, v in m.items() if k != nextchapter.KEY}
+    if follows:
+        m = dict(m, format=max(int(m.get("format") or FORMAT), FORMAT_NEXT_CHAPTER), **follows)
+    from . import things
+    if things.on(m) or things.in_package(package_dir):   # (players can pick up things, or there are some, OpenHoD)
+        m = dict(m, format=max(int(m.get("format") or FORMAT), FORMAT_THINGS))
+    if not things.on(m):
+        m = {k: v for k, v in m.items() if k != things.KEY}
     if own_enemies and getattr(customenemies, "chapter_needs", None):   # (its mod enemies' game mods: always named)
         try:
             more = customenemies.chapter_needs(package_dir).get("needs_hodmods") or []
@@ -295,47 +361,87 @@ def _write_pack(tmp, package_dir, header_path, m, private_modules=False):
                      needs_roms=[{"game": g, "name": romtiles.GAMES[g]["name"]} for g in games])
     except romtiles.RomTilesError as e:
         raise PackError("the level's ROM tiles: %s" % e)
-    leave_out = set()
+    leave_out, mod_modules, shared = set(), None, {}
+    if own_enemies:   # (module names that are this PC's own never leave it: customenemies.shared_files)
+        mod_modules = customenemies.package_mod_modules(package_dir)
+        shared = customenemies.shared_files(package_dir)
     if own_enemies:   # (enemies made from scratch with game pictures: never carried, drawn on install: ownkind.unshared)
         try:
             from .scratch import ownkind
             leave_out = ownkind.unshared(package_dir)
         except ImportError:
             pass
+    try:
+        links = gamelinks.Maker(content_dir, game_data, stages, dlc)
+    except gamelinks.LinkError as e:
+        raise PackError(str(e)) from None
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("manifest.json", json.dumps(m, indent=1, ensure_ascii=False))
-        for root, _, files in os.walk(package_dir):
-            for f in files:
+        def put(rel, data):
+            if not links.take(rel, data):   # (the game's own: named in links.json, made again on install)
+                z.writestr("package/" + rel, data)
+        for root, dirs, files in os.walk(package_dir):
+            dirs.sort()
+            for f in sorted(files):
                 full = os.path.join(root, f)
                 rel = os.path.relpath(full, package_dir).replace("\\", "/")
-                if rel in ("editor_project.json", "mod.json", titlepack.SIDECAR) or rel.endswith(".header"):   # (notes,
-                    continue                                                                    # not game files)
-                if not private_modules and any(rel.startswith("%s/%s/" % (customenemies.MODULES_DIR, p))
-                                               for p in customenemies.PRIVATE_PROFILES):
-                    continue   # (private modules: never in a shared pack; an install pack keeps them)
+                if ownfiles.own(package_dir, rel):   # (what the tools write themselves, not the level's)
+                    continue
+                if rel.lower().startswith(customenemies.MODULES_DIR.lower() + "/"):
+                    continue   # (its enemies' libraries: each PC builds its own)
+                if levelmodules.is_own_code("package/" + rel):   # (an enemy made from scratch: its code stays on this PC)
+                    continue
+                if rel in shared:
+                    put(shared[rel][0], shared[rel][1])
+                    continue
                 orig = titlepack.as_installed(package_dir, rel)   # (title ids the Mod Loader moved to its titles
                 if orig is not None:                              # package, packages 64-99: the pack keeps its own)
-                    z.writestr("package/" + rel, orig)
+                    put(rel, orig)
                     continue
-                if own_enemies and customenemies.generated(rel):   # (the player's DLC files: made again on install)
+                if own_enemies and customenemies.generated(rel, mod_modules):   # (the player's DLC files: made again on install)
                     continue
                 if rel in leave_out:   # (game pictures of an enemy made from scratch: the player's game draws them)
                     continue
                 if rel in rom_files:   # (the ROM's art cleared out: the installing player's ROM draws it)
-                    z.writestr("package/" + rel, rom_files[rel])
+                    put(rel, rom_files[rel])
                     continue
-                z.write(full, "package/" + rel)
+                with open(full, "rb") as f:
+                    put(rel, f.read())
+        for rel, data in links.rest():
+            z.writestr("package/" + rel, data)
+        for name, data in links.finish().items():
+            m = dict(m, format=max(int(m.get("format") or FORMAT), FORMAT_LINKS))
+            z.writestr(name, data)
+        z.writestr("manifest.json", json.dumps(m, indent=1, ensure_ascii=False))
         z.write(header_path, "package.header")
+    try:
+        links.check(tmp)
+        for rel in links.changed() if notes is not None else ():
+            notes.append("Your game's file %s is not the original one, so other players may not be able to install this chapter: put the "
+                         "original back and export it again" % rel)
+    except gamelinks.LinkError as e:
+        raise PackError(str(e)) from None
 
 
 # ---------------------------------------------------------------- reading
 BACKSLASH = chr(92)
 
 
+def wide_places(z):
+    """Whether a package (its open zip) has a stage file with the 32-bit table of its placements (a level over 512 cells
+    a side): only an OpenHoD build with stage.WIDE_FEATURE reads it."""
+    for n in z.namelist():
+        if n.startswith("package/data/stage/") and n.lower().endswith(".dat") and "_set" in n.lower():
+            with z.open(n) as f:
+                if has_wide_table(f.read(0x40)):
+                    return True
+    return False
+
+
 def _safe_name(n):
     """Zip entry names stay relative: no leading /, no empty or .. parts (//x is absolute), no \\ or drive."""
     parts = n.split("/")
-    return not (n.startswith("/") or "" in parts[:-1] or ".." in parts or "." in parts or BACKSLASH in n or ":" in n)
+    return not (n.startswith("/") or "" in parts[:-1] or ".." in parts or "." in parts or BACKSLASH in n or ":" in n or
+                any(ziputil.odd_part(p) for p in parts))
 
 
 def no_uuid_notes(man):
@@ -351,6 +457,14 @@ def no_uuid_notes(man):
     return out
 
 
+def _bases_now(enemies):
+    """The enemies a pack's recipe is made from, those of game mods by the names their mods give them today."""
+    from . import levelrefs
+    bases = {str(e.get("base")) for e in enemies or [] if isinstance(e, dict)}
+    kits = customenemies.kit_mods() if any(customenemies.is_mod_base(b) for b in bases) else {}
+    return sorted({levelrefs.moved_enemy(b, kits) or b for b in bases})
+
+
 def read_manifest(path_or_bytes):
     """The manifest of a .hodchapter (validated); raises PackError for anything malformed."""
     try:
@@ -361,9 +475,18 @@ def read_manifest(path_or_bytes):
         raise PackError("damaged chapter package (%s)" % e)
 
 
+def _old_dll(n):
+    return n.startswith("package/%s/" % customenemies.MODULES_DIR)
+
+
+def _old_module(n):
+    """Where older tools kept enemies' code in a pack: nothing there is ever read or installed."""
+    return _old_dll(n) or levelmodules.is_own_code(n)
+
+
 def _read_manifest(path_or_bytes):
     try:
-        z = zipfile.ZipFile(io.BytesIO(path_or_bytes) if isinstance(path_or_bytes, bytes) else path_or_bytes)
+        z = ziputil.SafeZip(io.BytesIO(path_or_bytes) if isinstance(path_or_bytes, bytes) else path_or_bytes)
     except (zipfile.BadZipFile, OSError) as e:
         raise PackError("not a chapter package (%s)" % e)
     with z:
@@ -378,11 +501,19 @@ def _read_manifest(path_or_bytes):
             raise PackError("damaged manifest")
         if m.get("format") not in FORMATS:
             made = version.describe(version.read_made_with(m.get("made_with")))
-            if isinstance(m.get("format"), int) and m["format"] > max(FORMATS):
+            if isinstance(m.get("format"), int) and m["format"] > 0:   # (every number was given in turn: one unknown here is newer)
                 raise PackError("made with a newer version of the tools%s: update them to install it" % (" (%s)" % made if made else ""))
             raise PackError("chapter package format %r is not supported" % m.get("format"))
+        try:   # (what it takes from the player's game: those files count as its own from here on)
+            links = gamelinks.read(z)
+        except gamelinks.LinkError as e:
+            raise PackError(str(e))
+        if links:
+            names |= {"package/" + rel for rel in links.files}
+        elif m["format"] == FORMAT_LINKS:
+            raise PackError("damaged package (links.json missing)")
         pkg, stage = int(m.get("package", 0)), str(m.get("stage", ""))
-        if not 1 <= pkg <= MAX_PACKAGE or not STAGE_RE.match(stage):
+        if not 1 <= pkg <= toolcaps.LAST_NUMBER or not STAGE_RE.match(stage):
             raise PackError("damaged manifest (package/stage)")
         map_name = str(m.get("map") or stage.replace("stage", "map", 1))
         if not MAP_RE.match(map_name):
@@ -392,7 +523,7 @@ def _read_manifest(path_or_bytes):
         def_name = "package/data/stage/stage%02d_def.dat" % pkg
         if def_name not in names:
             raise PackError("damaged package (stage definition missing)")
-        if sorted(n for n in names if re.match(r"package/000info/package\d+\.dat\Z", n)) != ["package/000info/package%02d.dat" % pkg]:
+        if sorted(n for n in names if re.match(r"package/000info/package[0-9]+\.dat\Z", n)) != ["package/000info/package%02d.dat" % pkg]:
             raise PackError("damaged package (it must hold exactly one package file, package%02d.dat)" % pkg)
         defs = StageDef.parse_all(z.read(def_name))
         if len(defs) != 1 or defs[0].stage != stage or defs[0].map != map_name:
@@ -408,13 +539,15 @@ def _read_manifest(path_or_bytes):
             if (re.match(r"(package|textres|bgm|stage|map)\d", low) or low.startswith((stage.lower(), map_name.lower()))) and \
                     not (re.match(r"(package|textres|bgm|stage|map)\d", f) or f.startswith((stage, map_name))):
                 raise PackError("damaged package (%s: unexpected letter case)" % n)   # (installing renames these by exact name)
-            other = re.match(r"(package|textres|bgm)(\d\d)(?=[_.])", f)
+            other = re.match(r"(package|textres|bgm)(%s)(?=[_.])" % pkgnum.NUM, f)
             if (other and int(other.group(2)) != pkg) or \
                     (f.startswith("stage") and f != "stage%02d_def.dat" % pkg and not f.startswith((stage + "_", stage + "."))) or \
                     (f.startswith("map") and not f.startswith((map_name + "_", map_name + "."))):
                 raise PackError("damaged package (%s belongs to another package or stage)" % n)
-        total = sum(i.file_size for i in z.infolist())
-        if total > MAX_BYTES:
+        # (what links/ holds counts by itself: the same tiles are in what is made of them)
+        helpers = sum(i.file_size for i in z.infolist() if i.filename.startswith(gamelinks.FOLDER))
+        total = sum(i.file_size for i in z.infolist()) - helpers + (links.size() if links else 0)
+        if max(total, helpers) > MAX_BYTES:   # (what the links make: limited where they are read)
             raise PackError("package too large")
         for n in names:
             if not _safe_name(n):
@@ -451,7 +584,10 @@ def _read_manifest(path_or_bytes):
                                 if n.startswith("package/data/sound/") and n.lower().endswith((".xsb", ".xwb"))}),
                "needs": [c for c in (defs[0].bgm, defs[0].bgm_boss, defs[0].bgm_extra) if c],   # cues the stage plays
                # (the sound memory its own music needs: 16 the stock game, more the Bigger sound and object memory game mod)
-               "needs_sound_heap_mib": _heap_of(names, z),
+               "needs_sound_heap_mib": _heap_of(names, z, links),
+               # (its largest music bank in bytes: a heap-grow OpenHoD build refuses only a bank over 256 MiB,
+               # enemyproxy.pack_heap_too_big)
+               "largest_bank_bytes": _big_bank(names, z, links),
                # (music from installed music packs the level uses: its banks are not in the chapter)
                "music_packs": [{"id": str(p.get("id") or "")[:12], "title": str(p.get("title") or "")[:60],
                                 "cues": [str(c)[:31] for c in (p.get("cues") or [])[:4]]}
@@ -491,11 +627,33 @@ def _read_manifest(path_or_bytes):
         # mods are in needs_mods/needs_hodmods. "hidden-warp", "time-limit" and "music-zones" are aliases of
         # collision-shapes: kinds.NEED_ALIASES)
         out["collision_shapes"] = clean_shape_table(m.get("collision_shapes"))
+        out["collision_cells"] = clean_cell_table(m.get("collision_cells"))   # (OpenHoD's per-cell shapes, or None)
+        # (the level's own Lua script, OpenHoD level scripts: script.lua in the zip's root, or None)
+        out["script"] = levelscript.manifest_script(m)
+        if out["script"]:
+            if levelscript.FILE not in names:
+                raise PackError("damaged package (script.lua missing)")
+            if z.getinfo(levelscript.FILE).file_size > levelscript.MAX_BYTES:
+                raise PackError("damaged package (script.lua is over %d KB)" % (levelscript.MAX_BYTES >> 10))
         # (Target tags and enemies that must be beaten, by placement: the boss_rules kind, which Enhanced Level Editor
         # Features turns on; a chapter carrying rows always needs that mod)
         from . import bossrules
         out["boss_rules"] = bossrules.clean_rows(m.get("boss_rules"))
+        from . import enemygrab   # (OpenHoD's enemy grab switches by placement; no mod needed: only an OpenHoD build reads them)
+        out["enemy_grab"] = enemygrab.clean_rows(m.get("enemy_grab"))
         if out["boss_rules"] and bossrules.MOD_ID not in out["needs_hodmods"]:
+            out["needs_hodmods"] = sorted(out["needs_hodmods"] + [bossrules.MOD_ID])
+        from . import skeletons   # (the stage goes on when every player is a skeleton, OpenHoD)
+        if skeletons.on(m):
+            out[skeletons.KEY] = True
+        from . import nextchapter   # (it leads into another chapter, OpenHoD)
+        out.update(nextchapter.key(m))
+        from . import things   # (players can pick up things, OpenHoD)
+        if things.on(m):
+            out[things.KEY] = True
+        # (boss rooms, OpenHoD: the same mod; hodlib/bossrooms.py)
+        out["boss_rooms"] = bossrooms.clean_entries(m.get("boss_rooms"))
+        if out["boss_rooms"] and bossrules.MOD_ID not in out["needs_hodmods"]:
             out["needs_hodmods"] = sorted(out["needs_hodmods"] + [bossrules.MOD_ID])
         # (patrol paths of placed enemies: the enemy_paths kind, the same mod; hodlib/enemypaths.py)
         from . import enemypaths
@@ -510,6 +668,12 @@ def _read_manifest(path_or_bytes):
         if out["needs_object_heap_mib"] and objheap.MOD_ID not in out["needs_hodmods"]:
             out["needs_hodmods"] = sorted(out["needs_hodmods"] + [objheap.MOD_ID])
         out["format"] = m["format"]
+        # (a level past the stock texture budget: drawn from tile maps, OpenHoD only; hodlib/tilemap.py)
+        from . import tilemap
+        # (or one with the 32-bit table of its placements: docs/research/OPENHOD_WIDE_PLACEMENTS.md)
+        out["needs_openhod"] = tilemap.in_package([n[len("package/"):] for n in names if n.startswith("package/")]) or wide_places(z)
+        # (the official DLC its art comes from: an install is refused without them)
+        out["needs_game_dlc"] = [{"package": p, "name": gamelinks.dlc_name(p)} for p in links.packages()] if links else []
         # (tiles and a far background from the player's own ROMs: which ROMs, and whether this PC has them)
         out["needs_roms"] = []
         if "package/romtiles.json" in names:
@@ -527,9 +691,10 @@ def _read_manifest(path_or_bytes):
             try:
                 r = safejson.loads(z.read(recipe).decode("utf-8"))
                 out["custom_enemies"] = len(r.get("enemies") or []) if isinstance(r, dict) else 0
-                out["custom_enemy_bases"] = sorted({str(e.get("base")) for e in r.get("enemies") or [] if isinstance(e, dict)})
-                # (the packages whose number gives every one of them a game name: short names fit fewer)
-                out["custom_enemy_packages"] = customenemies.packages_for(r.get("enemies"))
+                out["custom_enemy_bases"] = _bases_now(r.get("enemies"))
+                # (the packages whose number gives every one of them a game name: short names fit fewer. Said for any
+                # game, as the pack is stored with it: a game with customenemies.any_names() takes them all)
+                out["custom_enemy_packages"] = customenemies.packages_for(r.get("enemies"), flips=True)
                 # (enemies made from base-game enemies appear only with the HoD proxy next to the game)
                 out["needs_proxy"] = any(b in customenemies.BASE_GAME for b in out["custom_enemy_bases"])
                 out["needs_dlc"] = any((b not in customenemies.BASE_GAME or b in customenemies.BASE_GAME_DLC)
@@ -543,6 +708,8 @@ def _read_manifest(path_or_bytes):
                                      "label": str(e["own"]["rom"].get("label")), "game": str(e["own"]["rom"].get("game"))}
                                     for e in r.get("enemies") or [] if isinstance(e, dict) and isinstance(e.get("own"), dict)
                                     and isinstance(e["own"].get("rom"), dict)]
+                from . import scriptenemies   # (made from scratch, as data and script: they need an OpenHoD that runs such)
+                out["script_enemies"] = scriptenemies.names_of(r.get("enemies"))
                 out["needs_dlc"] = out["needs_dlc"] or any(b not in customenemies.BASE_GAME for b in out["needs_game_art"])
             except (ValueError, TypeError, AttributeError):
                 raise PackError("damaged package (custom enemies)")
@@ -554,29 +721,23 @@ def _read_manifest(path_or_bytes):
                 raise PackError("the chapter's manifest leaves out the game mod%s its custom enemies need (%s): export the "
                                 "chapter again from the editor, or add %s to needs_hodmods in manifest.json"
                                 % ("s" if len(lacking) > 1 else "", ", ".join(lacking), "them" if len(lacking) > 1 else "it"))
-        # Enemy modules of cloned enemies (native code, run by the HoD proxy): the recomps they are built for.
-        # {profile: [{name, image_base, layout}]}: what the loader checks before planning the chapter in (the game's
-        # recomp, a free guest address, the current clone layout)
-        mods = {}
+        # The libraries of its enemies with code of their own, as this PC has them (hodlib/levelmodules.py): what an
+        # install puts in, {profile: [{name, image_base, layout}]}: the loader checks them before planning the chapter in
+        # (a free guest address, the current clone layout); "relocatable": true for one that runs at any address
+        dlls = 0
         for n in names:
             parts = n.split("/")
-            # (Windows ignores case: anything that lands in the modules folder must have the one exact shape, or it
-            # could reach the proxy without the loader's native-code warning)
+            # (Windows ignores case: anything that lands in the modules folder must have the one exact shape)
             if len(parts) >= 2 and parts[0] == "package" and parts[1].lower() == customenemies.MODULES_DIR.lower() and not (
                     len(parts) == 4 and parts[1] == customenemies.MODULES_DIR and parts[2] == parts[2].lower() and parts[2]):
                 raise PackError("damaged package (enemy module file in an unexpected place: %s)" % n)
-            if len(parts) == 4 and parts[0] == "package" and parts[1] == customenemies.MODULES_DIR and parts[3].lower().endswith(".dll"):
-                mods.setdefault(parts[2], []).append({"file": parts[3]})
-                m = re.fullmatch(r"harmonyrecomp_(DLL_[A-Za-z0-9]{5}|dllshot[A-Za-z0-9]{5})\.dll", parts[3])   # (M5: an own enemy's shot module too)
-                desc = "package/%s/%s/%s.%s.json" % (customenemies.MODULES_DIR, parts[2], m.group(1), parts[2]) if m else None
-                if desc in names:
-                    try:
-                        info = safejson.loads(z.read(desc).decode("utf-8"))
-                        mods[parts[2]][-1].update(name=m.group(1), image_base=str(info.get("image_base", "")),
-                                                  layout=info.get("layout") if isinstance(info.get("layout"), (int, str)) else None)
-                    except (ValueError, TypeError, AttributeError, UnicodeDecodeError):
-                        pass
-        out["enemy_modules"] = {p: v for p, v in sorted(mods.items())}
+            dlls += len(parts) == 4 and _old_dll(n) and n.lower().endswith((".dll", ".so"))
+        bad = levelmodules.hidden_programs(z, _old_module)   # (the game's own .dll files are Xbox code: none either)
+        if bad:
+            raise PackError("damaged package (a program where none belongs: %s)" % bad[0])
+        own = levelmodules.of_zip(z)
+        out["enemy_modules"] = levelmodules.described(own)
+        out["ignored_dlls"] = dlls   # (a file of older tools)
         return out
 
 
@@ -586,26 +747,28 @@ def installed_mods(content_dir):
     out = {}
     for d in sorted(os.listdir(content_dir)) if os.path.isdir(content_dir) else []:
         full = os.path.join(content_dir, d)
-        if d.startswith(MOD_PREFIX) and os.path.isdir(full) and not d.endswith(".old"):
+        pkg = pkgnum.after(MOD_PREFIX, d)
+        if pkg is not None and os.path.isdir(full):
             try:
                 info = safejson.load(open(os.path.join(full, "mod.json"), encoding="utf-8"))
             except (OSError, ValueError):
                 info = {}
             info["folder"] = full
-            out[int(d[len(MOD_PREFIX):len(MOD_PREFIX) + 2])] = info
+            out[pkg] = info
     return out
 
 
-def _big_bank(names, z):
+def _big_bank(names, z, links=None):
     """Bytes of a chapter's largest music bank file."""
-    return max([z.getinfo(n).file_size for n in names if n.startswith("package/data/sound/BGM_") and n.lower().endswith(".xwb")]
+    linked = {"package/" + rel: f["size"] for rel, f in links.files.items()} if links else {}
+    return max([linked[n] if n in linked else z.getinfo(n).file_size for n in names if n.startswith("package/data/sound/BGM_") and n.lower().endswith(".xwb")]
                or [0])
 
 
-def _heap_of(names, z):
+def _heap_of(names, z, links=None):
     """The sound memory (MiB) a chapter's largest music bank needs (from the files, hodlib/music.py)."""
     from . import music
-    big = _big_bank(names, z)
+    big = _big_bank(names, z, links)
     return music.heap_needed(big) or -1   # (-1: too large even for the game mod's largest size)
 
 
@@ -629,46 +792,89 @@ def text_bank(pkg):
     return ((pkg * 4) & 0xFF) << 24
 
 
+def wide_bank(pkg):
+    """A package's text-id bank byte on an OpenHoD build that lists "wide-text-banks" (titlepack.WIDE_FEATURE): the two
+    bits under the bank's six (the group's upper two, 0 in every id of the game) hold the number's upper two, so 64-99
+    name their own text. Below 64: text_bank. (the fork's ports/textbank.h IdBaseOfPackage)"""
+    return (pkg & 0x3F) << 26 | (pkg >> 6 & 3) << 24
+
+
+def top_package(wide, limit=None):
+    """The highest number a package with text of its own may get. wide: the game lists "wide-text-banks". limit: the
+    package's own highest number (an enemy package's 20); NAMED_PACKAGES and above only ever stood for the text."""
+    if limit is not None and limit < NAMED_PACKAGES:
+        return limit
+    return min(TEXT_PACKAGES, toolcaps.top_number()) if wide else NAMED_PACKAGES
+
+
 def _text_id(v, new_pkg):
     return text_bank(new_pkg) | (v & 0x00FFFFFF)
 
 
-def install(pack_path, content_dir, headers_dir, pkg, chapter, title_prefix="HoD Mod: ", extra=None, game_data=None):
+OLD_LONG_NOTE = ("the level is over 512 cells wide or high and this chapter was made with an older Level Editor: its walls and floors "
+                 "show in the wrong places. Export it again from the newest Level Editor, or ask its maker for a new copy")
+
+
+def install(pack_path, content_dir, headers_dir, pkg, chapter, title_prefix=TITLE_PREFIX, extra=None, game_data=None):
     """Install a .hodchapter as <content_dir>/HoDMod_<pkg> showing as chapter `chapter`. Returns mod info.
     `extra` is added to its mod.json."""
     m = read_manifest(pack_path)
-    if not 1 <= pkg <= MAX_PACKAGE:
-        raise PackError("package number must be 1..%d" % MAX_PACKAGE)
-    if not 1 <= chapter <= 99:
-        raise PackError("chapter must be 1..99")
+    top = toolcaps.top_number()
+    if not 1 <= pkg <= top:
+        raise PackError("package number must be 1..%d" % top)
+    if not 1 <= chapter <= top:
+        raise PackError("chapter must be 1..%d" % top)
     content_id = "%s%02d" % (MOD_PREFIX, pkg)
     final = os.path.join(content_dir, content_id)
     old_pkg, old_stage, old_map = m["package"], m["stage"], m["map"]
     new_stage, new_map = "stage%02d_00" % pkg, "map%02d_00" % pkg
+    with ziputil.SafeZip(pack_path) as z:   # (the game's files it stands for: said before anything is written)
+        links, game = gamelinks.read(z), gamelinks.Game(content_dir, game_data)
+        why = links.trouble(z, game) if links else ""
+        if why:
+            raise PackError("%s can't be installed: %s" % (m["title"], why))
     os.makedirs(content_dir, exist_ok=True)
     sweep_leftovers(content_dir)
     work = tempfile.mkdtemp(prefix="hodmod_", dir=content_dir)
     try:
         dst = os.path.join(work, content_id)
         root = os.path.realpath(dst)
-        with zipfile.ZipFile(pack_path) as z:
+        old_long = False   # (made before 2026-12-26: a side over 512 cells, yet one picture a layer: tilemap.too_long)
+        with ziputil.SafeZip(pack_path) as z:
+            # (a level past the stock texture budget: its layers are tile maps only OpenHoD draws, hodlib/tilemap.py)
+            from . import tilemap
+            inside = [n[len("package/"):] for n in z.namelist() if n.startswith("package/")] + list(links.files if links else ())
+            if tilemap.in_package(inside) and not tilemap.openhod_target():
+                raise PackError("this chapter's level is too big for the stock game, or its script changes blocks: it needs OpenHoD, which "
+                                "draws its layers from their tiles")
+            if wide_places(z) and not toolcaps.has_feature(WIDE_FEATURE):
+                raise PackError("this chapter's level is over 512 cells a side: it needs a newer OpenHoD, which puts its "
+                                "far enemies, objects and starts in their places")
             # (the level's own wall pictures: the walls that use them move to the new package number with them)
-            own_walls = ownwalls.in_package([n[len("package/"):] for n in z.namelist() if n.startswith("package/")], old_pkg)
+            own_walls = ownwalls.in_package(inside, old_pkg)
             set_files = {"data/stage/%s_set.dat" % old_stage, "data/stage/%s_set_hard.dat" % old_stage} | {
                 "data/stage/" + f for f in survivalarena.SET_FILES}   # (a Survival arena's: kept by name, _rename)
-            for info in z.infolist():
-                if not info.filename.startswith("package/") or info.is_dir():
-                    continue
-                rel = info.filename[len("package/"):]
+
+            def files():
+                for info in z.infolist():
+                    if info.filename.startswith("package/") and not info.is_dir() and \
+                            not _old_module(info.filename):   # (never code out of a file: levelmodules.place)
+                        yield info.filename[len("package/"):], z.read(info)
+                if links:
+                    try:
+                        yield from links.make(z, game)
+                    except gamelinks.LinkError as e:
+                        raise PackError("%s can't be installed: %s" % (m["title"], e)) from None
+            for rel, data in files():
                 out = os.path.join(dst, _rename(rel, old_pkg, pkg, old_stage, new_stage, old_map, new_map))
-                if not _safe_name(info.filename) or os.path.commonpath([os.path.realpath(out), root]) != root:
-                    raise PackError("unsafe path in package: %s" % info.filename)
+                if not _safe_name("package/" + rel) or os.path.commonpath([os.path.realpath(out), root]) != root:
+                    raise PackError("unsafe path in package: %s" % rel)
                 os.makedirs(os.path.dirname(out), exist_ok=True)
-                data = z.read(info)
                 name = os.path.basename(out)
                 if rel.startswith("data/arc/") and name.endswith(".arc"):
                     entries = [("data/stage/" + os.path.basename(_rename(e, old_pkg, pkg, old_stage, new_stage, old_map, new_map)), b)
-                               for e, b in read_arc(data)]
+                               for e, b in (data if isinstance(data, list) else read_arc(data))]
+                    old_long = old_long or any(tilemap.dds_too_long(b) for _, b in entries)
                     data = write_arc(entries)
                 elif rel == "data/stage/stage%02d_def.dat" % old_pkg:
                     defs = StageDef.parse_all(data)
@@ -685,15 +891,24 @@ def install(pack_path, content_dir, headers_dir, pkg, chapter, title_prefix="HoD
                     for o in range(0, len(b) - 35, 36):
                         struct.pack_into(">I", b, o, _text_id(struct.unpack_from(">I", b, o)[0], pkg))
                     data = bytes(b)
-                open(out, "wb").write(data)
+                saveio.write_new(out, data)
             hdr = bytearray(z.read("package.header"))
+            if m.get("script"):   # (OpenHoD level script: the installed folder keeps it, the Mod Loader's fork start reads it)
+                os.makedirs(dst, exist_ok=True)
+                with open(os.path.join(dst, levelscript.FILE), "wb") as f:
+                    f.write(z.read(levelscript.FILE))
         from . import romtiles
         try:   # (ROM tiles: drawn from the player's own ROMs, romtiles.py)
             romtiles.finalize_package(dst)
         except (romtiles.RomTilesError, ValueError) as e:
             raise PackError(str(e))
+        try:
+            levelmodules.place(dst)   # (its enemies' code, built on this PC)
+        except customenemies.CustomEnemyError as e:
+            raise PackError(str(e))
         try:   # (custom enemies: made real for this package number, from the player's own DLC files)
-            notes = [o["note"] for o in customenemies.finalize(dst, pkg, content_dir, game_data) if o.get("note")]
+            notes = [OLD_LONG_NOTE] if old_long else []
+            notes += [o["note"] for o in customenemies.finalize(dst, pkg, content_dir, game_data) if o.get("note")]
         except customenemies.CustomEnemyError as e:
             raise PackError(str(e))
         title = m["title"].replace("\n", " ")
@@ -704,8 +919,8 @@ def install(pack_path, content_dir, headers_dir, pkg, chapter, title_prefix="HoD
         hdr[0x108:0x108 + 42] = content_id.encode().ljust(42, b"\0")
         if not m.get("uuid"):   # (a pack from before uuids: v5 of its pack hash, the same on every PC)
             from modloader import modlist
-            m = dict(m, uuid=identity.migrate_hodchapter(modlist.pack_hash(pack_path)))
-        info = dict({k: v for k, v in m.items() if k != "legacy_needs"}, installed_package=pkg,
+            m = dict(m, uuid=identity.migrate_hodchapter(modlist.pack_hash(pack_path, settings=False)))
+        info = dict({k: v for k, v in m.items() if k not in ("legacy_needs", "ignored_dlls")}, installed_package=pkg,
                     installed_chapter=chapter, installed_stage=new_stage,
                     source=os.path.abspath(pack_path), installed=time.strftime("%Y-%m-%d %H:%M:%S"), **(extra or {}))
         with open(os.path.join(dst, "mod.json"), "w", encoding="utf-8") as f:
@@ -714,8 +929,7 @@ def install(pack_path, content_dir, headers_dir, pkg, chapter, title_prefix="HoD
         os.makedirs(headers_dir, exist_ok=True)
         header = os.path.join(headers_dir, content_id + ".header")
         old_header = open(header, "rb").read() if os.path.exists(header) else None
-        with open(header, "wb") as f:
-            f.write(hdr)
+        saveio.write_whole(header, hdr)
         # Swap in: the old folder (a reinstall in the same package) goes aside first, so a locked file fails cleanly.
         backup = None
         if os.path.exists(final):
@@ -737,7 +951,7 @@ def install(pack_path, content_dir, headers_dir, pkg, chapter, title_prefix="HoD
         info["folder"] = final
         if notes:   # (what was changed to make it install: told, never saved in mod.json)
             info["notes"] = notes
-        try:   # (the Mod Loader asked about native code before installing: its enemy modules are let in)
+        try:   # (the libraries built here are let in)
             from . import enemyproxy
             enemyproxy.approve_package(final)
         except OSError as e:
@@ -748,12 +962,39 @@ def install(pack_path, content_dir, headers_dir, pkg, chapter, title_prefix="HoD
 
 
 def _put_back(header, old):
-    if old is None:
-        if os.path.exists(header):
+    """The header as it was before an install that stopped. Never raises: why it stopped is what the player is told, and the new
+    header is whole and names the same folder."""
+    try:
+        if old is not None:
+            saveio.write_whole(header, old)
+        elif os.path.exists(header):
             os.remove(header)
-    else:
-        with open(header, "wb") as f:
-            f.write(old)
+    except OSError:
+        pass
+
+
+def header_whole(headers_dir, content_id):
+    """Whether an installed package's header is there and whole: its size, and a folder name in it (a full disk leaves an empty or
+    short one, a power cut one of zeros; the game doesn't show the package then)."""
+    try:
+        with open(os.path.join(headers_dir, content_id + ".header"), "rb") as f:
+            b = f.read(HEADER_SIZE + 1)
+    except OSError:
+        return False
+    return len(b) == HEADER_SIZE and any(b[HEADER_NAME:HEADER_NAME + 42])
+
+
+def make_header(template, content_id, name):
+    """The header of package folder content_id, shown as `name`, from another package's (its bytes)."""
+    hdr = bytearray(template)
+    if len(hdr) != HEADER_SIZE:
+        raise PackError("the DLC header used as a base is not a content header")
+    name16 = name.replace("\n", " ").encode("utf-16-be")[:254]
+    if len(name16) >= 2 and 0xD8 <= name16[-2] <= 0xDB:   # (never half a character)
+        name16 = name16[:-2]
+    hdr[8:8 + 256] = name16.ljust(256, b"\0")
+    hdr[HEADER_NAME:HEADER_NAME + 42] = content_id.encode().ljust(42, b"\0")
+    return bytes(hdr)
 
 
 def sweep_leftovers(content_dir):

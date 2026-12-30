@@ -1,0 +1,590 @@
+hod.api: 1
+cast_kinds: {beast=8, dark_magic=4, glyph=6, martial_art=10, soul=3, spell=5, spirit=7, subweapon=2, union=11, weapon=1, weapon_skill=9}
+item_kinds: {armor=4, beast=11, consumable=13, darkmagic=7, glyph=9, hearts=2, martial=12, money=1, soul=6, special=14, spell=8, spirit=10, subweapon=5, weapon=3}
+item_text 0: true, true
+item_name 0: true, true
+menu_footer 0: true, true
+item_text 1: true, true
+item_name 1: true, true
+menu_footer 1: true, true
+item_text 12: true, true
+item_name 12: true, true
+menu_footer 12: true, true
+item_text 77: true, true
+item_name 77: true, true
+menu_footer 77: true, true
+item_text 188: true, true
+item_name 188: true, true
+menu_footer 188: true, true
+item_text 1551: true, true
+item_name 1551: true, true
+menu_footer 1551: true, true
+item_text 8330: true, true
+item_name 8330: true, true
+menu_footer 8330: true, true
+item_text 8331: false, hod.item_text: item must be a whole number 0-8330
+item_name 8331: false, hod.item_name: item must be a whole number 0-8330
+menu_footer 8331: false, hod.menu_footer: item must be a whole number 0-8330
+item_text -1: false, hod.item_text: item must be a whole number 0-8330
+item_name -1: false, hod.item_name: item must be a whole number 0-8330
+menu_footer -1: false, hod.menu_footer: item must be a whole number 0-8330
+item_text 65535: false, hod.item_text: item must be a whole number 0-8330
+item_name 65535: false, hod.item_name: item must be a whole number 0-8330
+menu_footer 65535: false, hod.menu_footer: item must be a whole number 0-8330
+item_text 65536: false, hod.item_text: item must be a whole number 0-8330
+item_name 65536: false, hod.item_name: item must be a whole number 0-8330
+menu_footer 65536: false, hod.menu_footer: item must be a whole number 0-8330
+item_text 1.5: false, hod.item_text: item must be a whole number 0-8330
+item_name 1.5: false, hod.item_name: item must be a whole number 0-8330
+menu_footer 1.5: false, hod.menu_footer: item must be a whole number 0-8330
+item_text whip: false, hod.item_text: item must be a whole number 0-8330
+item_name whip: false, hod.item_name: item must be a whole number 0-8330
+menu_footer whip: false, hod.menu_footer: item must be a whole number 0-8330
+item_text 1: true, true
+item_name 1: true, true
+menu_footer 1: true, true
+item_text true: false, hod.item_text: item must be a whole number 0-8330
+item_name true: false, hod.item_name: item must be a whole number 0-8330
+menu_footer true: false, hod.menu_footer: item must be a whole number 0-8330
+item_text 1073741825: false, hod.item_text: item must be a whole number 0-8330
+item_name 1073741825: false, hod.item_name: item must be a whole number 0-8330
+menu_footer 1073741825: false, hod.menu_footer: item must be a whole number 0-8330
+item_text 1610612737: false, hod.item_text: item must be a whole number 0-8330
+item_name 1610612737: false, hod.item_name: item must be a whole number 0-8330
+menu_footer 1610612737: false, hod.menu_footer: item must be a whole number 0-8330
+item_text nil: false, hod.item_text: item must be a whole number 0-8330
+item_text text nil: true, true
+item_text text str: false, hod.item_text: text_id must be a whole number 0-0xFFFFFFFE or nil
+menu_value 0: false, hod.menu_value: character must be a whole number 1-16 or a mod character's number (p.character) or nil
+menu_value 1: true, true
+menu_value 16: true, true
+menu_value 17: false, hod.menu_value: character must be a whole number 1-16 or a mod character's number (p.character) or nil
+menu_value -1: false, hod.menu_value: character must be a whole number 1-16 or a mod character's number (p.character) or nil
+menu_value shanoa: false, hod.menu_value: character must be a whole number 1-16 or a mod character's number (p.character) or nil
+menu_value 1.5: false, hod.menu_value: character must be a whole number 1-16 or a mod character's number (p.character) or nil
+menu_value every: true, true
+menu_text martial.0: true, true
+menu_text martial.63: true, true
+menu_text martial.64: false, hod.menu_text: unknown slot 'martial.64' (this build: "martial.<art>", art 0-63)
+menu_text martial.x: false, hod.menu_text: unknown slot 'martial.x' (this build: "martial.<art>", art 0-63)
+menu_text nope: false, hod.menu_text: unknown slot 'nope' (this build: "martial.<art>", art 0-63)
+menu_text 5: false, hod.menu_text: unknown slot '5' (this build: "martial.<art>", art 0-63)
+claim_skill kind 0: false, main:54: hod.claim_skill: kind (1-11 or a name of hod.cast_kinds) is required
+claim_skill kind 1: true, <handle>
+claim_skill kind 2: true, <handle>
+claim_skill kind 3: true, <handle>
+claim_skill kind 5: true, <handle>
+claim_skill kind 6: true, <handle>
+claim_skill kind 9: true, <handle>
+claim_skill kind 10: true, <handle>
+claim_skill kind 11: true, <handle>
+claim_skill kind 12: false, main:54: hod.claim_skill: kind (1-11 or a name of hod.cast_kinds) is required
+claim_skill kind 13: false, main:54: hod.claim_skill: kind (1-11 or a name of hod.cast_kinds) is required
+claim_skill kind 15: false, main:54: hod.claim_skill: kind (1-11 or a name of hod.cast_kinds) is required
+claim_skill kind 16: false, main:54: hod.claim_skill: kind (1-11 or a name of hod.cast_kinds) is required
+claim_skill kind weapon: true, <handle>
+claim_skill kind glyph: true, <handle>
+claim_skill kind martial_art: true, <handle>
+claim_skill kind union: true, <handle>
+claim_skill kind money: false, main:54: hod.claim_skill: kind (1-11 or a name of hod.cast_kinds) is required
+claim_skill kind nope: false, main:54: hod.claim_skill: kind (1-11 or a name of hod.cast_kinds) is required
+claim_skill kind 2.5: false, main:54: hod.claim_skill: kind (1-11 or a name of hod.cast_kinds) is required
+claim_skill index 0: true, <handle>
+claim_skill index 1: true, <handle>
+claim_skill index 12: true, <handle>
+claim_skill index 77: true, <handle>
+claim_skill index 188: true, <handle>
+claim_skill index 1551: true, <handle>
+claim_skill index 8330: true, <handle>
+claim_skill index 8331: true, <handle>
+claim_skill index -1: false, main:57: hod.claim_skill: index must be an integer from 0 to 65535
+claim_skill index 65535: true, <handle>
+claim_skill index 65536: false, main:57: hod.claim_skill: index must be an integer from 0 to 65535
+claim_skill index 1.5: false, main:57: hod.claim_skill: index must be an integer from 0 to 65535
+claim_skill index whip: false, main:57: hod.claim_skill: index must be an integer from 0 to 65535
+claim_skill index 1: true, <handle>
+claim_skill index true: false, main:57: hod.claim_skill: index must be an integer from 0 to 65535
+claim_skill index 1073741825: false, main:57: hod.claim_skill: index must be an integer from 0 to 65535
+claim_skill index 1610612737: false, main:57: hod.claim_skill: index must be an integer from 0 to 65535
+claim_skill character: false, main:59: hod.claim_skill: character needs one of this mod's host characters (behaviour.txt character lines)
+claim_skill item: false, main:60: hod.claim_skill: unknown option 'item'
+on cast kind 0: false, main:64: hod.on('cast'): filter kind must be 1..11 or a name in hod.cast_kinds
+on item_use kind 0: false, main:64: hod.on('item_use'): filter kind must be 1..15 or a name in hod.item_kinds
+on pickup kind 0: false, main:64: hod.on('pickup'): filter kind must be 1..15 or a name in hod.item_kinds
+on cast kind 1: true
+on item_use kind 1: true
+on pickup kind 1: true
+on cast kind 9: true
+on item_use kind 9: true
+on pickup kind 9: true
+on cast kind 12: false, main:64: hod.on('cast'): filter kind must be 1..11 or a name in hod.cast_kinds
+on item_use kind 12: true
+on pickup kind 12: true
+on cast kind 15: false, main:64: hod.on('cast'): filter kind must be 1..11 or a name in hod.cast_kinds
+on item_use kind 15: true
+on pickup kind 15: true
+on cast kind 16: false, main:64: hod.on('cast'): filter kind must be 1..11 or a name in hod.cast_kinds
+on item_use kind 16: false, main:64: hod.on('item_use'): filter kind must be 1..15 or a name in hod.item_kinds
+on pickup kind 16: false, main:64: hod.on('pickup'): filter kind must be 1..15 or a name in hod.item_kinds
+on cast kind glyph: true
+on item_use kind glyph: true
+on pickup kind glyph: true
+on cast kind union: true
+on item_use kind union: false, main:64: hod.on('item_use'): filter kind must be 1..15 or a name in hod.item_kinds
+on pickup kind union: false, main:64: hod.on('pickup'): filter kind must be 1..15 or a name in hod.item_kinds
+on cast kind money: false, main:64: hod.on('cast'): filter kind must be 1..11 or a name in hod.cast_kinds
+on item_use kind money: true
+on pickup kind money: true
+on cast kind nope: false, main:64: hod.on('cast'): filter kind must be 1..11 or a name in hod.cast_kinds
+on item_use kind nope: false, main:64: hod.on('item_use'): filter kind must be 1..15 or a name in hod.item_kinds
+on pickup kind nope: false, main:64: hod.on('pickup'): filter kind must be 1..15 or a name in hod.item_kinds
+on cast index 0: true
+on cast index 1: true
+on cast index 12: true
+on cast index 77: true
+on cast index 188: true
+on cast index 1551: true
+on cast index 8330: true
+on cast index 8331: true
+on cast index -1: false, main:69: hod.on('cast'): filter index must be an integer >= 0
+on cast index 65535: true
+on cast index 65536: true
+on cast index 1.5: false, main:69: hod.on('cast'): filter index must be an integer >= 0
+on cast index whip: false, main:69: hod.on('cast'): filter index must be an integer >= 0
+on cast index 1: true
+on cast index true: false, main:69: hod.on('cast'): filter index must be an integer >= 0
+on cast index 1073741825: true
+on cast index 1610612737: true
+on cast item: false, main:72: hod.on('cast'): filter key 'item' is not one this event reads
+on cast character: false, main:73: hod.on('cast'): filter key 'character' is not one this event reads
+on cast_preload item: false, main:72: hod.on('cast_preload'): filter key 'item' is not one this event reads
+on cast_preload character: false, main:73: hod.on('cast_preload'): filter key 'character' is not one this event reads
+on cast_fire item: false, main:72: hod.on('cast_fire'): filter key 'item' is not one this event reads
+on cast_fire character: false, main:73: hod.on('cast_fire'): filter key 'character' is not one this event reads
+on item_use item: false, main:72: hod.on('item_use'): filter key 'item' is not one this event reads
+on item_use character: false, main:73: hod.on('item_use'): filter key 'character' is not one this event reads
+on pickup item: false, main:72: hod.on('pickup'): filter key 'item' is not one this event reads
+on pickup character: false, main:73: hod.on('pickup'): filter key 'character' is not one this event reads
+on equip item: false, main:72: hod.on('equip'): filter key 'item' is not one this event reads
+on equip character: false, main:73: hod.on('equip'): filter character must be the local name of one of this mod's host characters
+on mastery item: false, main:72: hod.on('mastery'): filter key 'item' is not one this event reads
+on mastery character: false, main:73: hod.on('mastery'): filter character must be the local name of one of this mod's host characters
+on menu item: false, main:72: hod.on('menu'): filter key 'item' is not one this event reads
+on menu character: false, main:73: hod.on('menu'): filter key 'character' is not one this event reads
+on subweapon_cost item: false, main:72: hod.on('subweapon_cost'): filter key 'item' is not one this event reads
+on subweapon_cost character: false, main:73: hod.on('subweapon_cost'): filter character must be the local name of one of this mod's host characters
+hod.item: false, main:75: attempt to call a nil value (field 'item')
+hod.text: false, main:76: attempt to call a nil value (field 'text')
+hod.stage_uuid: false, main:77: attempt to call a nil value (field 'stage_uuid')
+data items: true, <handle>
+data characters: false, main:79: hod.data: this mod has no data 'characters' (a "data characters" line)
+equip 0: true, true
+owned 0: false, hod.owned: item must be an item id from 1 to 8330 or a mod's extension item id
+modify_item 0: false, hod.modify_item: item must be a whole number from 1 to 8330
+equip 1: true, true
+owned 1: true, nil
+modify_item 1: false, hod.modify_item: item 1: the item is not one of this mod's behaviour.items
+equip 12: true, true
+owned 12: true, nil
+modify_item 12: false, hod.modify_item: item 12: the item is not one of this mod's behaviour.items
+equip 77: true, true
+owned 77: true, 3
+modify_item 77: false, hod.modify_item: item 77: the item is not one of this mod's behaviour.items
+equip 188: true, true
+owned 188: true, nil
+modify_item 188: false, hod.modify_item: item 188: the item is not one of this mod's behaviour.items
+equip 1551: true, true
+owned 1551: true, nil
+modify_item 1551: false, hod.modify_item: item 1551: the item is not one of this mod's behaviour.items
+equip 8330: true, true
+owned 8330: true, nil
+modify_item 8330: false, hod.modify_item: item 8330: the item is not one of this mod's behaviour.items
+equip 8331: false, hod.equip: item must be a whole number from 0 to 8330 or a mod's extension item id
+owned 8331: false, hod.owned: item must be an item id from 1 to 8330 or a mod's extension item id
+modify_item 8331: false, hod.modify_item: item must be a whole number from 1 to 8330
+equip -1: false, hod.equip: item must be a whole number from 0 to 8330 or a mod's extension item id
+owned -1: false, hod.owned: item must be an item id from 1 to 8330 or a mod's extension item id
+modify_item -1: false, hod.modify_item: item must be a whole number from 1 to 8330
+equip 65535: false, hod.equip: item must be a whole number from 0 to 8330 or a mod's extension item id
+owned 65535: false, hod.owned: item must be an item id from 1 to 8330 or a mod's extension item id
+modify_item 65535: false, hod.modify_item: item must be a whole number from 1 to 8330
+equip 65536: false, hod.equip: item must be a whole number from 0 to 8330 or a mod's extension item id
+owned 65536: false, hod.owned: item must be an item id from 1 to 8330 or a mod's extension item id
+modify_item 65536: false, hod.modify_item: item must be a whole number from 1 to 8330
+equip 1.5: false, hod.equip: item must be a whole number from 0 to 8330 or a mod's extension item id
+owned 1.5: false, hod.owned: item must be an item id from 1 to 8330 or a mod's extension item id
+modify_item 1.5: false, hod.modify_item: item must be a whole number from 1 to 8330
+equip whip: false, hod.equip: item must be a whole number from 0 to 8330 or a mod's extension item id
+owned whip: false, hod.owned: item must be an item id from 1 to 8330 or a mod's extension item id
+modify_item whip: false, hod.modify_item: item must be a whole number from 1 to 8330
+equip 1: true, true
+owned 1: true, nil
+modify_item 1: false, hod.modify_item: item 1: the item is not one of this mod's behaviour.items
+equip true: false, hod.equip: item must be a whole number from 0 to 8330 or a mod's extension item id
+owned true: false, hod.owned: item must be an item id from 1 to 8330 or a mod's extension item id
+modify_item true: false, hod.modify_item: item must be a whole number from 1 to 8330
+equip 1073741825: false, hod.equip: item must be a whole number from 0 to 8330 or a mod's extension item id
+owned 1073741825: false, hod.owned: item must be an item id from 1 to 8330 or a mod's extension item id
+modify_item 1073741825: false, hod.modify_item: item must be a whole number from 1 to 8330
+equip 1610612737: false, hod.equip: item must be a whole number from 0 to 8330 or a mod's extension item id
+owned 1610612737: false, hod.owned: item must be an item id from 1 to 8330 or a mod's extension item id
+modify_item 1610612737: false, hod.modify_item: item must be a whole number from 1 to 8330
+equip slot -1: false, hod.equip: slot must be a whole number from 0 to 14
+saved_equip slot -1: false, hod.saved_equip: slot must be 0..14
+equip slot 0: true, true
+saved_equip slot 0: true, nil
+equip slot 14: true, true
+saved_equip slot 14: true, nil
+equip slot 15: false, hod.equip: slot must be a whole number from 0 to 14
+saved_equip slot 15: false, hod.saved_equip: slot must be 0..14
+equip slot main_hand: false, hod.equip: slot must be a whole number from 0 to 14
+saved_equip slot main_hand: false, hod.saved_equip: slot must be 0..14
+equip slot 1.5: false, hod.equip: slot must be a whole number from 0 to 14
+saved_equip slot 1.5: false, hod.saved_equip: slot must be 0..14
+equip nil: false, hod.equip: item must be a whole number from 0 to 8330 or a mod's extension item id
+equip no player: false, hod.equip: the first argument must be a player
+saved_equip 0: false, hod.saved_equip: character must be 1..16 or a mod character's number (p.character)
+mastery who 0: false, hod.mastery: character must be 1..16 or a mod character's number (p.character)
+saved_equip 1: true, nil
+mastery who 1: true, nil
+saved_equip 16: true, nil
+mastery who 16: true, nil
+saved_equip 17: false, hod.saved_equip: character must be 1..16 or a mod character's number (p.character)
+mastery who 17: false, hod.mastery: character must be 1..16 or a mod character's number (p.character)
+saved_equip -1: false, hod.saved_equip: character must be 1..16 or a mod character's number (p.character)
+mastery who -1: false, hod.mastery: character must be 1..16 or a mod character's number (p.character)
+saved_equip shanoa: false, hod.saved_equip: character must be 1..16 or a mod character's number (p.character)
+mastery who shanoa: false, hod.mastery: the first argument must be a player or a character number 1..16
+saved_equip 1.5: false, hod.saved_equip: character must be 1..16 or a mod character's number (p.character)
+mastery who 1.5: false, hod.mastery: character must be 1..16 or a mod character's number (p.character)
+saved_equip player: false, hod.saved_equip: character must be 1..16 or a mod character's number (p.character)
+owned kind 0: false, hod.owned: kind must be 1..15 or a name in hod.item_kinds
+modify_item kind 0: false, hod.modify_item: kind must be 1..15 or a name in hod.item_kinds
+mastery kind 0: false, hod.mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+add_mastery kind 0: false, hod.add_mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+skill_power kind 0: false, hod.skill_power: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+cast_skill kind 0: false, main:115: hod.cast_skill: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+owned kind 1: true, 0
+modify_item kind 1: false, hod.modify_item: kind 1 index 4: the item is not one of this mod's behaviour.items
+mastery kind 1: false, hod.mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+add_mastery kind 1: false, hod.add_mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+skill_power kind 1: true, -80 f
+cast_skill kind 1: true, <handle>
+owned kind 2: true, 0
+modify_item kind 2: false, hod.modify_item: kind 2 index 4: the item is not one of this mod's behaviour.items
+mastery kind 2: true, nil
+add_mastery kind 2: true, true
+skill_power kind 2: true, -80 f
+cast_skill kind 2: true, <handle>
+owned kind 3: true, 0
+modify_item kind 3: false, hod.modify_item: kind 3 index 4: the item is not one of this mod's behaviour.items
+mastery kind 3: false, hod.mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+add_mastery kind 3: false, hod.add_mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+skill_power kind 3: true, -80 f
+cast_skill kind 3: true, <handle>
+owned kind 5: true, 0
+modify_item kind 5: false, hod.modify_item: kind 5 index 4: the item is not one of this mod's behaviour.items
+mastery kind 5: false, hod.mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+add_mastery kind 5: false, hod.add_mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+skill_power kind 5: true, -80 f
+cast_skill kind 5: true, <handle>
+owned kind 6: true, 0
+modify_item kind 6: false, hod.modify_item: kind 6 index 4: the item is not one of this mod's behaviour.items
+mastery kind 6: true, nil
+add_mastery kind 6: true, true
+skill_power kind 6: true, -80 f
+cast_skill kind 6: true, <handle>
+owned kind 9: true, 9
+modify_item kind 9: false, hod.modify_item: kind 9 index 4: the item is not one of this mod's behaviour.items
+mastery kind 9: false, hod.mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+add_mastery kind 9: false, hod.add_mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+skill_power kind 9: true, -80 f
+cast_skill kind 9: true, <handle>
+owned kind 10: true, 0
+modify_item kind 10: false, hod.modify_item: kind 10 index 4: the item is not one of this mod's behaviour.items
+mastery kind 10: false, hod.mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+add_mastery kind 10: false, hod.add_mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+skill_power kind 10: true, -80 f
+cast_skill kind 10: true, true
+owned kind 11: true, 0
+modify_item kind 11: false, hod.modify_item: kind 11 index 4: the item is not one of this mod's behaviour.items
+mastery kind 11: false, hod.mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+add_mastery kind 11: false, hod.add_mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+skill_power kind 11: true, -80 f
+cast_skill kind 11: true, nil
+owned kind 12: true, 0
+modify_item kind 12: false, hod.modify_item: kind 12 index 4: the item is not one of this mod's behaviour.items
+mastery kind 12: false, hod.mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+add_mastery kind 12: false, hod.add_mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+skill_power kind 12: false, hod.skill_power: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+cast_skill kind 12: false, main:115: hod.cast_skill: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+owned kind 13: true, 0
+modify_item kind 13: false, hod.modify_item: kind 13 index 4: the item is not one of this mod's behaviour.items
+mastery kind 13: false, hod.mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+add_mastery kind 13: false, hod.add_mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+skill_power kind 13: false, hod.skill_power: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+cast_skill kind 13: false, main:115: hod.cast_skill: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+owned kind 15: true, 0
+modify_item kind 15: false, hod.modify_item: kind 15 index 4: the item is not one of this mod's behaviour.items
+mastery kind 15: false, hod.mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+add_mastery kind 15: false, hod.add_mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+skill_power kind 15: false, hod.skill_power: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+cast_skill kind 15: false, main:115: hod.cast_skill: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+owned kind 16: false, hod.owned: kind must be 1..15 or a name in hod.item_kinds
+modify_item kind 16: false, hod.modify_item: kind must be 1..15 or a name in hod.item_kinds
+mastery kind 16: false, hod.mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+add_mastery kind 16: false, hod.add_mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+skill_power kind 16: false, hod.skill_power: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+cast_skill kind 16: false, main:115: hod.cast_skill: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+owned kind weapon: true, 0
+modify_item kind weapon: false, hod.modify_item: kind 3 index 4: the item is not one of this mod's behaviour.items
+mastery kind weapon: false, hod.mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+add_mastery kind weapon: false, hod.add_mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+skill_power kind weapon: true, -80 f
+cast_skill kind weapon: true, <handle>
+owned kind glyph: true, 9
+modify_item kind glyph: false, hod.modify_item: kind 9 index 4: the item is not one of this mod's behaviour.items
+mastery kind glyph: true, nil
+add_mastery kind glyph: true, true
+skill_power kind glyph: true, -80 f
+cast_skill kind glyph: true, <handle>
+owned kind martial_art: false, hod.owned: kind must be 1..15 or a name in hod.item_kinds
+modify_item kind martial_art: false, hod.modify_item: kind must be 1..15 or a name in hod.item_kinds
+mastery kind martial_art: false, hod.mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+add_mastery kind martial_art: false, hod.add_mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+skill_power kind martial_art: true, -80 f
+cast_skill kind martial_art: true, nil
+owned kind union: false, hod.owned: kind must be 1..15 or a name in hod.item_kinds
+modify_item kind union: false, hod.modify_item: kind must be 1..15 or a name in hod.item_kinds
+mastery kind union: false, hod.mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+add_mastery kind union: false, hod.add_mastery: that kind earns no mastery (subweapon, glyph, spirit, beast)
+skill_power kind union: true, -80 f
+cast_skill kind union: true, nil
+owned kind money: true, 0
+modify_item kind money: false, hod.modify_item: kind 1 index 4: the item is not one of this mod's behaviour.items
+mastery kind money: false, hod.mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+add_mastery kind money: false, hod.add_mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+skill_power kind money: false, hod.skill_power: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+cast_skill kind money: false, main:115: hod.cast_skill: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+owned kind nope: false, hod.owned: kind must be 1..15 or a name in hod.item_kinds
+modify_item kind nope: false, hod.modify_item: kind must be 1..15 or a name in hod.item_kinds
+mastery kind nope: false, hod.mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+add_mastery kind nope: false, hod.add_mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+skill_power kind nope: false, hod.skill_power: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+cast_skill kind nope: false, main:115: hod.cast_skill: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+owned kind 2.5: false, hod.owned: kind must be 1..15 or a name in hod.item_kinds
+modify_item kind 2.5: false, hod.modify_item: kind must be 1..15 or a name in hod.item_kinds
+mastery kind 2.5: false, hod.mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+add_mastery kind 2.5: false, hod.add_mastery: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+skill_power kind 2.5: false, hod.skill_power: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+cast_skill kind 2.5: false, main:115: hod.cast_skill: kind must be a cast kind (1-11 or a name of hod.cast_kinds)
+owned index 0: true, 0
+mastery index 0: true, nil
+add_mastery index 0: true, true
+skill_power index 0: true, -80 f
+cast_skill index 0: true, <handle>
+weapon_clip 0: false, hod.weapon_clip: this mod has no host character
+preload_shot id 0: true, nil
+owned index 1: true, 0
+mastery index 1: true, nil
+add_mastery index 1: true, true
+skill_power index 1: true, -80 f
+cast_skill index 1: true, <handle>
+weapon_clip 1: false, hod.weapon_clip: this mod has no host character
+preload_shot id 1: true, nil
+owned index 12: true, 0
+mastery index 12: true, nil
+add_mastery index 12: true, true
+skill_power index 12: true, -80 f
+cast_skill index 12: true, <handle>
+weapon_clip 12: false, hod.weapon_clip: this mod has no host character
+preload_shot id 12: true, nil
+owned index 77: true, 0
+mastery index 77: true, nil
+add_mastery index 77: true, true
+skill_power index 77: true, -80 f
+cast_skill index 77: true, <handle>
+weapon_clip 77: false, hod.weapon_clip: this mod has no host character
+preload_shot id 77: true, nil
+owned index 188: true, nil
+mastery index 188: true, nil
+add_mastery index 188: true, true
+skill_power index 188: true, -80 f
+cast_skill index 188: true, <handle>
+weapon_clip 188: false, hod.weapon_clip: this mod has no host character
+preload_shot id 188: true, nil
+owned index 1551: true, nil
+mastery index 1551: true, nil
+add_mastery index 1551: true, true
+skill_power index 1551: true, -80 f
+cast_skill index 1551: true, <handle>
+weapon_clip 1551: false, hod.weapon_clip: this mod has no host character
+preload_shot id 1551: true, nil
+owned index 8330: true, nil
+mastery index 8330: true, nil
+add_mastery index 8330: true, true
+skill_power index 8330: true, -80 f
+cast_skill index 8330: true, <handle>
+weapon_clip 8330: false, hod.weapon_clip: this mod has no host character
+preload_shot id 8330: true, nil
+owned index 8331: true, nil
+mastery index 8331: true, nil
+add_mastery index 8331: true, true
+skill_power index 8331: true, -80 f
+cast_skill index 8331: true, <handle>
+weapon_clip 8331: false, hod.weapon_clip: this mod has no host character
+preload_shot id 8331: true, nil
+owned index -1: false, hod.owned: index must be an integer from 0 to 65535
+mastery index -1: false, hod.mastery: index must be a whole number from 0 to 65535
+add_mastery index -1: false, hod.add_mastery: index must be a whole number from 0 to 65535
+skill_power index -1: false, hod.skill_power: index must be a whole number from 0 to 65535
+cast_skill index -1: false, main:125: hod.cast_skill: index must be a whole number 0..0xFFFF
+weapon_clip -1: false, hod.weapon_clip: weapon must be a WEPN row 0-65535 or nil
+preload_shot id -1: false, hod.preload_shot: id must be a whole number 0..0xFFFF
+owned index 65535: true, nil
+mastery index 65535: true, nil
+add_mastery index 65535: true, true
+skill_power index 65535: true, -80 f
+cast_skill index 65535: true, <handle>
+weapon_clip 65535: false, hod.weapon_clip: this mod has no host character
+preload_shot id 65535: true, nil
+owned index 65536: false, hod.owned: index must be an integer from 0 to 65535
+mastery index 65536: false, hod.mastery: index must be a whole number from 0 to 65535
+add_mastery index 65536: false, hod.add_mastery: index must be a whole number from 0 to 65535
+skill_power index 65536: false, hod.skill_power: index must be a whole number from 0 to 65535
+cast_skill index 65536: false, main:125: hod.cast_skill: index must be a whole number 0..0xFFFF
+weapon_clip 65536: false, hod.weapon_clip: weapon must be a WEPN row 0-65535 or nil
+preload_shot id 65536: false, hod.preload_shot: id must be a whole number 0..0xFFFF
+owned index 1.5: false, hod.owned: index must be an integer from 0 to 65535
+mastery index 1.5: false, hod.mastery: index must be a whole number from 0 to 65535
+add_mastery index 1.5: false, hod.add_mastery: index must be a whole number from 0 to 65535
+skill_power index 1.5: false, hod.skill_power: index must be a whole number from 0 to 65535
+cast_skill index 1.5: false, main:125: hod.cast_skill: index must be a whole number 0..0xFFFF
+weapon_clip 1.5: false, hod.weapon_clip: weapon must be a WEPN row 0-65535 or nil
+preload_shot id 1.5: false, hod.preload_shot: id must be a whole number 0..0xFFFF
+owned index whip: false, hod.owned: index must be an integer from 0 to 65535
+mastery index whip: false, hod.mastery: index must be a whole number from 0 to 65535
+add_mastery index whip: false, hod.add_mastery: index must be a whole number from 0 to 65535
+skill_power index whip: false, hod.skill_power: index must be a whole number from 0 to 65535
+cast_skill index whip: false, main:125: hod.cast_skill: index must be a whole number 0..0xFFFF
+weapon_clip whip: false, hod.weapon_clip: weapon must be a WEPN row 0-65535 or nil
+preload_shot id whip: false, hod.preload_shot: id must be a whole number 0..0xFFFF
+owned index 1: true, 0
+mastery index 1: true, nil
+add_mastery index 1: true, true
+skill_power index 1: true, -80 f
+cast_skill index 1: false, main:125: hod.cast_skill: index must be a whole number 0..0xFFFF
+weapon_clip 1: false, hod.weapon_clip: this mod has no host character
+preload_shot id 1: true, nil
+owned index true: false, hod.owned: index must be an integer from 0 to 65535
+mastery index true: false, hod.mastery: index must be a whole number from 0 to 65535
+add_mastery index true: false, hod.add_mastery: index must be a whole number from 0 to 65535
+skill_power index true: false, hod.skill_power: index must be a whole number from 0 to 65535
+cast_skill index true: false, main:125: hod.cast_skill: index must be a whole number 0..0xFFFF
+weapon_clip true: false, hod.weapon_clip: weapon must be a WEPN row 0-65535 or nil
+preload_shot id true: false, hod.preload_shot: id must be a whole number 0..0xFFFF
+owned index 1073741825: false, hod.owned: index must be an integer from 0 to 65535
+mastery index 1073741825: false, hod.mastery: index must be a whole number from 0 to 65535
+add_mastery index 1073741825: false, hod.add_mastery: index must be a whole number from 0 to 65535
+skill_power index 1073741825: false, hod.skill_power: index must be a whole number from 0 to 65535
+cast_skill index 1073741825: false, main:125: hod.cast_skill: index must be a whole number 0..0xFFFF
+weapon_clip 1073741825: false, hod.weapon_clip: weapon must be a WEPN row 0-65535 or nil
+preload_shot id 1073741825: false, hod.preload_shot: id must be a whole number 0..0xFFFF
+owned index 1610612737: false, hod.owned: index must be an integer from 0 to 65535
+mastery index 1610612737: false, hod.mastery: index must be a whole number from 0 to 65535
+add_mastery index 1610612737: false, hod.add_mastery: index must be a whole number from 0 to 65535
+skill_power index 1610612737: false, hod.skill_power: index must be a whole number from 0 to 65535
+cast_skill index 1610612737: false, main:125: hod.cast_skill: index must be a whole number 0..0xFFFF
+weapon_clip 1610612737: false, hod.weapon_clip: weapon must be a WEPN row 0-65535 or nil
+preload_shot id 1610612737: false, hod.preload_shot: id must be a whole number 0..0xFFFF
+preload_shot kind 0: true, nil
+preload_shot kind 1: true, nil
+preload_shot kind 2: true, nil
+preload_shot kind 3: true, nil
+preload_shot kind 5: true, nil
+preload_shot kind 6: true, nil
+preload_shot kind 9: true, nil
+preload_shot kind 10: true, nil
+preload_shot kind 11: true, nil
+preload_shot kind 12: false, hod.preload_shot: category must be 0-11 or a cast kind name of hod.cast_kinds
+preload_shot kind 13: false, hod.preload_shot: category must be 0-11 or a cast kind name of hod.cast_kinds
+preload_shot kind 15: false, hod.preload_shot: category must be 0-11 or a cast kind name of hod.cast_kinds
+preload_shot kind 16: false, hod.preload_shot: category must be 0-11 or a cast kind name of hod.cast_kinds
+preload_shot kind weapon: true, nil
+preload_shot kind glyph: true, nil
+preload_shot kind martial_art: true, nil
+preload_shot kind union: true, nil
+preload_shot kind money: false, hod.preload_shot: category must be 0-11 or a cast kind name of hod.cast_kinds
+preload_shot kind nope: false, hod.preload_shot: category must be 0-11 or a cast kind name of hod.cast_kinds
+preload_shot kind 2.5: false, hod.preload_shot: category must be 0-11 or a cast kind name of hod.cast_kinds
+modifier weapon 0: true, true
+modifier item 0: false, main:134: hod.modifier: item must be an integer from 1 to 65535
+modifier weapon 1: true, true
+modifier item 1: true, true
+modifier weapon 12: true, true
+modifier item 12: true, true
+modifier weapon 77: true, true
+modifier item 77: true, true
+modifier weapon 188: true, true
+modifier item 188: true, true
+modifier weapon 1551: true, true
+modifier item 1551: true, true
+modifier weapon 8330: true, true
+modifier item 8330: true, true
+modifier weapon 8331: true, true
+modifier item 8331: true, true
+modifier weapon -1: false, main:133: hod.modifier: weapon must be an integer from 0 to 65535
+modifier item -1: false, main:134: hod.modifier: item must be an integer from 1 to 65535
+modifier weapon 65535: true, true
+modifier item 65535: true, true
+modifier weapon 65536: false, main:133: hod.modifier: weapon must be an integer from 0 to 65535
+modifier item 65536: false, main:134: hod.modifier: item must be an integer from 1 to 65535
+modifier weapon 1.5: false, main:133: hod.modifier: weapon must be an integer from 0 to 65535
+modifier item 1.5: false, main:134: hod.modifier: item must be an integer from 1 to 65535
+modifier weapon whip: false, main:133: hod.modifier: weapon must be an integer from 0 to 65535
+modifier item whip: false, main:134: hod.modifier: item must be an integer from 1 to 65535
+modifier weapon 1: true, true
+modifier item 1: true, true
+modifier weapon true: false, main:133: hod.modifier: weapon must be an integer from 0 to 65535
+modifier item true: false, main:134: hod.modifier: item must be an integer from 1 to 65535
+modifier weapon 1073741825: false, main:133: hod.modifier: weapon must be an integer from 0 to 65535
+modifier item 1073741825: false, main:134: hod.modifier: item must be an integer from 1 to 65535
+modifier weapon 1610612737: false, main:133: hod.modifier: weapon must be an integer from 0 to 65535
+modifier item 1610612737: false, main:134: hod.modifier: item must be an integer from 1 to 65535
+get character: true, 0
+get seat: false, hod.get: unknown player field 'seat'
+get equip.0: true, 196
+get equip.14: true, 7
+get equip.15: false, hod.get: unknown player field 'equip.15'
+get equip.main_hand: false, hod.get: unknown player field 'equip.main_hand'
+get equip: false, hod.get: unknown player field 'equip'
+p.character: 0
+p.seat: nil
+p.equip: nil
+hod.character: true, nil
+hod.character name: false, hod.character: the argument must be a player handle
+hod.stage: true, nil
+spawn_shot kind 0: false, main:146: hod.spawn_shot: the first argument must be a shot
+spawn_shot kind 11: false, main:146: hod.spawn_shot: the first argument must be a shot
+spawn_shot kind 12: false, main:146: hod.spawn_shot: the first argument must be a shot
+spawn_shot kind soul: false, main:146: hod.spawn_shot: the first argument must be a shot
+spawn_shot kind nope: false, main:146: hod.spawn_shot: the first argument must be a shot
+spawn_shot item: false, main:148: hod.spawn_shot: the first argument must be a shot
+event cast: <handle>, 6, 4, 1
+event cast glyph 4: <handle>, 6, 4, 1
+event cast: <handle>, 9, 2, 0
+event cast: <handle>, 5, 300, 0
+event cast_preload: <handle>, 2, 7
+event item_use: <handle>, 13, 3, button
+event pickup: <handle>, 4, 5, 10 f, 20 f, nil
+event pickup armor: <handle>, 4, 5, 10 f, 20 f, nil
+event pickup: <handle>, 1, 100, 10 f, 20 f, nil
+event pickup: <handle>, 15, 2, 10 f, 20 f, nil
+event subweapon_cost: <handle>, 60, 8 f
+event mastery: <handle>, 6, 4, 2
+event cast_fire: <handle>, 11, 1, 0, 12.5 f, 30 f, -1
+event equip: <handle>, 0, 197
+event equip: <handle>, 0, 0
+event equip: <handle>, 13, 8330
+event menu: 2, 5
+event menu: 3, nil

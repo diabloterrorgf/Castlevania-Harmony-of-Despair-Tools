@@ -8,6 +8,7 @@ autocomplete) are not packed; the autocomplete in the skeleton is the generator'
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -15,7 +16,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-from hodlib import modcheck, modnew, modpack  # noqa: E402
+from hodlib import behaviourmod, hodmod, hodmod2, modcheck, modnew, modpack  # noqa: E402
 
 FAILS = []
 
@@ -28,9 +29,11 @@ def check(cond, what):
 
 def main():
     tmp = tempfile.mkdtemp(prefix="modnew_")
+    keep, hodmod.ENEMY_BY_MODULE = hodmod.ENEMY_BY_MODULE, True   # (the enemy skeleton has no slot)
     try:
         run(tmp)
     finally:
+        hodmod.ENEMY_BY_MODULE = keep
         shutil.rmtree(tmp, ignore_errors=True)
     print("%d failed" % len(FAILS))
     return 1 if FAILS else 0
@@ -62,15 +65,27 @@ def run(tmp):
         r = modcheck.run(out)
         check(r["lua"] == [], "%s: every Lua script loads" % kind)
         check(r["names"] == [], "%s: no hod.* name the engine lacks (%s)" % (kind, r["names"]))
-        if r.get("game"):
+        check(m["format_version"] == 2, "%s: a mod of format 2" % kind)
+        text = json.dumps({k: v for k, v in m.items() if not k.startswith("_")})
+        check(not re.search(r'"(slot|seat|tested_index|row|built_package|needs|builds)"', text), "%s: no slot numbers" % kind)
+        if r.get("game") and r["result"]["status"] == "incompatible" and "only OpenHoD runs" in r["result"]["reason"]:
+            print("note: the game on this PC isn't OpenHoD: the status is not checked")
+        elif r.get("game"):
             check(r["result"]["status"] == "compatible", "%s: hodtools check: %s" % (kind, r["result"]["status"]))
         else:
             print("note: no game on this PC: the status is not checked")
         if kind == "enemy":
-            check(modnew.values("a-b")["dll"].startswith("DLL_") and len(modnew.values("a-b")["dll"]) == 9,
-                  "enemy: the module name is DLL_ + 5")
+            check(m["needs_features"] == [behaviourmod.MODULE_FEATURE], "enemy: the OpenHoD feature it needs")
             check(open(os.path.join(dst, "files", "kit", "portrait.png"), "rb").read(8) == b"\x89PNG\r\n\x1a\n",
                   "enemy: a portrait.png is made")
+        if kind == "character":
+            check("hud_icon" in m["characters"][0], "character: its head in the HUD is written in the manifest")
+            del m["characters"][0]["hud_icon"]
+            try:
+                hodmod2.parse(m, set(names))
+                check(False, "character: refused without hud_icon")
+            except hodmod2.Mod2Error as e:
+                check("hud_icon" in str(e), "character: refused without hud_icon (%s)" % e)
     # refusals
     for bad in ("Bad Name", "UPPER", "-x", "a" * 41, ""):
         try:
@@ -84,6 +99,16 @@ def run(tmp):
         check(False, "an existing folder is refused")
     except ValueError:
         check(True, "an existing folder is refused")
+    for kind in modnew.KINDS:   # (a title with a quote and a backslash, as the Mod Loader's New mod... may send)
+        q = modnew.create(kind, "q-" + kind, os.path.join(tmp, "q-" + kind), 'Simon\'s "Best" C:\\x')
+        try:
+            m = json.load(open(os.path.join(q, "hodmod.json"), encoding="utf-8"))
+        except ValueError as e:
+            m = {"title": "not JSON: %s" % e}
+        check(m.get("title") == 'Simon\'s "Best" C:\\x', "%s: a title with quotes and a backslash keeps hodmod.json valid (%r)"
+              % (kind, m.get("title")))
+        q_out = os.path.join(tmp, "q-%s.hodmod" % kind)
+        check(modpack.main([q, "-o", q_out]) == 0, "%s: that skeleton packs" % kind)
     try:
         modnew.create("nope", "x", os.path.join(tmp, "x"))
         check(False, "an unknown kind is refused")
@@ -94,7 +119,7 @@ def run(tmp):
     mp = os.path.join(dst, "hodmod.json")
     good = open(mp, encoding="utf-8").read()
     m = json.loads(good)
-    m["behaviour"]["scripts"][0]["lua"] = "files/behaviour/missing.lua"
+    m["scripts"][0]["lua"] = "files/behaviour/missing.lua"
     open(mp, "w", encoding="utf-8").write(json.dumps(m))
     check(modpack.main([dst, "-o", os.path.join(tmp, "o.hodmod")]) == 1 and not os.path.exists(os.path.join(tmp, "o.hodmod")),
           "pack: a script the manifest names but the folder lacks is refused, nothing written")
@@ -104,7 +129,7 @@ def run(tmp):
     os.remove(os.path.join(dst, "files", "behaviour", "x.dll"))
     open(os.path.join(dst, "files", "behaviour", "bad.lua"), "w").write("this is not lua (")
     m = json.loads(good)
-    m["behaviour"]["scripts"].append({"id": "bad", "lua": "files/behaviour/bad.lua"})
+    m["scripts"].append({"id": "bad", "lua": "files/behaviour/bad.lua"})
     open(mp, "w", encoding="utf-8").write(json.dumps(m))
     check(modpack.main([dst, "-o", os.path.join(tmp, "o.hodmod")]) == 1, "pack: a Lua syntax error is refused")
 

@@ -1,6 +1,6 @@
 """Shield Rod and Familiars sound banks from the player's own Castlevania: Symphony of the Night (USA) disc.
 
-The two CVHDmods ports each get their own XACT bank (user, 2026-11-23): SE_SHIELDROD.xsb/.xwb and SE_FAMILIAR.xsb/.xwb.
+Made after DanaCrysalis's CVHDmods (MIT, NOTICE.md). The two ports each get their own XACT bank (user, 2026-11-23): SE_SHIELDROD.xsb/.xwb and SE_FAMILIAR.xsb/.xwb.
 They are new files, served by the redirects and loaded by the proxy feature the way CVHDmods does; nothing is appended
 to the game's boot banks. This module makes them the way CVHDmods' builders do (build_shield_audio.py and
 build_familiar_audio.py, read as a reference, nothing run), with our own parts:
@@ -272,7 +272,7 @@ def build_clip(src, sid, bank="common", slot=0):
 
 def pack_banks(name, clips, rate=RATE, channels=2):
     """XACT banks in CVHDmods' layout. clips: dicts cue, pcm (LE PCM16) or data (the same, big-endian: romsound's
-    "cvhd" banks), category, volume; rate and channels: the waves' (CVHDmods': 44.1 kHz stereo). -> (xsb, xwb)."""
+    "cvhd" banks), category, volume, near (True); rate and channels: the waves' (CVHDmods': 44.1 kHz stereo). -> (xsb, xwb)."""
     if not clips:
         raise SotnAudioError("a bank needs at least one clip")
     entries, sounds, cues = [], [], []
@@ -282,8 +282,9 @@ def pack_banks(name, clips, rate=RATE, channels=2):
         if len(data) % frame:
             raise SotnAudioError("clip %s: PCM is not whole %d-channel frames" % (c["cue"], channels))
         entries.append(xact.WaveEntry(xact.MiniFormat.pcm(channels, rate), data, len(data) // frame))
-        sounds.append(xact.Sound(0x02, c["category"], c["volume"], 0, 255, track=i, wavebank=0,
-                                 rpc=P.DISTANCE_RPC))
+        near = c.get("near", True)   # (False: no distance block, heard everywhere)
+        sounds.append(xact.Sound(0x02 if near else 0, c["category"], c["volume"], 0, 255, track=i, wavebank=0,
+                                 rpc=P.DISTANCE_RPC if near else b""))
         cues.append(xact.Cue(c["cue"], i, flags=0x04, transition=0xFFFFFFFF, instance_limit=1, fade_in=0,
                              fade_out=0, instance_flags=0x10))
     n = len(clips)

@@ -5,7 +5,7 @@
 //     colour in the draw's vertex colour (823D2648's r8), set around each draw of e's part sprites and put back after
 //     it (features.h behaviour_frame_draw; nothing lasting is written). Draw-only and this machine only (send a `net:`
 //     message for other machines to show it too). colour nil, or seconds 0: removed. The latest call for an enemy wins
-//     (any mod). false: a stale enemy, or the mod's 64 live fills (256 for all mods). Ends when the time is used (the
+//     (any mod). false: a stale enemy, or the mod's 64 live fills (256 for all mods; OpenHoD: any number). Ends when the time is used (the
 //     PC's clock, as strikes'), the enemy goes, the stage starts or ends, or the mod goes off.
 // WASM: enemy_fill(i32 enemy, i32 colour, f64 seconds) -> i32 1 / 0 (colour < 0 or seconds 0: removed; a colour above
 //   0xFFFFFF or seconds outside 0-3600 traps; enemy 0 traps).
@@ -15,7 +15,12 @@
 #pragma once
 // (included by bh_api.h inside namespace bh, after bh_strike.h)
 
-static const int kMaxFills = 256, kFillsPerMod = 64;
+static const int kMaxFills = 256;   // (the older proxy; OpenHoD: any number)
+#ifdef HOD_FORK_HOST
+static const int kFillsPerMod = INT32_MAX;
+#else
+static const int kFillsPerMod = 64;
+#endif
 static const double kFillMaxSeconds = 3600;
 struct FillSlot {
   uint64_t h;          // the enemy's K_ENEMY handle (its generation: a gone enemy reads stale)
@@ -25,7 +30,7 @@ struct FillSlot {
   uint16_t mod;
   bool used;
 };
-static FillSlot g_fills[kMaxFills];
+static Grow<FillSlot, kMaxFills> g_fills;
 static SRWLOCK g_fill_lk = SRWLOCK_INIT;
 static std::atomic<int> g_fill_n{0};          // (used slots: the gather's quick skip)
 static std::atomic<bool> g_wants_fill{false};   // (set at load: the draw hook at boot)
@@ -41,7 +46,7 @@ static bool fill_set(Mod& m, uint64_t h, int64_t rgb, double seconds, uint64_t n
   bool remove = rgb < 0 || !(seconds > 0), limit = false, ok = true;
   AcquireSRWLockExclusive(&g_fill_lk);
   int at = -1, free_at = -1, mine = 0;
-  for (int i = 0; i < kMaxFills; i++) {
+  for (int i = 0; i < (int)g_fills.n; i++) {
     FillSlot& f = g_fills[i];
     if (f.used && (now >= f.until_ms || !f.modp || f.modp->off.load(std::memory_order_relaxed))) f.used = false;
     if (f.used && f.h == h) at = i;
@@ -53,7 +58,10 @@ static bool fill_set(Mod& m, uint64_t h, int64_t rgb, double seconds, uint64_t n
   } else {
     bool takes_new = at < 0 || g_fills[at].mod != m.index;   // (another mod's fill of e: the latest call wins)
     if (takes_new && mine >= kFillsPerMod) ok = false, limit = true;
-    else if (at < 0 && free_at < 0) ok = false;
+    else if (at < 0 && free_at < 0) {
+      if (g_fills.add()) free_at = (int)g_fills.n - 1;
+      else ok = false;
+    }
     if (ok)
       g_fills[at >= 0 ? at : free_at] = {h, (uint32_t)rgb, now + (uint64_t)std::ceil(seconds * 1000), &m, m.index, true};
   }
@@ -68,9 +76,9 @@ static bool fill_set(Mod& m, uint64_t h, int64_t rgb, double seconds, uint64_t n
 struct FillLive {
   uint32_t guest, rgb;
 };
-static int fill_live(FillLive* out, int max, uint64_t now) {
+static int fill_live(Grow<FillLive, kMaxFills>& out, uint64_t now) {
+  out.n = 0;
   if (!g_fill_n.load(std::memory_order_relaxed)) return 0;
-  int n = 0;
   AcquireSRWLockExclusive(&g_fill_lk);
   for (FillSlot& f : g_fills) {
     if (!f.used) continue;
@@ -79,11 +87,11 @@ static int fill_live(FillLive* out, int max, uint64_t now) {
       f.used = false;
       continue;
     }
-    if (n < max) out[n++] = {g, f.rgb};
+    if (FillLive* o = out.add()) *o = {g, f.rgb};
   }
   fill_count_locked();
   ReleaseSRWLockExclusive(&g_fill_lk);
-  return n;
+  return (int)out.n;
 }
 // stage_start / stage_end (mod nullptr: all), a mod record going for good or reloaded (its own)
 static void fill_clear(const Mod* mod = nullptr) {

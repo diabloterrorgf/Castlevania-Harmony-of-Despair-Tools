@@ -1,4 +1,4 @@
-"""hodlib/roomids.py: editor room numbers -> game room ids (ROOM_ID_REUSE.md section 2).
+"""hodlib/roomids.py: editor room numbers -> game room ids (OPENHOD_ROOM_IDS.md section 2).
 
   py -3 -I tools/hodlib/test_roomids.py
 Synthetic grids only; nothing is written."""

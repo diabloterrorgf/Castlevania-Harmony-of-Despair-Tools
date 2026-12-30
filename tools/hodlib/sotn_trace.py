@@ -188,32 +188,33 @@ class Machine:
             pass
 
     def animate(self, entity):
-        """SotN's animation step for an entity (Dana's animate)."""
+        """One tick of an entity's pose list (the step after the routine, as in Dana's traces). Entity fields: +0x4C the
+        list, +0x50 the index in it, +0x52 the ticks left (negative: held for good), +0x56 the frame shown."""
         mem = self.mem
-        pointer = mem.u32(entity + 0x4C)
-        if not pointer:
+        poses, left = mem.u32(entity + 0x4C), mem.s16(entity + 0x52)
+        if not poses or left < 0:
             return
-        pose, timer = mem.u16(entity + 0x50), mem.s16(entity + 0x52)
-        if timer < 0:
+        if left > 1:                              # (the pose shown lasts on)
+            mem.w16(entity + 0x52, left - 1)
             return
-        if timer:
-            timer -= 1
-            if not timer:
-                pose += 1
-        if not timer:
-            for _ in range(4):
-                duration, frame = mem.u16(pointer + pose * 4), mem.u16(pointer + pose * 4 + 2)
-                if duration == 0xFFFF:
-                    timer = -1
-                    break
-                if duration == 0:
-                    pose = frame
-                    continue
-                timer = duration
-                mem.w16(entity + 0x56, frame & 0x1FF)
-                break
-        mem.w16(entity + 0x50, pose & 0xFFFF)
-        mem.w16(entity + 0x52, timer & 0xFFFF)
+        index, left, shown = self._pose_due(poses, mem.u16(entity + 0x50) + left)
+        mem.w16(entity + 0x50, index & 0xFFFF)
+        mem.w16(entity + 0x52, left & 0xFFFF)
+        if shown is not None:
+            mem.w16(entity + 0x56, shown)
+
+    def _pose_due(self, poses, index):
+        """(index, ticks, frame) of the pose to show from entry `index` on. An entry is u16 ticks, u16 value: ticks 0
+        goes on at entry `value`, 0xFFFF holds what is shown (ticks -1, frame None). A list that only jumps is left
+        after four entries (0 ticks, frame None), to be read on in the next tick."""
+        for _ in range(4):
+            ticks, value = struct.unpack("<HH", self.mem.read_bytes(poses + 4 * index, 4))
+            if ticks == 0xFFFF:
+                return index, -1, None
+            if ticks:
+                return index, ticks, value & 0x1FF
+            index = value
+        return index, 0, None
 
     def prims(self, n):
         return [self.mem.read_bytes(PRIMS + j * 52, 52).hex() for j in range(n)]

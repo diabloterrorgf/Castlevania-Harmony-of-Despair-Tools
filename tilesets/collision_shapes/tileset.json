@@ -1,0 +1,1 @@
+{"name": "collision_shapes", "tiles": 10, "kind": "both", "collision": [0, 22, 21, 20, 18, 19, 17, 0, 0, 8], "source": {"width": 144, "height": 16, "scaled_to": null}, "cells": {"w": 9, "h": 1, "ids": [6, 4, 5, 3, 2, 1, 7, 8, 9]}}

@@ -1,5 +1,6 @@
 """Per-copy sprite names of base-game copies (customenemies.rename_copy_sprites; docs/research/ENEMY_DLLS.md
 "Per-copy sprite sets"). Run from tools/: ..\\.venv\\Scripts\\python.exe -m unittest hodlib.test_copy_sprites
+(or .venv/Scripts/python.exe -I tools/hodlib/test_copy_sprites.py from the root)
 
 Uses the player's own game data (library.GAME_DATA) for the stock sprite folders; tests that need it are skipped
 without it. Nothing is written outside temporary folders."""
@@ -7,13 +8,17 @@ import json
 import os
 import shutil
 import struct
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from hodlib import customenemies as ce
-from hodlib import enemyproxy, library
-from hodlib.sprites import Opd, Sprite
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from hodlib import customenemies as ce  # noqa: E402
+from hodlib import enemyproxy, library  # noqa: E402
+from hodlib.sprites import Opd, Sprite  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
+OLD = gamefiles.use_test_game()   # (OpenHoD's rules; the stock build's with run_all_tests.py --old-build)
 
 STOCK = os.path.join(library.GAME_DATA, "data", "opd", "enemy")
 HAVE_GAME = os.path.isdir(os.path.join(STOCK, "zombi"))
@@ -36,8 +41,25 @@ class Codes(unittest.TestCase):
                 self.assertNotIn(c, seen, (pkg, k, seen.get(c)))
                 seen[c] = (pkg, k)
 
+    def test_places_past_the_10th(self):
+        seen = {ce.sprite_code(p, k) for p in range(100) for k in range(ce.MAX_ENEMIES)}
+        two, n = {c[0] for c in seen}, len(seen)
+        for pkg in range(100):
+            for k in range(ce.MAX_ENEMIES, ce.MAX_ENEMIES_OPENHOD):
+                c = ce.sprite_code(pkg, k)
+                self.assertTrue(len(c) == 3 and c.isalnum() and c == c.lower() and c[0] not in two, c)
+                seen.add(c)
+                n += 1
+        self.assertEqual(len(seen), n)
+        for name in ("zombi.190", "zombi.1912", "YA_SK7.9998"):
+            base, pkg, k = ce.basegame_parts(name)
+            self.assertEqual(ce.basegame_name(base, pkg, k), name)
+            self.assertTrue(ce.BASE_GAME_FOLDER_RE.match("data/opd/enemy/" + ce.basegame_folder(name) + "/x.opd"))
+        for name in ("zombi.19", "zombi.1901", "zombi.19x"):
+            self.assertIsNone(ce.basegame_parts(name))
+
     def test_bad_slot_refused(self):
-        for pkg, k in ((20, 10), (20, -1), (200, 0)):
+        for pkg, k in ((20, ce.MAX_ENEMIES_OPENHOD), (20, -1), (200, ce.MAX_ENEMIES_OPENHOD), (200, -1), (9999, 0)):
             with self.assertRaises(ce.CustomEnemyError):
                 ce.sprite_code(pkg, k)
 
@@ -174,6 +196,113 @@ class Install(unittest.TestCase):
             self.assertEqual(lines[i].split()[3], "1")
             self.assertEqual(lines[i + 1], "opd %s %s" % (gn, opd))   # (right after its clone line)
         self.assertEqual(notes, [])
+
+    def test_300_copies(self):
+        """T-recomp-fork-nolimit-base-clones: 300 copies in 4 levels of 75 on an OpenHoD build with FORK_COPIES_FEATURE, each
+        with its own colours, AI and UUID: every one has its record, its own sprite names and its own settings lines, and
+        nothing is left out. Without the feature the same level is refused."""
+        bases, per, pkgs = ("zombi", "axe_am", "nirus"), 75, (20, 19, 21, 99)
+        script = "state a:\n    wait %d\n"
+
+        def enemy(p, k):
+            e = self._enemy(k, bases[k % 3], (p * per + k) % 359 + 1)
+            e["ai"] = {"mode": "extend", "level": "script", "script": script % (p * per + k + 1)}
+            return e
+
+        with mock.patch.object(ce, "target_is_openhod", lambda: True), \
+                mock.patch.object(ce, "copies_anywhere", lambda: True):
+            made = []
+            for p, pkg in enumerate(pkgs):
+                listed = [enemy(p, k) for k in range(per)]
+                self.assertEqual([e["id"] for e in ce.slot_order(ce.check_project({"custom_enemies": listed})[0])],
+                                 [e["id"] for e in listed])
+                dst, out = self._package("lvl_%d" % pkg, pkg, listed)
+                recs = ce.read_records(os.path.join(dst, "data", "enemy", "EnemyParam%02d.dat" % pkg))
+                self.assertEqual([ce.record_name(r) for r in recs], [o["game_name"] for o in out])
+                self.assertEqual([o["game_name"] for o in out],
+                                 ["%s.%02d%d" % (bases[k % 3], pkg, k) for k in range(per)])
+                for k, o in enumerate(out):
+                    folder = os.path.join(dst, "data", "opd", "enemy", o["sprites"])
+                    self.assertEqual(sorted(x for x in os.listdir(folder) if x.lower() == o["opd"]), [o["opd"]])
+                    made.append((o, folder, ce.sprite_code(pkg, k)))
+                with open(os.path.join(dst, "editor_project.json"), "w", encoding="utf-8") as f:
+                    json.dump({"uuid": "11111111-1111-4111-8111-%012d" % pkg, "stage": "stage%02d_00" % pkg, "custom_enemies": [
+                        {"id": "e%d" % k, "uuid": "22222222-2222-4222-8222-%012d" % (p * per + k)} for k in range(per)]}, f)
+            self.assertEqual(len(made), 300)
+            files = [f.lower() for _, folder, _ in made for f in os.listdir(folder)]
+            self.assertEqual(len(set(files)), len(files))   # (the game keys sprites by bare file name: no two alike)
+            self.assertEqual(len({o["game_name"] for o, _, _ in made}), 300)
+            text, notes = enemyproxy.base_clone_settings(self.market, uuids=True, any_number=True)
+        self.assertEqual(notes, [])
+        lines = text.splitlines()
+        self.assertEqual(sum(x.startswith("clone ") for x in lines), 300)
+        programs = set()
+        for n, (o, _, _) in enumerate(made):
+            gn = o["game_name"]
+            i = lines.index(next(x for x in lines if x.startswith("clone %s " % gn)))
+            w = lines[i].split()
+            self.assertEqual(w[2:4], ["1", "1"])
+            programs.add(w[4])
+            self.assertEqual(lines[i + 1], "uuid %s 22222222-2222-4222-8222-%012d" % (gn, n))
+            self.assertEqual(lines[i + 2], "opd %s %s" % (gn, o["opd"]))
+        self.assertEqual(len(programs), 300)   # (each its own AI)
+        # the same levels for a build without the feature: each one's first 10, the others named in a note
+        with mock.patch.object(ce, "target_is_openhod", lambda: True), \
+                mock.patch.object(ce, "copies_anywhere", lambda: False):
+            text, notes = enemyproxy.base_clone_settings(self.market, uuids=True)
+            names = [x.split()[1] for x in text.splitlines() if x.startswith("clone ")]
+            self.assertEqual(len(names), 40)   # (each level's first 10)
+            self.assertTrue(all(ce.basegame_parts(x)[2] < ce.MAX_ENEMIES for x in names))
+            self.assertEqual(len(notes), 4)   # (one note per level, naming the rest)
+            self.assertTrue(all(any(o["game_name"] in x for x in notes) for o, _, _ in made if o["game_name"] not in names))
+            with self.assertRaises(ce.CustomEnemyError):
+                ce.slot_order(ce.check_project({"custom_enemies": [enemy(0, k) for k in range(per)]})[0])
+            with self.assertRaises(ce.CustomEnemyError):
+                self._package("lvl_old", 22, [enemy(0, k) for k in range(per)])
+
+    def test_uuid_lines_for_openhod(self):
+        """T-recomp-fork-uuid-tools: with uuids on, the clone's line group gets "uuid <game name> <uuid>" right after its
+        clone line (from the level's editor_project.json); off (the HoD proxy), the file is exactly as before."""
+        a, out = self._package("lvl_u", 20, [self._enemy(0, "zombi", 300), self._enemy(1, "zombi", 120)])
+        u0 = "22222222-2222-4222-8222-222222222222"
+        with open(os.path.join(a, "editor_project.json"), "w", encoding="utf-8") as f:
+            json.dump({"uuid": "11111111-1111-4111-8111-111111111111", "stage": "stage20_00", "custom_enemies": [
+                {"id": "e0", "uuid": u0}, {"id": "e1"}]}, f)
+        plain, _ = enemyproxy.base_clone_settings(self.market)
+        withids, _ = enemyproxy.base_clone_settings(self.market, uuids=True)
+        self.assertNotIn("uuid ", plain)
+        lines = withids.splitlines()
+        i = lines.index(next(x for x in lines if x.startswith("clone %s " % out[0]["game_name"])))
+        self.assertEqual(lines[i + 1], "uuid %s %s" % (out[0]["game_name"], u0))
+        self.assertEqual(sum(x.startswith("uuid ") for x in lines), 1)   # (e1 has none: the fork derives its uuid)
+        self.assertEqual([x for x in lines if not x.startswith("uuid ")], plain.splitlines())
+
+    def test_plain_copy_gets_its_uuid(self):
+        """B-tools-base-copy-uuid: a copy with nothing of its own gets a clone line for its UUID alone, only with uuids on; it
+        never takes a place from a copy that has settings."""
+        uid = "33333333-3333-4333-8333-%012d"
+        inst = [{"id": "e%d" % i, "basegame": True, "game_name": ce.basegame_name("zombi", 21, i)} for i in range(3)]
+        d = os.path.join(self.market, "lvl_p")
+        os.makedirs(os.path.join(d, os.path.dirname(ce.RECIPE)))
+        with open(os.path.join(d, *ce.RECIPE.split("/")), "w", encoding="utf-8") as f:
+            json.dump({"enemies": [{"id": "e%d" % i, "name": "Plain %d" % i, "base": "zombi", "gravity": 0.5 if i == 2 else None}
+                                   for i in range(3)],
+                       "installed": {"enemies": [dict(o, gravity=0.5) if o["id"] == "e2" else o for o in inst]}}, f)
+        with open(os.path.join(d, "editor_project.json"), "w", encoding="utf-8") as f:
+            json.dump({"uuid": "11111111-1111-4111-8111-111111111112", "stage": "stage21_00", "custom_enemies": [
+                {"id": "e0", "uuid": uid % 0}, {"id": "e1"}, {"id": "e2", "uuid": uid % 2}]}, f)
+        names = [o["game_name"] for o in inst]
+        plain, _ = enemyproxy.base_clone_settings(self.market)
+        self.assertEqual(plain.splitlines()[2:], ["clone %s 0 0 -" % names[2], "gravity %s 0.50" % names[2]])
+        own = ["clone %s 0 0 -" % names[2], "uuid %s %s" % (names[2], uid % 2), "gravity %s 0.50" % names[2]]
+        text, notes = enemyproxy.base_clone_settings(self.market, uuids=True)
+        self.assertEqual(text.splitlines()[2:], own + ["clone %s 0 0 -" % names[0], "uuid %s %s" % (names[0], uid % 0)])
+        self.assertEqual(notes, [])   # (e1 has no UUID of its own: no line)
+        with mock.patch.object(enemyproxy, "MAX_BASE_CLONES", 1):
+            text, notes = enemyproxy.base_clone_settings(self.market, uuids=True)
+        self.assertEqual(text.splitlines()[2:], own)
+        self.assertEqual(len(notes), 1)
+        self.assertIn(names[0], notes[0])
 
     def test_installed_before_gets_a_note(self):
         a, out = self._package("lvl_old", 20, [self._enemy(0, "zombi", 300)])
@@ -523,10 +652,11 @@ class StockBesideVariant(unittest.TestCase):
 
     V = {"id": "v", "base": "DLL_FCskl", "name": "Red Skeleton", "desc": "", "bestiary": False}
 
-    def setUp(self):   # (a tools' proxy without dlc-module-reuse: the guard refuses)
-        p = mock.patch.object(ce, "proxy_reuses_dlc_modules", lambda proxy=None: False)
-        p.start()
-        self.addCleanup(p.stop)
+    def setUp(self):   # (a game without dlc-module-reuse, by the tools' proxy or the build's own feature: the guard refuses)
+        for name, no in (("proxy_reuses_dlc_modules", lambda proxy=None: False), ("target_is_openhod", lambda: False)):
+            p = mock.patch.object(ce, name, no)
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_refused(self):
         for placed, spawners in ((["DLL_FCskl", "@v"], ()), (["dll_fcskl", "@v"], ()), (["@v"], ["DLL_FCskl"])):
@@ -542,9 +672,50 @@ class StockBesideVariant(unittest.TestCase):
 
     def test_allowed_with_reuse_proxy(self):
         """A tools' proxy with dlc-module-reuse (hodproxy/dlcreuse.h) lets the stock enemy beside its copy through."""
-        with mock.patch.object(ce, "proxy_reuses_dlc_modules", lambda proxy=None: True):
+        with mock.patch.object(ce, "proxy_reuses_dlc_modules", lambda proxy=None: True), \
+                mock.patch.object(ce, "target_is_openhod", lambda: False):
             ce.check_project(self._project([dict(self.V)], ["DLL_FCskl", "@v"]))
             ce.check_project(self._project([dict(self.V)], ["@v"], ["DLL_FCskl"]))
+
+    def test_refused_on_openhod(self):
+        """An OpenHoD target gets no HoD proxy: a build without the dlc-module-reuse feature is refused even with the
+        reuse proxy."""
+        with mock.patch.object(ce, "proxy_reuses_dlc_modules", lambda proxy=None: True), \
+                mock.patch.object(ce, "target_is_openhod", lambda: True), \
+                mock.patch.object(ce, "fork_reuses_dlc_modules", lambda: False):
+            with self.assertRaises(ce.CustomEnemyError) as cm:
+                ce.check_project(self._project([dict(self.V)], ["DLL_FCskl", "@v"]))
+            self.assertIn("OpenHoD", str(cm.exception))
+            ce.check_project(self._project([dict(self.V)], ["@v", "DLL_FCzombi"]))   # (another base: fine)
+
+    def test_allowed_on_openhod_with_feature(self):
+        """An OpenHoD build whose stamp lists dlc-module-reuse (T-recomp-fork-dlc-module-reuse) shares the module
+        itself: allowed with no HoD proxy; the tools' proxy does not count for OpenHoD."""
+        with mock.patch.object(ce, "proxy_reuses_dlc_modules", lambda proxy=None: False), \
+                mock.patch.object(ce, "target_is_openhod", lambda: True), \
+                mock.patch.object(ce, "fork_reuses_dlc_modules", lambda: True):
+            ce.check_project(self._project([dict(self.V)], ["DLL_FCskl", "@v"]))
+        with mock.patch.object(ce, "proxy_reuses_dlc_modules", lambda proxy=None: True), \
+                mock.patch.object(ce, "target_is_openhod", lambda: False), \
+                mock.patch.object(ce, "fork_reuses_dlc_modules", lambda: True):
+            ce.check_project(self._project([dict(self.V)], ["DLL_FCskl", "@v"]))
+        with mock.patch.object(ce, "proxy_reuses_dlc_modules", lambda proxy=None: False), \
+                mock.patch.object(ce, "target_is_openhod", lambda: False), \
+                mock.patch.object(ce, "fork_reuses_dlc_modules", lambda: True):
+            with self.assertRaises(ce.CustomEnemyError):   # (the older PC build: only the proxy counts)
+                ce.check_project(self._project([dict(self.V)], ["DLL_FCskl", "@v"]))
+
+    def test_fork_feature_read(self):
+        """fork_reuses_dlc_modules asks the target build's stamp for the feature."""
+        from hodlib import enemyproxy, toolcaps
+        seen = []
+        with mock.patch.object(toolcaps, "tool_exe", lambda: "X:/g/harmonyrecomp.exe"), \
+                mock.patch.object(enemyproxy, "fork_has_feature",
+                                  lambda exe, name: seen.append(name) or name == "dlc-module-reuse"):
+            self.assertTrue(ce.fork_reuses_dlc_modules())
+        self.assertEqual(seen, ["dlc-module-reuse"])
+        with mock.patch.object(toolcaps, "tool_exe", lambda: None):
+            self.assertFalse(ce.fork_reuses_dlc_modules())
 
     def test_reuse_mark(self):
         """proxy_reuses_dlc_modules reads the proxy file: the hub's variable and the feature id with its NUL."""
@@ -707,6 +878,43 @@ class GameFolderForArt(unittest.TestCase):
             ownkind.need_game_here("zombi", "x", None, tmp)   # (found: no error)
             with self.assertRaises(ce.CustomEnemyError):
                 ownkind.need_game_here("zombi", "x", None, os.path.join(tmp, "elsewhere"))
+
+
+class WallTurns(unittest.TestCase):
+    """Enlarged copies of DLC enemies get a "wallturn" line for an OpenHoD build that reads it (B-fork-size-wall-probe)."""
+
+    def level(self, market, name, enemies, **installed):
+        d = os.path.join(market, name)
+        os.makedirs(os.path.join(d, "data", "enemy"))
+        inst = [dict({"id": e["id"], "base": e["base"], "name": e["id"], "game_name": "DLL_" + e["id"], "clone": True}, **installed)
+                for e in enemies]
+        with open(os.path.join(d, *ce.RECIPE.split("/")), "w", encoding="utf-8") as f:
+            json.dump({"enemies": enemies, "installed": {"package": 20, "enemies": inst}}, f)
+
+    def test_lines(self):
+        def e(i, base, scale=None):
+            return {"id": i, "base": base, "art": {} if scale is None else {"scale": scale}}
+        with tempfile.TemporaryDirectory() as market:
+            self.level(market, "a", [e("zom2x", "DLL_FCzombi", 2.0), e("zomhf", "DLL_FCzombi", 0.5), e("zom1x", "DLL_FCzombi", 1.0),
+                                     e("zomno", "DLL_FCzombi"), e("kyo2x", "DLL_FuKyokotsu", 2.0), e("red3x", "DLL_FCredskl", 3.0),
+                                     {"id": "zbad1", "base": "DLL_FCzombi", "art": {"scale": True}},
+                                     {"id": "zbad2", "base": "DLL_FCzombi", "art": {"scale": "2"}},
+                                     {"id": "zbad3", "base": "DLL_FCzombi", "art": None}])
+            self.level(market, "b.old", [e("old2x", "DLL_FCzombi", 2.0)])
+            self.level(market, "c", [e("var2x", "DLL_FCzombi", 2.0)], clone=False)
+            self.level(market, "d", [e("zom2x", "DLL_FCzombi", 2.0)])   # (the same clone in another level: one line)
+            os.makedirs(os.path.join(market, "e"))
+            self.assertEqual(enemyproxy.wall_turn_copies(market), [("a", "DLL_zom2x"), ("a", "DLL_red3x")])
+            self.assertEqual(enemyproxy.base_clone_settings(market), (None, []))
+            text, notes = enemyproxy.base_clone_settings(market, wall_turns=True)
+            self.assertEqual(text.splitlines()[1:], ["engine %d" % enemyproxy.EXE_ENGINE, "wallturn DLL_zom2x", "wallturn DLL_red3x"])
+            self.assertEqual(notes, [])
+
+    def test_bases(self):
+        for b in enemyproxy.WALL_TURN_BASES:
+            self.assertIn(b, ce.BASES)
+            self.assertNotIn(b, ce.SCALE_REFUSED)
+        self.assertNotIn("DLL_FuKyokotsu", enemyproxy.WALL_TURN_BASES)
 
 
 if __name__ == "__main__":

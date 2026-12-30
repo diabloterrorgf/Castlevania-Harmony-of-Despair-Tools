@@ -16,7 +16,7 @@ import tarfile
 import threading
 import urllib.request
 
-from . import library
+from . import library, saveio
 
 ROOT = os.path.join(library.ROOT, "toolchain", "soundfonts")
 WORK = os.path.join(library.ROOT, "work", "soundfont_dl")
@@ -112,10 +112,8 @@ def _download(c):
             sf2 = data
             lic = _fetch(c["license_url"], pid, 4096, track=False)
         os.makedirs(ROOT, exist_ok=True)
-        tmp = os.path.join(ROOT, c["file"] + ".part")
-        open(tmp, "wb").write(sf2)
-        os.replace(tmp, os.path.join(ROOT, c["file"]))
-        open(os.path.join(ROOT, os.path.splitext(c["file"])[0] + ".LICENSE.txt"), "wb").write(lic)
+        saveio.write_whole(os.path.join(ROOT, c["file"]), sf2)
+        saveio.write_whole(os.path.join(ROOT, os.path.splitext(c["file"])[0] + ".LICENSE.txt"), lic)
         _progress[pid].update(state="done")
     except Exception as e:  # noqa: BLE001 - reported to the editor
         _progress[pid].update(state="error", error=str(e))

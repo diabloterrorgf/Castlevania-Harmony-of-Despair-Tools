@@ -1,4 +1,4 @@
-// The game's music manager states, as hod.music / hod.music_now read them (Wrexxial v0.6.0; static reading checked
+// The game's music manager states, as hod.music / hod.music_now read them (HarmonyRecomp v0.6.0; static reading checked
 // 2026-12-04 after the sweep found stage music playing in state 2; docs/research/MUSIC_SWITCH.md "States"). No game
 // access here: features.h reads the manager and asks these, and the behaviour tests check them offline.
 //

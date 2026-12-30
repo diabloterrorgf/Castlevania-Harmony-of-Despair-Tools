@@ -370,7 +370,7 @@ def golden(tmp):
               "%s: the icon is %s %s (Pillow's nearest-neighbour shrink when sized), centred" % (
                   code, icon[0], icon[1]))
         if read is None:
-            print("skip: the dev Wrexxial game is not here: the rom-sprite run needs its template")
+            print("skip: the older PC build is not here: the rom-sprite run needs its template")
             continue
         for mode in ("sheet", "cell"):
             src = dict({"format": "png-sheet", "file": page_path, "palette": mode}, **src_extra)

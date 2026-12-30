@@ -144,38 +144,38 @@ def run(tmp):
 
     def package(folder, mod="my-mod", pid="cotm-kit", slot=0x86100000, name="dllshotAbcd", xex=True):
         d = os.path.join(market, folder)
-        os.makedirs(os.path.join(d, "hodmods", "wrexxial"))
+        os.makedirs(os.path.join(d, "hodmods", "harmonyrecomp"))
         os.makedirs(os.path.join(d, "dll", "shot"))
         with open(os.path.join(d, "mod.json"), "w") as f:
             json.dump({"kind": "hodmod", "hodmod": mod, "package_id": pid}, f)
         if xex:
             with open(os.path.join(d, "dll", "shot", name + ".dll"), "wb") as f:
                 f.write(b"xex")
-        with open(os.path.join(d, "hodmods", "wrexxial", "harmonyrecomp_%s.dll" % name), "wb") as f:
+        with open(os.path.join(d, "hodmods", "harmonyrecomp", "harmonyrecomp_%s.dll" % name), "wb") as f:
             f.write(b"MZ lib")
-        with open(os.path.join(d, "hodmods", "wrexxial", "%s.wrexxial.json" % name), "w") as f:
-            json.dump({"name": name, "profile": "wrexxial", "guest_path": "dll/shot/%s.dll" % name.lower(),
+        with open(os.path.join(d, "hodmods", "harmonyrecomp", "%s.harmonyrecomp.json" % name), "w") as f:
+            json.dump({"name": name, "profile": "harmonyrecomp", "guest_path": "dll/shot/%s.dll" % name.lower(),
                        "pe_name": name.lower() + ".dll", "library": "harmonyrecomp_%s.dll" % name,
                        "image_base": "0x%08X" % slot, "layout": enemyclone.LAYOUT,
                        "runtime_imports": {"rexruntime.dll": ["a"]}, "engine": "x"}, f)
     package("HoDGameMod_23")
-    got = [(i["name"], i["image_base"]) for _d, i, _l in enemyproxy.package_modules(market, "wrexxial")]
+    got = [(i["name"], i["image_base"]) for _d, i, _l in enemyproxy.package_modules(market, "harmonyrecomp")]
     check(got == [("dllshotAbcd", 0x86100000)], "package_modules lets an added kit's shot module in (%s)" % got)
     shutil.rmtree(market)
     package("HoDGameMod_23", slot=0x86200000)
-    check(enemyproxy.package_modules(market, "wrexxial") == [], "... not at another slot than its manifest's")
+    check(enemyproxy.package_modules(market, "harmonyrecomp") == [], "... not at another slot than its manifest's")
     shutil.rmtree(market)
     package("HoDGameMod_23", pid="other-package")
-    check(enemyproxy.package_modules(market, "wrexxial") == [], "... not from another package than the kit's")
+    check(enemyproxy.package_modules(market, "harmonyrecomp") == [], "... not from another package than the kit's")
     shutil.rmtree(market)
     package("HoDGameMod_23", mod="not-a-kit-mod")
-    check(enemyproxy.package_modules(market, "wrexxial") == [], "... not from a mod without that shot in its kit")
+    check(enemyproxy.package_modules(market, "harmonyrecomp") == [], "... not from a mod without that shot in its kit")
     shutil.rmtree(market)
     package("HoDGameMod_23", name="dllshotZzzz")
-    check(enemyproxy.package_modules(market, "wrexxial") == [], "... not a shot its manifest does not list")
+    check(enemyproxy.package_modules(market, "harmonyrecomp") == [], "... not a shot its manifest does not list")
     shutil.rmtree(market)
     package("HoDGameMod_23", xex=False)
-    check(enemyproxy.package_modules(market, "wrexxial") == [], "... not without its module file in the package")
+    check(enemyproxy.package_modules(market, "harmonyrecomp") == [], "... not without its module file in the package")
     print("(plan(): needs a game folder and a runtime; its pool problems are checked in the game-check note)")
 
 

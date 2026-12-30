@@ -1,7 +1,8 @@
 // Offline checks for audiodev.h (the audio device option) and instance.h (several instances from one game folder).
 // Build and run:
-//   clang++ -std=c++20 -O1 tools/hodproxy/test_instance.cpp -lole32 -luser32 -o work/behaviour_dev/out/test_instance.exe
+//   clang++ -std=c++20 -O1 -fms-runtime-lib=dll tools/hodproxy/test_instance.cpp -lole32 -luser32 -o work/behaviour_dev/out/test_instance.exe
 //   test_instance.exe
+// (-fms-runtime-lib=dll as the game's exe: the settings-file part needs an _Fiopen import, msvcp140.dll's.)
 // The audio part runs on this PC's real MMDeviceEnumerator: through the CoCreateInstance wrapper, the default render
 // endpoint becomes the chosen one (an active endpoint that is not Windows' default, when this PC has two).
 #include <windows.h>

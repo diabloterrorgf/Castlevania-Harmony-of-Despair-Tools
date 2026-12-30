@@ -1,3 +1,0 @@
-api 1
-lua main
-character smoke 13 simon

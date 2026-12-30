@@ -1,6 +1,6 @@
 """Milestone M2 (FROM_SCRATCH_ENEMY_DESIGN.md "M2 results"): a walking from-scratch enemy, end to end.
 
-  python -m hodlib.scratch.m2 [--no-modules] [--profiles dojutsu,wrexxial]     (from tools/)
+  python -m hodlib.scratch.m2 [--no-modules] [--profiles dojutsu,harmonyrecomp]     (from tools/)
 
 "Fungo": an original little walking mushroom (red cap, white spots, two stubby feet), drawn here with PIL (no game
 art): an idle animation (2 frames) and its own walk animation (4 frames), every frame with hitbox 0 (its body box:
@@ -203,8 +203,8 @@ WALKERS = [(400, -1), (980, 1), (1400, 1), (1950, -1)]
 PLAYER_X = 160
 
 
-def make_level():
-    """projects/zz_test_scratch_m2.json: the room above drawn with Chapter 1's tiles (enemypreview's way), four Fungos."""
+def level():
+    """The M2 test level: the room above drawn with Chapter 1's tiles (enemypreview's way), four Fungos."""
     from .. import aiscenarios, enemypreview
     cells = level_cells()
     room = {"cells": cells, "cols": COLS, "rows": ROWS}
@@ -226,8 +226,13 @@ def make_level():
          "hit": base64.b64encode(hit.tobytes()).decode(), "far": enemypreview.TILE_STAGE, "far_image": "",
          "bgm": "BGM_1_1", "bgm_boss": "BGM_1_B1", "area": 0, "flag34": 0, "boss_room": 0, "normal": pl,
          "hard": json.loads(json.dumps(pl)), "format": 3, "custom_enemies": [entry], "spawner_x": "px"}
+    return p
+
+
+def make_level():
+    """level() saved as projects/zz_test_scratch_m2.json, for the editor and the game."""
     with open(LEVEL, "w", encoding="utf-8") as f:
-        json.dump(p, f)
+        json.dump(level(), f)
     return LEVEL
 
 
@@ -241,7 +246,7 @@ def build_xex(sp=None):
     return xex, info, how
 
 
-def build(modules=True, profiles=("dojutsu", "wrexxial"), log=print):
+def build(modules=True, profiles=("dojutsu", "harmonyrecomp"), log=print):
     rep = {}
     stems.check(["p_" + STEM, "f_" + STEM, "c_" + STEM], skip=FOLDER)
     packed, opd_blob, files, png = make_art()
@@ -285,7 +290,7 @@ def build(modules=True, profiles=("dojutsu", "wrexxial"), log=print):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-modules", action="store_true")
-    ap.add_argument("--profiles", default="dojutsu,wrexxial")
+    ap.add_argument("--profiles", default="dojutsu,harmonyrecomp")
     a = ap.parse_args()
     rep = build(not a.no_modules, tuple(p for p in a.profiles.split(",") if p))
     print(json.dumps(rep, indent=1, default=str))

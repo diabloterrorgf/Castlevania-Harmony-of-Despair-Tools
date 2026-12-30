@@ -88,6 +88,7 @@ class Table:
 
     def __init__(self, rows, rooms=None, default_row=0):
         self.rows, self.rooms, self.default_row = rows, dict(rooms or {}), default_row
+        self.cells = {}   # (OpenHoD kinds 5, per-cell shapes: {(column, row): stand-in} for cells holding code 0x10)
 
     def code(self, room, c):
         """The stand-in for code c in room, or None when the cell is stock."""
@@ -100,9 +101,13 @@ class Table:
         """Swaps grid.codes' shape cells for their stand-ins in place; returns how many cells changed."""
         n = 0
         codes, rooms = grid.codes, grid.rooms
+        w = grid.w
         for i, c in enumerate(codes):
             if 0x10 <= c <= 0x1F:
-                s = self.code(rooms[i], c)
+                # (collshapes.h shape_here: a cell's own grid shape wins for any code 0x10-0x1F; else the room table)
+                s = self.cells.get((i % w, i // w)) if self.cells and w else None
+                if s is None:
+                    s = self.code(rooms[i], c)
                 if s is not None and s != c:
                     codes[i] = s
                     n += 1
@@ -140,6 +145,10 @@ def parse_kinds(text):
                 cur.rooms[int(t[1])] = int(t[2])
             elif cur is not None and t[0] == "default_row" and len(t) >= 2:
                 cur.default_row = int(t[1])
+            elif cur is not None and t[0] == "cells" and len(t) >= 4:   # (kinds 5: cells ROW COL n n n ...)
+                for k, n in enumerate(t[3:]):
+                    if int(n) in shapes:
+                        cur.cells[(int(t[2]) + k, int(t[1]))] = shapes[int(n)]
             elif t[0] == "end":
                 cur = None
         except (ValueError, IndexError):
@@ -183,7 +192,12 @@ def level_table(project):
             continue
         rooms.setdefault(e["room"], {})[e["code"]] = elef_stand_in(e.get("shape"))
     rows = [legacy] + [{**legacy, **own} for own in rooms.values()]
-    return Table(rows, {room: i + 2 for i, room in enumerate(rooms)}, 1)
+    t = Table(rows, {room: i + 2 for i, room in enumerate(rooms)}, 1)
+    w = project.get("width")
+    for r in project.get("collision_shape_cells") or []:   # (per-cell shapes, level format 13: [[cell index, mod, shape]])
+        if isinstance(w, int) and w > 0 and isinstance(r, list) and len(r) == 3 and isinstance(r[0], int) and r[0] >= 0:
+            t.cells[(r[0] % w, r[0] // w)] = elef_stand_in(r[2])
+    return t
 
 
 # ------------------------------------------------------------------------------------- the live table
@@ -310,6 +324,15 @@ def apply_live(grid, mem):
     return t.apply(grid) if t else 0
 
 
+def apply_api(grid, sn):
+    """apply_live on OpenHoD: the kind file's folder from mods.loaded (feature_data), the stage's name from the API."""
+    if not any(0x10 <= c <= 0x1F for c in grid.codes):
+        return 0
+    stages = stages_of(sn.feature_data())
+    t = pick(stages, sn.stage_name() if len(stages) > 1 else "") if stages else None
+    return t.apply(grid) if t else 0
+
+
 def apply_level(grid, project):
     if not any(0x10 <= c <= 0x1F for c in grid.codes):
         return 0
@@ -345,6 +368,21 @@ def selftest():
         stand_in("solid", True, [0] * 256), stand_in("solid", False, None)] ==
        [0x31, 0x01, 0x09, 0x04, 0x05, 0x03, 0x45, 0x08, 0x03])
     ok("one-way ceiling: a head block with no floor, no wall", stand_in("oneway-ceiling") == 0x22 and hs_nav.head_block(0x22) and not hs.is_wall(0x22) and not hs_nav.has_floor(0x22))
+    q14, q16 = "00FF" * 8 + "0000" * 8, "0000" * 8 + "00FF" * 8
+    kc = parse_kinds("\n".join(["kinds 5", "shape 1 m a solid 0 " + q14, "shape 2 m b solid 0 " + q16, "stage S_K",
+                               "row 1 11=1", "default_row 1", "grid 40 12", "cells 10 5 1 2 1", "end", ""]))["S_K"]
+    gk = hs.Grid(40, 12, bytearray([0x10] * 480), bytearray(480), "synthetic")
+    ok("kinds 5: per-cell shapes (cells ROW COL n n n) replace their 0x10 cells",
+       kc.cells == {(5, 10): 3, (6, 10): 0x33, (7, 10): 3} and kc.apply(gk) == 3 and
+       [gk.code(c, 10) for c in (4, 5, 6, 7, 8)] == [0x10, 3, 0x33, 3, 0x10], kc.cells)
+    kr = parse_kinds("\n".join(["kinds 5", "shape 1 m a solid 0 " + q14, "shape 2 m b solid 0 " + q16, "stage S_R",
+                                "row 1 10=1 11=1", "default_row 1", "grid 4 1", "cells 0 0 2 2 0 0", "end", ""]))["S_R"]
+    gr = hs.Grid(4, 1, bytearray([0x10, 0x11, 0x10, 0x11]), bytearray(4), "synthetic")
+    kr.apply(gr)
+    ok("kinds 5: a cell's own shape wins over the room row for its code (0x10 and 0x11); entry 0 keeps the room's",
+       [gr.code(c, 0) for c in range(4)] == [0x33, 0x33, 3, 3], [gr.code(c, 0) for c in range(4)])
+    ok("level format 13: collision_shape_cells give the same stand-ins",
+       level_table({"width": 40, "collision_shape_cells": [[10 * 40 + 5, "u", "quarter-bottom-left"]]}).cells == {(5, 10): 0x33})
     ok("hex mask: bit 15 is x 0, row 0 first",
        hex_mask("8000" + "0000" * 14 + "0001") == [1] + [0] * 254 + [1])
     # a kind file as kinds.files_text writes it: two stages, room rows, default row

@@ -82,6 +82,8 @@ def schema(t):
     refused(t, lambda c: g(c)["clear_bits"].update(when="always"), "after_init", "a clear_bits at another moment")
     refused(t, lambda c: g(c)["clear_bits"].update(bits="0x100", type="u8"), "clear_bits bits", "bits past the field")
     refused(t, lambda c: g(c).update(required=""), "required", "a required group without its reason")
+    refused(t, lambda c: g(c).pop("required"), "free_in_openhod", "free in OpenHoD, but not required elsewhere")
+    refused(t, lambda c: g(c).update(free_in_openhod=False), "free_in_openhod", "free_in_openhod: false")
     refused(t, lambda c: c["def"]["fields"].pop("record_count"), "record_count", "a cut def without its count field")
     refused(t, lambda c: c["def"]["fields"]["collection_49"].update(offset="0x158"), "runs past the record",
             "a def field past the cut")
@@ -134,14 +136,37 @@ def package_files_schema(t):
 def required_groups():
     from hodlib import behaviourmod
     t = T.load("soma")
+    def off(**more):
+        return behaviourmod._host(dict({"character": "x", "host": "soma", "scripts": ["s"], "native_off": ["bullet"]}, **more),
+                                  "ninja", ["s"], [], [])["native_off"]
+    magnes = {"mechanics": [{"from": "shanoa", "group": "magnes"}],
+              "borrow": [{"name": "a", "from": "shanoa", "state": 37, "remap": {"38": "b"}}, {"name": "b", "from": "shanoa", "state": 38, "remap": {"37": "a"}}]}
     try:
-        r = behaviourmod._host({"character": "x", "host": "soma", "scripts": ["s"], "native_off": ["bullet"]},
-                               "ninja", ["s"], [], [])
+        r = [off(), off(native_off=["guardian"]), off(**magnes)]
     except Exception as e:  # noqa: BLE001
         check(False, "a soma host entry parses (%s)" % e)
         return
-    check(r["native_off"] == ["bullet", "guardian"] and [g["group"] for g in t["native_off"] if g.get("required")] == ["guardian"],
-          "a mod's soma host entry always has guardian off (required: the script states replace state 39)")
+    check(r == [["bullet"], ["guardian"], ["bullet", "guardian"]], "guardians: on unless the mod turns them off or gives RB to a "
+          "mechanic of another character (%r)" % (r,))
+    sys.path.insert(0, os.path.join(TOOLS, "hodproxy"))
+    import gen_charhost
+    rows = [ln.strip() for ln in gen_charhost.render().split("\n") if ln.strip().startswith('{"guardian", 3,')]
+    check([g["group"] for g in t["native_off"] if g.get("required")] == ["guardian"] and rows == ['{"guardian", 3, 0x80, 528, 0, 0, 0, 2},'],
+          "the engine's table: always off outside OpenHoD only (%r)" % rows)
+
+
+def older_builder_mod():
+    """A mod of format 1 (the Character Builder's until 0.10.0) with a move on RB: its guardians stay off."""
+    from charhost import make_test_character as MT
+    from hodlib import hodmod
+    got = {}
+    stand = ["files/packages/test13/" + d for d in MT.MODS["soma"]["stand_ins"].values()]
+    for what, moves in (("rb", [{"id": "uppercut", "trigger": "rb"}]), ("up-x", [{"id": "uppercut", "trigger": "up-x"}]), ("bad", 5), (None, None)):
+        m, files = MT.manifest(template="soma")
+        if what:
+            m["charparts"] = {"moves": moves}
+        got[what] = [c["native_off"] for c in hodmod.parse_manifest(m, list(files) + stand)["behaviour"]["characters"].values()]
+    check(got == {"rb": [["guardian"]], "up-x": [[]], "bad": [[]], None: [[]]}, "a format 1 character with a move on RB: guardians off (%r)" % got)
 
 
 def fake_image():
@@ -206,7 +231,7 @@ def real(t):
     path = T.default_module(t)
     from hodlib import enemyclone, recipes, xexclone
     if not path or not os.path.isfile(enemyclone.HODXEX):
-        print("skip  Soma's module file (no recomps/wrexxial assets/data/player_dll/dllSoma.dll or no hodxex.exe)")
+        print("skip  Soma's module file (no recomps/gamefiles assets/data/player_dll/dllSoma.dll or no hodxex.exe)")
         return
     with open(path, "rb") as f:
         src = f.read()
@@ -330,6 +355,7 @@ if __name__ == "__main__":
     patches(tt)
     package_files_schema(tt)
     required_groups()
+    older_builder_mod()
     guard()
     reader()
     real(tt)

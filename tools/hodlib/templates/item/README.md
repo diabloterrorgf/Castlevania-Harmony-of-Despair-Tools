@@ -5,7 +5,7 @@ shop, with a script that raises ATK while it is worn. Based on `examples/silly_s
 
 | File | What it is |
 | --- | --- |
-| `hodmod.json` | The manifest: the `item_slots` row, the shop price, the name and description, and the `behaviour` block. Keys starting with `_` are notes. |
+| `hodmod.json` | The manifest (format 2): the item, what it is a copy of, its name, description and shop price. Keys starting with `_` are notes. |
 | `files/behaviour/main.lua` | The script: ATK up while the item is worn (checked in `after_update`). |
 | `files/behaviour/settings.json` | The number (`atk_bonus`). |
 | `luals/hod_api.lua`, `.luarc.json` | Editor autocomplete for `hod.*` (below). |
@@ -17,17 +17,20 @@ hodtools pack {{id}}
 hodtools check {{id}}/{{id}}.hodmod
 ```
 
-Add the `.hodmod` in the Mod Loader. Items are made on the player's PC from their own game files, so the mod carries
-no game data.
+`hodtools` is `HoD Editor Files\tools\hodtools.exe` in the unzipped HoD Tools package.
+
+In the Mod Loader's **Mods** list click **Add…** and pick the `.hodmod`, then **◀** and **Install**.
+The mod runs on OpenHoD. Items are made on the player's PC from their own game files,
+so the mod carries no game data.
 
 ## Other kinds (a weapon, a consumable, ...)
 
-Change `kind` and copy a row of that kind's table (`from` + `row` + `check`; section 2.4 of
-`docs/HODMOD_REFERENCE_FOR_AI.md` and `docs/research/ITEM_SLOTS_SPEC.md` list each kind's table, its offsets and
-its index range; `hodtools items --type weapon` lists the game's rows). `tested_index` must be above the kind's official
-indexes. A weapon's row sets its attack and sprites; a consumable's row is in the use-item table. For a row of your own
-with no copy, use `"blank": true` with `set` / `fill` instead of `from` and `row`. Run `hodtools pack` after each change:
-it says which key or number is wrong.
+Change `kind` and `copy_of` to an item of that kind: `hodtools items --type weapon` lists the game's items. `set` changes
+values by name, such as `{"attack": 40}` for a weapon or `{"power": 30, "mp": 5}` for a sub-weapon
+(`docs/HODMOD_REFERENCE_FOR_AI.md` 2A.6 lists every name for each kind). Give it a picture with `icon` (a 16x16 `.png`) and a
+weapon its own sprite with `art`. Run `hodtools pack` after each change: it says which key or value is wrong.
+
+**Who may use it:** the characters under `characters`, each with the item in its `equips`. Nobody else can.
 
 ## Autocomplete (VS Code)
 

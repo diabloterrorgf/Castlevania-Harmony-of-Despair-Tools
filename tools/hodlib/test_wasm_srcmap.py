@@ -19,7 +19,7 @@ def check(cond, what):
 
 
 def run(files, scripts):
-    block = bt.parse_block({"api": 1, "scripts": scripts, "families": ["wrexxial"]}, set(files), ("wrexxial",))
+    block = bt.parse_block({"api": 1, "scripts": scripts, "families": ["harmonyrecomp"]}, set(files), ("harmonyrecomp",))
     tmp = tempfile.mkdtemp(prefix="srcmap_")
     try:
         bt.write_mods(tmp, [("m", block, files, False)])

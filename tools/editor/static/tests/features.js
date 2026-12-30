@@ -72,7 +72,8 @@
     ok('check: switch drives nothing', has(/switch.*drives nothing/));
     ok('check: player start without floor', has(/start/i));
     for (let i = 0; i < 200; i++) pl().enemies.push(enemy('honeb', 30 * CELL + (i % 50), 30 * CELL));
-    ok('check: 200-enemy limit', checkLevel().some((p) => p.sev === 'error' && /201/.test(p.msg)));
+    if (onOpenHoD()) ok('check: more than 200 enemies are fine on OpenHoD', !checkLevel().some((p) => p.sev === 'error' && /20\d/.test(p.msg)), checkLevel().map((p) => p.msg).filter((m) => /20\d/.test(m)));
+    else ok('check: 200-enemy limit', checkLevel().some((p) => p.sev === 'error' && /201/.test(p.msg)));
     pl().enemies.splice(2);
     key('k'); await sleep(100);
     ok('check: K opens the panel', !$('check-panel').classList.contains('hidden') && $('check-list').children.length > 0);

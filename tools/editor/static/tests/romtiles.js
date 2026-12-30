@@ -27,7 +27,7 @@
        !$('rt-game').closest('.t-src-rom').classList.contains('hidden') && $('t-file').classList.contains('hidden'));
     await until(() => $('rt-game').options.length > 0);
     const codes = [...$('rt-game').options].map((o) => o.value);
-    ok('the games: Dawn of Sorrow and Aria of Sorrow', codes.includes('ACVE') && codes.includes('A2CE'), codes);
+    ok('the games: Dawn of Sorrow, Aria of Sorrow, Order of Ecclesia and Circle of the Moon', ['ACVE', 'A2CE', 'YR9E', 'AAME'].every((c) => codes.includes(c)), codes);
     const have = RT.games.filter((g) => g.have);
     if (!have.length) {
       ok('(no ROM known to the tools: the rest is skipped)', true);
@@ -36,7 +36,7 @@
     for (const g of have) {
       $('rt-game').value = g.game;
       await romRooms();
-      ok(`${g.short}: its rooms are listed`, RT.rooms.length > 300 && $('rt-room').options.length === RT.rooms.length, RT.rooms.length);
+      ok(`${g.short}: its rooms are listed`, RT.rooms.length > 250 && $('rt-room').options.length === RT.rooms.length, RT.rooms.length);
       // a room with a wide layer
       const i = RT.rooms.findIndex((m) => m.layers.some((l) => l.w >= 512));
       $('rt-room').value = String(i); romLayers();
@@ -73,6 +73,19 @@
       $('l-far-rom-clear').click();
       ok('Clear in Level settings drops it', !S.project.far_rom && $('l-far-rom').textContent === '(none)');
     }
+    // what the server says about a tileset that is gone or another one (tilesets.rom_troubles): shown, and in the check
+    const said = 'The tileset zz is not on this PC. The level itself is kept as it is';
+    await openProject(Object.assign(serializeProject(), { _rom_notes: [said] }));
+    ok('a tileset that is not there is said on opening', $('status').textContent.includes(said) && S.compatNotes.some((n) => n.msg === said && n.sev === 'warn'), $('status').textContent);
+    ok('… and is not kept in the level', !('_rom_notes' in S.project));
+    // a level that uses a tileset which is gone, from before levels noted their pictures: an import never takes its name
+    {
+      S.project.tilesets.push('custom:' + NAME + '_lost'); delete S.project.rom_tilesets;
+      $('rt-part').value = 'tiles'; $('t-name').value = NAME + '_lost';
+      const keys = S.project.tilesets.length;
+      ok('an import does not take the name of a tileset the level lost', await importRom() && S.project.tilesets.slice(keys).join() === 'custom:' + NAME + '_lost_2',
+         S.project.tilesets.slice(keys));
+    }
     // a damaged recipe is refused by the server
     const bad = await fetch('/api/romtiles/recipe', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                                       body: JSON.stringify({ recipe: { game: 'ACVE', sector: 99, room: 0, layer: 0 } }) });
@@ -83,7 +96,7 @@
     window.confirm = confirmWas;
     try { $('dlg-import').close(); } catch (e) { /* closed */ }
     S.dirty = false; S.edits = 0;
-    out.push(['created files (delete after the test)', true, 'tilesets/' + NAME]);
+    out.push(['created files (delete after the test)', true, `tilesets/${NAME},tilesets/${NAME}_lost_2`]);
   }
   return out;
 })();

@@ -9,7 +9,7 @@ running game_mi process (or a saved snapshot), so a check reads ctrl+708 instead
 Fields: names below, or base+offset[:type] (base entity/ctrl/body, offset decimal or 0x hex, type f float, i s32,
 u u32, x hex; default x+float). No fields: the default set (state, next, hurt_kind, gravity, body_g, ma_*).
 
-The path (Wrexxial v0.6.0; [code] = read in the recompiled code, [proxy] = the proxy's game-tested helpers at HEAD):
+The path (HarmonyRecomp v0.6.0; [code] = read in the recompiled code, [proxy] = the proxy's game-tested helpers at HEAD):
   list    = u32 *(0x8291D968)                 [code] the stage's player list (0 outside a stage); sub_8228C830 counts
   handles = u32 *(list + 0x14)                [code]  the non-zero words of this 6-word array (lis -32110 / -9880,
                                                       +20); the stage set-up allocs 24 bytes and zeroes 6 words
@@ -17,7 +17,7 @@ The path (Wrexxial v0.6.0; [code] = read in the recompiled code, [proxy] = the p
                                               [code] *(0x8291D9F0)+0xAC = table; entry = table + (handle & 0xFFFF)*16;
                                                       entry+0 == handle -> entry+4 is the object (sub at 0x82233228)
   player? = owner+8 bit 0x2                   [code] same site (rlwinm. 31,31,31 of +8), and gc::player_of [proxy]
-  number  = s32 owner+0x938; player i = number i-1 offline (online 32+ -> 8+)   [proxy] bh::owner_of_number
+  number  = s32 owner+0x938; player i = slot_of(number): number i-1 offline, online 32 -> 9 up (65 after a rejoin -> 66)
   ctrl    = u32 owner+0x924                   [proxy] gc::player_of, charhost kCtrlAt
   body    = u32 ctrl+0x58                     [proxy] features.h speed/jump/gravity (also gc::stats_of: HP at +4)
   equip   = u32 owner+0x9C8                   [code] the equipment object (8245F528 / 8245F690 lwz 2504(player)); its
@@ -40,7 +40,7 @@ FIELDS = {
     "number": ("entity", 0x938, "i", "player number (0-3 offline) [proxy]"),
     "local": ("entity", 0x930, "i", "1 = this machine's player [proxy]"),
     "x": ("entity", 0x8D4, "f", "position x [batch PF_BOX_LEFT]"),
-    "y": ("entity", 0x8D8, "f", "position y [batch PF_FEET_Y]"),
+    "y": ("entity", 0x8D8, "f", "position y, the feet's for some characters only: feet_y() [batch PF_FEET_Y]"),
     "box_l": ("entity", 0x980, "f", "body box left [batch]"),
     "box_t": ("entity", 0x984, "f", "body box top [guess: between +0x980 and +0x98C]"),
     "box_r": ("entity", 0x988, "f", "body box right [guess: between +0x980 and +0x98C]"),
@@ -73,10 +73,35 @@ FIELDS = {
 DEFAULT = ["state", "next", "hurt_kind", "gravity", "body_g", "ma_on", "ma_state", "ma_art"]
 
 
-class Live:
-    """A game_mi process's guest memory (guest address G at host base + G; Play's base is 0x100000000)."""
+# The game maps its 4 GB at the first free power of two from 1 << 32 up [code rexglue memory.cpp GuestAddressSpace::
+# Initialize; game log "Guest memory mapped at virtual base 0x..."], so two games, or one game twice, may differ.
+BASES = [1 << n for n in range(32, 47)]   # (47 bits: the end of a process's address space)
+BASE_SIGN = ((0x821CBA90, b"\x41\xc0\x00\x00"), (0x821F8940, b"\x40\x00\x00\x00"))   # the exe's read-only 24.0f and
+#                                           2.0f [code ENEMY_AI.md]: there from the moment the image is loaded
+BASE_WAIT = 30.0   # (s after the process's start in which a missing base is "not loaded yet", not an error)
 
-    def __init__(self, pid, base):
+
+_told = set()   # (process ids whose missing base was printed)
+
+
+class BaseNotFound(RuntimeError):
+    """The process runs, but its guest memory is at none of the bases the game can use: nothing can be read."""
+
+
+def find_base(read_host, bases=None):
+    """The base whose exe image holds BASE_SIGN, or None. read_host(host address, n) -> bytes or None."""
+    for b in bases or BASES:
+        if all(read_host(b + a, len(v)) == v for a, v in BASE_SIGN):
+            return b
+    return None
+
+
+class Live:
+    """A game process's guest memory (guest address G at host base + G). The base is found in the process itself at
+    the first read (find_base); given (--base), it is checked the same way. Until the game has loaded its image a read
+    is None; a game older than BASE_WAIT without a base raises BaseNotFound: never a read at a wrong place."""
+
+    def __init__(self, pid, base=None):
         self.k = ctypes.WinDLL("kernel32", use_last_error=True)
         self.k.OpenProcess.restype = wt.HANDLE
         self.k.ReadProcessMemory.argtypes = [wt.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
@@ -84,11 +109,43 @@ class Live:
         self.h = self.k.OpenProcess(0x410, False, pid)
         if not self.h:
             raise SystemExit("cannot open process %d (error %d)" % (pid, ctypes.get_last_error()))
-        self.base, self.pid = base, pid
+        self.given, self.base, self.pid = base, None, pid
+
+    def age(self):
+        """Seconds since the process started, or None when it has ended (or can't be asked)."""
+        code, t, now = wt.DWORD(), [wt.FILETIME() for _ in range(4)], wt.FILETIME()
+        self.k.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
+        self.k.GetProcessTimes.argtypes = [wt.HANDLE] + [ctypes.POINTER(wt.FILETIME)] * 4
+        if not self.k.GetExitCodeProcess(self.h, ctypes.byref(code)) or code.value != 259 or \
+                not self.k.GetProcessTimes(self.h, *[ctypes.byref(x) for x in t]):   # (259: STILL_ACTIVE)
+            return None
+        self.k.GetSystemTimeAsFileTime(ctypes.byref(now))
+        a, b = [(x.dwHighDateTime << 32) | x.dwLowDateTime for x in (t[0], now)]
+        return (b - a) / 1e7
+
+    def find(self):
+        """The base, found once; None while the game is still loading or has ended; BaseNotFound otherwise."""
+        if self.base is None:
+            self.base = find_base(self._host, None if self.given is None else [self.given])
+            if self.base is None:
+                age = self.age()
+                if age is not None and age > BASE_WAIT:
+                    why = ("the game's memory was not found in process %d (looked at %s): no read is "
+                                       "possible; its log says where (\"Guest memory mapped at virtual base\")" % (
+                                           self.pid, "--base 0x%X" % self.given if self.given is not None else
+                                           "every base from 0x%X to 0x%X" % (BASES[0], BASES[-1])))
+                    if self.pid not in _told:   # (said once even where a polling loop swallows the exception)
+                        _told.add(self.pid)
+                        print("FAIL: " + why, flush=True)
+                    raise BaseNotFound(why)
+        return self.base
 
     def read(self, a, n):
+        return None if self.find() is None else self._host(self.base + a, n)
+
+    def _host(self, at, n):
         buf, got = ctypes.create_string_buffer(n), ctypes.c_size_t()
-        if not self.k.ReadProcessMemory(self.h, self.base + a, buf, n, ctypes.byref(got)) or got.value != n:
+        if not self.k.ReadProcessMemory(self.h, at, buf, n, ctypes.byref(got)) or got.value != n:
             return None
         return buf.raw
 
@@ -97,6 +154,8 @@ class Live:
         time limit, one huge-HP boss's HP, one non-boss enemy's delete byte, one enemy's HP and poison fields, `lobby char`'s three lobby-character bytes, and hs_menu's Hard unlock byte while the Create Team form opens). Opens its own
         short-lived handle (PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION) at the same host
         address as read() (base + a), writes, closes it, and reads the bytes back. True when they held."""
+        if self.find() is None:
+            return False
         k = self.k
         k.WriteProcessMemory.argtypes = [wt.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
                                          ctypes.POINTER(ctypes.c_size_t)]
@@ -175,9 +234,27 @@ def entity_of(m, handle):
     return u32(m, table + off + 4) if u32(m, table + off) == handle else 0
 
 
+def feet_y(y, bottom):
+    """The y of the floor a player at position y stands on, from the bottom edge of their own body box (entity+0x98C,
+    the character module's entry 164, copied every frame): the game's floor probe is the pixel row floor(y + bottom)
+    [code sub_82455AD0, COLLISION_SHAPES.md], the last one above the floor [game, floor at 736: Soma 736 - 1, Alucard
+    711 + 24]. So it holds for every character, a mod's too. NaN when either is unreadable."""
+    return float("nan") if y is None or bottom is None else y + bottom + 1.0
+
+
+def slot_of(number):
+    """The key (1 up) of a player number, each number its own: offline 0-7 -> 1-8, online members from 32 -> 9 up to 16
+    (both as always), and any other number -> number + 1 (an online member gets a new number each time it joins: 65 after
+    one restart, so there is no last one), with 8-15 on the keys 32-39 would have. None for no number."""
+    if number is None or int(number) < 0:
+        return None
+    n = int(number)
+    return (n - 24 if 32 <= n < 40 else n + 24 if 8 <= n < 16 else n) + 1
+
+
 def players(m):
-    """{player 1-4..: (entity, ctrl, body)} of the stage's player list; {} outside a stage. Online numbers 32+ map to
-    9+ (owner slots 8+)."""
+    """{player (slot_of its number): (entity, ctrl, body)} of the stage's player list (the game's 6 places); {} outside
+    a stage."""
     lst = u32(m, PLAYER_LIST)
     handles = u32(m, lst + 0x14) if lst else 0
     out = {}
@@ -187,11 +264,11 @@ def players(m):
         if not e or not (u32(m, e + 8) & 2):
             continue
         n = struct.unpack(">i", struct.pack(">I", u32(m, e + 0x938)))[0]
-        slot = n if 0 <= n < 16 else n - 24 if 32 <= n < 40 else -1
-        if slot < 0 or slot + 1 in out:
+        slot = slot_of(n)
+        if slot is None or slot in out:
             continue
         ctrl = u32(m, e + 0x924)
-        out[slot + 1] = (e, ctrl, u32(m, ctrl + 0x58) if ctrl else 0)
+        out[slot] = (e, ctrl, u32(m, ctrl + 0x58) if ctrl else 0)
     return out
 
 
@@ -274,6 +351,12 @@ def selftest():
     ps = players(m)
     assert sorted(ps) == [1, 2], ps
     assert ps[1] == (0x41000000, 0x42000000, 0x43000000) and ps[2] == (0x41002000, 0x42001000, 0x43001000), ps
+    for num, key in ((33, 10), (65, 66), (255, 256), (0x7FFFFFFF, 0x80000000)):   # (online; 65: a member who joined again)
+        put(0x41002000 + 0x938, ">i", num)
+        assert sorted(players(Image(blk))) == [1, key] and players(Image(blk))[key] == ps[2], (num, players(Image(blk)))
+    put(0x41002000 + 0x938, ">i", -1)
+    assert sorted(players(Image(blk))) == [1]
+    put(0x41002000 + 0x938, ">i", 1)
     out = line(m, [1, 2, 3], [parse_field(f) for f in ("gravity", "state", "body_g", "ctrl+0x2C4:f")])
     assert "P1 ent=41000000 ctrl=42000000 body=43000000 gravity=290 state=26 body_g=290" in out, out
     assert "P2 " in out and "gravity=580" in out and "state=3" in out and "P3 -" in out, out
@@ -307,7 +390,7 @@ def main(argv):
     if "--snapshot" in opts:
         m = Image.load(opts["--snapshot"])
     elif rest:
-        m = Live(int(rest.pop(0)), int(opts.get("--base", "100000000"), 16))
+        m = Live(int(rest.pop(0)), int(opts["--base"], 16) if "--base" in opts else None)
     else:
         raise SystemExit(__doc__)
     fields = [parse_field(f) for f in rest or DEFAULT]

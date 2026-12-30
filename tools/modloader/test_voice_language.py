@@ -7,7 +7,10 @@ import copy
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -55,6 +58,36 @@ def main():
     data = json.loads(block["built"]["data"]["options"])
     check(mid == "voice-language" and data["soma"] == "ja" and data["alucard"] == "en" and data["death"] == "game",
           "start: options data holds the chosen values (the rest the game's)")
+    # (a character's own bank: B-charmods-own-bank-language)
+    class Other:   # (another mod of the start, as far as mod_voices looks)
+        m = {}
+
+    class Old:
+        m = {"behaviour": {"characters": {"x": {"host": "soma"}}, "assets": {"sounds": [
+            {"id": "a", "xsb": "data/sound/VX_KAAAAAAAA.xsb"}, {"id": "b", "xsb": "data/sound/VX_CH{seat}.xsb"}]}}}
+    other = {"id": "vlad", "title": "Vlad", "patch": Other, "check": {"plan": {"features": [], "mod2": {
+        "voice_banks": ["data/sound/VX_K1A2B3C4D.xsb", "data/sound/music.xsb"]}}}}
+    old = {"id": "old", "title": "Old", "patch": Old, "check": {"plan": {"features": []}}}
+    for what, got in (("a start", hodmods.Mods.behaviour_mods(act + [other, old])),
+                      ("a Reload", hodmods.Mods.behaviour_mods(act, start=act + [other, old]))):
+        check(json.loads(got[0][1]["built"]["data"]["mod-voices"]) == {"tags": ["K1A2B3C4D", "KAAAAAAAA"]},
+              "%s: mod-voices names the own banks of its characters" % what)
+    stub = ("hod.mod_characters = function() return {{voice = 'C11111111'}} end\n"
+            "hod.voice_language = function(tag, lang) hod.log('info', 'SET ' .. tag .. ' ' .. lang) end\n")
+    with tempfile.TemporaryDirectory() as d:   # (the script in the real engine, with OpenHoD's character list)
+        name = os.path.join(d, "vl.hodmod")
+        with zipfile.ZipFile(os.path.join(HERE, "mods", "voice-language.hodmod")) as z, zipfile.ZipFile(name, "w") as o:
+            for n in z.namelist():
+                o.writestr(n, stub.encode() + z.read(n) if n == make_hodmods.VOICE_LANGUAGE_SCRIPT else z.read(n))
+        with open(os.path.join(d, "t.json"), "w") as f:
+            json.dump({"data": {"options": {"modchars": "ja"}, "mod-voices": {"tags": ["K1A2B3C4D", "SOMA"]}},
+                       "steps": [{"event": "update"}]}, f)
+        r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(HERE), "hodtools.py"), "test", name,
+                            "--tests", d, "--verbose"], capture_output=True, text=True)
+    said = [x.split("SET ")[1].strip() for x in r.stdout.splitlines() if "SET " in x]
+    check("C11111111 ja" in said and "K1A2B3C4D ja" in said and "SOMA game" in said and "SOMA ja" not in said,
+          "script: modchars sets the listed tag and the own bank's, a row of its own keeps its choice (%s)" % (
+              said or (r.stdout + r.stderr)[-300:]))
     script = files[make_hodmods.VOICE_LANGUAGE_SCRIPT].decode("utf-8")
     check("hod.voice_language(tag, lang)" in script and 'OPT[row.option] or "game"' in script,
           "script: each row's tags set to its option (the game's when not chosen)")

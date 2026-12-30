@@ -1,38 +1,26 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "example-prismatic-plodders",
  "uuid": "af8888ca-2086-4b1d-977c-7a2f187f4747",
- "version": 1,
+ "version": 2,
  "title": "Prismatic Plodders (example)",
- "summary": "A silly example item for mod makers: boots for Soma only, sold in the lobby shop for 1 gold. While Soma wears them his jumps reach half their height, every stat he has drops by 1, and he pulses through the colours of the rainbow. Take them off and everything goes back. Needs a HoD proxy newer than 0.6.1 (the body tint). Source: examples/silly_soma_item on GitHub.",
+ "summary": "A silly example item for mod makers: boots for Soma only, sold in the lobby shop for 1 gold. While Soma wears them his jumps reach half their height, every stat he has drops by 1, and he pulses through the colours of the rainbow. Take them off and everything goes back. A format 2 mod: it runs on OpenHoD only. Source: examples/silly_soma_item on GitHub.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": ["item-slots", "behaviour"],
- "builds": [
-  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": true},
-  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
- ],
- "item_slots": [
+ "items": [
   {
+   "id": "plodders",
    "uuid": "720107c8-089b-402a-b53c-8de7863aa85a",
-   "id": "prismatic-plodders",
    "kind": "armor",
-   "tested_index": 250,
-   "from": "data/player/guardset.dat",
-   "from_sha256": "e00ba6c3ec5caa1380858296be9e2baa33a43014d3d1d1a98611df8d6c6a9050",
-   "row": 24,
-   "check": [[16, "u16", 4], [18, "u16", 0], [20, "u32", 2047]],
-   "set": [[20, "u32", 1]],
-   "shop": {"price": 1, "unlock": "always"},
-   "text": {"en": ["Prismatic Plodders", "Too heavy to jump in, too fabulous\nto take off. Soma only."]}
+   "copy_of": "game:armor/sandals",
+   "name": "Prismatic Plodders",
+   "description": "Too heavy to jump in, too fabulous\nto take off. Soma only.",
+   "shop": {"price": 1, "unlock": "always"}
   }
  ],
- "behaviour": {
-  "api": 1,
-  "families": ["wrexxial"],
-  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
-  "data": {"settings": "files/behaviour/settings.json"},
-  "items": {"plodders": {"item": "720107c8-089b-402a-b53c-8de7863aa85a"}}
- }
+ "characters": [
+  {"id": "game:character/soma", "equips": {"items": ["plodders"]}}
+ ],
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
+ "data": {"settings": "files/behaviour/settings.json"}
 }

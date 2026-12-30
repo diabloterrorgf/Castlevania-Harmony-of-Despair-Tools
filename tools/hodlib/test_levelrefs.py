@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from hodlib import build_package, chapterpack, identity, itemslots, levelrefs, version  # noqa: E402
+from hodlib import build_package, chapterpack, identity, itemslots, levelrefs, library, version  # noqa: E402
 
 out = []
 
@@ -250,7 +250,7 @@ try:
     gi = {"uuid": identity.mint(), "id": "gm", "kind": "glyph", "tested_index": 41, "text": {"en": [{"game": [0, 69]}, "..."]}}
     ng = levelrefs.slot_numbers([FakePatch("mod-g", [gi])], {}, reg)["items"][gi["uuid"]]["name"]
     ok("a game-text name ({'game': [group, index]}) shows the game's string, not the raw ref",
-       isinstance(ng, str) and "game" not in ng and "{" not in ng and (ng == "Mace" or not os.path.exists(items.library.GAME_DATA)), ng)
+       isinstance(ng, str) and "game" not in ng and "{" not in ng and (ng == "Mace" or not os.path.exists(library.GAME_DATA)), ng)
     gb = dict(gi, uuid=identity.mint(), text={"en": [{"game": [99, 99]}, "..."]})
     nb = levelrefs.slot_numbers([FakePatch("mod-h", [gb])], {}, reg)["items"][gb["uuid"]]["name"]
     ok("an unresolvable game-text name falls back to the item id", nb == "gm", nb)
@@ -259,6 +259,45 @@ try:
     dup = FakePatch("mod-a", [it("glyph", "x", 60, "X")])
     n2 = levelrefs.slot_numbers([pa, dup, pb], {"mod-a": {"enabled": True}}, reg)
     ok("one id twice: the first listed wins, as the loader's scan", all(v["mod_uuid"] != dup.uuid for v in n2["items"].values()))
+
+    # (format 2 items: the last start's numbers, never the registry's. Enhanced Level Editor Features moved to format 2
+    # with its boots' UUIDs; their format 1 numbers (64, 65) stay taken in the registry, the format 2 start gives others)
+    from hodlib import hodmod
+    JUMP, SPEED = "baba0f77-e5ec-4b96-bbc5-0a0252485b81", "dc63a87a-cf30-4920-bee4-ded3f0825280"
+    PLOD = "720107c8-089b-402a-b53c-8de7863aa85a"
+    elef = hodmod.Patch(os.path.join(ROOT, "tools", "modloader", "mods", "collision-shapes.hodmod"))
+    plod = hodmod.Patch(os.path.join(ROOT, "examples", "silly_soma_item", "example-prismatic-plodders.hodmod"))
+    ok("the shipped collision-shapes is format 2, with the boots", elef.m.get("mod2") and
+       {i.uuid for i in elef.m["mod2"].items} == {JUMP, SPEED})
+    reg2 = os.path.join(tmp, "reg2.json")
+    itemslots.save_registry(reg2, {"consumable": {JUMP: 64, SPEED: 65}})
+    on2 = {"collision-shapes": {"enabled": True}, "example-prismatic-plodders": {"enabled": True}}
+    given = {JUMP: ("consumable", 66, 0), SPEED: ("consumable", 67, 0), PLOD: ("armor", 120, 0)}
+    n5 = levelrefs.slot_numbers([elef, plod], on2, reg2, given=given)
+    ok("format 2 items: the last start's numbers, not the registry's format 1 ones",
+       n5["at"].get(JUMP) == ("consumable", 66) and n5["at"].get(SPEED) == ("consumable", 67) and
+       n5["at"].get(PLOD) == ("armor", 120), {k[:8]: v for k, v in n5["at"].items() if k in given})
+    ok("... named and owned as their mods say", n5["items"][JUMP]["name"] == "Jump Boots" and
+       n5["items"][JUMP]["mod_uuid"] == elef.uuid and n5["items"][PLOD]["name"] == "Prismatic Plodders" and
+       n5["items"][PLOD]["on"], n5["items"].get(JUMP))
+    n6 = levelrefs.slot_numbers([elef], on2, reg2, given={})
+    ok("a format 2 item the last start didn't number: no number (its old registry one isn't used), not offered",
+       JUMP not in n6["at"] and not n6["items"][JUMP]["on"] and not levelrefs.picker_items(n6))
+    boots = {"normal": {"gimmicks": [{"name": "setItem", "params": words(0, 0, w("consumable", 64), 0, 0, w("weapon", 3))}]},
+             "chest_pools": [{"id": "p", "items": [w("consumable", 65), w("armor", 120)]}],
+             "item_slots": {JUMP: {"kind": "consumable", "index": 64, "name": "Jump Boots",
+                                   "mod": {"uuid": elef.uuid, "name": "Enhanced Level Editor Features"}},
+                            SPEED: {"kind": "consumable", "index": 65, "name": "Speed Boots"}}}
+    pb2, notes = levelrefs.prepare(boots, n5, MODS, names)
+    ok("a level placing the boots at their format 1 numbers gives them at the format 2 start's",
+       pb2["normal"]["gimmicks"][0]["params"] == words(0, 0, w("consumable", 66), 0, 0, w("weapon", 3)) and
+       pb2["chest_pools"][0]["items"] == [w("consumable", 67), w("armor", 120)] and len(notes) == 2, (pb2, notes))
+    ok("... its map: the boots at their new numbers, and the format 2 armour it gives by number now named by UUID",
+       pb2["item_slots"][JUMP]["index"] == 66 and pb2["item_slots"][SPEED]["index"] == 67 and
+       pb2["item_slots"].get(PLOD, {}).get("index") == 120, pb2["item_slots"])
+    pk5 = levelrefs.picker_items(n5)
+    ok("pickers list the format 2 items with this start's numbers",
+       {x["uuid"]: x["id"] for x in pk5} == {JUMP: w("consumable", 66), SPEED: w("consumable", 67), PLOD: w("armor", 120)}, pk5)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

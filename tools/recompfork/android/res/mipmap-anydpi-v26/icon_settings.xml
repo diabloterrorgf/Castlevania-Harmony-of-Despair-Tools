@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon of "OpenHoD Settings": the app's own with a gear. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/icon_back" />
+    <foreground android:drawable="@drawable/icon_front_settings" />
+    <monochrome android:drawable="@drawable/icon_single_settings" />
+</adaptive-icon>

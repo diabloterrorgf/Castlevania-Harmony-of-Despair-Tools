@@ -12,7 +12,7 @@ less the 131 stored positions nm.FRAME_REMOVED, checked against nm.FRAME_MASK_SH
 four outputs are Dana's builder on all ten panels byte for byte; the 131 positions and the mask's hash regenerate
 from the ten real panels; Dana's builder on the base game's five panels differs, while the module's output with
 Simon's DLC as the only DLC is unchanged; a changed base panel is refused; and the outputs' hashes for the current
-Wrexxial copies (pinned here only, Pillow 13.0.0). The synthetic part records a synthetic mask and positions in nm
+older copies (pinned here only, Pillow 13.0.0). The synthetic part records a synthetic mask and positions in nm
 (recorded()) and makes panels whose Dana's rule gives them.
 
   .venv/Scripts/python.exe -I tools/hodlib/test_nathan_menu_art.py
@@ -659,7 +659,7 @@ def _synthetic(tmp, reference, base, frames, target):
 
 
 # =========================================================================== the real files
-# The outputs for the current Wrexxial install's Simon (8-bit) DLC copy (nm.REFERENCE_SHA256), base-game face panels
+# The outputs for the current older install's Simon (8-bit) DLC copy (nm.REFERENCE_SHA256), base-game face panels
 # (nm.BASE_FACE_SHA256) and Dana's portrait, with Pillow 13.0.0 (checked only for those inputs).
 RECORDED_OUTPUT_SHA256 = {
     "data/menu/chara_SEL11.dds": "4053cceeea03bc8113f5816271847daff00aac70456f1646fbe8e58caab7346f",

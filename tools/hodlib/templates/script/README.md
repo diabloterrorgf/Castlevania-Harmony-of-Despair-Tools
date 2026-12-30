@@ -1,8 +1,8 @@
 # {{title}}
 
-A script mod (made with `hodtools new script {{id}}`): Lua behaviour scripts run by the HoD proxy's behaviour engine,
-using the `hod.*` API (`docs/research/behaviour_api/BEHAVIOUR_API_SPEC.md`, explained in
-`docs/HODMOD_REFERENCE_FOR_AI.md` section 10.3).
+A script mod (made with `hodtools new script {{id}}`): Lua scripts run by OpenHoD, using the `hod.*` API
+(`docs/research/behaviour_api/BEHAVIOUR_API_SPEC.md`, explained in `docs/HODMOD_REFERENCE_FOR_AI.md` 10.3; 2A.8 says
+what is different in format 2: items and characters are names and values, never numbers).
 
 | File | What it is |
 | --- | --- |
@@ -19,9 +19,11 @@ hodtools check {{id}}/{{id}}.hodmod
 hodtools test {{id}}             # runs the scripts offline against tests/*.json, if you add tests
 ```
 
-Then add the `.hodmod` in the Mod Loader's Game mods and turn it on. A mod needs a HoD proxy with the behaviour
-engine. Before you share it, set `author`, write the `summary`, and play it on each build you list in `builds`
-(set `tested` to true only for those).
+`hodtools` is `HoD Editor Files\tools\hodtools.exe` in the unzipped HoD Tools package.
+
+In the Mod Loader's **Mods** list click **Add…** and pick the `.hodmod`, then **◀** and **Install**.
+The mod runs on OpenHoD. Before you
+share it, set `author`, write the `summary`, and play it.
 
 ## Autocomplete (VS Code)
 

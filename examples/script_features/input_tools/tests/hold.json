@@ -1,0 +1,9 @@
+{
+ "name": "in the air a lone Jump waits for Down and reaches the game with it",
+ "fields": {"grounded": false, "is_local": true},
+ "steps": [
+  {"event": "update"},
+  {"event": "input", "held": 16, "pressed": 16, "expect": {"held": 0, "pressed": 0}},
+  {"event": "input", "held": 24, "pressed": 8, "expect": {"held": 24, "pressed": 24}}
+ ]
+}

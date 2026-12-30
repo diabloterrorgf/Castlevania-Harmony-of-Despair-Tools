@@ -1,0 +1,9 @@
+//@game-copies f130934770e0076cacfe3eb9ea25f21470cce68f1307f8593598b395e2a03684
+//@game-file default sub_823F82A0
+// (42 lines that follow the game's function closely: packed, your own game opens them)
+//@game-like zeGGQ4q2jJ8aUJEp9ktVQ7HRCoP7fO7mit3lCwb4yaB//LUL/7L+T80phBtaqz9awVHdpCn6QZtbhxDDcxDFbr4/+SdGKukrEwSrBDuzHhjGeqtqtWBf1Vw8
+//@game-like Nv99eGZgxuE1D2UgxBHXXd8OUUWTOVgkSm5Hm0qAu6jOSw89v/j7p4fdOhaLNMyJzCEYUFhvwqcgeCXp1N++ZYqntta+/yv4URP8zaVA3oHTDN4Wr57CzoB6
+//@game-like 1FBIrpvmjl7r9CdD4IwedXfTC/HLwkgBd9KcOrv938ENh9ZW/Et8D3d4zQSgfSerBt/xsbWJXSSL9nghTsGQa/XuhX0Yc4VWOkjyjIdQ3X973rozdU/dJgiZ
+//@game-like AbyoeC5GQZxTLVNbm6pLa26ojvvg2RKqZufDnVhEtZ4ub/lmu6gEnctprsDZPZGhvXu+XifHeCQQRCUHgZ2CPIFHcgo+ec3N7bwAlA+AEBZk9jpZgmMULQ7m
+//@game-like NtDMUbsKzAOfcEfSpLwS6YacJG43EfeBqmZzrEiETB9zPwJmrwozPOn59MeTLbvrqPx48g9CJhE1dFp0hisfevJXbbQgdnW3eJ1pEchbKCF7PttcHgmw43Km
+//@game-like L9R3HFUP8ayYkXg2ysX0g4YxIH5vzKZm1C57l9jZp9veVO8RGXm9G/JNcZjdw6wg9OmNXT8gwXJ5VMBufmNMqbJ3zDoRwP8oXcM/csI=

@@ -36,7 +36,7 @@ static void test_suppress_lua() {
     lua_pop(L, 1);
     return v;
   };
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();   // (step 1)
   CHECK(boolean("s1") == 1, "suppress: this machine's player");
   CHECK(gstr(m, "e_mask").find("buttons must be a mask") != std::string::npos &&

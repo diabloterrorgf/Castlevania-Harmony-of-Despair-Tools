@@ -4,3 +4,8 @@
 /tools/hodproxy/behaviour/bh_enemy_templates.h text eol=lf
 /tools/enemyhost/catalogue.json text eol=lf
 /tools/enemyhost/templates/*.json text eol=lf
+/start-modloader.sh text eol=lf
+/tools/host/*.bat -text
+/tools/recompfork/linux_build.sh text eol=lf
+/tools/build_linux_helpers.sh text eol=lf
+/tools/steamdeck/** text eol=lf

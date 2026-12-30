@@ -8,7 +8,7 @@ part still checks the loader's rules for the compiled form (player modules, nath
 
   .venv/Scripts/python.exe -I tools/hodlib/test_nathan_mod.py [a .hodmod to check instead of the shipped one]
 
-Synthetic checks always; the real-file part needs the dev Wrexxial game (recomps/wrexxial/game, read only: never
+Synthetic checks always; the real-file part needs the dev game (recomps/gamefiles, read only: never
 copied, changed or committed), the player's CotM USA ROM zip in the checkout's root (taken into a temp loader folder
 only), the built nathan.hodmod and familiars.hodmod and, for Familiars, the SotN USA CHD. Never starts the game.
 """
@@ -26,12 +26,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from hodlib import (gamepaths, hodmod, itemslots, modpackage, nathan_dss_data as nd, nathan_text, playerhost,  # noqa: E402
-                    recipes, resources, resrecipes, stage, txrc)
+from hodlib import (forkidentity, gamenames, gamepaths, hodmod, itemslots, modpackage, nathan_dss_data as nd, nathan_text, playerhost,  # noqa: E402
+                    recipes, resources, resrecipes, saveremap, stage, txrc)
+from hodlib import gamefiles  # noqa: E402
 from modloader import hodmods  # noqa: E402
 
 FAILS = []
-GAME = os.path.join(REPO, "recomps", "wrexxial", "game")
+GAME = gamefiles.GAME
 EXE = os.path.join(GAME, "harmonyrecomp.exe")
 CONTENT = os.path.join(GAME, "user", "0000000000000000", gamepaths.TITLE_ID, "00000002")
 MODS = os.path.join(TOOLS, "dana_mods")   # (Dana's mods, built for pull requests to her: no longer shipped, 2026-12-02)
@@ -86,7 +87,7 @@ def synthetic(tmp):
                  "make": {"data/player/dllTest12.dll": {"kind": "nathan-module", "params": {}}}}]
     plain_pkg = [{"id": "c", "uuid": "aaaaaaaa-0000-4000-8000-000000000002", "title": "C", "built_package": 17}]
     needs = ["packages", "file-overlay", "table-edit", "card-icon"]
-    feats = [{"id": "card-icon", "families": ["wrexxial"], "settings": {"character": 12}}]
+    feats = [{"id": "card-icon", "families": ["harmonyrecomp"], "settings": {"character": 12}}]
     p = hodmod.Patch(hodmod.build_patch(base_manifest(needs=needs, packages=char_pkg, overlays=[overlay()],
                                                       features=feats), files))
     check(p.m["character"] and len(p.m["overlays"]) == 1 and p.m["features"][0]["id"] == "card-icon",
@@ -168,13 +169,13 @@ def synthetic(tmp):
             self.m = {"features": features, "packages": list(packages)}
             self.id = mid
     nat = {"id": "nathan", "title": "Nathan", "patch": P("nathan", [
-        {"id": "nathan-dss", "families": ["wrexxial"], "settings": {"character_id": 12}},
-        {"id": "card-icon", "families": ["wrexxial"], "settings": {"character": 12}}],
+        {"id": "nathan-dss", "families": ["harmonyrecomp"], "settings": {"character_id": 12}},
+        {"id": "card-icon", "families": ["harmonyrecomp"], "settings": {"character": 12}}],
         [{"id": "nathan", "player_module": {"code": "nathan"}}]),
         "check": {"plan": {"features": ["nathan-dss", "card-icon"],
                            "feature_values": {"card-icon": {"card_frame": 180, "card_dim_frame": 181}}}}}
     fam = {"id": "familiars", "title": "Familiars", "patch": P("familiars", [
-        {"id": "card-icon", "families": ["wrexxial"], "settings": {"character": 2}}]),
+        {"id": "card-icon", "families": ["harmonyrecomp"], "settings": {"character": 2}}]),
         "check": {"plan": {"features": ["card-icon"],
                            "feature_values": {"card-icon": {"card_frame": 180, "card_dim_frame": 181}}}}}
     ids = ["card-icon", "nathan-dss"]
@@ -241,7 +242,7 @@ def real(tmp, built=BUILT):
     if need:
         print("(not here: %s: the real-file checks were skipped)" % need[0])
         return
-    gd = hodmod._wrexxial_game_data(EXE)
+    gd = hodmod.exe_game_data(EXE)
     watch = [os.path.join(gd, "data", d) for d in ("player", "enemy", "text", "stage", "opd/menu", "opd/weapon")] + \
         [CONTENT]
     before = {w: sorted((os.path.relpath(os.path.join(d, n), w), os.path.getsize(os.path.join(d, n)))
@@ -254,8 +255,8 @@ def real(tmp, built=BUILT):
     check(g.id == "nathan" and m["online"] == "safe" and m["backup"] == ["saves"] and
           set(m["needs"]) == {"packages", "resources", "cotm-convert", "file-overlay", "table-edit", "sprite-edit",
                               "item-slots", "behaviour"} and
-          len(m["item_slots"]) == 20 and m["version"] == 9,
-          "nathan.hodmod v9: online safe, saves backed up, needs %s (no nathan-dss, no card-icon)" %
+          len(m["item_slots"]) == 20 and m["version"] == 10,
+          "nathan.hodmod v10: online safe, saves backed up, needs %s (no nathan-dss, no card-icon)" %
           ", ".join(m["needs"]))
     check({f["id"] for f in m["features"]} == {"behaviour", "kinds"},
           "features: only the engine's (behaviour, kinds): no HoD proxy feature of his own (%s)" %
@@ -357,6 +358,32 @@ def real(tmp, built=BUILT):
           "no feature data; the card icon run's frames (180/181, Dana's) for the menu_icons row")
     check(r["plan"]["behaviour"].get("menu_icons") == [dict(icons[0], characters=[13])],
           "the menu_icons row's character resolves to his seat (13 as made)")
+    from hodlib import charmodules
+    less = charmodules.seatless_seats([(g.uuid, "Nathan", m["characters"])], {hu: "simon"})   # (OpenHoD: no seats)
+    rs = hodmod.check(g, EXE, gd, None, None, CONTENT, hodmod.Stack(gd, None, CONTENT), res.reader(), seats=less)
+    check(rs["status"] != "incompatible" and rs["plan"]["behaviour"].get("menu_icons") == [dict(icons[0], characters=[hu])],
+          "on OpenHoD the same file goes in and the row names him by UUID (%s %s)" % (rs["status"], rs["reason"]))
+    # (no seat bit there: his own "equips" has to open what the 8 tables open, B-fork-nathan-skill-list-empty)
+    equips = charmodules.equips_with_items(m["characters"][0].get("equips"), rs["plan"]["seatless_items"][hu]) or {}
+    missing = []
+    for o in host_ov:
+        items = charmodules.seat_edit_items(o, stack.original)
+        missing += ["%s (can't be read)" % o["id"]] if items is None else set(items) - set(equips.get("items") or [])
+    bible, axe, plate = (gamenames.find(k, n).uuid for k, n in (("subweapon", "bible"), ("subweapon", "axe"),
+                                                                ("armor", "leather-plate")))
+    check(not missing and {bible, axe, plate} <= set(equips.get("items") or []),
+          "on OpenHoD he may use every armour and sub-weapon his tables open, Bible, Axe and Leather Plate among them "
+          "(%d missing)" % len(missing))
+    check(gamenames.find("weapon", "vampire-killer").uuid not in (equips.get("items") or []) and "like" not in equips,
+          "and not Simon's own whip")
+    check(len(equips.get("items") or []) == 180,
+          "179 items of the game and the Tackle (his cards and whip are added by the start)")
+    tackle_u = itemslots.pin_uuid(g.uuid, "martial", 11)   # (B-fork-nathan-tackle-not-listed)
+    numbers = saveremap.current_numbers({})
+    check(("item", itemslots.value("martial", 11, "id"), tackle_u) in forkidentity.entries(numbers) and
+          tackle_u in (equips.get("items") or []), "the Tackle's UUID, as the start gives it to the game, is one he may use")
+    check(not [n for n in rs.get("notes") or [] if "character-permission" in n],
+          "no note that his permission edits are left out: \"equips\" covers them")
     mart = files["data/player/martialartsset.dat"]
     check(struct.unpack_from(">I", mart, 8)[0] == 12 and
           struct.unpack_from(">IIII", mart, 16 + 60 * 11)[1:3] == (166, 166) and

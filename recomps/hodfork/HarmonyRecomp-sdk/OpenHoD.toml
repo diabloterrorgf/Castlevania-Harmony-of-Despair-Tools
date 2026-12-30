@@ -1,0 +1,57 @@
+# Runtime settings for OpenHoD.exe (ReXGlue v0.14 names: [scope] then name = value).
+# scripts/build.py copies this file next to the exe once; edit the copy there to change settings.
+# A settings file from an older HarmonyRecomp (flat names such as license_mask = 1) is converted to these
+# names at the first start; the original is kept as OpenHoD.toml.v08.bak.
+
+[kernel]
+# XBLA license state reported to the game by XamContentGetLicenseMask.
+# 0 = no license: the game runs as the trial version. 1 = full game (also the default of this build).
+# Use this for your own purchased copy (the license itself stays on your Xbox
+# account, so the recompiled game cannot read it).
+license_mask = 1
+
+[harmony]
+# Where saves (with installed DLC and profiles) go: "install" (a user folder beside the game, the default), "documents"
+# (Documents\\OpenHoD Saves, on Linux "~/.local/share/OpenHoD Saves": shared with other copies of OpenHoD) or a folder path
+# (relative = to the exe). Not set: beside the game, or Documents when saves of OpenHoD are there already.
+# Changing it does not move saves that are already in the old place.
+# save_location = "install"
+# compendium_seen: the Monster Compendium lists enemies you have seen but not yet defeated (by name, 0 defeated).
+# false (the default) keeps the original look: an entry stays unknown until you defeat it. Seen is recorded either way.
+# compendium_seen = false
+# Where the shader cache goes: "saves" (a cache folder inside the save folder, the default), "documents",
+# "install" (a cache folder next to the exe) or a folder path.
+cache_location = "saves"
+# Discord shows what you play, and Discord friends can join your Steam lobby with Join: a public lobby, or a friends lobby
+# when they are Steam friends too. discord_presence = false turns it off (the game's Online page has it, too).
+# discord_app_id: another Discord application's id (discord.com/developers, 17 to 20 digits); empty: OpenHoD's own.
+# discord_mods = false: Discord doesn't name the mods that others need to join you.
+# discord_codes = true: Discord offers Join in a room with a room code, too: anyone who sees your Discord status could
+# come in. All of these apply after a restart.
+# discord_presence = true
+# discord_mods = true
+# discord_codes = false
+# discord_app_id = ""
+
+[gpu.xenos]
+# How the picture is drawn into the window (changes show at once, also while playing). Remove the # to use one.
+# present_scaling: "fit" (the default: whole picture, bars around it), "integer" (the largest whole multiple of the
+# picture that fits, bars around it; fit when the window is smaller than 1x) or "stretch" (fills the window).
+# present_scaling = "fit"
+# present_filter: "bilinear" (the default, smooth), "nearest" (crisp pixels), "sharp_bilinear" (crisp pixels
+# without shimmer at sizes that are not whole multiples) or "fsr1" (AMD FidelityFX Super Resolution 1).
+# present_filter = "bilinear"
+# present_sharpness: for fsr1, 0 (sharpest) to 2 (softest); the default is 0.2.
+# present_sharpness = 0.2
+
+[gpu]
+# texture_filter: the filter for the game's art (sprites, tiles, menus): "game" (the default, the game's own choice),
+# "nearest" (crisp pixels) or "bilinear" (smooth). Changes show at once.
+# texture_filter = "game"
+# Shader pre-compile: at the start, build every shader pipeline the game is known to need (from earlier runs, the
+# game's shader.arc and the shipped seed) on background threads, with a small progress line top-left, and keep the
+# built pipelines on disk so later starts load them instead of building them again. Remove the # to change one.
+# precompile_shaders = true      # false = build each pipeline when the game first draws it (the stock behaviour)
+# precompile_overlay = true      # the progress line and bar
+# precompile_threads = -2        # -2 all CPU threads but 3, -1 all, 0 half, or a count
+# precompile_priority = 3        # 0 (lowest) to 5 (highest), 3 normal

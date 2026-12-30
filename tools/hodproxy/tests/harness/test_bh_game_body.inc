@@ -80,7 +80,7 @@ static void test_body_art() {
   };
   CHECK(g_nsprites == 0 && g_wants_body_art.load() && ev_draws_wanted(),
         "body: naming hod.body_sprite wants the owner draw without a sprite file");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(num("ch") == 10 && num("chg") == 10, "character: p.character and hod.get (G9)");
   CHECK(num("bf") == 42 && num("bfg") == 42, "body.frame: p.body.frame and hod.get(p, \"body.frame\") (G1)");
@@ -123,7 +123,11 @@ static void test_body_art() {
   body_learn(0, 0x6000, kBodyRectFrames, 0, 0, 2, 2);   // (past the table: ignored)
   float r[4];
   CHECK(body_rect(0, 12, r) && r[2] == 2 && !body_rect(0, kBodyRectFrames, r) && !body_rect(1, 12, r),
-        "body frame_rect: per player, frames below 1024");
+        "body frame_rect: per player, a frame past the most is none");
+#ifdef HOD_FORK_HOST
+  body_learn(0, 0x6000, 3000, 0, 0, 5, 5);
+  CHECK(body_rect(0, 3000, r) && r[2] == 5 && !body_rect(0, 2999, r), "body frame_rect: every frame a body can have (1,024 before)");
+#endif
   // the checks
   mode("bad");
   frame_body();
@@ -160,7 +164,7 @@ static void test_body_wasm() {
   LoadedMod* m = find("gbodyw");
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
   CHECK(g_wants_body_art.load(), "body wasm: importing body_sprite wants the owner draw");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame_body();
   frame_body();
   CHECK(has("bodyart: body 1000 character 12 frame 77 ready 1 draws 11111"),

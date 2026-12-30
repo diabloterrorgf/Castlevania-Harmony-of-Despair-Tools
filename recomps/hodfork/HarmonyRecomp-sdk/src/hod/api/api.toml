@@ -1,0 +1,1065 @@
+# OpenHoD game API: the declarations (HoD Map Editor docs/research/OPENHOD_GAME_API.md §2, §4.3, §5).
+#
+# Every function and event of the game API is declared here once. src/hod/api/gen_api.py turns this file into:
+#   - src/hod/api/api_gen.h / api_gen.cpp: the ids, the dispatch table (kFunctions: name, kind, args, the model
+#     fields it needs, its handler Api_<name with _ for .>) and the events table; a name with no row can't be called;
+#   - src/hod/api/api_schema.json and kDescribeJson (the same text): what `api.describe` answers, so tools check a call
+#     before they send it (tools/hodlib/openhodapi.py, Game-sense `run --check`).
+# Run "python src/hod/api/gen_api.py" after editing; scripts/build.py and run_tests.cmd refuse stale outputs.
+#
+# Versioning (§5): `oldest` and `newest` are the API versions this build serves (openhod.json "game_api", written by
+# HoD Tools' tools/recompfork/write_stamp.py from this file). Adding a function, argument or event raises `newest` and
+# the new row says `since = newest`. Changing or removing one keeps the old name working for one more major release.
+#
+# Fields of a [[function]]:
+#   name      "namespace.name" (lower_snake_case parts) or one bare name ("players"); unique
+#   kind      read (answered at the drain point, a copy), command (queued, run at the drain point; grant control) or
+#             test (a command only a test grant may call; logged "openhod: api test <name>")
+#   since     the API version it appeared in
+#   args      [{name, type, optional}]: type int, number, string, bool, handle ("p:<index>:<generation>"), array, object, id (an int or a UUID's text:
+#             a number, or a thing by its UUID through the identity registry)
+#   result    what "ok" holds (a short type sketch for the schema)
+#   fields    the model fields (src/hod/api/model/fields.toml "object.name") it can't answer without: one turned off by
+#             the boot check makes the call answer {"error": "unavailable", "detail": <field>}. Fields it reads only
+#             when there (as null otherwise) are not listed.
+#   stage     true: outside a stage the call answers {"error": "no stage"}
+#   online    commands only: who may run it while this game is in an online group (§2.2): "host" (default: stage
+#             commands, anything that changes shared game state), "owner" (the machine owning the "h" argument's
+#             target: its own players; another target is the host's) or "any" (changes no game state, e.g. game.mark).
+#             Refused: {"error": "permission", "need": "host"|"owner"}. Reads are always "any". A test command never runs
+#             in an online group, whatever this says ("need": "offline").
+#   doc       one line
+#
+# Fields of an [[event]]: name, since, data (a type sketch), source (what raises it), doc.
+
+oldest = 1
+newest = 33
+
+# ---- api
+
+[[function]]
+name = "api.describe"
+kind = "read"
+since = 1
+args = []
+result = "object: {api: [oldest, newest], functions: {name: {kind, since, args: {name: {type, optional}}, result, stage, online, doc}}, events: {name: {since, data, doc}}}"
+fields = []
+doc = "This schema: every declared function and event. From API 32 on an answer, event or snapshot line of the pipe has no size limit (before, one over 64 KiB came as the error 'too long'); a request still holds at most 64 KiB."
+
+# ---- game
+
+[[function]]
+name = "game.version"
+kind = "read"
+since = 1
+args = []
+result = "object: {openhod: string, game_api: [oldest, newest], mod_host_api: int}"
+fields = []
+doc = "The running OpenHoD's version and the API versions it serves."
+
+[[function]]
+name = "game.build"
+kind = "read"
+since = 1
+args = []
+result = "object: {build: 'tu2'|'base', features: [string], model_fields: int, model_fields_on: int, save: 'real'|'scratch'}"
+fields = []
+doc = "The build: title update, the mod host's features and how many model facts passed the boot check; save (API 8): this start's save, scratch when --play.save=scratch made a copy (the player's own is not written)."
+
+[[function]]
+name = "game.scene"
+kind = "read"
+since = 1
+args = []
+result = "object: {name: 'stage'|'menu'|'other', in_stage: bool, presence: int|null, book: {state, page_type}|null, msgbox: int|null, difficulty: int|null (API 19)}"
+fields = []
+doc = "Where the game is: in a stage, a menu book page, the presence value, the message box's state word (-2 while a box is up; since API 32 the main menu's own box too) and the difficulty (0 Normal, 1 Hard)."
+
+[[function]]
+name = "game.frame"
+kind = "read"
+since = 1
+args = []
+result = "object: {frame: int, dt: number}"
+fields = []
+doc = "The API's frame number (drain points served since boot: it stands still while no client is connected) and the host time since the last one (s)."
+
+[[function]]
+name = "game.mark"
+kind = "command"
+since = 1
+args = [{ name = "text", type = "string" }]
+result = "bool"
+fields = []
+online = "any"
+doc = "Writes 'openhod: api mark <text>' into the game log at the drain point (aligns a tool's steps with the log); text past 200 bytes is cut."
+
+# ---- stage
+
+[[function]]
+name = "stage.current"
+kind = "read"
+since = 1
+args = []
+result = "object: {state, stage_index, result, elapsed, penalty, limit, chapter, chapter_uuid} (numbers or null; chapter = the stage list's chapter number at stage_index, API 21)"
+fields = ["stage_manager.state"]
+stage = true
+doc = "The stage manager: state, stage index, result, elapsed time, penalty and limit (s)."
+
+# Direct play (src/hod/play, §4.4; T-recomp-fork-direct-play). Queued: the reply is {"queued": true, "play": id} at
+# once; the play_done event with the same id says how it ended. Single player only: a start that asked for online
+# refuses all three (play_game.cpp PostFromApi), host or not. `online` can't say that: "host" is its strictest value.
+
+[[function]]
+name = "stage.play"
+kind = "command"
+since = 2
+args = [{ name = "chapter", type = "string" }, { name = "character", type = "string", optional = true }, { name = "difficulty", type = "string", optional = true }, { name = "save", type = "string", optional = true }]
+result = "object: {queued: true, play: int}"
+fields = []
+online = "host"
+doc = "Starts a chapter (number, stage name or UUID) from the title, the menus or another stage, with no menu screens; character (id or UUID) and difficulty (normal or 0 | hard or 1) keep the lobby's when left out. Refused at once: {'error': 'refused', 'detail': why}. save (API 8): real | scratch, must match the start (--play.save=scratch plays on a copy of the player's save); left out = the start's. Single player only: a start that asked for online refuses it, the host's too."
+
+[[function]]
+name = "stage.restart"
+kind = "command"
+since = 2
+args = []
+result = "object: {queued: true, play: int}"
+fields = []
+online = "host"
+doc = "Ends the running stage through its own end (no clear, no records) and starts it again with the same lobby. Single player only: a start that asked for online refuses it, the host's too; online, a second run comes from Quit Stage and the lobby."
+
+[[function]]
+name = "stage.reload"
+kind = "command"
+since = 2
+args = []
+result = "object: {queued: true, play: int}"
+fields = []
+online = "host"
+doc = "stage.restart; the stage's files are read again at every start, so an edited stage file applies (a changed stage list needs a new start of the exe). Single player only, as stage.restart."
+
+[[function]]
+name = "stage.manager"
+kind = "read"
+since = 4
+args = []
+result = "object: {state, stage_index, result, elapsed, penalty, limit, chapter, chapter_uuid (API 21)} (numbers or null; all null when there is no stage manager)"
+fields = ["stage_manager.state"]
+doc = "stage.current outside a stage too: the stage manager stays after a stage (the online lobby keeps its elapsed and result), so Game-sense's scene reads (hs_scene) answer in menus and the lobby too."
+
+[[function]]
+name = "stage.records"
+kind = "read"
+since = 4
+args = []
+result = "object: {consistent: bool, truncated: bool (before API 32: stopped at 512 records or 64 KiB; always false since), records: [{list, role: 'attack'|'probe'|'body', area, id, flags, source, owner (handle text or null), owner_type (the owner's entity type word, 0x30000 a shot object), kind, p: [8 numbers]}]}"
+fields = ["stage_world.area_lists", "stage_world.area_lists_end", "stage_world.area_list", "coll_record.owner", "coll_record.source", "coll_record.shape", "entity.kind", "entity.type_word"]
+stage = true
+doc = "Every collision record of the frame, read under the collision lock as shapes is (consistent = the lock was had): the firer (source) and the record's owner, so a shot's box is told from its firer's (Game-sense hs_hits)."
+
+[[function]]
+name = "stage.size"
+kind = "read"
+since = 1
+args = []
+result = "object: {w: int, h: int, w_px: int, h_px: int} (cells of 16 px)"
+fields = ["stage_world.map", "map_header.width", "map_header.height"]
+stage = true
+doc = "The stage map's size in cells and pixels."
+
+[[function]]
+name = "stage.cell"
+kind = "read"
+since = 1
+args = [{ name = "x", type = "int" }, { name = "y", type = "int" }]
+result = "object: {code: int, room: int}"
+fields = ["stage_world.cells", "map_header.width", "map_header.height"]
+stage = true
+doc = "One map cell (in cells): its collision code (the overlay's when set) and room."
+
+[[function]]
+name = "stage.room_at"
+kind = "read"
+since = 1
+args = [{ name = "x", type = "number" }, { name = "y", type = "number" }]
+result = "object: {room: int, cx: int, cy: int}"
+fields = ["stage_world.cells", "map_header.width", "map_header.height"]
+stage = true
+doc = "The room under a point in pixels (and its cell)."
+
+[[function]]
+name = "stage.cells"
+kind = "read"
+since = 18
+args = [{ name = "y", type = "int", optional = true }]
+result = "object: {w: int, h: int, y: int, rows: int, runs: [value, count, value, count, ...], next: int|null}"
+fields = ["stage_world.cells", "map_header.width", "map_header.height"]
+stage = true
+doc = "The map's cells from row y (default 0) on, row by row, as runs of equal cells: value = room * 256 + code (the code as stage.cell gives it). rows is how many rows this answer holds; next the row to ask for next (null: that was the last)."
+
+# ---- players and entities
+
+[[function]]
+name = "players"
+kind = "read"
+since = 1
+args = []
+result = "array: [{h: handle, seat: int, local: bool|null, number: int|null}]"
+fields = ["player_list.handles", "player_list.handle", "entity_manager.table_begin", "entity.kind"]
+doc = "The players in the stage's player list (empty outside a stage). number is the game's own: 0-3 offline, online the member id (online.members), which is new each time a member joins the lobby, so it has no fixed range."
+
+[[function]]
+name = "player.get"
+kind = "read"
+since = 1
+args = [{ name = "h", type = "handle" }, { name = "fields", type = "array", optional = true }]
+result = "object: {x, y, centre_x, centre_y, state, prev_state, facing_left, hp, hp_max, mp, mp_max, body_x, character, item (slot 14), item_count, item_lock, item_message, guardian_out, skill_cost (Jonathan and mod characters made from him, else null), held, use_prompt (from mp_max on: API 19), hit_lock, invulnerable, hurt: [x0, y0, x1, y1], hurt_kind (API 4), character_uuid (API 21: string|null), colour, palette_row, body_file, look_uuid (API 29), next_state, motion, gravity, ma_on, ma_state, ma_art, ma_cost, attack_kind, attack_request, attack_phase, can_act, attack_attrs, guard_slot, vx, vy, body_ax, body_g, equipment: [int|null] x 15 | null (API 31), motion_anim, sound_queue: [int] | null (API 33)} (only `fields` when given)"
+fields = ["entity_manager.table_begin", "entity.kind"]
+doc = "One player's fields (null where a fact is off); a stale handle answers {'error': 'stale'}. API 29, what the body is drawn with: colour is the player's own (0-7; with a look its base colour), palette_row the row of its last draw (0 in the clips the game draws without a costume), body_file the file its body sprite was made from ('local:data/...' the game's, 'DLC<NN>:data/...' a package's, official or a mod's: NN is the number the game mounted it under, not its package number; null: no body yet), look_uuid the look it wears (null: a colour, or the body is not that look's file; a custom palette's body is the u<10 hex digits>.opd made in memory beside the character's own). API 31: next_state (the state the controller moves to), motion (the motion id shown), gravity (the controller's, stock 580), ma_on / ma_state / ma_art / ma_cost (the martial art command's words), attack_kind (6: none), attack_request, attack_phase (2 held, 3 release), can_act (the controller's whole can-act word), attack_attrs (a wrong name, kept: motion 45's animation in the motion table; a player has no attribute bits there), guard_slot (the remote guard slot), vx / vy / body_ax / body_g (the body block's velocity and acceleration: body_g is the gravity copy in an air arc), equipment (the item id of each of the loadout's 15 slots; null: no loadout). API 33: motion_anim (the body .opd's animation that the player's own motion table gives for motion, 255 none: a mod's motions are in it) and sound_queue (the ids of the sounds its module queued in its last update, which the next update empties; null when it can't be read)."
+
+[[function]]
+name = "player.loadout"
+kind = "read"
+since = 7
+args = [{ name = "h", type = "handle" }]
+result = "object: {slots: [15 item ids (null where unreadable)], slot_uuids: [15 UUID texts or null], guardian: {index: int, level: int|null, item: int|null, item_uuid: string|null}|null} (the UUIDs: API 21)"
+fields = ["entity_manager.table_begin", "entity.kind", "player.equipment", "loadout.slot"]
+doc = "Any player's loadout as this PC shows it, a remote player's copy included: its Loadout's 15 slots ([p+0x9C8], in this PC's numbering: the loadout port maps them) and its guardian soul (p+2696, null when none; item = its soul item id here)."
+
+[[function]]
+name = "player.stats"
+kind = "read"
+since = 31
+args = [{ name = "h", type = "handle" }]
+result = "object: {str: number|null, int: number|null, lck: number|null, def: number|null, atk: number|null, weapon: int|null, weapon_uuid: string|null}"
+fields = ["entity_manager.table_begin", "entity.kind", "player.ctrl"]
+stage = true
+doc = "A player's stat totals as the game sums them, from its own getters (T-sense-stat-totals; mods' stat rules hook the same functions, so their modifiers are in): str sub_82452658, int sub_824526D0, lck sub_822300F0, def (physical) sub_82451AA8; atk the physical attack value of the weapon in equipment slot 0 (weapon; null with no weapon or no row): sub_823C8BE8(weapon) gives its row, then sub_824519C8(player, row), STR's share in, as hod's p.atk. Any player in the stage; a getter that could not be called answers null. Needs the game's functions: unavailable without guest calls."
+
+[[function]]
+name = "enemies"
+kind = "read"
+since = 1
+args = [{ name = "alive", type = "bool", optional = true }, { name = "max", type = "int", optional = true }, { name = "from", type = "int", optional = true }]
+result = "array: [{h: handle, kind_name: string|null, record: int|null, uuid: string|null (API 6), x, y, hp, dead}] (at most 64, or max when lower); with from (API 28): object: {enemies: [the same], next: int|null}"
+fields = ["entity_manager.table_begin", "entity_manager.table_end", "entity.handle", "entity.kind"]
+doc = "The enemies in the game's entity table, in table order; alive = true leaves out dead and dying ones. With from (API 28; 0 to begin) none is ever left out: next is the from to ask for next (null: that was the last), max ends an answer earlier."
+
+[[function]]
+name = "entity.get"
+kind = "read"
+since = 1
+args = [{ name = "h", type = "handle" }, { name = "fields", type = "array", optional = true }]
+result = "object: an enemy's {x, y, vx, vy, facing, hp, hp_max, dead, dying, kind_name, record, uuid, net_id, pending_damage, boss (API 19), size: [w, h]|null, box: [l, t, r, b]|null, grabbable: bool|null, grab_why: string|null, grab_allow: 'default'|'yes'|'no'|null, held: 'held'|'thrown'|null, holder: handle|null, held_remote: bool|null (API 31)}, a player's as player.get, else {kind: int} (only `fields` when given)"
+fields = ["entity_manager.table_begin", "entity.kind"]
+doc = "One entity's fields by handle (players answer as player.get). record and uuid: the enemy's record index this run and its UUID. From API 31 an enemy also has hod.enemy_info's size (w, h: the middle of its hurt shapes over 60 frames, recorded while a loaded mod asks for enemy sizes; null before) and box (its hurt rectangle now, px from its position), whether a grab would take it now (grabbable; grab_why: hod.enemy_info's why, e.g. boss, fixed, not allowed, held), the authors' Can be grabbed switch as it applies to it (grab_allow: its placement's, else its type's, else default) and its grab: held or thrown, by holder (a player), held_remote: another PC's grab. Null without the grab code (no title update 2)."
+
+[[function]]
+name = "entity.anims"
+kind = "read"
+since = 24
+args = [{ name = "h", type = "handle" }]
+result = "object: {sprites: [{anim: int, flip: int, visible: bool, playing: bool}], parts: [{anim, flip, visible, done: bool}]|null, complete: bool}"
+fields = ["entity_manager.table_begin", "entity.kind", "entity.vtable", "enemy.sprites_begin", "enemy.sprites_end"]
+doc = "What an enemy shows now: the animation number of each of its sprites (a base-game enemy's) and, for a DLC enemy, of each of its module's parts (null for any other enemy). flip: 2 mirrored, 0 not. playing false / done true: a one-shot animation ended. complete false: the answer was full. Not an enemy: \"kind\"."
+
+[[function]]
+name = "items.field_items"
+kind = "read"
+since = 18
+args = [{ name = "from", type = "int", optional = true }]
+result = "array: [{h: handle, item: int|null, uuid: string|null, type: int|null, index: int|null, x, y, armed: bool|null, done: bool|null}] (at most 200); with from (API 28): object: {items: [the same], next: int|null}"
+fields = ["entity_manager.table_begin", "entity_manager.table_end", "entity.handle", "entity.vtable", "field_item.item"]
+stage = true
+doc = "The items lying in the stage (enemy drops, a level's items): item is this run's number (an extension id for a mod's item), uuid the same by UUID (null: the registry names none), type the item kind (1 money, 2 heart, 3 weapon ...) and index its index in the kind, x / y in pixels; armed: a touch takes it now; done: taken, about to go. from and next (API 28) as in enemies."
+
+[[function]]
+name = "items.chests"
+kind = "read"
+since = 18
+args = [{ name = "from", type = "int", optional = true }]
+result = "array: [{h: handle, x, y, style: int|null, boss: bool|null, state: int|null, shown: bool|null, opened: bool|null, opener: handle|null, gave: {seq, item, uuid, to: handle|null}|null}] (at most 200); with from (API 28): object: {chests: [the same], next: int|null}"
+fields = ["entity_manager.table_begin", "entity_manager.table_end", "entity.handle", "entity.vtable", "chest.opened"]
+stage = true
+doc = "The stage's treasure chests: boss (style 4) appears only when shown, after the boss falls; opener is the player who opened it; gave is the item the chest gave and to whom (null: none yet, or it gave before an API client connected). from and next (API 28) as in enemies."
+
+[[function]]
+name = "items.gives"
+kind = "read"
+since = 18
+args = [{ name = "since", type = "int", optional = true }]
+result = "object: {seq: int, gives: [{seq, from: handle|null, chest: bool, to: handle|null, item, uuid, instant: bool}]}"
+fields = []
+doc = "What the game gave the players of this stage run while an API client was connected (the last 256, oldest first; since: only those numbered above it): from the thing that gave it (a field item, a chest, a glyph), instant = used at once instead of kept. The list stays readable after the stage, until the next one starts. seq is the newest number (0: none yet)."
+
+[[function]]
+name = "shapes"
+kind = "read"
+since = 1
+args = [{ name = "h", type = "handle" }, { name = "from", type = "int", optional = true }]
+result = "object: {consistent: bool, shapes: [{role: 'attack'|'probe'|'body', area, id, flags, kind, p: [8 numbers]}], next: int|null}"
+fields = ["stage_world.area_lists", "stage_world.area_lists_end", "stage_world.area_list", "coll_record.owner", "coll_record.shape"]
+stage = true
+doc = "The frame's collision records an entity owns, read under the collision lock (consistent = the lock was had). kind and p: 1 a box (p[0-3] two corners), 2 a circle (p[0] radius, p[2] and p[3] centre), 3 a quad (four points). next (API 28): the from to ask for next when the answer was full (null: that was the last); another frame's records by then."
+
+# ---- save
+
+[[function]]
+name = "save.equipment"
+kind = "read"
+since = 1
+args = [{ name = "character", type = "id" }, { name = "uuids", type = "bool", optional = true }]
+result = "array: 15 item ids (null where unreadable); with uuids true: 15 {item, item_uuid} (API 21)"
+fields = ["save.equip"]
+doc = "A character's 15 equipment slots in the save model (character id 1-16 or an installed mod character's number, 0x120 and up this run; or its UUID: API 6)."
+
+[[function]]
+name = "save.owned"
+kind = "read"
+since = 1
+args = [{ name = "item", type = "id" }]
+result = "int"
+fields = ["save.inventory"]
+doc = "An item's inventory byte in the save model (copies = byte >> 4, the byte itself is the answer): item 0-8330, or an extension id (a mod item past its kind's stock range: the fork's store, 0 for an id no mod has), or an item's UUID (API 6)."
+
+[[function]]
+name = "save.mastery"
+kind = "read"
+since = 5
+args = [{ name = "character", type = "id" }, { name = "item", type = "id", optional = true }]
+result = "number | array: [number|null] (no item: API 22)"
+fields = ["save.mastery"]
+doc = "Without item (API 22), the character's 50 mastery words of the save, by the item's index within its kind. With one, a character's mastery points on an item (character 1-16 or an installed mod character's number; item 1-8330 or an extension id), as the game's read sub_823CA6D8: the save's word by the item's index within its kind (below 50), else the fork's store. character and item may be UUIDs (API 21)."
+
+[[function]]
+name = "save.inventory"
+kind = "read"
+since = 4
+args = [{ name = "from", type = "int", optional = true }, { name = "count", type = "int", optional = true }]
+result = "array: the inventory bytes from `from` (default 0), `count` of them (default to the end; ids 0-8330): copies = byte >> 4"
+fields = ["save.inventory"]
+doc = "The save model's inventory bytes in one read (save.owned is one item)."
+
+[[function]]
+name = "save.cleared"
+kind = "read"
+since = 16
+args = [{ name = "chapter", type = "id", optional = true }, { name = "difficulty", type = "int", optional = true }, { name = "from", type = "int", optional = true }]
+result = "chapter and difficulty: int|null (the byte); chapter only: [normal, hard]; difficulty only: 32 bytes (chapters 1-32); neither: 32 [normal, hard] pairs; with from (API 28): object: {chapters: [{chapter: int, chapter_uuid: string|null, cleared: [normal, hard], or the byte with difficulty}], next: int|null}"
+fields = ["save.cleared"]
+doc = "Chapters' cleared bytes of the save (difficulty 0 Normal, 1 Hard; nonzero = cleared), the field save.set_cleared writes. null where the save model can't be read. chapter may be a chapter's UUID (API 21). Chapters from 33 up (API 28) have theirs too, beside the save model: by chapter, or every chapter number there is with from (1 to begin; next as in enemies)."
+
+[[function]]
+name = "save.characters"
+kind = "read"
+since = 4
+args = []
+result = "object: {local_character, selected_character, local_character_uuid, selected_character_uuid, colour, look_uuid, look_installed, palette_uuid, colors} (ints or null; UUID texts or null, API 21; colour int|null, look_uuid string|null, look_installed bool|null: API 29; palette_uuid string|null, colors [{row, index, rgb}]|null: custom palettes)"
+fields = ["game.local_character", "save.selected_character"]
+doc = "The character this machine plays (GameData+0xFC1) and the save's selected character (+0x32C8); a mod character's number is 0x120 or more (ids.uuid gives its UUID; the number changes between runs). API 29: colour (0-7) and look_uuid are what the local character wears: the look chosen for it (while a replay plays, the replay's), with colour as its base colour; null: one of the 8 colours. look_installed false: the mod is not installed, so the colour is drawn (null without a look). A custom palette: look_uuid is its content UUID (version 8), palette_uuid the saved palette's own UUID (null for a replay's), colors its colors; both null for anything else."
+
+[[function]]
+name = "save.gold"
+kind = "read"
+since = 1
+args = []
+result = "int"
+fields = ["save.gold"]
+doc = "The save model's gold."
+
+# ---- camera
+
+[[function]]
+name = "camera.get"
+kind = "read"
+since = 1
+args = []
+result = "object: {zoom, scroll_x, scroll_y, shake_x, shake_y, back_w, back_h} (numbers or null)"
+fields = ["camera.zoom"]
+doc = "The camera: zoom, scroll, shake and the back buffer size."
+
+# ---- commands (T-recomp-fork-api-commands, OPENHOD_GAME_API.md §2.1, §4.4): run at the drain point, never on the pipe
+# thread. A command calls the game's own function through the guest-call helper (bh_guestcall.h on the drain's
+# thread); a test command with no game function behind it writes one model field marked writable (fields.toml).
+# Test commands are refused in an online group ({"error": "permission", "need": "offline"}).
+
+[[function]]
+name = "player.heal"
+kind = "command"
+since = 2
+args = [{ name = "h", type = "handle" }, { name = "hp", type = "number" }]
+result = "object: {hp: number|null} (after the game's recovery)"
+fields = ["entity_manager.table_begin", "entity.kind", "player.is_local", "player.ctrl", "player_ctrl.stats", "player_stats.hp"]
+stage = true
+online = "owner"
+doc = "The game's recovery sub_8244E268 (player; f1 = hp: green number, online sync), as hod.heal: this machine's live player, hp above 0 and at most 1e6."
+
+[[function]]
+name = "player.hurt"
+kind = "command"
+since = 31
+args = [{ name = "h", type = "handle" }, { name = "amount", type = "number" }, { name = "reaction", type = "bool", optional = true }, { name = "lethal", type = "bool", optional = true }, { name = "from_back", type = "bool", optional = true }]
+result = "object: {answer: int (the game's: 0 applied, < 0 refused), hp: number|null (after)}"
+fields = ["entity_manager.table_begin", "entity.kind", "player.is_local", "player.ctrl", "player_ctrl.stats", "player_stats.hp"]
+stage = true
+online = "owner"
+doc = "Lowers this machine's live player's HP through the game's own incoming damage sub_8244BF10 with no attacker, the very call hod.hurt_self makes (T-sense-player-hp): DEF, armour, the hurt and death handling, the HUD and the online sync run as for a stage hazard, so the HP lost is the game's result for amount (1-1e6), not amount itself (read hp, repeat to go lower). Without reaction: the poison tick's form (no flinch; it never goes below 1 HP, at 1 HP it does nothing and answers 0). reaction: the hazard's form (flinch, i-frames); with lethal (only with reaction, else bad args) the hit may kill; a non-lethal reaction hit needs hod.hurt_self's HP clamp hook (only there when a loaded mod names hod.hurt_self), else unavailable. from_back: the hit point behind the player. Errors: refused when the damage was not dealt (another self-hurt running, no guest block this frame, the player's position or HP unreadable)."
+
+[[function]]
+name = "player.cast"
+kind = "command"
+since = 3
+args = [{ name = "h", type = "handle" }, { name = "item", type = "id" }]
+result = "object: {kind: number, index: number, level: number} (the cast kind, the item's index in its type, the level passed)"
+fields = ["entity_manager.table_begin", "entity.kind", "player.is_local", "player.ctrl", "player_ctrl.stats", "player_stats.hp"]
+stage = true
+online = "owner"
+doc = "The game's cast sub_8244CA98 as sub_8244CE88 calls it for a popped cast record (T-recomp-fork-api-cast): the item's index in its type, its cast kind, sub 0, slot 0, and the level on the stack (1 when ctrl vt+168 says so, else sub_823CA6D8(character, type, index)). Item 1-8330, or (API 7) an extension id whose row a loaded table holds (sub_823C8C40 >= 0, as player.equip): its index past the stock range, as the game casts a mod skill. This machine's live player; weapons, sub-weapons, souls, magic, spells, glyphs. No MP spent, no throw pose; online the others see it as any cast. item may be an item's UUID (API 21)."
+
+[[function]]
+name = "player.restore_mp"
+kind = "command"
+since = 2
+args = [{ name = "h", type = "handle" }, { name = "mp", type = "number" }]
+result = "object: {mp: number|null}"
+fields = ["entity_manager.table_begin", "entity.kind", "player.is_local", "player.ctrl", "player_ctrl.stats", "player_stats.hp"]
+stage = true
+online = "owner"
+doc = "The game's MP gain sub_8244E3C8 (player, 0, 0, 1 muted; f1 = mp), as hod.restore_mp: this machine's live player, mp above 0 and at most 1e6."
+
+[[function]]
+name = "player.equip"
+kind = "command"
+since = 2
+args = [{ name = "h", type = "handle" }, { name = "slot", type = "int" }, { name = "item", type = "id" }]
+result = "object: {equipped: bool, character: int, item: int, character_uuid: string|null, item_uuid: string|null (API 21)}"
+fields = ["entity_manager.table_begin", "entity.kind", "player.is_local", "player.ctrl", "player.equipment"]
+stage = true
+online = "owner"
+doc = "The equip menu's commit as hod.equip: item 0 = the slot's default (sub_822248A8), else the check sub_8245A000, then the setter sub_8245A400; slot 0-14. Item 0-8330, or an extension id whose row a loaded table holds (sub_823C8C40 >= 0, else bad args). item may be an item's UUID (API 21)."
+
+[[function]]
+name = "save.set_equipment"
+kind = "test"
+since = 2
+args = [{ name = "character", type = "id" }, { name = "slot", type = "int" }, { name = "item", type = "id" }]
+result = "object: {equipped: bool, via: 'player'|'save'}"
+fields = ["save.equip"]
+doc = "A character's slot (character 1-15 or an installed mod character's number): through player.equip's path when this machine's player plays it in this stage, else the game's check sub_8245A000 (or the default sub_822248A8 for item 0) and the save model's slot. Item as player.equip (an extension id needs a loaded row). character and item may be UUIDs (API 21)."
+
+[[function]]
+name = "save.give"
+kind = "test"
+since = 2
+args = [{ name = "item", type = "id" }, { name = "n", type = "int" }]
+result = "object: {given: int, owned: int|null}"
+fields = ["save.inventory", "entity_manager.table_begin", "entity.kind", "player.is_local", "player.inventory_map", "player.equipment"]
+stage = true
+doc = "The chest's give sub_82459050 to this machine's player (n 1-9, clamped to the item's maximum sub_823C9800), then the refresh sub_8245ABE8, as hod.modify_item. Item 1-8330, or an extension id whose row a loaded table holds (its count in the fork's store). item may be an item's UUID (API 21)."
+
+[[function]]
+name = "save.set_cleared"
+kind = "test"
+since = 2
+args = [{ name = "chapter", type = "id" }, { name = "difficulty", type = "int" }, { name = "cleared", type = "bool" }]
+result = "object: {was: int|null}"
+fields = ["save.cleared"]
+doc = "A chapter's cleared byte of the save (difficulty 0 Normal, 1 Hard); chapter 6 Normal unlocks Hard (Game-sense hs_menu's Hard unlock). No game function: the writable field. chapter may be a chapter's UUID (API 21), and past 32 since API 28."
+
+[[function]]
+name = "stage.set_time"
+kind = "test"
+since = 2
+args = [{ name = "elapsed", type = "number" }, { name = "limit", type = "number", optional = true }]
+result = "object: {elapsed: number|null, limit: number|null} (as written)"
+fields = ["stage_manager.elapsed", "stage_manager.limit"]
+stage = true
+doc = "The stage clock: elapsed (and limit) seconds, 0-359999. The game's own frame code then counts on (time-up at elapsed + penalty >= limit). No game function: the writable fields."
+
+[[function]]
+name = "stage.end"
+kind = "test"
+since = 2
+args = [{ name = "result", type = "string" }]
+result = "object: {result: string, requested?: bool} (requested: 'cleared' only, as stage.clear's)"
+fields = ["stage_manager.elapsed", "stage_manager.limit"]
+stage = true
+doc = "Ends the stage through the game's own path: 'timeout' sets elapsed to the limit, so the frame code sub_825950B0 runs its time-up (result -1); 'cleared' (API 13) asks the game's own clear, as stage.clear. Other results: {'error': 'unsupported'}."
+
+[[function]]
+name = "stage.clear"
+kind = "command"
+since = 13
+args = []
+result = "object: {requested: bool} (false: already asked, this run's clear already started, or Survival)"
+fields = []
+stage = true
+online = "host"
+doc = "Clears the running stage through the game's own clear: the stage update's clear test (sub_825950B0) reads cleared at its next running frame, so the game runs its clear as for a beaten boss (chest message, clear time, save bits, result screen); stage_cleared says 'script'. The request lasts until the stage ends or restarts. Survival has no clear test: requested false. Online: the host's stage only (each machine runs its own clear test; a mod's hod.clear_stage() from logic every machine runs clears every machine)."
+
+[[function]]
+name = "entity.set_hp"
+kind = "test"
+since = 2
+args = [{ name = "h", type = "handle" }, { name = "hp", type = "number" }]
+result = "object: {hp: number|null} (as written)"
+fields = ["entity_manager.table_begin", "entity.kind", "enemy.hp"]
+stage = true
+doc = "An enemy's HP (0-1e7; a player's HP goes through player.heal). No game function: the writable field."
+
+[[function]]
+name = "entity.kill"
+kind = "test"
+since = 2
+args = [{ name = "h", type = "handle" }]
+result = "object: {killed: bool}"
+fields = ["entity_manager.table_begin", "entity.kind", "enemy.hp", "enemy.vtable", "enemy.dying"]
+stage = true
+doc = "An enemy killed as the game's frame step sub_822417E0 does at HP 0: HP := 0, then its kill entry vt+0x5C (generic sub_822404D8: death start, dying byte). False when already dying."
+
+[[function]]
+name = "entity.remove"
+kind = "test"
+since = 22
+args = [{ name = "h", type = "handle" }]
+result = "object: {removed: bool}"
+fields = ["entity_manager.table_begin", "entity.kind", "enemy.dead", "enemy.dying", "enemy.boss"]
+stage = true
+doc = "An enemy taken out of the stage without dying (no drop, no kill, no death sequence), as the game's own sweep sub_8224C2B0 does at Dracula's form change: its delete byte +0x17 := 1, and the entity step sub_825BEB60 frees it. False when already dying or removed. A boss is refused ('bad target'), as the sweep keeps them."
+
+[[function]]
+name = "entity.spawn"
+kind = "command"
+since = 15
+args = [{ name = "kind", type = "string" }, { name = "x", type = "int" }, { name = "y", type = "int" }, { name = "facing", type = "int", optional = true }, { name = "param", type = "int", optional = true }]
+result = "object: {ticket: int} (entity.spawned answers it from the next playing stage frame on)"
+fields = []
+stage = true
+online = "host"
+doc = "Spawns an enemy at run time through the game's own spawn sub_8224C478 (cap, stats, kill count and activation as a placed one), at the stage pixel x, y; kind is a record name or its UUID, declared in this stage (a kind the stage placed, or a mod's spawn line); facing 1 (default) or -1, param the placement's parameter word (default 0). Mod chapters only, never a boss class, at most 64 waiting. Refused at once: {'error': 'refused', 'detail': why}. Online: the host's; every guest makes the same spawn (SPN) with the same net id."
+
+[[function]]
+name = "entity.spawned"
+kind = "read"
+since = 15
+args = [{ name = "ticket", type = "int" }]
+result = "object: {state: 'pending'|'done'|'refused'|'unknown', h?: handle text (done), net_id?: int (done), why?: string (refused)}"
+fields = []
+doc = "The answer of an entity.spawn (or a mod's hod.spawn_enemy) ticket: pending until the next playing stage frame drains it; unknown for a ticket never given or forgotten (the last 1024 are kept)."
+
+[[function]]
+name = "stage.spawn_room"
+kind = "read"
+since = 15
+args = []
+result = "object: {used: int, cap: int, made: int, refused: int, applied: int}"
+fields = []
+stage = true
+doc = "The running stage's enemy list (used: every enemy created this stage, dead ones too; cap: its limit, 200 on official chapters; 0 on a mod chapter offline, where enemies are made while there is room for them: stage.capacity; on a mod chapter online one less than the number the PCs settled at the stage's start, the lowest any of them can hold, and used then counts every enemy asked for and made with the objects it makes itself, the same on every PC; before API 26 500 online; a spawn past it is refused) and this stage's run-time spawns: made, refused, and applied from the host's SPN (a guest)."
+
+[[function]]
+name = "stage.capacity"
+kind = "read"
+since = 25
+args = []
+result = "object: {enemies: {by_room: bool, made: int, refused: int, why: string, needed: int, needed_made: int, needed_refused: int}, rows: {live: int, free: int}, memory: {heap: int, heap_blocks: int, heap_objects: int, outside: int, game: int, game_pieces: int, floor: int, budget: int}, drawing: {pictures: int, commands: int, lists: int, list_memory: int, left_out: int}}"
+fields = []
+stage = true
+doc = "What the running stage holds and what is still free. enemies: on a mod chapter, how many were made and refused and the first refusal's reason; needed: the bosses and the enemies the stage waits for. rows: the game's object table. memory in KiB: heap (the object heap's blocks), free outside the game's own range, free in it (game; game_pieces: in pieces of 1 MiB or more), floor (what of it stays the game's), budget (what the game may still take, -1 without one). drawing: the last frame's pictures, the bound of their command bytes (KiB), the further command lists of a frame, their memory (KiB, both sets), pictures left out since the stage began."
+
+[[function]]
+name = "drawing.far_pictures"
+kind = "test"
+since = 27
+args = [{ name = "all", type = "bool", optional = true }]
+result = "object: {all: bool, frame: int, ms: number}"
+fields = []
+stage = true
+doc = "Whether pictures far outside the screen are drawn all the same (all: true) or left out, until the stage ends: frame times with and without the cut in one launch. Without `all` it changes nothing. frame: game.frame's count; ms: this machine's clock at the same point of the frame, so two answers give the exact time of the frames between them."
+
+[[function]]
+name = "picture.save"
+kind = "test"
+since = 30
+args = [{ name = "name", type = "string" }]
+result = "object: {id: int, frame: int}"
+fields = []
+doc = "Writes the next picture the graphics driver finishes to pictures/<name>.png beside this copy's settings file (an older one is replaced): the game's own picture, before it is scaled to the window, without the overlay. name: 1-64 of A-Z a-z 0-9 _ -. 16 bits a channel: the driver's 10 bits are the value >> 6. picture.state tells when it is there; a second request before that is refused: {'error': 'refused', 'detail': 'busy'}. frame: game.frame's count when it was asked."
+
+[[function]]
+name = "picture.state"
+kind = "read"
+since = 30
+args = []
+result = "object: {state: 'none'|'busy'|'done'|'failed', id: int, name: string, file: string|null, width: int, height: int, bits: int, driver: string|null, why: string|null}"
+fields = []
+doc = "How the last picture.save went. busy: asked, no file yet; done: file (its full path) is whole; failed: why. bits: 8 or 10, what the driver finished the picture with; driver: 'd3d12' or 'vulkan'."
+
+[[function]]
+name = "input.inject"
+kind = "test"
+since = 2
+args = [{ name = "seat", type = "int" }, { name = "buttons", type = "array" }, { name = "ticks", type = "int" }]
+result = "object: {seat: int, buttons: int, ticks: int}"
+fields = []
+doc = "Holds pad buttons for a seat (0-3) for ticks frames (0 lets go; at most 3600), through the SDK's pad filter (every reader of that pad: the title's reads, latched presses): names up down left right start back ls rs lb rb lt rt a b x y."
+
+[[function]]
+name = "input.suppress"
+kind = "test"
+since = 2
+args = [{ name = "seat", type = "int" }, { name = "buttons", type = "array" }, { name = "ticks", type = "int" }]
+result = "object: {seat: int, buttons: int, ticks: int}"
+fields = []
+doc = "Masks pad buttons of a seat (0-3) for ticks frames (0 lets go), through the SDK's pad filter: the real pad's presses of those buttons do not reach the game."
+
+[[function]]
+name = "menu.confirm"
+kind = "test"
+since = 2
+args = []
+result = "object: {seat: 0, buttons: int, ticks: int}"
+fields = []
+doc = "A press of A on seat 0 for 2 frames, through input.inject (the menu reads it as a real press)."
+
+[[function]]
+name = "menu.cancel"
+kind = "test"
+since = 2
+args = []
+result = "object: {seat: 0, buttons: int, ticks: int}"
+fields = []
+doc = "A press of B on seat 0 for 2 frames, through input.inject."
+
+[[function]]
+name = "menu.screen"
+kind = "read"
+since = 9
+args = []
+result = "object: {presence: int|null, in_stage: bool, msgbox: bool|null, book: 'closed'|'opening'|'open'|'closing'|'other'|null, page: {type, next, done, cursor: int|null, column: {state: int|null, cursor: int|null}|null, state: int|null, form: {players, hard: bool, hard_offered: bool, chapter_pos: int, chapter: int|null, chapter_uuid: string|null}|null, box: {text: int|null, kind: int|null, next: int|null}|null (API 32)}|null, sysmenu: {open: bool, cursor: int|null, rows: int}|null, wheel: {open: bool, selection: 0-8|null, closing: bool}|null, lobby: {mode: 'coop'|'survival'|null, hard: bool|null}|null} (form, wheel, lobby: API 22)"
+fields = []
+doc = "The menus as Game-sense's goto/select drive them: the book's top page with its cursor row (page types 39, 40, 17, 32, 59, 20, 12, 13, 30 and since API 17 the replay pages 45, 46, 47, since API 22 the online pages 2, 3, 7, 14 and 6, 48, 52, 56, since API 31 the shop pages 60, 61 (menu.shop); null for others), on the online lobby pages 12/13 also its right column (Preparations: state 1 open, cursor row 0 Change Characters; null on other pages), and its state word where the model knows one (since 17: 38 the results page, 45-47 the replay pages; since 22: 14 the team lobby, 0 its rows, 1 its question, when cursor is null; since 32: 39 the main menu, 3 while its own message box is up; else null), that box as box (API 32: text its text id, kind 1 A closes it, 2 A yes and B no, 3 B closes it, next the page's state after it, 5 leaves for the title; null when it is not up; msgbox is true with it), on the Create Team form (page 7) the form's own values (the lobby takes them on Create; hard_offered is read once as the form opens), and, in a stage, the START system menu (a window, not a book page) and this player's chat wheel (selection: the 3x3 grid by rows, 4 the centre). lobby is the online lobby's chosen mode and difficulty."
+
+[[function]]
+name = "menu.shop"
+kind = "read"
+since = 31
+args = []
+result = "object|null: {type: 60|61, mode: 'buy'|'sell', tab: int|null, cursor: int|null, top: int|null, count: int|null, dialog: 'list'|'count'|null, filter_open: bool|null, gold: int|null, rows: [{row: int, item: int, item_uuid: string|null, price: int|null, owned: int|null, buyable: bool|null}]}"
+fields = []
+doc = "The shop catalogue page on top of the book (T-sense-shop-rows; null when page 60 buy or 61 sell is not the top page; SHOP_RE.md): tab 0-7 (0 consumables, 1 weapons, 2-6 armour kinds, 7 skills), cursor (the cursor's row in rows, kept per tab), top (the first of the 12 rows shown), count, dialog (count: the count prompt A opened), filter_open (the sort popup, on both pages; on the weapon tab it filters by kind too), gold (the save's). rows: the tab's list in the game's order, each item by number and UUID; price and owned are the game's own calls (sub_823C9C98(item); sub_82459238(the page's inventory, item)), on page 61 the price paid (the game's price >> 2); buyable (page 60 only) is the page's own refusal test: gold >= price and owned < 9. No row is ever locked: the list holds only what the game offers (an item's shop class, Chapter 6 Normal cleared for class 2). price, owned and buyable are null without guest calls."
+
+[[function]]
+name = "menu.char_select"
+kind = "read"
+since = 9
+args = []
+result = "object|null: {cursor, top, count, colour, state: 'list'|'colour'|'online'|'commit'|null, state_raw, identity: bool, rows: [{row, uuid: string|null, name, official, loaded, run: int|null}]|null, visible: [row]|null, notice: {seq, text}|null, entry: int|null, entries: [{colour: 0-7} | {look: uuid, name, palette_uuid (a custom palette: string|null)} | {custom: true}]|null, look: uuid|null (API 29)} (null when Character Select isn't the top page)"
+fields = []
+doc = "Character Select by UUID (chars/select.h): the cursor and top rows, the row count, every row's character (UUID, name; loaded is true and run its number for every installed character), the three visible rows, and the last notice a refused pick showed (numbered this run). API 29, while the colour picker is open (else null): entries is what it offers, the 8 colours and then the character's looks, eight to a row; entry the one under the cursor (left / right go by one, up / down by eight); look its look (null: a colour). colour stays 0-7: on a look, its base colour. Custom palettes (OPENHOD_CUSTOM_PALETTES.md): this PC's saved palettes follow the looks, their look the content UUID (version 8) and palette_uuid the saved palette's own UUID; the last entry {custom: true} is Custom, where A makes a new palette (look null on it)."
+
+[[function]]
+name = "looks.list"
+kind = "read"
+since = 29
+args = [{ name = "character", type = "id", optional = true }, { name = "from", type = "int", optional = true }]
+result = "array: [{uuid, character_uuid, name (English), names: {language: name}, kind: 'color'|'sprite'|'custom', base: 0-7, package: int, owner: string|null, palette_uuid: string|null and colors: [{row, index, rgb: '#rrggbb'}] (kind 'custom' only)}]; with from: object: {looks: [the same], next: int|null}"
+fields = []
+doc = "The installed looks (the entries mods add to a character's colour picker, OPENHOD_LOOKS.md) in picker order, all or one character's (its number or UUID). base is the game's colour that stands in for the look, package its packageNN.dat. An answer holds a page of them: with from (0 to begin) next is the from to ask for next (null: that was the last). After the installed looks come the custom palettes this PC knows (kind 'custom', package 0, OPENHOD_CUSTOM_PALETTES.md): its saved ones (palette_uuid: the saved palette's own UUID), the other players' and the playing replay's (palette_uuid null); uuid is the content UUID (version 8), colors every color the palette sets (row of the character's palette, index 1-15)."
+
+[[function]]
+name = "online.members"
+kind = "read"
+since = 2
+args = []
+result = "array: [{id: int, xuid: string (16 hex digits), local: bool, host: bool, seat: int|null, h: handle|null, character: int|null, character_uuid: string|null (API 21)}]"
+fields = []
+doc = "The online group's members from the fork's own member map (src/online/game members.h, not guest memory); seat, h and character from its player in a stage. Offline: []."
+
+[[function]]
+name = "online.lobby"
+kind = "read"
+since = 7
+args = []
+result = "array: [{member: int, character: int|null, character_uuid: string|null (API 21), colour: int|null, look_uuid: string|null, look_installed: bool|null (API 29), palette_uuid: string|null, colors: [{row, index, rgb}]|null (custom palettes), local: bool|null, host: bool|null}]"
+fields = ["game.lobby", "lobby.members_begin", "lobby.members_end", "lobby_member.member"]
+doc = "The lobby's member entries (GameData+19228, vector +284): each member's character as this PC numbers it (idsync maps a pick on receive; a mod character's is 0x120 or more), in the lobby and in a stage; local and host from the member map. look_uuid: the look the member's messages state (the own member: what it states itself), look_installed whether this PC has it for that character (false: this PC draws the colour; null: no look). A custom palette (version 8 UUID): look_installed true once its colors came (side channel kind 11; until then the base colour), colors what came, palette_uuid null for another player's. No lobby: []."
+
+[[function]]
+name = "online.seed"
+kind = "read"
+since = 24
+args = []
+result = "object: {seed: int|null, set: bool}"
+fields = ["game.lobby", "lobby.seed", "lobby.seed_set"]
+doc = "The random seed every PC of the lobby shares; set: the host's seed is in. No lobby: seed null, set false."
+
+# ---- ids (API 6: the identity registry, src/hod/ids; OPENHOD_UUID_CONTENT.md §6.4)
+# kind: "enemy" (record index), "item" (item id), "chapter", "character" (character id), "package", "clone_class".
+
+[[function]]
+name = "ids.lookup"
+kind = "read"
+since = 6
+args = [{ name = "kind", type = "string" }, { name = "uuid", type = "string" }]
+result = "int|null"
+fields = []
+doc = "A UUID's engine index this run (record index, item id, chapter, character id ...; a mod character's is its number this run, 0x120 or more); null: not installed (dormant) or unknown."
+
+[[function]]
+name = "ids.uuid"
+kind = "read"
+since = 6
+args = [{ name = "kind", type = "string" }, { name = "index", type = "int" }]
+result = "string|null"
+fields = []
+doc = "The UUID of an engine index this run (official numbers and mods' declarations); null: none known."
+
+[[function]]
+name = "ids.list"
+kind = "read"
+since = 6
+args = [{ name = "kind", type = "string", optional = true }]
+result = "array: [{kind, index, uuid, unstable: bool}] (non-official entries; one kind or all)"
+fields = []
+doc = "The registry's non-official entries (mods' enemies, items, chapters, characters, packages) in (kind, index) order. unstable: the UUID itself may change (the package declares none, so it is made from the package's name); it says nothing about index, which is this run's number for every entry."
+
+[[function]]
+name = "ids.table_hash"
+kind = "read"
+since = 6
+args = []
+result = "object: {hash: string (16 hex digits), records_known: bool}"
+fields = []
+doc = "The registry's numbering hash (FNV-1a 64 over the non-official entries, the lobby's check) and whether the enemy record map was read."
+
+[[function]]
+name = "ids.conflicts"
+kind = "read"
+since = 6
+args = []
+result = "array: strings (one line per conflict, naming both sides)"
+fields = []
+doc = "The registry's conflicts this run (two UUIDs on one number, one UUID on two numbers, one package number in two folders)."
+
+# ---- save: the Monster Compendium by UUID (API 6; src/hod/bestiary.h)
+
+[[function]]
+name = "save.bestiary"
+kind = "read"
+since = 6
+args = []
+result = "array: [{uuid, record: int|null, name: string|null, kills: int, seen: bool, hard: bool, first_kill_time: int, dormant: bool}]"
+fields = []
+doc = "Every Monster Compendium entry the fork's table holds (resolved and dormant), in table order; record/name null for a dormant one."
+
+[[function]]
+name = "save.kills"
+kind = "read"
+since = 6
+args = [{ name = "enemy", type = "id" }]
+result = "int"
+fields = []
+doc = "An enemy's defeated count by UUID (installed or dormant) or by record index (its UUID's entry; stock array below 256 when the record has none)."
+
+[[function]]
+name = "save.dormant"
+kind = "read"
+since = 6
+args = []
+result = "object: {enemies: [{uuid, kills, seen: bool}], items: int, equips: int}"
+fields = []
+doc = "What the save keeps for content not installed this run: Compendium entries by UUID, and the counts of dormant OHIT items and OHEQ equips."
+
+# ---- stage (API 6)
+
+[[function]]
+name = "stage.list"
+kind = "read"
+since = 6
+args = []
+result = "array: [{chapter: int, stage: string, chapter_uuid: string|null (API 21)}] in the menus' order ([] before the stage manager is made)"
+fields = []
+doc = "The chapter list Select a Chapter shows (the stage manager's +0xCC list): the Mod Loader's start check reads it in place of guest memory."
+
+# ---- mods (API 6)
+
+[[function]]
+name = "mods.loaded"
+kind = "read"
+since = 6
+args = []
+result = "object: {state: 'stock'|'inputs'|'off_proxy', features: [string], vars: [string], hodmods_files: [string], modules: [string], feature_data: string|null (API 19), game_features: [string], packages: [{number, uuid}]}"
+fields = []
+doc = "What the mod host took at this start: the Mod Loader's inputs (HOD_FEATURES, the variables set, hodmods files), the registered module files, the folder with the engine kinds' files (collision_shapes.txt and others), the build's features and the installed packages."
+
+# ---- settings (API 6: harmonyrecomp.toml's settings, live)
+
+[[function]]
+name = "settings.get"
+kind = "read"
+since = 6
+args = [{ name = "name", type = "string", optional = true }]
+result = "array: [{name, value: string, default: string, layer: string, mode: 'normal'|'restart'|'init_only'|'locked_in_game', restart_pending: bool, frozen: bool, no_save: bool}]"
+fields = []
+doc = "The game's settings (the SDK registry): one by full name (\"harmony.show_fps\"), a scope (\"remap\": every setting under it) or all."
+
+[[function]]
+name = "settings.set"
+kind = "command"
+since = 6
+args = [{ name = "name", type = "string" }, { name = "value", type = "string" }]
+result = "object: {name, value: string, restart_pending: bool}"
+fields = []
+online = "any"
+doc = "Sets a setting for this run only, at the command-line layer (never saved to the config file: the file is the Mod Loader's). Refused: unknown name, a bad value, an init-only or frozen setting, or one the console, F11 or a lock set this run (a higher layer holds it)."
+
+[[function]]
+name = "gimmick.trigger"
+kind = "command"
+since = 11
+args = [{ name = "h", type = "handle" }, { name = "on", type = "bool", optional = true }]
+result = "object: {sent: 'trigger'|'on'|'off'}"
+fields = ["entity_manager.table_begin", "entity.kind", "entity.handle"]
+stage = true
+online = "host"
+doc = "Sends a gimmick the game's own switch message, as an enemySwitch does (sub_8238F3C0): no on = 521 trigger, on = 522 on/off. Not to a player or an enemy. Online: this machine's gimmick only (the others' copies don't move)."
+# ---- sound (API 10, T-recomp-fork-api-sound-play): the game's own cue calls, as the behaviour engine's hod.sound /
+# hod.stop_sound (the proxy's features.h behaviour_game_sound_h / behaviour_game_stop_sound / behaviour_game_sound_alive)
+
+[[function]]
+name = "sound.play"
+kind = "command"
+since = 10
+args = [{ name = "cue", type = "string" }, { name = "x", type = "number", optional = true }, { name = "y", type = "number", optional = true }]
+result = "object: {played: bool, known: bool|null, handle: int|null}"
+fields = []
+online = "any"
+doc = "Plays a cue by name ([A-Za-z0-9_], 1-63 characters; any loaded bank's: the game's or a mod's) on this machine only: in a stage at world (x, y) (both needed), outside one without a position (x, y ignored). known: a loaded bank has the cue (null: the check couldn't be made, the cue was still played); a cue no loaded bank has is not played. handle: for sound.stop (null: not played). At most 16 a frame, then \"limit\"."
+
+[[function]]
+name = "sound.stop"
+kind = "command"
+since = 10
+args = [{ name = "handle", type = "int" }]
+result = "object: {stopped: bool, was_playing: bool|null}"
+fields = []
+online = "any"
+doc = "Stops a cue sound.play started (its handle; at once, no fade). stopped false: the cue already ended or its stage ended (was_playing false), or no game call could be made (was_playing null). A handle sound.play did not give, or one already stopped, answers \"not found\" (the last 64 are kept)."
+
+[[function]]
+name = "sound.banks"
+kind = "read"
+since = 24
+args = [{ name = "kind", type = "string" }, { name = "from", type = "int", optional = true }]
+result = "object: {loaded: int|null, capacity: int|null, banks: [{index: int, name: string|null}], next: int|null}"
+fields = ["sound_lists.sound_capacity", "sound_lists.wave_capacity", "sound_lists.sound_banks", "sound_lists.wave_banks", "sound_bank.name", "sound_bank.handle"]
+doc = "The banks loaded now, kind \"sound\" (cues) or \"wave\" (their waves), each by the file path it was loaded from; capacity is the room the list has now: a full list grows, so it is no limit on what can load. A bank still loading is not in it. next: the from to ask for next (null: that was the last)."
+
+[[function]]
+name = "sound.requests"
+kind = "read"
+since = 24
+args = []
+result = "object: {waiting: int|null, capacity: int|null}"
+fields = ["sound_loader.live_requests"]
+doc = "The bank loader's queue: waiting, the load and unload requests not finished yet. capacity is null: the queue has no fixed size, it grows and refuses none while there is memory (a build whose queue has a size gives it here)."
+
+[[function]]
+name = "sound.cues"
+kind = "read"
+since = 31
+args = [{ name = "from", type = "int", optional = true }]
+result = "object: {counter: int|null, count: int|null, voice_jp: bool|null, slots: [{index: int, state: int, start: int|null, name: string|null}], next: int|null}"
+fields = ["cue_table.counter", "cue_table.slots", "cue_table.count"]
+doc = "The game's cue slots, which every play by name claims (Game-sense's hs_sound.cues read): counter, the start counter; count, the slots there are (null, and no slots, when it reads above 65535: a table not set up); there are 96 at first, more when all are taken; per slot used at least once: state (0 free, -1 playing or asked for), start (the counter's value when it was claimed: the newest start is the slot whose start is counter), name (the name asked for, raw: a shorter name over a longer one keeps the old tail, so match it as a prefix; a byte outside printable ASCII reads '?'). A slot shows which name was asked for, not that a loaded bank had it. voice_jp: the voice language is Japanese (VX_ cues are played as VXJ_). next as in stage.enemies."
+
+# ---- mods' save data (API 10, T-recomp-fork-api-mod-store): read-only
+
+[[function]]
+name = "store.get"
+kind = "read"
+since = 10
+args = [{ name = "mod", type = "string" }, { name = "key", type = "string", optional = true }]
+result = "object: {mod: string, uuid: string|null, status: string, ready: bool, writable: bool, version: int, bytes: int, count: int, keys: [string] (no key) | value: any|null (key)}"
+fields = []
+doc = "A loaded behaviour mod's save store (hod.store) as the mod sees it now, uncommitted changes included: by the mod's id or UUID. With key: that key's value (null: none); without: its sorted keys. status is hod.store.status()'s (\"none\": the mod has no uuid line, so no store). Reads only; key: 1-64 bytes. A value of any size comes whole (before API 32: \"too long\" over the pipe's 64 KiB line, \"too big\" over 512 KB)."
+
+# ---- text (API 12: mod text by name and the ids with no string, src/hod/textkeys.h; HoD Tools OPENHOD_TEXT_KEYS.md)
+
+[[function]]
+name = "text.key"
+kind = "read"
+since = 12
+args = [{ name = "mod", type = "string" }, { name = "key", type = "string" }]
+result = "int|null"
+fields = []
+doc = "The text id of a mod's text key (0xFFFE0000 | row, from the Mod Loader's kinds\\text_keys.txt); null: no such key this run."
+
+[[function]]
+name = "text.missing"
+kind = "read"
+since = 12
+args = []
+result = "object: {ids: [{id, hex, code, caller, caller2, count}], dropped}"
+fields = []
+doc = "The text ids the game's lookup had no string for this run, first seen first (code 1 too long, 2 no such string, 3 no such file; callers as return addresses; at most 1024 ids, dropped counts later failures past them)."
+
+# ---- replays and notices (API 17, T-sense-replay-menu: Game-sense saves, loads and plays HoD's replays by reads)
+
+[[function]]
+name = "replay.state"
+kind = "read"
+since = 17
+args = []
+result = "object|null: {mode, errors, stream_end, stream_pos, finished: bool|null, save_state, load_state: 0 busy|1 done|-1 failed|null, header: {stream_len, version, chapter, hard, character, chapter_uuid, character_uuid, look_uuid, look_installed (API 29), palette_uuid, colors (custom palettes), profile: {character, chapter, hard, equip: [15 ids], equip_uuid, character_uuid, chapter_uuid}}|null (the UUIDs: API 21), chunk: {state: 'none'|'ok'|'bad', why, partial, table_hash, numbers: [{kind, number, uuid, required}], inventory, mastery}|null} (null: no replay object)"
+fields = []
+doc = "The replay object (OPENHOD_UUID_CONTENT.md §4b.1): its mode (1 record, 2 play), error flags, stream end and position, the save and load task states (+10084 / +10092), the header's chapter, hard flag and character (H+88/92/96) and the profile's (P+1484/1485/1488 and the 15 equipped ids at P+1424), and the OHRP chunk the record buffer holds (replays by UUID; null when that module is off). look_uuid (API 29): the look the replay was recorded with (null: none); look_installed false: it plays in its colour. A custom palette's colors come from the replay itself (block OHRC) while it plays: colors, else null."
+
+[[function]]
+name = "menu.replays"
+kind = "read"
+since = 17
+args = []
+result = "object|null: {type: 45|46|47, variant, state, state_name, list, top, cursor, slot, saved: bool, answer, error_code, error_message, dialog: {message, kind}|null, rows: [{row, slot, present: bool, status, chapter, character, chapter_uuid, character_uuid, hard: bool, time}]} (null when no replay page is on top)"
+fields = []
+doc = "The replay page on top of the book: 45 the Replay list (A loads, Y deletes, LB/RB swap the two lists), 46/47 the save pages the results page (38) opens (A saves to the row, B leaves). state is the page's state machine (sub_82430328) with a name (list, ask_load, loading, play, ask_save, ask_overwrite, writing, ask_delete, error ...); slot is list * 100 + cursor + 1 (save:\\replay%03d.dat); dialog is the open question (A yes, B no) or error box; rows are the shown list's 20 slots."
+
+[[function]]
+name = "ui.notices"
+kind = "read"
+since = 17
+args = [{ name = "since", type = "int", optional = true }]
+result = "object: {seq: int, notices: [{seq, text, age}]}"
+fields = []
+doc = "The overlay notices posted this run (the last 32), numbered from 1; since: only those numbered above it. age is seconds since it was posted. seq is the newest number (0: none yet)."
+
+# ---- what autoplay reads (API 19, T-sense-openhod-api; src/hod/api/api_sense.cpp)
+
+[[function]]
+name = "stage.players"
+kind = "read"
+since = 19
+args = []
+result = "array: [{h: handle, seat, local: bool|null, number, and player.get's fields}]"
+fields = ["player_list.handles", "player_list.handle", "entity_manager.table_begin", "entity.kind"]
+doc = "Every player with player.get's fields in one call, so one frame needs no second one (empty outside a stage)."
+
+[[function]]
+name = "stage.enemies"
+kind = "read"
+since = 19
+args = [{ name = "from", type = "int", optional = true }, { name = "ids", type = "bool", optional = true }]
+result = "object: {enemies: [{h: handle, and entity.get's enemy fields, words?: {state, ...}}], next: int|null}"
+fields = ["entity_manager.table_begin", "entity_manager.table_end", "entity.handle", "entity.kind"]
+doc = "Every enemy in the entity table, dead ones too, with entity.get's fields; no fixed limit: when the answer is full, next is the from to ask for next (null: that was the last). ids = true adds record and uuid (slower: not for every frame). boss: its boss byte is set. words: the state words of the classes named here only: Fafnir, Dracula's third form, Brauner and Menace {state, mode, ...}; from API 24 the Puppet Master {state, attack: the one he rolled, attack_ready, maiden: the iron maiden he picked or null, fight: his fight started, low_health} and the Nova Skeleton {state, charge_taken}; from API 33 the Harpy {state, sub_state, timer: seconds in its move, windup_speed: its throw's wind-up, 0 at its end, carries: it still has its load}, Menace's bombs {state, timer}: they have no record, so kind_name is null and name (only there) is LastBomb, and Menace also sub_state and part_vx, part_vy: the speed of the body part he moves in states 18 and 19. A copy with another record name that starts as the original's does (harpy.x) has them too."
+
+[[function]]
+name = "stage.solids"
+kind = "read"
+since = 19
+args = [{ name = "from", type = "int", optional = true }]
+result = "object: {consistent: bool, solids: [{key: number, id, flags, area, kind: 1 box|2 circle|3 quad|null, p: [4, 3 or 8 numbers]}], next: int|null}"
+fields = ["stage_world.area_lists", "stage_world.area_lists_end", "stage_world.area_list", "coll_list.objects_begin", "coll_list.objects_end"]
+stage = true
+doc = "The collision objects the floor and wall probes test before the map's cells: moving floors, lifts, gates, water. key tells one object from another while it lives; flags 1 floor, 2 ceiling and walls, 8 water, 0xC0000000 off; p: a box's two corners, a circle's centre and radius, a quad's four points (shapes gives a circle's radius first). next as in stage.enemies."
+
+[[function]]
+name = "stage.gimmicks"
+kind = "read"
+since = 19
+args = [{ name = "from", type = "int", optional = true }]
+result = "object: {gimmicks: [{h: handle, kind: 'break_wall'|'erase_wall'|'warp_mirror'|'iron_maiden', state, ...}], next: int|null}"
+fields = ["entity_manager.table_begin", "entity_manager.table_end", "entity.handle", "entity.vtable"]
+stage = true
+doc = "The gimmicks a route has to know. break_wall: x, y, w_px, h_px, hits left, broken. erase_wall: x, y, triggered. warp_mirror: mode, its ends a and b, player_end (-1 none), warping. iron_maiden: x, y, trap (false: no harm), box [x0, y0, x1, y1], holds (the player it holds), fired (by a boss or the net). next as in stage.enemies."
+
+[[function]]
+name = "stage.objects"
+kind = "read"
+since = 31
+args = [{ name = "type_word", type = "int", optional = true }, { name = "from", type = "int", optional = true }]
+result = "object: {objects: [{h: handle, kind: int, type_word: int|null, vtable: int|null, owner: handle|null, x: number|null, y: number|null, module: int|null, module_vtable: int|null, vx: number|null, vy: number|null, name: string|null, words: {state, timer: number|null}|null (from vx on: API 33)}], next: int|null}"
+fields = ["entity_manager.table_begin", "entity_manager.table_end", "entity.handle", "entity.kind", "entity.type_word"]
+doc = "Every object in the entity table that is neither a player nor an enemy (Game-sense's hs_clone.shots read): shots, colliders, gimmicks, items. type_word: only those whose type word (+0x10) is it (0x30000 = a collider: a shot or a strike). kind: the entity kind bits; vtable: its class. x, y and owner (the handle of what made it) only for a collider (type word 0x30000), else null; module (+0x180: the shot DLL's object in a shot module's wrapper, vtable 0x821EA188) and module_vtable (which shot module made it) only for a collider, else null. API 33: vx, vy, px a second, for a collider (the game moves it by them, then its update changes them); name and words {state, timer in seconds or null} for the shots named here only: brauner_curse, brauner_poison (timer), brauner_poison_drop, brauner_third, brauner_creature (timer) and harpy_shot (timer). next as in stage.enemies."
+
+# ---- events
+
+[[event]]
+name = "spawn"
+since = 1
+data = "{h: handle, kind: 'player'|'enemy'|'actor'|'gone', kind_name: string|null}"
+source = "hooks.toml entity_alloc (sub_825BEAE8, the entity table's handle allocate)"
+doc = "An entity got a handle (posted at the next drain point, with its kind read then)."
+
+[[event]]
+name = "remove"
+since = 1
+data = "{h: handle, kind: 'player'|'enemy'|'actor'|'unknown'}"
+source = "hooks.toml entity_free (sub_825BE380, the entity table's handle free: bumps the handle's generation)"
+doc = "An entity's handle was freed; the handle reads stale from now on."
+
+[[event]]
+name = "stage_start"
+since = 1
+data = "{}"
+source = "levelrules/stagekind.h Chosen (sub_82593438, from the stage task's state 2; not its enter sub_82479490)"
+doc = "A stage started: its chapter is chosen (stage.current and stage.manager answer its chapter), before anything of it loads. Once a stage; a stage left before this has no stage_end either."
+
+[[event]]
+name = "stage_end"
+since = 1
+data = "{}"
+source = "hooks.toml stage_leave (sub_82479568)"
+doc = "The stage task is leaving."
+
+[[event]]
+name = "play_done"
+since = 2
+data = "{play: int, ok: string} | {play: int, error: string}"
+source = "src/hod/play (play.cpp Advance / Refuse / Post): the request started, was refused or was replaced"
+doc = "A stage.play / restart / reload request (or the command line's launch request) ended: ok says what started, error why not."
+
+[[event]]
+name = "scene_changed"
+since = 1
+data = "{from: {name, presence, page_type}, to: {name, presence, page_type}} (as in game.scene; page_type is its book's)"
+source = "the drain point (game.scene compared with the last drain's)"
+doc = "The scene changed between two drain points."
+
+[[event]]
+name = "room_changed"
+since = 11
+data = "{h: handle, seat: int, local: bool|null, room: int, from: int} (from -1: the first reading this stage run)"
+source = "src/hod/levelevents (the stage update sub_825950B0's entry: each player's feet cell, model Cell)"
+doc = "A player's room (the map cell's room byte under its feet) changed, or was first read this stage run."
+
+[[event]]
+name = "boss_defeated"
+since = 11
+data = "{h: handle}"
+source = "src/hod/levelevents (the stage update's clear test: the boss slot +652 holder's +467 first set, or the stage's boss rows all beaten)"
+doc = "The stage's boss is beaten: the game's own (the enemy manager's boss slot), or the one a level's boss rows made (every boss row of the stage beaten; h is the first row's enemy). Once per stage run."
+
+[[event]]
+name = "stage_cleared"
+since = 11
+data = "{how: 'boss'|'rules'|'script'}"
+source = "src/hod/levelevents (the stage update's clear test: the first frame its result is set)"
+doc = "The game starts its stage clear this frame (boss: the game's boss or the level's boss rows; rules: its must-be-beaten rows without a boss row; script: a clear request); once per stage run."
+
+[[event]]
+name = "gimmick"
+since = 11
+data = "{h: handle, message: 'trigger'|'on'|'off', from: handle|null}"
+source = "hooks.toml message_post (sub_825BECC0, the game's message post): 521 / 522 to an entity that is neither player nor enemy"
+doc = "A gimmick was sent a trigger (521) or an on/off (522) message: a switch, a lever, a player's use, gimmick.trigger."
+
+[[event]]
+name = "boss_room"
+since = 14
+data = "{room: int, state: 'fight'|'done'}"
+source = "src/hod/bossroom (kinds\\boss_rooms.txt; the stage update's entry: a player in the room with a bound enemy alive, then every bound enemy beaten; every one beaten before a player came in: done at once, without fight)"
+doc = "A level's boss room sealed its doors for the fight, or its enemies were all beaten and its doors opened ('done', once per stage run; also without a 'fight' before it, when they were beaten before a player came in). 'fight' can come again when the boss left without dying and later came back."

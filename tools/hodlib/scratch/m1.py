@@ -1,13 +1,12 @@
 """Milestone M1 (FROM_SCRATCH_ENEMY_DESIGN.md): a static dummy enemy made from complete scratch, end to end.
 
-  python -m hodlib.scratch.m1 [--no-modules] [--profiles dojutsu,wrexxial]     (from tools/)
+  python -m hodlib.scratch.m1 [--no-modules] [--profiles dojutsu,harmonyrecomp]     (from tools/)
 
 "Gloop": an original little slime with one eye and two horns, drawn here with PIL (no game art), an idle animation of
 4 frames, its own .opd with hitbox 0 (its body box) on every frame, its own page and palette with stems unique
 game-wide, its record (defaults + its stats, a Potion drop), name, compendium text and portrait, and its code: a real
 XEX2 with real PowerPC from our generator (guestlib), checked (xexcheck) and played on the interpreter the way the
-exe drives it (harness). Then both recomps' codegens and host builds (enemymodule.build; Wrexxial's through the
-clone kit), and a test level, projects/zz_test_scratch_m1.json, placing it.
+exe drives it (harness). Then both recomps' codegens and host builds (enemymodule.build), and a test level, projects/zz_test_scratch_m1.json, placing it.
 """
 import argparse
 import io
@@ -133,7 +132,7 @@ def make_level():
     return LEVEL
 
 
-def build(modules=True, profiles=("dojutsu", "wrexxial"), log=print):
+def build(modules=True, profiles=("dojutsu", "harmonyrecomp"), log=print):
     rep = {}
     stems.check(["p_" + STEM, "f_" + STEM, "c_" + STEM], skip=FOLDER)
     packed, opd_blob, files, png = make_art()
@@ -175,32 +174,14 @@ def build(modules=True, profiles=("dojutsu", "wrexxial"), log=print):
 
 
 def _build_profile(prof, log, name=NAME, image_base=IMAGE_BASE):
-    """One host build: Dojutsu from its source tree, Wrexxial through the clone kit (the v0.6.0 game install
-    here: the kit is chosen for the game in use, so the tools are pointed at that install for the build)."""
-    from .. import clonekit
-    if prof == "wrexxial":
-        exe = os.path.join(library.ROOT, "recomps", "wrexxial", "game_v060_tag", "harmonyrecomp.exe")
-        old_exe, old_env = library.PATHS.get("exe"), os.environ.get("HOD_CLONEKIT")
-        library.PATHS["exe"] = exe
-        os.environ["HOD_CLONEKIT"] = "1"
-        try:
-            kit, game, why = clonekit.for_game(exe)
-            if not kit:
-                raise RuntimeError("clone kit: %s" % why)
-            return ownkind.build_modules(name, image_base, (prof,), log=log)[prof][0]
-        finally:
-            library.PATHS["exe"] = old_exe
-            if old_env is None:
-                os.environ.pop("HOD_CLONEKIT", None)
-            else:
-                os.environ["HOD_CLONEKIT"] = old_env
+    """One host build."""
     return ownkind.build_modules(name, image_base, (prof,), log=log)[prof][0]
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-modules", action="store_true")
-    ap.add_argument("--profiles", default="dojutsu,wrexxial")
+    ap.add_argument("--profiles", default="dojutsu,harmonyrecomp")
     a = ap.parse_args()
     rep = build(not a.no_modules, tuple(p for p in a.profiles.split(",") if p))
     print(json.dumps({k: v for k, v in rep.items()}, indent=1, default=str))

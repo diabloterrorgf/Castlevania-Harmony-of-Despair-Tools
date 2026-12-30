@@ -5,24 +5,29 @@
 //     sighting (a spawn, a death, a player's update); an address seen again with another kind is a new object (the
 //     old handle is released first); a remove releases it (every copy of the handle goes stale at once);
 //   - stage_start and stage_end release every handle: none outlives its stage;
-//   - an open-addressing table of 4096 slots (filled to 3/4 at most) under one SRW lock, nothing called under it but
-//     the handle table's leaf lock;
-//   - the queue holds 1024 events (v0.3 C: "off-thread event queue 1024 per frame"); a full queue drops the newest,
-//     counted and logged at stage_end. Hooks only push: no script runs inside a game lock (v0.5).
+//   - an open-addressing table on the heap under one SRW lock, nothing called under it but the handle table's leaf
+//     lock and the heap: 8192 slots at first, doubled when it would pass 3/4 full (up to 131072 slots), so the bound
+//     is the engine's handle table (65,536 handles, the WASM 16-bit index), not this table;
+//   - the queue grows (bh_evqueue.h; it held 1024 before, v0.3 C, and dropped the newest): the drain runs the events
+//     in order while the frame's script budget lasts and keeps the rest for the next frame; only an event that finds no
+//     memory is dropped, counted and logged at stage_end. Hooks only push: no script runs inside a game lock (v0.5).
 #pragma once
 #include <windows.h>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include "bh_handles.h"
 #include "bh_clock.h"
+#include "bh_evqueue.h"
 
 namespace bh {
 
 static HandleTable g_handles;   // (the engine's handle table: handles_init at boot)
 static uint64_t handle_of_wasm(int32_t w) { return handle_of_wasm_in(g_handles, w); }
+static int32_t wasm_handle(uint64_t h) { return wasm_handle_in(g_handles, h); }
 
-static const uint32_t kObjSlots = 4096;
-static const uint32_t kObjMax = kObjSlots / 4 * 3;
+static const uint32_t kObjSlots0 = 8192;          // (the first table)
+static const uint32_t kObjSlotsMax = 1u << 17;     // (3/4 of it is past the 65,535 objects the game can have at once)
 static const uint32_t kObjTomb = 1;   // (a removed slot: guest addresses are 4-aligned, never 1)
 
 struct ObjSlot {
@@ -32,27 +37,40 @@ struct ObjSlot {
   uint8_t early;    // 1: made by a script call before the object's spawn event was drained (that event adopts it);
                     // 2: a script call's handle of an object that gets no events (hod.exists drops it once gone)
 };
-static ObjSlot g_objs[kObjSlots];
+static ObjSlot* g_objs;               // (g_nslots slots, a power of two; null until the first object)
+static uint32_t g_nslots, g_slot_shift;   // slots; 32 - log2(slots), for the hash
 static uint32_t g_nobjs, g_ntombs;   // live entries; removed slots (a lookup of an unknown address probes past them)
 static SRWLOCK g_objs_lk = SRWLOCK_INIT;
 
+static inline uint32_t obj_hash(uint32_t guest) { return ((guest >> 2) * 2654435761u) >> g_slot_shift; }   // (top bits)
+
+// Under g_objs_lk (exclusive): the live entries put into a clean table of n slots (n a power of two, at least 4/3 of
+// the live entries); false (the table unchanged) when the heap refuses it
+static bool obj_rehash(uint32_t n) {
+  ObjSlot* t = (ObjSlot*)calloc(n, sizeof(ObjSlot));
+  if (!t) return false;
+  uint32_t shift = 32;
+  for (uint32_t v = n; v > 1; v >>= 1) shift--;
+  for (uint32_t k = 0; k < g_nslots; k++) {
+    if (g_objs[k].guest <= kObjTomb) continue;
+    uint32_t i = ((g_objs[k].guest >> 2) * 2654435761u) >> shift;
+    while (t[i].guest) i = (i + 1) & (n - 1);
+    t[i] = g_objs[k];
+  }
+  free(g_objs);
+  g_objs = t;
+  g_nslots = n;
+  g_slot_shift = shift;
+  g_ntombs = 0;
+  return true;
+}
+
 // Under g_objs_lk (exclusive): marks slot s removed; past an eighth of the table in removed slots, the live entries
-// are put back into a clean table at an eighth (a long stage of many shots would otherwise make every miss probe all 4096)
+// are put back into a clean table (a long stage of many shots would otherwise make every miss probe the whole table)
 static void obj_tomb(int s) {
-  static ObjSlot s_tmp[kObjSlots];
   g_objs[s].guest = kObjTomb;
   g_nobjs--;
-  if (++g_ntombs <= kObjSlots / 8) return;
-  uint32_t n = 0;
-  for (uint32_t i = 0; i < kObjSlots; i++)
-    if (g_objs[i].guest > kObjTomb) s_tmp[n++] = g_objs[i];
-  memset(g_objs, 0, sizeof g_objs);
-  for (uint32_t k = 0; k < n; k++) {
-    uint32_t i = (((s_tmp[k].guest >> 2) * 2654435761u) >> 20);
-    while (g_objs[i].guest) i = (i + 1) & (kObjSlots - 1);
-    g_objs[i] = s_tmp[k];
-  }
-  g_ntombs = 0;
+  if (++g_ntombs > g_nslots / 8) obj_rehash(g_nslots);   // (refused: the tombs stay, lookups still right)
 }
 
 static inline bool obj_kind_ok(Kind k) { return k == K_PLAYER || k == K_ENEMY || k == K_ACTOR || k == K_SHOT; }
@@ -73,11 +91,10 @@ static Kind obj_kind_of_name(const char* s) {
   return K_NONE;
 }
 
-static inline uint32_t obj_hash(uint32_t guest) { return ((guest >> 2) * 2654435761u) >> 20; }   // (the top 12 bits)
-
 // The slot of guest, or -1 (under g_objs_lk)
 static int obj_slot(uint32_t guest) {
-  for (uint32_t i = obj_hash(guest), n = 0; n < kObjSlots; i = (i + 1) & (kObjSlots - 1), n++) {
+  if (!g_objs) return -1;
+  for (uint32_t i = obj_hash(guest), n = 0; n < g_nslots; i = (i + 1) & (g_nslots - 1), n++) {
     if (g_objs[i].guest == guest) return (int)i;
     if (!g_objs[i].guest) return -1;
   }
@@ -96,7 +113,8 @@ static uint64_t obj_find(uint32_t guest, Kind* kind = nullptr) {
 }
 
 // The handle of the object at guest as kind k, made when it has none (or had one of another kind: released first).
-// owner: the player index for K_PLAYER (-1 otherwise). 0 when the table or the handle table is full.
+// owner: the player index for K_PLAYER (-1 otherwise). 0 when the handle table is full (or the heap refuses a bigger
+// table).
 static uint64_t obj_get(uint32_t guest, Kind k, int32_t owner = -1, uint8_t early = 0) {
   if (guest <= kObjTomb || !obj_kind_ok(k)) return 0;
   Kind have = K_NONE;
@@ -120,9 +138,15 @@ static uint64_t obj_get(uint32_t guest, Kind k, int32_t owner = -1, uint8_t earl
     obj_tomb(s);
   }
   h = 0;
-  if (g_nobjs < kObjMax && (h = handle_make(g_handles, k, 0xFFFF, owner, guest, now_ms()))) {
+  // (room: at most 3/4 of the slots live; a fuller table doubles)
+  bool room = g_objs && g_nobjs + 1 <= g_nslots / 4 * 3;
+  if (!room) {
+    uint32_t n = g_objs ? g_nslots * 2 : kObjSlots0;
+    room = n <= kObjSlotsMax && obj_rehash(n);
+  }
+  if (room && (h = handle_make(g_handles, k, 0xFFFF, owner, guest, now_ms()))) {
     uint32_t i = obj_hash(guest);
-    while (g_objs[i].guest > kObjTomb) i = (i + 1) & (kObjSlots - 1);
+    while (g_objs[i].guest > kObjTomb) i = (i + 1) & (g_nslots - 1);
     if (g_objs[i].guest == kObjTomb) g_ntombs--;
     g_objs[i] = {guest, (uint8_t)k, h, early};   // (the mark only on a handle made here, under the same lock)
     g_nobjs++;
@@ -175,7 +199,7 @@ static uint64_t obj_forget(uint32_t guest) {
 static void obj_release_all() {
   AcquireSRWLockExclusive(&g_objs_lk);
   uint64_t t = now_ms();
-  for (uint32_t i = 0; i < kObjSlots; i++) {
+  for (uint32_t i = 0; i < g_nslots; i++) {   // (the table keeps its size: a stage's peak is likely the next one's)
     if (g_objs[i].guest > kObjTomb) handle_release(g_handles, g_objs[i].h, t);
     g_objs[i] = {};
   }
@@ -186,7 +210,6 @@ static void obj_release_all() {
 
 // --- the queue of object events ---------------------------------------------------------------------------------------
 
-static const uint32_t kObjQueue = 1024;
 struct ObjEvent {
   uint8_t ev;     // EV_SPAWN, EV_REMOVE, EV_DEATH, EV_REVIVE, EV_HIT (bh_lua.h)
   uint8_t kind;
@@ -197,36 +220,15 @@ struct ObjEvent {
   uint32_t bits;     // EV_HIT: the attack's element and status bits; EV_NET: mod tag << 16 | name tag
   uint32_t strike;   // EV_HIT: the strike's tag (slot << 20 | generation; 0: not a strike's hit, bh_strike.h)
 };
-static ObjEvent g_objq[kObjQueue];
-static uint32_t g_objq_n;
-static SRWLOCK g_objq_lk = SRWLOCK_INIT;
-static volatile LONG g_objq_dropped;
+static EvQueue<ObjEvent> g_objq;   // (drained by ev_obj_drain under g_global_lk)
 
-// From a hook (any worker, any lock held): queues the event, or drops it when the queue is full
+// From a hook (any worker, any lock held): queues the event (dropped, and counted, only when no memory is left)
 static void obj_push(uint8_t ev, uint32_t guest, Kind k, uint32_t guest2 = 0, Kind k2 = K_NONE, float amount = 0,
                      uint32_t bits = 0, uint32_t strike = 0) {
   if (guest <= kObjTomb) return;
-  AcquireSRWLockExclusive(&g_objq_lk);
-  bool ok = g_objq_n < kObjQueue;
-  if (ok) g_objq[g_objq_n++] = {ev, (uint8_t)k, (uint8_t)k2, guest, guest2, amount, bits, strike};
-  ReleaseSRWLockExclusive(&g_objq_lk);
-  if (!ok) InterlockedIncrement(&g_objq_dropped);
+  g_objq.push({ev, (uint8_t)k, (uint8_t)k2, guest, guest2, amount, bits, strike});
 }
 
-// Takes every queued event (in order) into out (kObjQueue entries); returns how many
-static uint32_t obj_take(ObjEvent* out) {
-  AcquireSRWLockExclusive(&g_objq_lk);
-  uint32_t n = g_objq_n;
-  memcpy(out, g_objq, sizeof(ObjEvent) * n);
-  g_objq_n = 0;
-  ReleaseSRWLockExclusive(&g_objq_lk);
-  return n;
-}
-
-static void obj_queue_clear() {
-  AcquireSRWLockExclusive(&g_objq_lk);
-  g_objq_n = 0;
-  ReleaseSRWLockExclusive(&g_objq_lk);
-}
+static void obj_queue_clear() { g_objq.clear(); }
 
 }  // namespace bh

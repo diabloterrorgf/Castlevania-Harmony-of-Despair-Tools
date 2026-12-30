@@ -110,6 +110,7 @@ def main():
         ml.hodmod.start_package = lambda spec, plan: spec
         ml.HODMODS.game_files = lambda cfg: {}
         ml.HODMODS.resources_of = lambda patch: None
+        ml.HODMODS.patches = lambda: []   # (no format 2 mod here: collision-shapes is one since v13, and this test is about the format 1 sync)
         build_package.header_template = lambda hd: b"header"
         ml.hodmod.Stack = lambda *a: None
 

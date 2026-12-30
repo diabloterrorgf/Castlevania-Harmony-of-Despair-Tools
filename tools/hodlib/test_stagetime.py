@@ -16,7 +16,11 @@ TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import build_package, chapterpack, hodmod, stagetime, version  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from hodlib.stage import StageDef  # noqa: E402
+from hodlib import gamelinks  # noqa: E402
+
+gamelinks.carry_all()   # (nothing linked: the pack's format then says what this test is about; links: test_gamelinks.py)
 from modloader import hodmods  # noqa: E402
 import make_hodmods  # noqa: E402
 
@@ -37,17 +41,19 @@ def raises(fn, text=""):
 
 # ---------------------------------------------------------------- the mod and the format
 # (Enhanced Level Editor Features runs it since 2026-12-06: the manifest around a stand-in Jump Boots icon, as
-# test_collshapes; the old time-limit.hodmod is no longer built or shipped)
+# test_collshapes; the old time-limit.hodmod is no longer built or shipped. Since version 13 the shipped mod is format
+# 2, levels.time_limit: the format 1 stage_time block is checked on its last format 1 build)
 ELEF = os.path.join(TOOLS, "modloader", "mods", "collision-shapes.hodmod")
 ICON = {"id": "jump-boots-icon", "target": "data/gimmick/icon/icon00_item.dds",
         "build": {"kind": "item-icon-art", "params": make_hodmods.JUMP_BOOTS_ICON_PARAMS, "output": "icon00_item.dds"},
         "expect_sha256": "0" * 64, "sha256": "1" * 64}
 NAMES = list(make_hodmods.jump_boots_files()) + list(make_hodmods.music_zones_files())
-m = make_hodmods.stamp_uuids(make_hodmods.collision_shapes_manifest(ICON))
+m = make_hodmods.stamp_uuids(make_hodmods.collision_shapes_manifest_format1(ICON))
 p = hodmod.parse_manifest(m, names=NAMES)
-ok("the mod parses with a stage_time block and no groups", p["stage_time"] == {"families": ["wrexxial"]} and not p["groups"]
+ok("the mod parses with a stage_time block and no groups", p["stage_time"] == {"families": ["harmonyrecomp"]} and not p["groups"]
    and m["id"] == stagetime.MOD_ID == "collision-shapes")
-ok("its built file matches the maker", hodmod.Patch(ELEF).m["stage_time"] == p["stage_time"])
+ok("its built file (format 2) has the time limit as levels.time_limit", hodmod.Patch(ELEF).m["mod2"].levels.time_limit is True
+   and hodmod.Patch(ELEF).m["stage_time"] is None)
 ok("the old mod is no longer built or shipped", not os.path.exists(os.path.join(TOOLS, "modloader", "mods", "time-limit.hodmod"))
    and "time-limit" not in json.load(open(os.path.join(TOOLS, "modloader", "mods", "shipped.json"), encoding="utf-8"))["mods"])
 ok("stage_time without the capability is refused",
@@ -57,19 +63,21 @@ ok("the capability without the block is refused",
    raises(lambda: hodmod.parse_manifest({k: v for k, v in m.items() if k != "stage_time"}, names=NAMES), "no stage_time block"))
 ok("bad families are refused", raises(lambda: hodmod.parse_manifest(dict(m, stage_time={"families": ["xbox"]}), names=NAMES),
                                       "stage_time"))
-ok("extra keys are refused", raises(lambda: hodmod.parse_manifest(dict(m, stage_time={"families": ["wrexxial"], "x": 1}),
+ok("extra keys are refused", raises(lambda: hodmod.parse_manifest(dict(m, stage_time={"families": ["harmonyrecomp"], "x": 1}),
                                                                   names=NAMES), "stage_time"))
 mods = hodmods.Mods(os.path.join(TOOLS, "modloader", "mods"), tempfile.mkdtemp(), lambda *a: {}, lambda *a: None, lambda c: None)
 ok("a player's own mod may not use stage-time", "stage-time" not in mods.allowed({}, builtin=False)
    and "stage-time" in mods.allowed({}, builtin=True))
-exe = os.path.join(ROOT, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+exe = gamefiles.OLD_EXE   # (what the loader says about the stock v0.6.0 build)
 if os.path.isfile(exe):
-    res = hodmod.check(hodmod.Patch(ELEF), exe, hodmod._wrexxial_game_data(exe), None, set(hodmod.CAPABILITIES))
-    ok("compatible with the Wrexxial game, with stage_time in its plan", res["status"] in ("compatible", "potential") and
+    f1 = hodmod.Patch(hodmod.build_patch(m, dict(make_hodmods.jump_boots_files(), **make_hodmods.music_zones_files())))
+    res = hodmod.check(f1, exe, hodmod.exe_game_data(exe), None, set(hodmod.CAPABILITIES))
+    ok("the format 1 build: compatible with the older game, with stage_time in its plan", res["status"] in ("compatible", "potential") and
        res["plan"]["stage_time"] and not res["plan"]["early"], res.get("reason"))
-    ok("the loader describes it", any("time limit" in s for s in hodmods.Mods.describe(hodmod.Patch(ELEF), res["plan"])))
+    ok("the loader describes it", any("time limit" in s for s in hodmods.Mods.describe(f1, res["plan"])))
+    ok("the format 2 build describes it too", any("time limit" in s for s in hodmods.Mods.describe(hodmod.Patch(ELEF))))
 else:
-    ok("(no Wrexxial game here: check skipped)", True)
+    ok("(no older PC build here: check skipped)", True)
 
 
 # ---------------------------------------------------------------- the watcher, on a fake game
@@ -288,6 +296,18 @@ try:
            "zz-fake-mod" in str(e) and "needs_hodmods" in str(e), str(e))
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
+# OpenHoD (fork src/hod/stagetime.h): the table its stage start reads in place of the watcher
+ok("fork_text: sorted rows under the header", stagetime.fork_text({"stage32_00": 5940, "stage31_99": 300}) ==
+   "stagetime 1\nstage31_99 300\nstage32_00 5940\n")
+ok("fork_text: no limits, or only the game's own 30:00: no file", stagetime.fork_text({}) == "" and
+   stagetime.fork_text(None) == "" and stagetime.fork_text({"stage31_99": 1800}) == "")
+for bad_l in ({"stage31_99": 301}, {"stage31_99": 120}, {"stage31_99": 6000}, {"stage31_99": True}, {"stage 31": 300},
+              {"": 300}, {"s" * 32: 300}, {7: 300}):
+    try:
+        stagetime.fork_text(bad_l)
+        ok("fork_text refuses %r" % (bad_l,), False)
+    except ValueError:
+        ok("fork_text refuses %r" % (bad_l,), True)
 ok("the loader can name the mod a chapter needs", chapterpack.needable("time-limit").startswith("Enhanced Level Editor Features")
    and chapterpack.needable(stagetime.MOD_ID) == "Enhanced Level Editor Features")
 

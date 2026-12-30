@@ -60,7 +60,7 @@ STEM, SHOT_NAME = "Cm068", "Cm068s"  # Dana's names: p/c_<STEM>, f_<STEM>_NN; p/
 PAGE = 128
 BLOCK = 32
 
-# Legion's sprite (DLC 02), Dana's template (relative to that DLC's data/ folder). Recorded from Wrexxial v0.6.0's
+# Legion's sprite (DLC 02), Dana's template (relative to that DLC's data/ folder). Recorded from HarmonyRecomp v0.6.0's
 # copy of the official DLC (2026-11-24); the report says whether the player's match, other copies are not refused.
 TEMPLATE_PACKAGE = "9CF520072EB8FA1F1BFFAE7F2C4CC375043CDA9658"
 TEMPLATE_FOLDER = "enemy/DLL_region/"

@@ -75,7 +75,7 @@ def variant(name, raw):
             z.writestr(n, files[n])
     data = buf.getvalue()
     hodmod.Patch(data)   # (the Mod Loader's manifest check)
-    blk = behaviourmod.parse_block(m["behaviour"], set(files), ["wrexxial"])
+    blk = behaviourmod.parse_block(m["behaviour"], set(files), ["harmonyrecomp"])
     behaviourmod.check_files(blk, {n: files[n] for n in files})
     lines = behaviourmod._enemy_lines(blk["enemies"], fields=True)
     want = "option %s path %s" % (SHOT, v["pure"])

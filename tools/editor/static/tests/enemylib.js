@@ -61,7 +61,7 @@
     // placed: the level check
     S.project.normal.enemies.push({ x: 600, y: 600, name: '@' + c.id, flags: 0, params: '0000000000000000' });
     const msgs = checkLevel().map((m) => m.msg);
-    ok('level check: own-module info, no module error', msgs.some((m) => /own-module enemy/.test(m)) && !msgs.some((m) => /no built module/.test(m)), msgs.filter((m) => /module/.test(m)));
+    ok('level check: own-module info, no module error', msgs.some((m) => /own-module enemy|copy of a DLC enemy: players need that DLC/.test(m)) && !msgs.some((m) => /no built module/.test(m)), msgs.filter((m) => /module/.test(m)));
     const placed = enemySprite('@' + c.id);
     ok('placed clone draws (its own look or the base until loaded)', placed !== undefined);
 

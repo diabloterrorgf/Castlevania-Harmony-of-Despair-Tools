@@ -1,4 +1,4 @@
--- Example: read this machine's camera. Needs a HoD proxy after 0.6.1.
+-- Example: read this machine's camera.
 -- hod.camera() -> x0, y0, x1, y1: the view in stage pixels (y down, like p.x and p.y), or nil without a camera.
 -- Each machine has its own camera, so use it only for what this machine owns (a summon's hit box belongs to its
 -- owner's machine). Not game-checked yet (spec check D7-3): compare the box with p.x / p.y at the screen's edges.

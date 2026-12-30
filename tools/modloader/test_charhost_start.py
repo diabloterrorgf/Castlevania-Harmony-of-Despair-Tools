@@ -145,7 +145,7 @@ def test_character_hosts():
         wanted = [(m, {"id": "ninja"})]
         for state, text in (("ready", ""), ("building", "its character host is being built on this PC"),
                             ("failed", "its character host could not be built (x)"),
-                            ("needs-kit", "needs clone building (y)"), ("unusable", "needs Simon's DLC (package 15)")):
+                            ("needs-kit", "its host can't be built on this PC (y)"), ("unusable", "needs Simon's DLC (package 15)")):
             answer["r"] = {"state": state, "text": text}
             calls[:] = []
             ml._PKG_BUILDING[:] = []
@@ -193,7 +193,7 @@ def test_character_hosts():
 def test_details():
     print("-- H7: hosts_for_page and the fallback line")
     p = CM.build(CM.mod())
-    saved = (playerhost.pending_host, playerhost.runtime_of, modpackage.installed, playerhost._charhost)
+    saved = (playerhost.pending_host, playerhost.runtime_of, modpackage.installed, playerhost._charhost, playerhost.builder_for)
     try:
         modpackage.installed = lambda mk: {("ninja", "ninja"): {"folder": "F"}}
         seen = []
@@ -206,7 +206,7 @@ def test_details():
         playerhost.pending_host = lambda folder, hb, exe, cache=None: None
         playerhost.runtime_of = lambda exe: None
         check(hodmods.Mods.hosts_for_page(p, res, "other.exe", None)[0]["state"] == "unknown",
-              "not a Wrexxial game: unknown")
+              "not OpenHoD: unknown")
         playerhost.runtime_of = lambda exe: "rt"
 
         class E(Exception):
@@ -214,8 +214,12 @@ def test_details():
         B = types.SimpleNamespace(HostBuildError=E, template_module=lambda t, read: b"")
         real = saved[3]()[0]
         playerhost._charhost = lambda: (real, B)
+        playerhost.builder_for = lambda rt, fresh=False: ({"source": "root"}, "")
         check(hodmods.Mods.hosts_for_page(p, {"plan": None}, "game.exe", None)[0]["state"] == "unbuilt",
               "the DLC is here: Start builds it")
+        playerhost.builder_for = lambda rt, fresh=False: (None, "no compiler")
+        h = hodmods.Mods.hosts_for_page(p, {"plan": None}, "game.exe", None)[0]
+        check(h["state"] == "no-builder" and h["why"] == "its host can't be built on this PC (no compiler)", "nothing here builds it: never promised (%s)" % h)
 
         def missing(t, read):
             raise E("needs Simon's DLC (package 15) for its character host")
@@ -226,7 +230,7 @@ def test_details():
                                                           bh_chars={"friend": {"character": U(1)}})), None,
                                           "game.exe", None) == [], "no host characters: []")
     finally:
-        playerhost.pending_host, playerhost.runtime_of, modpackage.installed, playerhost._charhost = saved
+        playerhost.pending_host, playerhost.runtime_of, modpackage.installed, playerhost._charhost, playerhost.builder_for = saved
     fb = hodmods.Mods.parse_fallback([
         "ninja: budget peak: owner=player 1 pct=12 top=x",
         "ninja: scripts stopped; playing on the host's own moves (lua error: attempt to call nil)",

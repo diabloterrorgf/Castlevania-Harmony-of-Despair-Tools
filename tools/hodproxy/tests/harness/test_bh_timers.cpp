@@ -67,7 +67,7 @@ static void ticks(T* t, int n) {
 }
 static int used_slots(const Mod& m) {
   int n = 0;
-  for (int i = 0; i < kMaxTimers; i++) n += m.timers.t[i].kind != TK_FREE;
+  for (int i = 0; i < m.timers.cap; i++) n += m.timers.t[i].kind != TK_FREE;
   return n;
 }
 static EntryResult emit(T* t, uint8_t ev) {

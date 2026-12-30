@@ -40,6 +40,10 @@ Strings (Dana's list, our names; each new one no longer than the old: enemyclone
 Word patches are given at template addresses (Dana's, all four templates' bases are Dana's TEMPLATE_BASEs); code words
 stay as they are, a pointer word (Cerberus's vtable entry) moves with the image (old and new both).
 
+A generic clone (clone_spec) without a "slot" is the form for OpenHoD (T-recomp-fork-enemy-slots step 6): its name is the
+mod's own (OWN_NAME_RE), its module file's name is this PC's (LOCAL, local_params), it is stored at relocmodule.BASE and
+its library runs at any address; a shot's number is always NO_ID (the engine finds it by its file).
+
 Unpacking writes two temporary files to a private folder in the system temp directory (xexclone.unpack_bytes); the
 result is returned as bytes, nothing else is written.
 """
@@ -48,7 +52,7 @@ import os
 import re
 import struct
 
-from . import enemyclone, xexclone
+from . import enemyclone, modulelib, pkgnum, relocmodule, xexclone
 
 
 class ModuleCloneError(ValueError):
@@ -195,6 +199,14 @@ SLOT_SIZE = enemyclone.SLOT_SIZE   # (clone slots: enemyclone.SLOTS, is_slot; bh
 NAME_RE = re.compile(r"^(DLL_[A-Za-z0-9]{5}|dllshot[A-Za-z0-9]{1,24})\Z")
 TEXT_RE = re.compile(r"^[A-Za-z0-9_./{}\\:\-]{1,200}\Z")
 CLONE_KEYS = {"template", "name", "slot", "strings", "set", "what", "art"}
+# A clone without a "slot":
+OWN_NAME_RE = re.compile(r"^(?!(?:con|prn|aux|nul|com\d|lpt\d)\Z)[A-Za-z0-9_-]{1,40}\Z", re.I | re.ASCII)   # (a folder's name in the kit
+#                                                                                            store: no device names)
+OWN_NAME_TEXT = "1-40 letters, digits, - or _"
+LOCAL = "module"   # (a run's params only, never a manifest's: the file name the module has on this PC, local_params)
+LOCAL_SAMPLE = {"enemy": "DLL_" + "x" * 5, "shot": "dllshot" + "x" * 13}   # (as long as a local name can be)
+NO_ID = -1         # (the shot number of such a module: no mod picks one, the engine asks for the file)
+ID_WORDS = {"dllshotRegionHuman": "shot_id", "dllshotSoulFCzombi": "soul_id"}
 # "art": "template" (an enemy clone with no art of its own): the recipe also copies the template's sprite files byte for
 # byte from the player's DLC into the clone's kit sprite folder (data/enemy/<name>/ in the kit package). The game looks
 # a module's sheets up in that module's own package, so a clone left on the template's path finds nothing there (no
@@ -215,27 +227,30 @@ def template_kind(template):
     return "enemy" if TEMPLATES[template][1].startswith("dll/enemy/") else "shot"
 
 
-def clone_spec(params, what="module-clone"):
-    """A generic clone's params ({"template", "name", "slot" (a number or "0x" + 8 hex digits), "strings": {name: new
-    text}, "set": {name: n}, "what", "art"}) -> the spec clone_module takes (as a MODULES entry, no Dana base, strings counted
-    on the template). A name or slot of the tools' compiled CotM port (MODULES, RESERVED_SLOTS) is only for that
-    module itself (same name, template and slot: its generic re-make). Raises ModuleCloneError."""
-    if not isinstance(params, dict):
-        raise ModuleCloneError("%s: an object" % what)
-    extra = sorted(set(params) - CLONE_KEYS)
-    if extra:
-        raise ModuleCloneError("%s: unknown key %s (%s)" % (what, extra[0], ", ".join(sorted(CLONE_KEYS))))
-    t = params.get("template")
-    if t not in TEMPLATES:
-        raise ModuleCloneError("%s: template is one of %s" % (what, ", ".join(TEMPLATES)))
-    kind = template_kind(t)
-    name = params.get("name")
-    if not isinstance(name, str) or not NAME_RE.match(name) or (kind == "enemy") != name.startswith("DLL_"):
-        raise ModuleCloneError("%s: name is %s" % (what, "DLL_ + 5 letters or digits" if kind == "enemy" else
-                                                   "dllshot + 1-24 letters or digits"))
-    if name.lower() in {n.lower() for n in TEMPLATES}:
-        raise ModuleCloneError("%s: %s is the template's own name" % (what, name))
-    slot = params.get("slot")
+def module_name_ok(name, kind):
+    """Whether `name` is one a module file of that kind ("enemy", "shot") can have: DLL_ + 5 or dllshot + 1-24."""
+    return isinstance(name, str) and bool(NAME_RE.match(name)) and (kind == "enemy") == name.startswith("DLL_")
+
+
+def local_params(params, module):
+    """The params of a clone without a slot for a run on this PC: `module`, its module file's name here. A clone with a
+    slot has the same name everywhere: its params as they are."""
+    return params if "slot" in params else dict(params, **{LOCAL: module})
+
+
+def module_name(params):
+    """The module file's name a clone's run makes: a slot clone's own; without a slot this PC's (local_params), else the
+    mod's own when a file can have it, else None."""
+    if "slot" in params:
+        return params["name"]
+    if params.get(LOCAL) is not None:
+        return params[LOCAL]
+    return params["name"] if module_name_ok(params["name"], template_kind(params["template"])) else None
+
+
+def _slot_of(params, name, t, what):
+    """clone_spec's "slot" as a number, checked: a clone slot, and the CotM port's own only for that module itself."""
+    slot = params["slot"]
     if isinstance(slot, str) and re.fullmatch(r"0x[0-9A-Fa-f]{8}", slot):
         slot = int(slot, 16)
     if not enemyclone.is_slot(slot):
@@ -245,6 +260,57 @@ def clone_spec(params, what="module-clone"):
     if (port or at) and not (port == at == name and MODULES[name]["template"] == t):
         raise ModuleCloneError("%s: %s belongs to the CotM enemies' module %s (its name and slot 0x%08X)" % (
             what, "the name %s" % name if port else "slot 0x%08X" % slot, port or at, MODULES[port or at]["slot"]))
+    return slot
+
+
+def _any_words(t, sets, what):
+    """A clone without a slot: its "set" with a kind's name for the category, and the number that is always NO_ID."""
+    bad = ID_WORDS.get(t)
+    if bad in sets:
+        raise ModuleCloneError("%s: set.%s belongs to a module with a slot: without one no number is picked (scripts name "
+                               "the shot, an item's binding names the module)" % (what, bad))
+    out = dict(sets)
+    if "category" in sets and "category" in TEMPLATE_WORDS.get(t, {}):
+        from .itemslots import SHOT_TYPE
+        if not isinstance(sets["category"], str) or sets["category"] not in SHOT_TYPE:
+            raise ModuleCloneError("%s: set.category is a kind's name (%s)" % (what, ", ".join(SHOT_TYPE)))
+        out["category"] = SHOT_TYPE[sets["category"]]
+    if bad:
+        out[bad] = NO_ID
+    return out
+
+
+def clone_spec(params, what="module-clone"):
+    """A generic clone's params ({"template", "name", "slot" (a number or "0x" + 8 hex digits), "strings": {name: new
+    text}, "set": {name: n}, "what", "art"}) -> the spec clone_module takes (as a MODULES entry, no Dana base, strings counted
+    on the template). A name or slot of the tools' compiled CotM port (MODULES, RESERVED_SLOTS) is only for that
+    module itself (same name, template and slot: its generic re-make). Without a "slot" the name is the mod's own, "slot"
+    is None in the spec and its module is made for any address; params may then hold LOCAL (local_params). Raises
+    ModuleCloneError."""
+    if not isinstance(params, dict):
+        raise ModuleCloneError("%s: an object" % what)
+    anywhere = "slot" not in params
+    extra = sorted(set(params) - CLONE_KEYS - ({LOCAL} if anywhere else set()))
+    if extra:
+        raise ModuleCloneError("%s: unknown key %s (%s)" % (what, extra[0], ", ".join(sorted(CLONE_KEYS))))
+    t = params.get("template")
+    if t not in TEMPLATES:
+        raise ModuleCloneError("%s: template is one of %s" % (what, ", ".join(TEMPLATES)))
+    kind = template_kind(t)
+    name = params.get("name")
+    if anywhere:
+        if not isinstance(name, str) or not OWN_NAME_RE.match(name):
+            raise ModuleCloneError("%s: name is the mod's own name for it, %s" % (what, OWN_NAME_TEXT))
+        module = params.get(LOCAL)
+        if module is not None and (not module_name_ok(module, kind) or module.lower() in {n.lower() for n in TEMPLATES}):
+            raise ModuleCloneError("%s: %r is no name for its module's file" % (what, module))
+        name, own = module or LOCAL_SAMPLE[kind], name
+    elif not module_name_ok(name, kind):
+        raise ModuleCloneError("%s: name is %s" % (what, "DLL_ + 5 letters or digits" if kind == "enemy" else
+                                                   "dllshot + 1-24 letters or digits"))
+    if name.lower() in {n.lower() for n in TEMPLATES}:
+        raise ModuleCloneError("%s: %s is the template's own name" % (what, name))
+    slot = None if anywhere else _slot_of(params, name, t, what)
     strings, known = params.get("strings") or {}, TEMPLATE_STRINGS[t]
     if not isinstance(strings, dict):
         raise ModuleCloneError("%s: strings is an object {name: text}" % what)
@@ -257,6 +323,11 @@ def clone_spec(params, what="module-clone"):
         if len(v.replace("{name}", name)) > len(known[k]):
             raise ModuleCloneError("%s: strings.%s is longer than the template's %d characters" % (what, k, len(known[k])))
         renames.append((known[k], v))
+    if anywhere and kind == "enemy":   # (a folder or name written out would be another PC's)
+        if strings.get("module_name", "{name}") != "{name}" or \
+                not strings.get("sprite", ART_SPRITE).startswith(ART_SPRITE):
+            raise ModuleCloneError("%s: without a slot, strings.module_name is {name} and strings.sprite begins with %s "
+                                   "(the module's name is picked on each PC)" % (what, ART_SPRITE))
     for k in strings:   # (a string inside another of the template's would rename that one's text too)
         inside = [k2 for k2, t2 in known.items() if k2 != k and known[k] in t2 and k2 not in strings]
         if inside:
@@ -265,6 +336,8 @@ def clone_spec(params, what="module-clone"):
     sets, kw = params.get("set") or {}, TEMPLATE_WORDS.get(t, {})
     if not isinstance(sets, dict):
         raise ModuleCloneError("%s: set is an object {name: number}" % what)
+    if anywhere:
+        sets = _any_words(t, sets, what)
     words = []
     for k, v in sorted(sets.items()):
         if k not in kw:
@@ -275,7 +348,7 @@ def clone_spec(params, what="module-clone"):
             raise ModuleCloneError("%s: set.%s is a whole number %d..%d" % (what, k, lo, hi))
         words.append((addr, _word(op, reg, old), _word(op, reg, v), "%s %d" % (k, v), False))
     words.sort()
-    w = params.get("what", name)
+    w = params.get("what", own if anywhere else name)
     if not isinstance(w, str) or len(w) > 200:
         raise ModuleCloneError("%s: what is a short text" % what)
     art = params.get("art")
@@ -317,7 +390,7 @@ def guest_dir(name, spec=None):
 
 def modules_line(name):
     """The hodmods\\modules.txt line the HoD proxy would get for the module's host library (P1 for dll/shot)."""
-    return "module %s|%s|modules\\harmonyrecomp_%s.dll" % (guest_path(name), name.lower() + ".dll", name)
+    return "module %s|%s|%s" % (guest_path(name), name.lower() + ".dll", modulelib.list_path(modulelib.module_file(name)))
 
 
 def from_dana(name, address):
@@ -352,24 +425,26 @@ def _game_name(name, game_name, spec=None):
 def content_reader(content_dir):
     """A reader of dlc:NN/<path> from the player's installed official DLC in content_dir (the content packages folder):
     returns bytes, or None when that package or file is not there. A folder that is not official (the Mod Loader's,
-    the editor's) never counts; two official folders claiming one package: refused."""
-    from . import gamepaths
+    the editor's) never counts; the same DLC twice, under two names, is the folder the game uses; two others claiming one
+    package: refused."""
+    from . import gamepaths, officialdlc
     claims = {}
     try:
         names = sorted(os.listdir(content_dir))
     except OSError:
         names = []
+    spare = officialdlc.spares(content_dir)
     for d in names:
         info = os.path.join(content_dir, d, "000info")
-        if not gamepaths.is_official(d) or not os.path.isdir(info):
+        if not gamepaths.is_official(d) or d in spare or not os.path.isdir(info):
             continue
         for f in os.listdir(info):
-            mm = re.match(r"package(\d\d)\.dat$", f, re.I)
-            if mm:
-                claims.setdefault(int(mm.group(1)), []).append(os.path.join(content_dir, d))
+            number = pkgnum.of_file(f)
+            if number:
+                claims.setdefault(number, []).append(os.path.join(content_dir, d))
 
     def read(src):
-        mm = re.fullmatch(r"dlc:(\d\d)/((?:dll|data)/[A-Za-z0-9_./]+)", str(src))
+        mm = re.fullmatch(r"dlc:(%s)/((?:dll|data)/[A-Za-z0-9_./]+)" % pkgnum.NUM, str(src))
         if not mm or ".." in mm.group(2).split("/"):
             raise ModuleCloneError("bad DLC path %r" % (src,))
         folders = claims.get(int(mm.group(1))) or []
@@ -385,15 +460,21 @@ def content_reader(content_dir):
     return read
 
 
-def clone_module(name, source, unpack=None, game_name=None, scripted=False, spec=None):
+def clone_module(name, source, unpack=None, game_name=None, scripted=False, spec=None, base=None):
     """The module `name` (MODULES) from its template's retail bytes `source` (the player's own DLC file: a reader's
     result for template_source). game_name: an enemy's case flip for the package it is installed in (customenemies.
     clone_game_name), else its own name. Returns (XEX bytes in the clone layout at its slot, report). Raises
     ModuleCloneError when the source is not the pinned file, a string or word is not where the template has it, or
     any step refuses. `unpack` (bytes -> flat image) exists for the tests; the default runs tools/bin/hodxex.exe.
     scripted: the clone for the scripted mod (cotmkit.SCRIPTED): the module's "scripted_drop" word patches are left
-    out. spec: a generic clone's (clone_spec) instead of MODULES[name]."""
+    out. spec: a generic clone's (clone_spec) instead of MODULES[name]; one without a slot is made at `base`, by default
+    relocmodule.BASE, where its file is stored (build_module's reloc: the same at relocmodule.other_base)."""
     m = _spec(name, spec)
+    anywhere = m["slot"] is None
+    if anywhere:
+        m = dict(m, slot=relocmodule.BASE if base is None else base)
+    elif base is not None:
+        raise ModuleCloneError("%s has a slot: it is made there only" % name)
     if scripted and m.get("scripted_drop"):
         m = dict(m, words=[w for w in m["words"] if w[0] not in m["scripted_drop"]])
     gname = _game_name(name, game_name, spec)
@@ -413,14 +494,14 @@ def clone_module(name, source, unpack=None, game_name=None, scripted=False, spec
     try:
         if source[:4] != b"XEX2":
             raise ModuleCloneError("%s is not an XEX2 module" % fname)
-        base = enemyclone.image_base(source)
+        at = enemyclone.image_base(source)
         pe_off = enemyclone._be32(source, 8)
         sec = enemyclone._be32(source, 0x10)
         size_field = enemyclone._be32(source, sec + 4)
     except (enemyclone.CloneError, struct.error, IndexError, KeyError) as e:
         raise ModuleCloneError("%s: the module's headers are not as expected (%s)" % (fname, e))
-    if base != tbase:
-        raise ModuleCloneError("%s is at 0x%08X, not the template's 0x%08X" % (fname, base, tbase))
+    if at != tbase:
+        raise ModuleCloneError("%s is at 0x%08X, not the template's 0x%08X" % (fname, at, tbase))
     try:
         image = (unpack or (lambda x: xexclone.unpack_bytes(x, name=fname)))(source)
     except xexclone.XexCloneError as e:
@@ -483,11 +564,14 @@ def clone_module(name, source, unpack=None, game_name=None, scripted=False, spec
         "template_source": template_source(tname), "source_sha256": pinned, "from": rep["from"], "to": rep["to"],
         "lis": rep["lis"], "words": rep["words"], "strings": rep["strings"],
         "renames": [{"old": a, "new": b} for a, b in renames], "patches": rows, "guest_path": guest_path(name, spec),
-        "pe_name": gname.lower() + ".dll", "image_base": "0x%08X" % m["slot"], "layout": enemyclone.LAYOUT,
+        "pe_name": gname.lower() + ".dll", "image_base": "0x%08X" % m["slot"],
+        "layout": relocmodule.LAYOUT if anywhere else enemyclone.LAYOUT,
         "size": len(out), "result_sha256": sha256(out),
         "dana": {"name": m["dana"][0], "base": "0x%08X" % m["dana"][1]} if m.get("dana") else None,
         "scripted": bool(scripted),
     }
+    if anywhere:
+        report["relocatable"] = True
     if name == "DLL_Cerbs":
         report["bank_name"] = "0x%08X" % (m["slot"] + CERBERUS_BANK_OFFSET)
     return out, report
@@ -514,10 +598,15 @@ def clone_all(read, unpack=None, names=None, scripted=False):
     return out
 
 
-def build_module(profile, name, xex_path, out_dir, extra=None, log=print, spec=None):
+def build_module(profile, name, xex_path, out_dir, extra=None, log=print, spec=None, reloc=None):
     """The host library of a cloned module (enemymodule.build at its slot, in its guest folder, with its extra
-    sources). No AI engine and no base overrides: the module's own code (Dana's, ported: step C3+) is its extra."""
+    sources). No AI engine and no base overrides: the module's own code (Dana's, ported: step C3+) is its extra.
+    reloc: for a module without a slot, the same module made at relocmodule.other_base(relocmodule.BASE)
+    (clone_module's base): the library then runs at any address."""
     from . import enemymodule
     m = _spec(name, spec)   # (spec: {"kind", "slot"} of a module that is not one of MODULES: a mod's enemy kit)
-    return enemymodule.build(profile, xex_path, name, m["slot"], out_dir, base=None, base_image=None, log=log,
-                             extra=extra, guest_dir=guest_dir(name, spec))
+    if (m["slot"] is None) != (reloc is not None):
+        raise ModuleCloneError("%s: a module is made at its slot, or for any address from two images" % name)
+    return enemymodule.build(profile, xex_path, name, relocmodule.BASE if reloc is not None else m["slot"], out_dir,
+                             base=None, base_image=None, log=log, extra=extra, guest_dir=guest_dir(name, spec),
+                             **({} if reloc is None else {"reloc": reloc}))

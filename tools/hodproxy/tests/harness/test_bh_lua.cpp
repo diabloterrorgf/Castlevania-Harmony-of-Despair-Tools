@@ -180,6 +180,17 @@ static void test_time() {
   lua_getglobal(t->lm->L, "y");
   CHECK(top_int(t) == 0, "nothing ran after it");
   rm(t);
+  {   // an xpcall handler never runs inside the count hook, where no limit holds (it hung the game for good)
+    T* x = mk("timexp", "x = 0 function f() xpcall(function() while true do x = x + 1 end end, function() while true do end end) end");
+    CHECK(run(x, "f", 1000000000000LL, 20) == ENTRY_STOP_TIME, "a time stop ends an xpcall whose handler never returns");
+    CHECK(run(x, "f", 1000000000000LL, 20) == ENTRY_STOP_TIME, "and again");
+    rm(x);
+    T* y = mk("xperr", "r = '' function f() local ok, m = xpcall(function() error('boom') end, function(e) return 'H:' .. e end) r = m end");
+    CHECK(run(y, "f") == ENTRY_OK, "a script's own error still reaches its xpcall handler (setup)");
+    lua_getglobal(y->lm->L, "r");
+    CHECK(strstr(lua_tostring(y->lm->L, -1), "H:") && strstr(lua_tostring(y->lm->L, -1), "boom"), "with its message");
+    rm(y);
+  }
 }
 
 // hod.last_stop / hod.clear_stop (spec v0.49): the record of the latest survivable time stop
@@ -213,6 +224,7 @@ static void test_last_stop() {
                       "function rd() local s = last_stop(); return s.handler .. '#' .. tostring(s.nth) end");
   lua_register(t->lm->L, "last_stop", lm_api_last_stop);
   t->lm->nhandlers = 3;
+  CHECK(array_room(t->lm->handlers, t->lm->handlers_cap, 3), "room for three handlers");
   t->lm->handlers[0].event = 5;
   t->lm->handlers[1].event = 7;
   t->lm->handlers[2].event = 5;

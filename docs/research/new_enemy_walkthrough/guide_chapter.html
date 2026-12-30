@@ -20,8 +20,8 @@
         <td>Which frames each animation plays, and for how long: no new frames or animations</td></tr>
     <tr><td>Every palette colour, and the pictures on its sprite pages (own-module enemies)</td>
         <td>The page size and format: an indexed picture with colour numbers 0-15, 0 = transparent</td></tr>
-    <tr><td>Its AI: where it goes, which animation plays, when it attacks and what it fires</td>
-        <td>Its body size, sounds and death; projectiles are the game's own shots, in their own look</td></tr>
+    <tr><td>Its AI: where it goes, which animation plays, when it attacks and what it fires; sounds of your own</td>
+        <td>How it takes hits and dies; projectiles are the game's own shots, in their own look</td></tr>
   </table>
   <p>So pick a base whose frames fit your idea. The Wickwalker uses <b>R. Fish Man</b> (Origins): one 128×128 page with
     a two-frame walk, an attack frame, a small "fire" frame and a splash, all 16 px wide.</p>
@@ -54,12 +54,12 @@
   <h3>Making it in the Enemy Maker</h3>
   <img class="shot" src="03_new_enemy_made.png" alt="A new enemy made from R. Fish Man">
   <ol>
-    <li>Open the <b class="ui">Enemy Maker</b> tab. In <b class="ui">Make from</b> pick <b>R. Fish Man</b> (Origins), keep
-      <b>Own module (clone)</b>, and click <b class="ui">New enemy</b>. It is saved at once as "My Fish Man", with a game
-      name and a guest address of its own.</li>
+    <li>Open the <b class="ui">Enemy Maker</b> tab. At the top choose <b>Own module (clone)</b>, then
+      <b>R. Fish Man</b> (Origins) in the list after <b>of</b>, and click <b class="ui">New enemy</b>. It is saved at once as
+      "My Fish Man".</li>
     <li>Under <b>Sprite pages</b>, click <b class="ui">Upload…</b> below <code>f_FCfishman.csr</code> and pick your page.
       The status line says "repainted"; <b class="ui">Original</b> puts the base's page back.</li>
-    <li>In the <b>Look</b> menu, pick <b>walk · anim #0</b>. You see your shape in the base's colours.</li>
+    <li>In the <b>Look</b> menu, pick <b>walk</b> (<b>anim #0</b>). You see your shape in the base's colours.</li>
   </ol>
   <div class="two">
     <img class="shot" src="05_page_uploaded_base_colours.png" alt="Uploaded page, still in the base's colours">
@@ -85,61 +85,72 @@
     <li>Under <b>Behaviour (AI)</b>, pick <b>Only my AI</b>. The box "Its own AI" says what R. Fish Man does by itself
       (it hides under water and leaps out), which is why the Wickwalker replaces it.</li>
     <li><b class="ui">Start from…</b> › <b>Chaser</b> fills the <b>State machine</b> tab with three states and their
-      arrows: a quick way to see how states work. Click <b class="ui">Edit as script</b> and replace the script with
-      the one below. The line under it checks it as you type ("OK: 6 states…"); a problem is shown with its line.</li>
+      arrows: a quick way to see how states work. Click <b class="ui">Change it in Lua</b> and replace the script with
+      the one below. It is checked as you type; a mistake is shown with its line.</li>
   </ol>
-<pre style="font: 8.5pt Consolas, monospace; background: var(--soft); padding: 2mm 3mm; border-radius: 2px; margin: 1mm 0 3mm; break-inside: avoid;">state start:
-    walls on          # R. Fish Man has no collision of its own with "only my AI"
-    gravity on
-    goto patrol
+<pre style="font: 8.5pt Consolas, monospace; background: var(--soft); padding: 2mm 3mm; border-radius: 2px; margin: 1mm 0 3mm; break-inside: avoid;">-- Speeds are pixels a second, lengths pixels, times seconds.
+local enemy = hod.enemy("wickwalker")
+enemy.first = "start"
 
-state patrol:
-    anim 0            # walk: said once, on entering
-    move patrol 0.6
-    goto patrol_look
+enemy.states.start = function(me)
+  me:walls(true)                        -- R. Fish Man has no collision of its own with "only my AI"
+  me:gravity(true)
+  return "patrol"
+end
 
-state patrol_look:
-    if distance(player) &lt; 160:
-        goto chase
+enemy.states.patrol = {
+  on_enter = function(me)
+    me:play("walk")                     -- walk: said once, on entering
+    me:patrol(36)
+  end,
+  each_frame = function(me)
+    if me:distance("player") &lt; 160 then
+      return "chase"
+    end
+  end,
+}
 
-state chase:
-    anim 0
-    move toward player 1
-    goto chase_look
+enemy.states.chase = {
+  on_enter = function(me)
+    me:play("walk")
+    me:walk_toward("player", 60)
+  end,
+  each_frame = function(me)
+    if me:distance("player") &lt; 120 and me:time_in_state() &gt; 1.5 then
+      return "spit"
+    end
+    if me:distance("player") &gt; 260 then
+      return "patrol"
+    end
+  end,
+}
 
-state chase_look:
-    if distance(player) &lt; 120 and time_in_state &gt; 1.5:
-        goto spit
-    if distance(player) &gt; 260:
-        goto patrol
-
-state spit:
-    move stop
-    face player
-    attack 2          # the attack frame, with its touch box on
-    wait 0.3
-    shoot "fireball" speed 2.5
-    wait 0.9
-    goto chase</pre>
+enemy.states.spit = function(me)
+  me:stop()
+  me:face("player")
+  me:attack("animation_2")              -- the attack frame, with its touch box on
+  me:wait(0.3)
+  me:shoot("fireball", {speed = 150})
+  me:wait(0.9)
+  return "chase"
+end</pre>
   <ul>
-    <li>A state runs from its top every frame until a <code>goto</code> or a <code>wait</code>. <code>move</code> stays
-      until changed, so <i>patrol</i> and <i>chase</i> set it once and hand over to a state that only watches the
-      distance.</li>
-    <li>On an own-module enemy, <code>anim N</code> starts the animation over each time it runs: said every frame, the
-      walk would stay on its first picture. Say it once when entering a state.</li>
-    <li><code>time_in_state</code> counts from entering <i>chase_look</i>, so it walks at least 1.5 s between spits.
+    <li>A state runs from its top in every frame until a <code>return</code> or a <code>me:wait</code>. A walking order stays
+      until the next one, so <i>patrol</i> and <i>chase</i> give it once, in <code>on_enter</code>, and then only watch the distance.</li>
+    <li><code>me:play</code> starts the animation over each time it runs: in every frame, the walk would stay on its first
+      picture. That is why it stands in <code>on_enter</code>.</li>
+    <li><code>me:time_in_state()</code> counts from the end of <code>on_enter</code>, so it walks at least 1.5 s between spits.
       The fireball is Origins' own shot, in its own look.</li>
+    <li>New to scripts? The AI page's <b class="ui">Guide</b> begins with an enemy that does nothing and goes on in small steps.</li>
   </ul>
   <ol start="10">
-    <li>The <b>preview</b> under the script plays it for 10 s in a test room. Set <b>Character</b>, <b>Layout</b>,
+    <li>The <b>preview</b> beside the script (below it in a narrow window) plays it for 10 s in a test room. Set <b>Character</b>, <b>Layout</b>,
       <b>Distance</b> and <b>Facing</b> below it; <b class="ui">Run again</b> replays it. The Wickwalker patrols, walks up
       to the player, rears back and spits, and "hit" shows when its touch hurts.</li>
   </ol>
   <img class="shot" src="10_ai_preview_sequence.png" alt="The AI preview: patrol, chase, spit, hit">
   <ol start="11">
-    <li><b class="ui">Save</b>, then <b class="ui">Build modules</b>: about 40 s for both recomps (42 s here). The line
-      under the buttons then says "Modules built for: Dojutsu's Harmony of Despair, Wrexxial's HarmonyRecomp."
-      Changing the AI later needs no new build.</li>
+    <li><b class="ui">Save</b>. That is all: nothing has to be built, also not when you change the AI later.</li>
   </ol>
 
   <h3>Putting it in a level</h3>
@@ -149,8 +160,7 @@ state spit:
       <b class="ui">Add</b>. Close the dialog.</li>
     <li>Under <b>Your enemies</b> at the top of the catalog, click <b>Wickwalker (example)</b> and click the map: it
       lands on the floor. Each difficulty has its own enemies: switch <b>Normal</b> to <b>Hard</b> and place it again.</li>
-    <li><b class="ui">Save</b>. The level check reminds you that players need the HoD proxy and Origins, and which
-      packages the level can go into. <b class="ui">Play</b> tries it in the game.</li>
+    <li><b class="ui">Save</b>. The level check reminds you that players need Origins. <b class="ui">Play</b> tries it in the game.</li>
   </ol>
   <img class="shot" src="16_wickwalker_placed.png" alt="The Wickwalker placed in the level, with its inspector">
   <p>A level keeps its own copy of a library enemy. After changing it in the Enemy Maker, open
@@ -165,9 +175,9 @@ state spit:
     <tr><td>Wrong colours after an upload</td><td>Expected: set the colours in the swatches.</td></tr>
     <tr><td>Part of the art is missing or cut off</td><td>It is outside a frame's rectangle: compare with the base's page.</td></tr>
     <tr><td>It floats above the floor</td><td>Draw the feet on the frame's bottom row.</td></tr>
-    <tr><td>It falls through floors with "Only my AI"</td><td>Start the AI with <code>walls on</code> and <code>gravity on</code> (R. Fish Man, Fish Head, bats, ghosts…).</td></tr>
-    <tr><td>The walk is stuck on one picture</td><td>Say <code>anim</code> once on entering a state, not every frame.</td></tr>
-    <tr><td>"No module built yet"</td><td>Press <b class="ui">Build modules</b> (Wrexxial: set up clone building first).</td></tr>
+    <tr><td>It falls through floors with "Only my AI"</td><td>Start the AI with <code>me:walls(true)</code> and <code>me:gravity(true)</code> (R. Fish Man, Fish Head, bats, ghosts…).</td></tr>
+    <tr><td>The walk is stuck on one picture</td><td>Call <code>me:play</code> once, in <code>on_enter</code>, not every frame.</td></tr>
+    <tr><td>"No module built yet"</td><td>The script has a loop without a pause: add a <code>me:wait</code> to it.</td></tr>
     <tr><td>The level still has the old version</td><td><b class="ui">Update from library</b> in Custom enemies.</td></tr>
   </table>
 </section>

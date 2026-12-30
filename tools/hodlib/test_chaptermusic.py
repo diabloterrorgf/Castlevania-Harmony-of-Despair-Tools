@@ -61,24 +61,25 @@ try:
 
     # ---- format, order, filtering
     check(cm.save(r, {50: {"boss": "BGM_B"}, 33: {"stage": "BGM_3_1"}, 100: {"stage": "X"}, 32: {"stage": "Y"}}) is True, "save writes")
-    want = '{"format":1,"chapters":{"33":{"stage":"BGM_3_1","boss":"","extra":""},"50":{"stage":"","boss":"BGM_B","extra":""}}}'
-    check(raw(r) == want, "compact, chapters sorted, all three slot keys, 33-99 only: %s" % raw(r))
+    want = '{"format":1,"chapters":{"33":{"stage":"BGM_3_1","boss":"","extra":""},"50":{"stage":"","boss":"BGM_B","extra":""},"100":{"stage":"X","boss":"","extra":""}}}'
+    check(raw(r) == want, "compact, chapters sorted, all three slot keys, 33 and up only: %s" % raw(r))
     check(json.loads(raw(r))["format"] == 1 and "\\" not in raw(r), "valid JSON, no backslash")
     check(files(r) == ["music.json"], "no temp file left: %s" % files(r))
-    check(cm.load(r) == {33: {"stage": "BGM_3_1", "boss": "", "extra": ""}, 50: {"stage": "", "boss": "BGM_B", "extra": ""}},
+    check(cm.load(r) == {33: {"stage": "BGM_3_1", "boss": "", "extra": ""}, 50: {"stage": "", "boss": "BGM_B", "extra": ""},
+                         100: {"stage": "X", "boss": "", "extra": ""}},
           "load reads it back (int chapters)")
     check(raises(cm.save, r, {40: {"stage": "bad name"}}) and cm.load(r)[33]["stage"] == "BGM_3_1", "a bad cue name in save is refused, file kept")
 
     # ---- set_pick
     check(cm.set_pick(r, 33, {"boss": "BGM_X"}) == {"stage": "BGM_3_1", "boss": "BGM_X", "extra": ""}, "set_pick keeps the other slots")
     check(cm.set_pick(r, 60, {"extra": "BGM_E"})["extra"] == "BGM_E" and 60 in cm.load(r), "set_pick adds a chapter")
-    check(raises(cm.set_pick, r, 32, {"stage": "A"}) and raises(cm.set_pick, r, 100, {"stage": "A"}), "set_pick: 33-99 only")
+    check(raises(cm.set_pick, r, 32, {"stage": "A"}) and raises(cm.set_pick, r, cm.LAST + 1, {"stage": "A"}), "set_pick: 33 and up only")
     check(raises(cm.set_pick, r, 33, {"stage": "a b"}) and raises(cm.set_pick, r, 33, {"other": "A"}), "set_pick: bad cue and bad slot refused")
     cm.set_pick(r, 60, {"extra": ""})
     check(60 not in cm.load(r), "an all-empty chapter is dropped")
 
     # ---- prune
-    check(cm.prune(r, [33, 70]) == [50], "prune returns the chapters dropped")
+    check(cm.prune(r, [33, 70]) == [50, 100], "prune returns the chapters dropped")
     check(list(cm.load(r)) == [33], "prune keeps installed chapters only")
     check(cm.prune(r, [33]) == [], "prune with nothing to drop")
     cm.prune(r, [])

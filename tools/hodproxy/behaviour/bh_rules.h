@@ -22,19 +22,37 @@
 // (rules_flush, v0.9). Plain C (no Lua, no game call); the authoring copies are touched only under the mod's lock.
 #pragma once
 #include <new>
+#include <vector>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <cmath>
 #include "bh_snapshot.h"
+#include "bh_livemap.h"
+#include "bh_stable.h"
 #include "bh_clock.h"
 #include "bh_objects.h"
 #include "bh_ability.h"
 
 namespace bh {
 
-static const int kMaxClaims = 64, kMaxDamageRules = 64, kMaxAttackRules = 64, kMaxModifiers = 64;
-static const int kMaxBodyOverrides = 16, kMaxBodyMap = 32, kMaxRows = 64, kMaxBodyTint = 8;
+#ifdef HOD_FORK_HOST   // (OpenHoD: any number of each in one mod: the tables grow, their memory counts in its 16 MB)
+static const int kMaxClaims = INT32_MAX, kMaxRows = INT32_MAX;
+static const int kMaxDamageRules = INT32_MAX, kMaxAttackRules = INT32_MAX, kMaxModifiers = INT32_MAX;
+static const int kMaxBodyOverrides = INT32_MAX;
+#else
+static const int kMaxClaims = 64, kMaxRows = 64;
+static const int kMaxDamageRules = 64, kMaxAttackRules = 64, kMaxModifiers = 64;
+static const int kMaxBodyOverrides = 16;
+#endif
+#ifdef HOD_FORK_HOST
+static const int kMaxBodyMap = 65536, kMaxBodyTint = INT32_MAX;   // (one entry for each frame number there is; any number of colours)
+#else
+static const int kMaxBodyMap = 32, kMaxBodyTint = 8;
+#endif
+static const int kFreeBodyWords = 16 * (2 * 32 + 8);   // (the older proxy's most: not counted, as kFreeBodies)
+static const int kFreeRules = 64, kFreeBodies = 16;   // (so many of a table don't count in the mod's 16 MB: mem_list_bytes)
+static const int kRulesPurgeAt = 64;   // (a table this long first drops its expired rules: rules_make_room)
 
 enum RuleTable : uint8_t { RT_CLAIM = 0, RT_DAMAGE, RT_ATTACK, RT_MODIFIER, RT_BODY, RT_COUNT };
 enum ClaimResult : uint8_t { CR_NATIVE = 0, CR_HANDLED = 1, CR_REFUSE = 2 };   // (bh_api.h's CastAnswer values)
@@ -65,44 +83,41 @@ static double rule_round(double v, uint8_t mode) {
   }
 }
 
-// When a hit last took HP from a player (damage rules' after_hit_seconds, v0.47): by handle, written by the damage
-// hooks after the game applied the hit and read lock-free by ev_damage_rules. A small table (the oldest stamp gives
-// way); a racing writer costs at most one stale stamp. h is written last so a reader never pairs a new h with an old ms.
+// When a hit last took HP from a player (damage rules' after_hit_seconds, v0.47): by handle, written by the damage hooks
+// after the game applied the hit and read by ev_damage_rules. As many as were hit within the longest time a rule can ask
+// for (kHurtKeepMs): older ones, and those whose handle is gone, are dropped when the table needs room.
+// g_hurt_lk is a leaf lock; the table's memory is the bound (without it a hit isn't remembered).
 struct HurtStamp {
-  std::atomic<uint64_t> h, ms;
+  uint32_t slot, gen;   // the handle's slot (never 0) and generation: at most one live handle a slot
+  uint64_t ms;
 };
-static const int kHurtStamps = 64;
-static HurtStamp g_hurt_stamps[kHurtStamps];
+static const uint64_t kHurtKeepMs = 60000;   // (after_hit_seconds is at most 60)
+static LiveMap<HurtStamp, &HurtStamp::slot> g_hurt_stamps;
+static SRWLOCK g_hurt_lk = SRWLOCK_INIT;
+static std::atomic<int> g_hurt_any{0};   // (0: nobody was hit since the last clear)
 static void rules_note_hurt(uint64_t h, uint64_t now) {
   if (!h) return;
-  int at = -1, old = 0;
-  uint64_t oldest = UINT64_MAX;
-  for (int i = 0; i < kHurtStamps && at < 0; i++) {
-    uint64_t x = g_hurt_stamps[i].h.load(std::memory_order_acquire);
-    if (x == h) at = i;
-    else if (g_hurt_stamps[i].ms.load(std::memory_order_relaxed) < oldest)
-      oldest = g_hurt_stamps[i].ms.load(std::memory_order_relaxed), old = i;
+  AcquireSRWLockExclusive(&g_hurt_lk);
+  if (HurtStamp* s = g_hurt_stamps.put(handle_index(h), [now](const HurtStamp& e) { return e.ms + kHurtKeepMs >= now; })) {
+    s->gen = handle_gen(h), s->ms = now;
+    g_hurt_any.store(1, std::memory_order_relaxed);
   }
-  if (at >= 0) {
-    g_hurt_stamps[at].ms.store(now, std::memory_order_release);
-    return;
-  }
-  g_hurt_stamps[old].h.store(0, std::memory_order_release);
-  g_hurt_stamps[old].ms.store(now, std::memory_order_release);
-  g_hurt_stamps[old].h.store(h, std::memory_order_release);
+  ReleaseSRWLockExclusive(&g_hurt_lk);
 }
 // The PC clock (ms) of h's last hit that took HP, 0 none known
 static uint64_t rules_last_hurt(uint64_t h) {
-  if (!h) return 0;
-  for (int i = 0; i < kHurtStamps; i++)
-    if (g_hurt_stamps[i].h.load(std::memory_order_acquire) == h) {
-      uint64_t ms = g_hurt_stamps[i].ms.load(std::memory_order_acquire);
-      return g_hurt_stamps[i].h.load(std::memory_order_acquire) == h ? ms : 0;
-    }
-  return 0;
+  if (!h || !g_hurt_any.load(std::memory_order_relaxed)) return 0;
+  AcquireSRWLockShared(&g_hurt_lk);
+  const HurtStamp* s = g_hurt_stamps.find(handle_index(h));
+  const uint64_t ms = s && s->gen == handle_gen(h) ? s->ms : 0;
+  ReleaseSRWLockShared(&g_hurt_lk);
+  return ms;
 }
 static void rules_hurt_stamps_clear() {
-  for (int i = 0; i < kHurtStamps; i++) g_hurt_stamps[i].h.store(0), g_hurt_stamps[i].ms.store(0);
+  AcquireSRWLockExclusive(&g_hurt_lk);
+  g_hurt_stamps.clear();
+  g_hurt_any.store(0, std::memory_order_relaxed);
+  ReleaseSRWLockExclusive(&g_hurt_lk);
 }
 
 struct Claim {
@@ -111,7 +126,7 @@ struct Claim {
   int32_t order;
   int32_t kind, index;
   uint64_t player;     // 0: every player
-  uint8_t char1;       // character: the index + 1 of the mod's host character whose seat it reaches only (0: any; v0.47)
+  uint16_t char1;      // character: the index + 1 of the mod's host character whose seat it reaches only (0: any; v0.47)
   uint8_t result;
   uint8_t row_default; // an added row's answer while its mod is off
   bool added_row;
@@ -129,7 +144,7 @@ struct DamageRule {
   uint64_t target;     // a player handle, or one of the mod's own enemies (v0.47)
   uint32_t elements, status;   // when: any of these bits (0: every hit); both given: both
   uint8_t op;
-  uint8_t slot;        // its counter
+  int32_t slot;        // its counter
   bool stage;
   double value;
   uint32_t strip;
@@ -144,7 +159,7 @@ struct AttackRule {
   uint64_t player;
   uint32_t add;
   int32_t hits;        // swings (0: no count)
-  uint8_t slot;
+  int32_t slot;
   bool stage;
   uint64_t expires_ms;
   double scale;        // the covered swings' damage factor (1: none; v0.47: the attack answer's scale, 0-1000)
@@ -168,24 +183,23 @@ struct BodyOverride {
   int32_t palette;     // -1: the game's
   uint32_t palette_of; // FNV-1 of a resource name whose palette table a frame_map frame draws with (0: none)
   bool hide;
-  uint8_t nmap;
-  int32_t from[kMaxBodyMap], to[kMaxBodyMap];
-  uint8_t ntint;       // the body tint's colours (0: none; equipment effects 2026-12-03): 0xRRGGBB, blended in a loop
-  uint32_t tint[kMaxBodyTint];
+  int32_t words;       // where its numbers start in the table's w: nmap pairs (from, to), then the ntint colours
+  int32_t nmap;
+  int32_t ntint;       // the body tint's colours (0: none; equipment effects 2026-12-03): 0xRRGGBB, blended in a loop
   uint32_t tint_ms;    // the loop's length (ntint 2 or more)
 };
 
 // The body tint at time ms (0xRRGGBB; 0xFFFFFF none): with one colour that colour, with more a blend from each to the
 // next (the last back to the first) over tint_ms, each colour holding tint_ms / ntint of the loop
-static uint32_t body_tint_at(const BodyOverride& b, uint64_t ms) {
+static uint32_t body_tint_at(const BodyOverride& b, const uint32_t* tint, uint64_t ms) {
   if (!b.ntint) return 0xFFFFFF;
-  if (b.ntint == 1 || !b.tint_ms) return b.tint[0] & 0xFFFFFF;
-  uint64_t t = (ms % b.tint_ms) * b.ntint;   // (in units of tint_ms / ntint)
+  if (b.ntint == 1 || !b.tint_ms) return tint[0] & 0xFFFFFF;
+  uint64_t t = (ms % b.tint_ms) * (uint64_t)b.ntint;   // (in units of tint_ms / ntint)
   int i = (int)(t / b.tint_ms), j = (i + 1) % b.ntint;
   uint32_t f = (uint32_t)((t % b.tint_ms) * 256 / b.tint_ms);   // 0-255 toward colour j
   uint32_t out = 0;
   for (int sh = 0; sh <= 16; sh += 8) {
-    uint32_t a = (b.tint[i] >> sh) & 0xFF, c = (b.tint[j] >> sh) & 0xFF;
+    uint32_t a = (tint[i] >> sh) & 0xFF, c = (tint[j] >> sh) & 0xFF;
     out |= ((a * (256 - f) + c * f) >> 8) << sh;
   }
   return out;
@@ -202,22 +216,56 @@ static uint32_t body_tint_apply(uint32_t rgba, uint32_t tint) {
   return out;
 }
 
-template <class T, int N>
+// One table's entries: as many as the mod makes, so an array that doubles
+template <class T>
 struct RuleSnap {
-  int n;
-  T r[N];
+  int n = 0, cap = 0;
+  T* r = nullptr;
+  int wn = 0, wcap = 0;    // (the body overrides' frame maps and colours: of any length, so beside the entries)
+  uint32_t* w = nullptr;
+  RuleSnap() = default;
+  RuleSnap(const RuleSnap&) = delete;
+  RuleSnap& operator=(const RuleSnap&) = delete;
+  ~RuleSnap() { free(r), free(w); }
 };
-typedef RuleSnap<Claim, kMaxClaims> ClaimSnap;
-typedef RuleSnap<DamageRule, kMaxDamageRules> DamageSnap;
-typedef RuleSnap<AttackRule, kMaxAttackRules> AttackSnap;
-typedef RuleSnap<Modifier, kMaxModifiers> ModifierSnap;
-typedef RuleSnap<BodyOverride, kMaxBodyOverrides> BodySnap;
+template <class T>
+static bool snap_room(RuleSnap<T>& s, int want) {   // (false: out of memory, nothing changed)
+  if (want <= s.cap) return true;
+  int c = s.cap ? s.cap : 16;
+  while (c < want) {
+    if (c > INT32_MAX / 2) return false;
+    c *= 2;
+  }
+  T* q = static_cast<T*>(realloc(static_cast<void*>(s.r), sizeof(T) * (size_t)c));
+  if (!q) return false;
+  s.r = q, s.cap = c;
+  return true;
+}
+template <class T>
+static bool snap_words(RuleSnap<T>& s, int want) {   // (the same for w)
+  if (want <= s.wcap) return true;
+  uint32_t* q = static_cast<uint32_t*>(realloc(s.w, sizeof(uint32_t) * (size_t)want));
+  if (!q) return false;
+  s.w = q, s.wcap = want;
+  return true;
+}
+typedef RuleSnap<Claim> ClaimSnap;
+typedef RuleSnap<DamageRule> DamageSnap;
+typedef RuleSnap<AttackRule> AttackSnap;
+typedef RuleSnap<Modifier> ModifierSnap;
+typedef RuleSnap<BodyOverride> BodySnap;
 
 // A rule's counters, kept across republishes (by slot; a new rule in the slot resets them before it is published)
 struct RuleCounter {
   std::atomic<uint32_t> uses;        // damage: hits it changed; attack: swings it covered
   std::atomic<uint64_t> last_weapon; // attack: the weapon object of the last build seen
   std::atomic<uint64_t> covered;     // attack: the weapon object whose swing it covers
+  bool taken;                        // some rule has this slot (the mod's lock)
+};
+// A table's counters: hooks count in them with no lock, so they never move
+struct RuleCounters {
+  Stable<RuleCounter> c;
+  int n = 0;   // made so far
 };
 
 // Live entries of every mod per table (a hook's fast path: none, nothing to read)
@@ -230,7 +278,7 @@ struct ModRules {
   ModifierSnap mods;
   BodySnap body;
   uint32_t next_id;
-  uint64_t slots_damage, slots_attack;   // counter slots in use (bits)
+  int purge_at[RT_COUNT];   // the length at which a table drops its expired rules next (rules_make_room)
   int live[RT_COUNT];       // counted in g_rules_live
   uint8_t dirty;            // tables whose publish failed (out of memory): retried at the drain points
   SnapTable<ClaimSnap> t_claims;
@@ -238,28 +286,22 @@ struct ModRules {
   SnapTable<AttackSnap> t_attack;
   SnapTable<ModifierSnap> t_mods;
   SnapTable<BodySnap> t_body;
-  RuleCounter ctr_damage[kMaxDamageRules], ctr_attack[kMaxAttackRules];
+  RuleCounters ctr_damage, ctr_attack;
   bool wants_body;          // the mod may override the body (the draw hooks are installed only for such mods)
   std::atomic<bool> needs_flush;   // a publish is pending or failed: the next drain point retries (rules_flush)
 };
 
 static void rules_init(ModRules& r) {
-  r.claims.n = r.damage.n = r.attack.n = r.mods.n = r.body.n = 0;
+  r.claims.n = r.damage.n = r.attack.n = r.mods.n = r.body.n = r.body.wn = 0;
   r.next_id = 1;
-  r.slots_damage = r.slots_attack = 0;
-  for (int i = 0; i < RT_COUNT; i++) r.live[i] = 0;
+  for (int i = 0; i < RT_COUNT; i++) r.live[i] = 0, r.purge_at[i] = kRulesPurgeAt;
   r.dirty = 0;
   snap_init<ClaimSnap>(r.t_claims, nullptr);
   snap_init<DamageSnap>(r.t_damage, nullptr);
   snap_init<AttackSnap>(r.t_attack, nullptr);
   snap_init<ModifierSnap>(r.t_mods, nullptr);
   snap_init<BodySnap>(r.t_body, nullptr);
-  for (int i = 0; i < kMaxDamageRules; i++) r.ctr_damage[i].uses.store(0);
-  for (int i = 0; i < kMaxAttackRules; i++) {
-    r.ctr_attack[i].uses.store(0);
-    r.ctr_attack[i].last_weapon.store(0);
-    r.ctr_attack[i].covered.store(0);
-  }
+  r.ctr_damage.n = r.ctr_attack.n = 0;   // (rules_slot clears a counter when a rule takes it)
   r.wants_body = false;
   r.needs_flush.store(false);
 }
@@ -270,8 +312,11 @@ template <class S>
 static bool rules_pub(SnapTable<S>& t, const S& src) {
   S* s = new (std::nothrow) S;
   if (!s) return false;
+  if (!snap_room(*s, src.n) || !snap_words(*s, src.wn)) return delete s, false;
+  s->wn = src.wn;
+  if (src.wn) memcpy(s->w, src.w, sizeof(uint32_t) * (size_t)src.wn);
   s->n = src.n;
-  if (src.n) memcpy(s->r, src.r, sizeof(src.r[0]) * (size_t)src.n);
+  if (src.n) memcpy(static_cast<void*>(s->r), src.r, sizeof(src.r[0]) * (size_t)src.n);
   return snap_publish(t, s);   // (false: pending, the retired one is still read; rules_flush sends it at a drain point)
 }
 
@@ -321,11 +366,11 @@ static int rules_drop_stage(S& s) {
   s.n = k;
   return gone;
 }
+// The counters after rules went: only the ones left keep theirs
 template <class S>
-static uint64_t rules_slots_of(const S& s) {
-  uint64_t u = 0;
-  for (int i = 0; i < s.n; i++) u |= 1ull << s.r[i].slot;
-  return u;
+static void rules_slots_sync(RuleCounters& c, const S& s) {
+  for (int i = 0; i < c.n; i++) c.c[i].taken = false;
+  for (int i = 0; i < s.n; i++) c.c[s.r[i].slot].taken = true;
 }
 
 // The stage clear: stage claims and rules go, load claims changed since return to their load answer, body overrides
@@ -349,16 +394,17 @@ static void rules_stage_clear(ModRules& r) {
   r.claims.n = k;
   if (c) rules_publish(r, RT_CLAIM);
   if (rules_drop_stage(r.damage)) {
-    r.slots_damage = rules_slots_of(r.damage);
+    rules_slots_sync(r.ctr_damage, r.damage);
     rules_publish(r, RT_DAMAGE);
   }
   if (rules_drop_stage(r.attack)) {
-    r.slots_attack = rules_slots_of(r.attack);
+    rules_slots_sync(r.ctr_attack, r.attack);
     rules_publish(r, RT_ATTACK);
   }
   if (rules_drop_stage(r.mods)) rules_publish(r, RT_MODIFIER);
+  for (int& at : r.purge_at) at = kRulesPurgeAt;
   if (r.body.n) {
-    r.body.n = 0;
+    r.body.n = r.body.wn = 0;
     rules_publish(r, RT_BODY);
   }
 }
@@ -380,8 +426,9 @@ static int rules_undo(ModRules& r) {
     r.claims.r[k++] = c;
   }
   r.claims.n = k;
-  r.damage.n = r.attack.n = r.mods.n = r.body.n = 0;
-  r.slots_damage = r.slots_attack = 0;
+  r.damage.n = r.attack.n = r.mods.n = r.body.n = r.body.wn = 0;
+  rules_slots_sync(r.ctr_damage, r.damage);
+  rules_slots_sync(r.ctr_attack, r.attack);
   for (int t = 0; t < RT_COUNT; t++) rules_publish(r, (RuleTable)t);
   return gone;
 }
@@ -397,28 +444,48 @@ static void rules_free_table(SnapTable<S>& t) {
   t.retired = nullptr;
   ReleaseSRWLockExclusive(&t.wlk);
 }
+template <class T>
+static void rules_free_copy(RuleSnap<T>& s) {
+  free(s.r);
+  s.r = nullptr, s.n = s.cap = 0;
+  free(s.w);
+  s.w = nullptr, s.wn = s.wcap = 0;
+}
 static void rules_free(ModRules& r) {
   for (int t = 0; t < RT_COUNT; t++) {
     g_rules_live[t].fetch_sub(r.live[t]);
     r.live[t] = 0;
   }
-  r.claims.n = r.damage.n = r.attack.n = r.mods.n = r.body.n = 0;
+  rules_free_copy(r.claims);
+  rules_free_copy(r.damage);
+  rules_free_copy(r.attack);
+  rules_free_copy(r.mods);
+  rules_free_copy(r.body);
   rules_free_table(r.t_claims);
   rules_free_table(r.t_damage);
   rules_free_table(r.t_attack);
   rules_free_table(r.t_mods);
   rules_free_table(r.t_body);
+  r.ctr_damage.c.reset(), r.ctr_attack.c.reset();
+  r.ctr_damage.n = r.ctr_attack.n = 0;
 }
 
-// A free counter slot (bits: those in use), or -1
-static int rules_slot(uint64_t used, int n) {
-  for (int i = 0; i < n; i++)
-    if (!(used & (1ull << i))) return i;
-  return -1;
+// A free counter, its counts at 0 (taken once the caller sets it), or -1 when out of memory
+static int rules_slot(RuleCounters& c) {
+  int i = 0;
+  while (i < c.n && c.c[i].taken) i++;
+  RuleCounter* k = c.c.at((size_t)i);
+  if (!k) return -1;
+  k->taken = false;
+  k->uses.store(0);
+  k->last_weapon.store(0);
+  k->covered.store(0);
+  if (i == c.n) c.n++;
+  return i;
 }
 
-template <class T, int N>
-static int rules_find(const RuleSnap<T, N>& s, uint32_t id) {
+template <class S>
+static int rules_find(const S& s, uint32_t id) {
   for (int i = 0; i < s.n; i++)
     if (s.r[i].id == id) return i;
   return -1;
@@ -439,12 +506,11 @@ struct RowReg {
   int32_t kind, index;
   uint16_t mod;
 };
-static RowReg g_rows[kMaxRows * 8];
-static int g_nrows;
+static std::vector<RowReg> g_rows;
 // The mod (load index) that added row (kind, index), or -1
 static int rules_row_owner(int32_t kind, int32_t index) {
-  for (int i = 0; i < g_nrows; i++)
-    if (g_rows[i].kind == kind && g_rows[i].index == index) return g_rows[i].mod;
+  for (const RowReg& r : g_rows)
+    if (r.kind == kind && r.index == index) return r.mod;
   return -1;
 }
 
@@ -455,32 +521,38 @@ struct ItemRowReg {
   int32_t type, index;
   uint16_t mod;
 };
-static ItemRowReg g_item_rows[kMaxRows * 8];
-static int g_nitem_rows;
+static std::vector<ItemRowReg> g_item_rows;
 // Whether the item hooks are installed at boot (features.h): a mod has item rows, or its Lua / WASM names item_use or
 // pickup (a plain search, as the strike hooks)
 static std::atomic<bool> g_wants_items{false};
 static int item_row_owner(int32_t type, int32_t index) {
-  for (int i = 0; i < g_nitem_rows; i++)
-    if (g_item_rows[i].type == type && g_item_rows[i].index == index) return g_item_rows[i].mod;
+  for (const ItemRowReg& r : g_item_rows)
+    if (r.type == type && r.index == index) return r.mod;
   return -1;
 }
 static bool item_row_add(uint16_t mod, int32_t type, int32_t index) {
-  if (g_nitem_rows >= (int)(sizeof g_item_rows / sizeof g_item_rows[0])) return false;
-  g_item_rows[g_nitem_rows++] = {type, index, mod};
+  try {
+    g_item_rows.push_back({type, index, mod});
+  } catch (...) {   // (no memory)
+    return false;
+  }
   return true;
 }
 
-// An added row of mod m pre-claimed at load (before its scripts): false when the table is full
+// An added row of mod m pre-claimed at load (before its scripts): false when the mod's claims are full
 static bool rules_add_row(ModRules& r, uint16_t mod, int32_t kind, int32_t index, bool native) {
-  if (r.claims.n >= kMaxClaims || g_nrows >= (int)(sizeof g_rows / sizeof g_rows[0])) return false;
+  if (r.claims.n >= kMaxClaims || !snap_room(r.claims, r.claims.n + 1)) return false;
+  try {
+    g_rows.push_back({kind, index, mod});
+  } catch (...) {   // (no memory)
+    return false;
+  }
   Claim c = {};
   c.id = r.next_id++;
   c.kind = kind, c.index = index;
   c.result = c.row_default = c.load_result = native ? CR_NATIVE : CR_REFUSE;
   c.added_row = c.at_load = true;
   r.claims.r[r.claims.n++] = c;
-  g_rows[g_nrows++] = {kind, index, mod};
   rules_publish(r, RT_CLAIM);
   return true;
 }

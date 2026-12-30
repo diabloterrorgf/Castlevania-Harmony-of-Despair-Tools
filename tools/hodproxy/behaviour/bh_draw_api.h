@@ -6,7 +6,7 @@
 //   hod.sprite(path [, {names = {...}}]) -> sprite: a sprite file the game loads by its game path ("data/....opd",
 //     lower-case letters, digits, _ - . /; ≤95 bytes), e.g. one the Mod Loader serves. Only while the mod loads
 //     (64 per mod, 255 in all; two mods asking for the same file share it; each is
-//     loaded only while the game's file table keeps 128 records free: bh_art.h kArtFileReserve). names: the resource names the game's
+//     loaded only while the game's file table keeps 128 records free: bh_art.h kArtFileReserve; OpenHoD's grows). names: the resource names the game's
 //     sprite lookup may know it by (1-4, ≤31 bytes each); default the file's stem, its upper case, the stem + ".opd"
 //     and the stem without "p_" (glyphs.h's order). Whether the file is there is decided at boot (the owner-draw
 //     hook's check: one log line); a missing file draws nothing, its sprite_ready stays false.
@@ -18,7 +18,7 @@
 //     frame at world (x, y) (pixels; the player's own position is p.x / p.y); relative "after_body" (default; "world"
 //     is the same here) or "before_body"; blend "alpha" (default) or "add"; scale_x / scale_y 1/64..64 (the body's
 //     own scale is p.scale_x / p.scale_y); angle in radians; opacity 0..1; flip mirrors it; tint 0xRRGGBB. false when
-//     the list is full (512 draws a frame) or no buffer was free this frame (a dropped frame, v0.9).
+//     the list is full (512 draws a frame; OpenHoD: only when the game's memory runs low) or no buffer was free this frame (a dropped frame, v0.9).
 //   hod.draw_quads{source = {sprite, frame} or {texture = id} (v0.52, bh_texture.h), verts = {{x, y, u, v,
 //     color}, ...} [, blend, relative]} -> bool: quads of
 //     that frame's texture, 4 vertices each (top-left, top-right, bottom-right, bottom-left), x/y world pixels, u/v
@@ -62,16 +62,26 @@
 #pragma once
 // (included by bh_api.h inside namespace bh)
 
-// (0.10.0: 32 -> 255 in all, 16 -> 64 per mod, the M-308 Gunner author's notes. Since then no table of
+// (0.10.0: 32 -> 255 in all, 16 -> 64 per mod, the M-308 Gunner author's notes. T-recomp-fork-sprite-table: no table of
 // fixed size. The engine's table grows in blocks of kSpriteBlock that never move (readers index it without a lock while
 // a load adds to it), up to kMaxSprites, past what any game's file table can load (2048 records stock, 8192 with the
-// file table raise; each sprite takes at least one, bh_art.h guards it); a mod's ids are a list that
+// file table raise, no count on OpenHoD but one texture each, about 24,000; each sprite takes at least one, bh_art.h guards it); a mod's ids are a list that
 // grows too, up to kMaxModSprites, the values below the body sprites' kBodySpriteId.)
 static const int kSpriteBlockBits = 8, kSpriteBlock = 1 << kSpriteBlockBits, kSpriteBlocks = 256;
-static const int kMaxSprites = kSpriteBlock * kSpriteBlocks, kMaxSpriteFrames = 256;
+static const int kMaxSprites = kSpriteBlock * kSpriteBlocks;
+#ifdef HOD_FORK_HOST   // (a frame's number has 16 bits; the rectangles' memory follows the frames that were drawn)
+static const int kMaxSpriteFrames = 65536, kBodyRectFrames = 65536;
+#else
+static const int kMaxSpriteFrames = 256, kBodyRectFrames = 1024;
+#endif
+// A frame's learned rectangle. set: the count (BodyRects::set) it was learned under + 1; 0 not known
+struct FrameRect {
+  float v[4];
+  uint32_t set;
+};
 static const int kDrawCost = 16;   // instructions per draw (quads: + 2 per vertex)
 // Body sprites (G1): the mods' value kBodySpriteId + owner slot (owner_of_number); the engine index kBodyAsset + it
-static const int kBodySpriteId = 1000, kBodyAsset = kMaxSprites, kBodyRectFrames = 1024;
+static const int kBodySpriteId = 1000, kBodyAsset = kMaxSprites;
 static const int kMaxModSprites = kBodySpriteId - 1;
 static const int kMaxDrawList = 6;   // the highest render list a draw may ask for (7-10: the sprite draw flips them)
 static inline bool sprite_is_body(int g) { return g >= kBodyAsset && g < kBodyAsset + kDrawOwners; }
@@ -88,8 +98,8 @@ static std::atomic<bool> g_body_live[kDrawOwners];
 struct BodyRects {
   SRWLOCK lk;
   uint32_t res;
-  uint8_t known[kBodyRectFrames / 8];
-  float rect[kBodyRectFrames][4];
+  uint32_t set;   // grows when the table starts again
+  Stable<FrameRect> rect;
 };
 static BodyRects g_body_rects[kDrawOwners];   // (zero-initialised: SRWLOCK_INIT is all zeros)
 static void body_learn(int number, uint32_t res, uint32_t frame, float x, float y, float w, float h) {
@@ -98,19 +108,17 @@ static void body_learn(int number, uint32_t res, uint32_t frame, float x, float 
     return;
   BodyRects& t = g_body_rects[number];
   AcquireSRWLockExclusive(&t.lk);
-  if (t.res != res) memset(t.known, 0, sizeof t.known), t.res = res;
-  if (!(t.known[frame / 8] & (1u << (frame % 8)))) {
-    t.rect[frame][0] = x, t.rect[frame][1] = y, t.rect[frame][2] = w, t.rect[frame][3] = h;
-    t.known[frame / 8] |= (uint8_t)(1u << (frame % 8));
-  }
+  if (t.res != res) t.set++, t.res = res;
+  if (FrameRect* f = t.rect.at(frame); f && f->set != t.set + 1) *f = {{x, y, w, h}, t.set + 1};   // (no memory: not known)
   ReleaseSRWLockExclusive(&t.lk);
 }
 static bool body_rect(int number, int64_t frame, float out[4]) {
   if (number < 0 || number >= kDrawOwners || frame < 0 || frame >= kBodyRectFrames) return false;
   BodyRects& t = g_body_rects[number];
   AcquireSRWLockShared(&t.lk);
-  bool ok = (t.known[frame / 8] & (1u << (frame % 8))) != 0;
-  if (ok) memcpy(out, t.rect[frame], sizeof(float) * 4);
+  const FrameRect* f = t.rect.get((size_t)frame);
+  const bool ok = f && f->set == t.set + 1;
+  if (ok) memcpy(out, f->v, sizeof f->v);
   ReleaseSRWLockShared(&t.lk);
   return ok;
 }
@@ -119,7 +127,7 @@ static void body_art_clear() {
   for (int i = 0; i < kDrawOwners; i++) {
     g_body_live[i].store(false);
     AcquireSRWLockExclusive(&g_body_rects[i].lk);
-    memset(g_body_rects[i].known, 0, sizeof g_body_rects[i].known);
+    g_body_rects[i].set++;
     g_body_rects[i].res = 0;
     ReleaseSRWLockExclusive(&g_body_rects[i].lk);
   }
@@ -133,8 +141,7 @@ struct SpriteAsset {
   std::atomic<uint32_t> frames;    // the file's frame count (state 1)
   std::atomic<bool> ready;         // loaded for this stage (the proxy's keep)
   SRWLOCK lk;                      // the learned rectangles
-  uint8_t known[kMaxSpriteFrames / 8];
-  float rect[kMaxSpriteFrames][4];
+  Stable<FrameRect> rect;
 };
 // The table's blocks (made as it grows, never moved or freed) and its size; sprite_at(i) for i < g_nsprites
 static std::atomic<SpriteAsset*> g_sprite_blocks[kSpriteBlocks];
@@ -207,7 +214,7 @@ static int sprite_add(Mod& m, const char* path, size_t n, const char (*names)[32
     a.frames.store(0);
     a.ready.store(false);
     InitializeSRWLock(&a.lk);
-    memset(a.known, 0, sizeof a.known);
+    a.rect.reset();
     g = ng;
     g_nsprites.store(ng + 1, std::memory_order_release);
   }
@@ -238,18 +245,17 @@ static void sprite_learn(int i, uint32_t frame, float x, float y, float w, float
       !std::isfinite(w) || !std::isfinite(h) || !(w >= 0) || !(h >= 0))
     return;
   SpriteAsset& a = sprite_at(i);
-  if (a.known[frame / 8] & (1u << (frame % 8))) return;   // (an unlocked peek: learned once; a race just writes twice)
   AcquireSRWLockExclusive(&a.lk);
-  a.rect[frame][0] = x, a.rect[frame][1] = y, a.rect[frame][2] = w, a.rect[frame][3] = h;
-  a.known[frame / 8] |= (uint8_t)(1u << (frame % 8));
+  if (FrameRect* f = a.rect.at(frame); f && !f->set) *f = {{x, y, w, h}, 1};   // (learned once; no memory: not known)
   ReleaseSRWLockExclusive(&a.lk);
 }
 static bool sprite_rect(int i, int64_t frame, float out[4]) {
   if (i < 0 || i >= g_nsprites.load() || frame < 0 || frame >= kMaxSpriteFrames) return false;
   SpriteAsset& a = sprite_at(i);
   AcquireSRWLockShared(&a.lk);
-  bool ok = (a.known[frame / 8] & (1u << (frame % 8))) != 0;
-  if (ok) memcpy(out, a.rect[frame], sizeof(float) * 4);
+  const FrameRect* f = a.rect.get((size_t)frame);
+  const bool ok = f && f->set;
+  if (ok) memcpy(out, f->v, sizeof f->v);
   ReleaseSRWLockShared(&a.lk);
   return ok;
 }
@@ -274,9 +280,14 @@ static DrawList* draw_list_here(Mod& m) {
 // Phase 2 of a draw: queued into this player's list (false: full, or no buffer free this frame)
 static bool draw_queue(Mod& m, DrawList* d, const DrawCmd& c, const QuadVert* v = nullptr, uint32_t nv = 0) {
   DrawBuf* b = drawlist_back(*d, g_frame_no.load(std::memory_order_relaxed));
+  if (b && drawbuf_pictures(b) >= d->room.load(std::memory_order_relaxed)) {   // (the last pass ran out of the game's memory there)
+    mod_limit(m, LIM_DRAWS, kDrawsLow);
+    return false;
+  }
   bool ok = v ? drawlist_add_quads(b, c, v, nv) : drawlist_add(b, c);
   if (!ok) {
-    if (b) mod_limit(m, LIM_DRAWS, "draws: a player's list is full this frame (512 draws, 2048 quad corners): later draws refused");
+    if (b) mod_limit(m, LIM_DRAWS, kMaxDraws == INT32_MAX ? "draws: no memory for more this frame: later draws refused"
+                                                          : "draws: a player's list is full this frame (512 draws, 2048 quad corners): later draws refused");
     else mod_limit(m, LIM_DRAW_FRAME, "draws: no free buffer this frame (the frame's draws dropped; the renderer was behind)");
   }
   return ok;
@@ -382,11 +393,11 @@ static int api_frame_rect(lua_State* L) {
 }
 
 // The body sprite value of player handle h: kBodySpriteId + its owner slot (owner_of_number of its player number; 0:
-// stale, unreadable, or a number with no slot)
+// stale, unreadable, or no slot)
 static int64_t body_sprite_id(uint64_t h) {
   uint32_t g = player_guest(h);
   double n = -1;
-  if (!g || !game_field(g, PF_NUMBER, &n) || !(n >= 0 && n < 64)) return 0;
+  if (!g || !game_field(g, PF_NUMBER, &n) || !(n >= 0 && n <= INT32_MAX)) return 0;
   int o = owner_of_number((int32_t)n);
   return o >= 0 && o < kDrawOwners ? kBodySpriteId + o : 0;
 }
@@ -542,6 +553,7 @@ static int api_draw_quads(lua_State* L) {
   lua_Integer n = luaL_len(L, -1);
   if (n < 4 || n % 4 || n > (lua_Integer)kMaxQuadVerts)
     return luaL_error(L, "%s: verts must hold 4, 8, ... vertices (at most %d)", fn, (int)kMaxQuadVerts);
+  lm_charge(L, kDrawCost + 2 * (size_t)n);   // (before the walk over them)
   QuadVert* v = (QuadVert*)lua_newuserdatauv(L, sizeof(QuadVert) * (size_t)n, 0);   // (freed by the collector)
   int vt = lua_gettop(L) - 1;
   for (lua_Integer i = 1; i <= n; i++) {
@@ -565,7 +577,6 @@ static int api_draw_quads(lua_State* L) {
     v[i - 1] = {(float)e[0], (float)e[1], (float)e[2], (float)e[3], col};
   }
   DrawList* d = lua_draw_list(L, fn);
-  lm_charge(L, kDrawCost + 2 * (size_t)n);
   bh_engine_enter(L);
   bool ok = draw_queue(*lm_of(L)->mod, d, c, v, (uint32_t)n);
   bh_engine_leave(L);
@@ -580,7 +591,7 @@ static int api_draw_quads(lua_State* L) {
 //   flags: bit 0 additive, bit 1 flipped, bit 2 before the body, bit 3 screen space (v0.66), bit 4 snap (v0.67); tint
 //   0xRRGGBB
 // draw_quads(id, frame, verts ptr, i32 count, i32 flags) -> i32: count vertices of 20 bytes (f32 x, y, u, v; u32 color
-//   0xAARRGGBB), a multiple of 4, ≤2048; flags: bit 0 additive, bit 2 before the body, bit 3 screen space (v0.66)
+//   0xAARRGGBB), a multiple of 4 (the older proxy: ≤2048); flags: bit 0 additive, bit 2 before the body, bit 3 screen space (v0.66)
 // body_sprite(p) -> i32: the body sprite value of player p (0 when p is stale or can't be read; not a player: traps)
 // draw_placed(the draw's arguments, f64 depth, i32 list) / draw_quads_placed(the draw_quads' arguments, f64 depth,
 //   i32 list) -> i32: with G2's depth (NaN: the body's own) and list (-1: the body's own; else 0-6)
@@ -708,7 +719,7 @@ static const char* wd_draw_quads(IM3Runtime runtime, int32_t id, int32_t frame, 
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   int g = wd_sprite(wm, id);
   if (g < 0 || !draw_frame_ok(g, frame)) return "hod.draw_quads: not one of this mod's sprites and frames";
-  if (n < 4 || n % 4 || n > (int32_t)kMaxQuadVerts || (flags & ~13)) return "hod.draw_quads: 4, 8, ... vertices, at most 2048";
+  if (n < 4 || n % 4 || n > (int32_t)kMaxQuadVerts || (flags & ~13)) return kMaxQuadVerts == INT32_MAX ? "hod.draw_quads: 4, 8, ... vertices" : "hod.draw_quads: 4, 8, ... vertices, at most 2048";
   if (!(depth != depth || draw_finite(depth, 1e6)) || list < -1 || list > kMaxDrawList || palette < -1 || palette > 255)
     return "hod.draw_quads: a value out of range";
   DrawList* d = draw_list_here(*wm->mod);
@@ -717,7 +728,7 @@ static const char* wd_draw_quads(IM3Runtime runtime, int32_t id, int32_t frame, 
   static_assert(sizeof(QuadVert) == 20, "QuadVert is the ABI's 20 bytes");
   for (int32_t i = 0; i < n; i++) {   // (checked in the module's memory, which nothing else changes during the call)
     QuadVert q;
-    memcpy(&q, vp + 20 * i, sizeof q);
+    memcpy(&q, vp + 20 * (size_t)i, sizeof q);
     if (!draw_finite(q.x, 1e7) || !draw_finite(q.y, 1e7) || !(q.u >= 0 && q.u <= 1) || !(q.v >= 0 && q.v <= 1))
       return "hod.draw_quads: a vertex out of range (x, y finite, u and v 0..1)";
   }

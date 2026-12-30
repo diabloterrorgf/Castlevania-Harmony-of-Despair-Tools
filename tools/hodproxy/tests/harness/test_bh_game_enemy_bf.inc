@@ -112,7 +112,7 @@ static void test_enemies_bf() {
   };
   {
     GameScope scope(&g_ctx_tag, g_fake_base);
-    ev_stage_start();
+    ev_stage_enter(); ev_stage_start();
     CHECK(ev_enemy_dying(g_e[0].guest, 0) == 60 && num("dy_n") == 1, "dying: the later answer replaces the earlier");
     CHECK(ev_enemy_dying(g_e[1].guest, 1) == 0, "dying: no handler for Cerberus: the template's death at once");
     CHECK(ev_enemy_dying(g_e[2].guest, 2) == 0, "dying: answers out of range or not whole are ignored");

@@ -50,13 +50,15 @@ struct Rate {
   uint32_t frames[kPerSecond] = {};
   uint8_t n = 0, head = 0, this_frame = 0;
   uint32_t last = 0xFFFFFFFFu;
-  bool allowed(uint32_t frame) {
+  // frame: the enemy's think; at: its 60 FPS frame then (State::at60), which is the same at the game's own rate
+  bool allowed(uint32_t frame) { return allowed(frame, frame); }
+  bool allowed(uint32_t frame, uint32_t at) {
     if (frame != last) { last = frame; this_frame = 0; }
     if (this_frame >= kPerFrame) return false;
-    if (n >= kPerSecond && frame - frames[head] < uint32_t(kFps)) return false;
+    if (n >= kPerSecond && at - frames[head] < uint32_t(kFps)) return false;
     this_frame++;
-    if (n < kPerSecond) frames[n++] = frame;
-    else { frames[head] = frame; head = uint8_t((head + 1) % kPerSecond); }
+    if (n < kPerSecond) frames[n++] = at;
+    else { frames[head] = at; head = uint8_t((head + 1) % kPerSecond); }
     return true;
   }
 };
@@ -267,6 +269,17 @@ struct Program {
   }
 };
 
+// The 60 FPS frames one think counts as in every time the engines keep by frames (the AI's clock, waits, limits), from
+// what the game program says of its frame time (OpenHoD's openhod_fs_frames: exactly 1 at the frame rate setting 60). As
+// a script's clock (bh_enemyscript.h es_seconds): a quarter, half or whole number of them counts as exactly that, and a
+// long hitch as a quarter of a second at most.
+inline double frame_steps(double frames) {
+  if (frames == 1.0) return 1.0;
+  if (!(frames > 0)) return frames == 0 ? 0.0 : 1.0;   // (NaN, or below 0: a frame)
+  const double f = frames < kFps / 4 ? frames : kFps / 4, even = std::round(f * 4) / 4;
+  return even > 0 && std::fabs(f - even) < 0.02 ? even : f;
+}
+
 // One enemy's AI state.
 struct State {
   double time = 0, entered = 0, wait_until = 0;
@@ -279,8 +292,11 @@ struct State {
   // the shot caps: frames stepped, and the frames of the last kShotsPerSecond shots (a ring: shot_n used, shot_head
   // the oldest once full); kept across states, reset only by start()
   uint32_t frame = 0;
+  double frames60 = 0;   // the 60 FPS frames those thinks were worth: at60() counts a second
   uint32_t shot_frames[kShotsPerSecond] = {};
   uint8_t shot_n = 0, shot_head = 0;
+  void next_frame(double steps) { frame++, frames60 += steps; }
+  uint32_t at60() const { return uint32_t(frames60 + 1e-6); }
 };
 
 inline double be_f32(const uint8_t* p) {
@@ -305,10 +321,11 @@ inline void start(const Program& prg, State& s) {
 }
 
 // One frame. Every read is bounds-checked: a damaged program stops (s.dead) instead of reading past the blob.
-inline void step(const Program& prg, State& s, Host& h) {
+// steps: the 60 FPS frames it is worth (frame_steps)
+inline void step(const Program& prg, State& s, Host& h, double steps = 1.0) {
   if (s.dead) return;
-  s.frame++;
-  s.time += 1.0 / kFps;
+  s.next_frame(steps);
+  s.time += steps / kFps;
   h.time_in_state(s.time - s.entered);
   if (s.time < s.wait_until) return;
   const uint8_t* c = prg.code;
@@ -326,12 +343,12 @@ inline void step(const Program& prg, State& s, Host& h) {
   int shots = 0;   // (this frame's)
   auto shot_allowed = [&]() {   // the caps (kShotsPerFrame, kShotsPerSecond); true: the shot is counted
     if (shots >= kShotsPerFrame) return false;
-    if (s.shot_n >= kShotsPerSecond && s.frame - s.shot_frames[s.shot_head] < uint32_t(kFps)) return false;
+    if (s.shot_n >= kShotsPerSecond && s.at60() - s.shot_frames[s.shot_head] < uint32_t(kFps)) return false;
     shots++;
     if (s.shot_n < kShotsPerSecond) {
-      s.shot_frames[s.shot_n++] = s.frame;
+      s.shot_frames[s.shot_n++] = s.at60();
     } else {
-      s.shot_frames[s.shot_head] = s.frame;
+      s.shot_frames[s.shot_head] = s.at60();
       s.shot_head = uint8_t((s.shot_head + 1) % kShotsPerSecond);
     }
     return true;

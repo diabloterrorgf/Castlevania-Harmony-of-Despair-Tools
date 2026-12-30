@@ -161,15 +161,30 @@ def marker_cell(mx, my, w, h):
 
 
 # ------------------------------------------------------------------------------------------------- stage files
+def gimmick_px(g):
+    """(x, y) in pixels of a level JSON's gimmick: its x and y are the stage file's words, extended past 32767 px."""
+    hst = _hst()
+    px = hst.g_px if hst else int
+    return px(int(g["x"])), px(int(g["y"]))
+
+
+def _hst():
+    """hodlib.stage (the one place that knows a placement's words: x_px, y_px, g_px), or None."""
+    try:
+        sys.path.insert(0, os.path.join(hs.REPO, "tools"))
+        from hodlib import stage
+        return stage
+    except ImportError:
+        return None
+
+
 def stage_files(name, data_dir=None):
     """{enemies: [(name, x, y)], gimmicks: [(name, x, y, params hex)], marker: (x, y) or None, src} of the stage's
     own files, or None. data_dir: a folder holding data/stage (a game copy's game-data or a content package)."""
     if not name:
         return None
-    try:
-        sys.path.insert(0, os.path.join(hs.REPO, "tools"))
-        from hodlib import stage as hst
-    except ImportError:
+    hst = _hst()
+    if hst is None:
         return None
     setp = defp = None
     sdef = None
@@ -198,14 +213,17 @@ def stage_files(name, data_dir=None):
         sf = hst.SetFile.parse(open(setp, "rb").read())
     except (OSError, ValueError):
         return None
-    return dict(enemies=[(e.name, (e.x >> 1), (e.y & 0x3FFF)) for e in sf.enemies],
-                gimmicks=[(g.name, g.x, g.y, g.params.hex()) for g in sf.gimmicks],
+    return dict(enemies=[(e.name, hst.x_px(e.x), hst.y_px(e.y)) for e in sf.enemies],
+                gimmicks=[(g.name, hst.g_px(g.x), hst.g_px(g.y), g.params.hex()) for g in sf.gimmicks],
                 marker=(sdef.u28, sdef.u2c) if sdef and (sdef.u28 or sdef.u2c) else None,
                 src="%s%s" % (os.path.basename(setp), (" + " + defp) if defp else ""))
 
 
 def level_files(path):
-    """The same dict from a Level Editor level JSON (enemy x in the file is twice the game's), plus its boss rooms."""
+    """The same dict from a Level Editor level JSON (its places are the stage file's words), plus its boss rooms."""
+    hst = _hst()
+    if hst is None:
+        return None
     try:
         p = json.load(open(path, encoding="utf-8"))
     except (OSError, ValueError):
@@ -215,13 +233,14 @@ def level_files(path):
     base_of = {"@" + str(c.get("id")): str(c.get("base")) for c in p.get("custom_enemies") or [] if isinstance(c, dict)}
     for e in d.get("enemies") or []:
         try:   # (a placed custom copy "@id" counts as its base: a weak Astarte copy is still Astarte's placement)
-            ens.append((base_of.get(str(e.get("name")), str(e.get("name"))), float(e["x"]) / 2.0, float(e["y"])))
+            ens.append((base_of.get(str(e.get("name")), str(e.get("name"))),
+                        float(hst.x_px(int(e["x"]))), float(hst.y_px(int(e["y"])))))
         except (KeyError, ValueError, TypeError):
             pass
     gms = []
     for g in d.get("gimmicks") or []:
         try:
-            gms.append((str(g.get("name")), int(g["x"]), int(g["y"]), str(g.get("params") or "")))
+            gms.append((str(g.get("name")), hst.g_px(int(g["x"])), hst.g_px(int(g["y"])), str(g.get("params") or "")))
         except (KeyError, ValueError, TypeError):
             pass
     rooms = [int(p["boss_room"])] if p.get("boss_room") else []
@@ -247,10 +266,10 @@ RULE_GONE = 5                   # (frames in a row an enemy is missing before it
 DIFFICULTY = 4036              # (GameData +4036: 0 Normal, 1 Hard [MULTI_BOSS.md, SAVE_NUMBER_KEYED_FIELDS.md])
 
 
-def layer_of(mem):
-    """"normal" / "hard" from the difficulty byte, or None when unreadable."""
+def layer_of(sn):
+    """"normal" / "hard" from the difficulty (OpenHoD: game.scene; else its byte), or None when unreadable."""
     try:
-        v = mem.u8(hs.GAME_STATE + DIFFICULTY)
+        v = sn.difficulty() if hasattr(sn, "api") else sn.mem.u8(hs.GAME_STATE + DIFFICULTY)
     except Exception:
         return None
     return {0: "normal", 1: "hard"}.get(v)
@@ -271,14 +290,14 @@ def rows_of_project(project):
 
 
 def rules_of(rows, layer=None):
-    """[(kind, name, x, y)] in game px (a row's x is the stage record's, twice the game's; y without the solo/co-op
+    """[(kind, name, x, y)] in game px (a row's x and y are the stage record's words; y without the solo/co-op
     bits) of the rows that must be beaten, each spot once (a row for Normal and one for Hard at one spot are one).
     layer "normal" / "hard": the difficulty played; a row for the other one is left out (None: every row)."""
-    out, seen = [], set()
-    for r in rows or []:
+    out, seen, hst = [], set(), _hst()
+    for r in rows or [] if hst else []:
         if r.get("kind") not in RULE_KINDS or (layer and r.get("layer") and r["layer"] != layer):
             continue
-        k = (str(r["name"]).lower(), r["x"] >> 1, r["y"] & 0x3FFF)
+        k = (str(r["name"]).lower(), hst.x_px(r["x"]), hst.y_px(r["y"]))
         if k not in seen:
             seen.add(k)
             out.append((r["kind"], k[0], float(k[1]), float(k[2])))
@@ -375,8 +394,12 @@ class RuleBosses:
 
 
 def as_level_json(files):
-    """A minimal level JSON (normal.gimmicks) so hs_nav.walls_from_level / warps_from_level read stage files as-is."""
-    return {"normal": {"gimmicks": [{"name": n, "x": x, "y": y, "params": p} for n, x, y, p in files["gimmicks"]]}}
+    """A minimal level JSON (normal.gimmicks) so hs_nav.walls_from_level / warps_from_level read stage files as-is.
+    files has pixels, a level JSON the stage file's words."""
+    hst = _hst()
+    word = hst.g_word if hst else int
+    return {"normal": {"gimmicks": [{"name": n, "x": word(int(x)), "y": word(int(y)), "params": p}
+                                    for n, x, y, p in files["gimmicks"]]}}
 
 
 # ------------------------------------------------------------------------------------------------- boss area
@@ -433,17 +456,24 @@ def build(grid, name="", files=None, live=()):
                  hazards_of(grid), mroom)
 
 
+def is_boss(sn, e):
+    """Whether enemy e of a frame has the game's boss byte set (OpenHoD: stage.enemies' boss)."""
+    return e.get("boss") is True if hasattr(sn, "api") else sn.mem.u8(e["obj"] + BOSS_BYTE) == 1
+
+
 def live_bosses(sn):
     """[(name, x, y)] of live enemies with the boss byte set."""
     out = []
     for e in sn.entities():
-        if e["kind"] == "E" and sn.mem.u8(e["obj"] + BOSS_BYTE) == 1 and hs.fin(e["x"], e["y"]):
+        if e["kind"] == "E" and is_boss(sn, e) and hs.fin(e["x"], e["y"]):
             out.append((e["name"], e["x"], e["y"]))
     return out
 
 
 def stage_name(sn):
     try:
+        if hasattr(sn, "api"):   # (OpenHoD: stage.manager + stage.list)
+            return sn.stage_name()
         import hs_menu
         mg = sn.mem.u32(hs_menu.STAGE_MGR)
         i = sn.mem.u32(mg + 0x0C) if hs.is_ptr(mg) else None
@@ -463,6 +493,7 @@ class Memory:
             self.d = json.load(open(path, encoding="utf-8")) if path else {}
         except (OSError, ValueError):
             self.d = {}
+        self.read = json.dumps(self.d)   # (as it was in the file: save() writes this run's changes only)
         for k in ("stages", "enemies", "bosses"):
             self.d.setdefault(k, {})
 
@@ -490,9 +521,9 @@ class Memory:
             return False
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            tmp = self.path + ".tmp"
-            json.dump(self.d, open(tmp, "w", encoding="utf-8"), indent=1, sort_keys=True)
-            os.replace(tmp, self.path)
+            now = json.dumps(self.d)
+            hs.hs_slots.save_changes(self.path, json.loads(self.read), json.loads(now), indent=1, sort_keys=True)
+            self.read = now
             return True
         except OSError:
             return False
@@ -669,4 +700,13 @@ def selftest():
     os.remove(lv)
     ok("level JSON: its 'Stage boss' placement is a rule, its tag-only decoy is not",
        lf and lf["rules"] == [("boss", "ya_skl", 400.0, 100.0)])
+    w = _hst()
+    far = dict(name="zombi", x=w.x_word(33232, 1), y=w.y_word(33119, 0x4000))
+    with open(lv, "w", encoding="utf-8") as f:
+        json.dump(dict(normal=dict(enemies=[far], gimmicks=[dict(name="candle", x=w.g_word(33056), y=w.g_word(-32), params="")])), f)
+    lf = level_files(lv)
+    os.remove(lv)
+    ok("level JSON of a big level: places past 32767 px, a gimmick above the level",
+       lf and lf["enemies"] == [("zombi", 33232.0, 33119.0)] and lf["gimmicks"] == [("candle", 33056, -32, "")]
+       and rules_of([dict(far, kind="boss")]) == [("boss", "zombi", 33232.0, 33119.0)])
     print("hs_stage selftest: all ok")

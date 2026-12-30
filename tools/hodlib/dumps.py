@@ -196,7 +196,7 @@ def _unzstd(src, n):
     try:
         from compression import zstd
     except ImportError:
-        raise DumpError("CHD: this CHD uses zstd, which needs Python 3.14 or newer") from None
+        raise DumpError("this .chd is packed with zstd, which can't be read here: use the disc's .bin, or a .chd made with chdman's usual settings") from None
     try:
         out = zstd.ZstdDecompressor().decompress(src, max_length=n)
     except zstd.ZstdError as e:
@@ -1590,6 +1590,26 @@ def open_zip(path, kind, temp_dir=None, progress=None, cancel=None):
     except BaseException:
         _remove(tmp)
         raise
+
+
+def unpacked_rom(path, kind, folder, progress=None, cancel=None):
+    """The one ROM or disc image of this kind in a zip, copied into folder piece by piece (open_dump holds a ROM in memory) -> its path; None: the
+    file is no zip, or it is read as it is (a phone game's .jar is a zip itself, and j2me.Jar looks into a zip of them)."""
+    if kind == "j2me-jar":
+        return None
+    with open(path, "rb") as f:
+        if not f.read(4).startswith(b"PK\x03\x04"):
+            return None
+    try:
+        counts = _zip_counts(path)
+        if counts and (counts[0] > MAX_ZIP_MEMBERS or counts[1] > MAX_ZIP_DIRECTORY):
+            raise DumpError("this zip holds too many files: not a game's zip")
+        with zipfile.ZipFile(path) as zf:
+            info, _cue = _choose_member(zf, kind)
+            return _copy_member(zf, info, MAX_DISC_MEMBER if kind == "ps1-disc" else MAX_ROM_MEMBER, "the disc image" if kind == "ps1-disc" else "the ROM",
+                                folder, ".rom", progress, cancel)[0]
+    except (zipfile.BadZipFile, NotImplementedError, zlib.error, EOFError) as e:
+        raise DumpError("not a zip this reader can open (%s)" % e) from None
 
 
 def open_dump(path, kind, temp_dir=None, progress=None, cancel=None):

@@ -107,6 +107,10 @@ ok("a Hard layer of its own with the same path and placement: shared too",
    == "kinds 1\npts s1 1 1 60 30 1 80 200 140 200 200 200\npath s1 200 200 ya_skl 1\n")
 
 
+from hodlib import toolcaps   # noqa: E402
+toolcaps.tool_exe = lambda: None   # (this PC's own game does not matter here)
+
+
 def lvl(npaths, per=1):
     """A level: npaths paths, each with per linked Skeletons; Hard plays Normal's."""
     return enemypaths.project_data({"normal": {
@@ -114,7 +118,7 @@ def lvl(npaths, per=1):
         "paths": [dict(PATH, id=i + 1) for i in range(npaths)]}})
 
 
-ok("the caps are the proxy's (1024 paths, 4096 placements)", enemypaths.MAX_PATHS == 1024 and enemypaths.MAX_ROWS == 4096)
+ok("the caps are the proxy's (1024 paths, 4096 placements)", (toolcaps.WREX["all_paths"], toolcaps.WREX["all_path_links"]) == (1024, 4096))
 big = enemypaths.text({"stage31_00": lvl(100)})
 ok("one level with 100 paths and an empty Hard layer: every path and placement written, once",
    big.count("\npts ") == 100 and big.count("\npath ") == 100 and "drop" not in big)
@@ -136,6 +140,28 @@ ok("the level check: more than 512 enemies on paths in one level", any(
                                                          "paths": [PATH]}})) and not any(
     "512" in q for q in enemypaths.problems({"normal": {"enemies": [dict(SK, x=2 * i) for i in range(512)],
                                                          "paths": [PATH]}})))
+_real_limits, FREE = toolcaps.limits, dict(toolcaps.FORK, **toolcaps.TABLES)
+try:
+    toolcaps.limits = lambda exe=None: dict(toolcaps.FORK)
+    ok("OpenHoD build: the level check's share is 4096 (not 512)", not any("per level" in q for q in enemypaths.problems(
+        {"normal": {"enemies": [dict(SK, x=2 * i) for i in range(513)], "paths": [PATH]}})))
+    long = {"normal": {"enemies": [dict(SK), dict(SK, x=600, path=2)], "paths": [
+        dict(PATH, points=[[i, 200] for i in range(40)]), dict(PATH, id=2)]}}
+    ok("the level check: a path of 40 points on a game that holds 32", any("has 40 points: at most 32" in q for q in enemypaths.problems(long)))
+    toolcaps.limits = lambda exe=None: FREE
+    ok("level-tables: no such line", not any("points" in q for q in enemypaths.problems(long)))
+finally:
+    toolcaps.limits = _real_limits
+gone = []
+tl = enemypaths.text({"s1": enemypaths.project_data(long)}, dropped=gone)
+ok("a path of more points than the game holds is left out alone, its stage named", gone == ["s1"] and
+   tl.count("\npts ") == 1 and tl.count("\npath ") == 1 and " 600 " in tl, (gone, tl))
+gone = []
+ok("level-tables: it is written whole", enemypaths.text({"s1": enemypaths.project_data(long)}, dropped=gone, caps=FREE).count(" 200") >= 40 and not gone)
+tm = enemypaths.text(many, dropped=gone, caps=FREE)
+ok("level-tables: every level of 17 with 64 paths goes in", tm.count("\npts ") == 17 * 64 and not gone and "drop" not in tm)
+high = enemypaths.text({"s1": enemypaths.project_data({"normal": {"enemies": [dict(SK, path=70000)], "paths": [dict(PATH, id=70000)]}})})
+ok("a path id from 5000 up is numbered for the kind file", "\npts s1 1 " in high and high.endswith(" ya_skl 1\n"), high)
 ok("no data: no file", enemypaths.text({}) == "" and enemypaths.text({"stage31_00": None}) == "")
 ok("gate 2: an official package's stage is never written", enemypaths.text({"stage31_00": d}, skip_stages={"stage31_00"}) == "")
 ok("a bad stage name is left out", enemypaths.text({"bad name": d}) == "")
@@ -172,12 +198,61 @@ src = {f: open(os.path.join(TOOLS, *f.split("/")), encoding="utf-8").read() for 
 ok("the build carries the data and needs Enhanced Level Editor Features",
    "enemypaths.project_data(project)" in src["hodlib/build_package.py"] and "or enemy_paths or" in src["hodlib/build_package.py"])
 ok("the loader writes the kind file, never for an official stage (gate 2)",
-   "enemypaths.text(path_data, first=path_first, dropped=ep_dropped)" in src["modloader/modloader.py"] and "if s not in official" in src["modloader/modloader.py"])
+   "enemypaths.text(path_data, first=path_first, dropped=ep_dropped, caps=caps, moves=enemypaths.known(cfg.get(\"exe\"))" in src["modloader/modloader.py"] and "if s not in official" in src["modloader/modloader.py"])
 ok("the editor's chapter export carries it", '"enemy_paths": r["enemy_paths"]' in src["editor/server.py"])
 ok("the proxy's hooks are installed only with rows (boot as when, gate 1)",
    src["hodproxy/features.h"].count("&enemypaths::boot}") == 2)
 ok("the proxy's class list matches the tools'", all('{"%s", ' % n in open(
-    os.path.join(TOOLS, "hodproxy", "enemypaths.h"), encoding="utf-8").read() for n in enemypaths.CLASSES))
+    os.path.join(TOOLS, "hodproxy", "enemypaths.h"), encoding="utf-8").read() for n in enemypaths.OLD))
+# DLC enemies (docs/research/ENEMY_PATROL_PATHS.md §10)
+from hodlib import customenemies, enemyproxy  # noqa: E402
+ok("the Panther and five more DLC walkers", all(enemypaths.path_class(n)[:2] == (n, n) and enemypaths.CLASSES[n] is False for n in (
+    "DLL_FCpanther", "DLL_FCskl", "DLL_FCaxe", "DLL_FClance", "DLL_FuFugubara", "DLL_FuSimon")))
+ok("every DLC enemy follows a path or says why not", set(customenemies.BASES) == {
+    n for n in enemypaths.CLASSES if n.startswith("DLL_")} | set(enemypaths.WHY_NOT) and not set(enemypaths.WHY_NOT) & set(enemypaths.CLASSES))
+ok("a boss says so", "it is a boss" in enemypaths.path_class("DLL_PsBeel")[2], enemypaths.path_class("DLL_PsBeel"))
+CES = [{"id": "p", "base": "DLL_FCpanther", "clone": {"name": "DLL_Ab12C"}}, {"id": "v", "base": "DLL_FCskl"},
+       {"id": "s", "base": "DLL_FCskl", "clone": {"name": "DLL_Ab12D"}, "ai": {"mode": "extend"}},
+       {"id": "b", "base": "DLL_FCskl", "clone": {"name": "DLL_Ab12E"}, "boss": True},
+       {"id": "r", "base": "DLL_FCskl", "clone": {"name": "DLL_Ab12H"}, "ai": {"mode": "replace"}},
+       {"id": "w", "base": "DLL_FCbonep", "clone": {"name": "DLL_Ab12F"}}, {"id": "o", "base": "DLL_FCskl", "own": {"name": "DLL_Ab12G"}}]
+ok("copies of DLC enemies go by their base, one with other colours too", enemypaths.path_class("@p", CES)[:2] == (
+    "DLL_FCpanther", "DLL_FCpanther.*") and enemypaths.path_class("@v", CES)[1] == "DLL_FCskl.*" and enemypaths.path_by("@p", CES) == "hook")
+ok("one with a script beside its base's AI too", enemypaths.path_class("@s", CES)[1] == "DLL_FCskl.*")
+ok("not made a boss, of an enemy that never moves, or made from scratch", all(
+    enemypaths.path_class(n, CES)[0] is None for n in ("@b", "@w", "@o")), [enemypaths.path_class(n, CES)[2] for n in ("@b", "@w", "@o")])
+CES3 = [{"id": "r", "base": "DLL_FCskl", "clone": {"name": "DLL_Ab12H"}, "ai": {"mode": "replace"}},
+        {"id": "w", "base": "DLL_FCbonep", "clone": {"name": "DLL_Ab12F"}, "ai": {"mode": "extend"}},
+        {"id": "z", "base": "DLL_PsBeel", "clone": {"name": "DLL_Ab12G"}, "ai": {"mode": "replace"}}]
+ok("a script alone moves its copy by `move path`, of any DLC enemy but a boss", enemypaths.path_class("@r", CES3)[1] == "DLL_FCskl.*" and
+   enemypaths.path_by("@r", CES3) == enemypaths.path_by("@w", CES3) == "ai" and enemypaths.path_class("@z", CES3)[0] is None)
+ok("... its row goes only to a game that can", enemypaths.row_class("DLL_FCbonep.*") == "DLL_FCbonep" and not enemypaths.row_class("DLL_PsBeel.*") and
+   not enemypaths.row_class("DLL_FCbonep") and enemypaths.on_game("DLL_FCbonep.*", {"DLL_FCnomi"}, True) and
+   not enemypaths.on_game("DLL_FCbonep.*", {"DLL_FCskl"}, True))
+ok("an enemy's name for a note", enemypaths.title("DLL_FCpanther") == "R. Black Leopard", enemypaths.title("DLL_FCpanther"))
+ok("the longest row name is kept", enemypaths.NAME_RE.match("DLL_PSanfauglir.*") is not None)
+DATA = enemypaths.project_data({"normal": {"paths": [PATH], "enemies": [
+    dict(SK, path=1), dict(SK, name="DLL_FCpanther", x=SK["x"] + 2, path=1), dict(SK, name="@p", x=SK["x"] + 4, path=1)]},
+    "custom_enemies": CES})
+ok("a level's data keeps all three", [k["name"] for k in DATA["links"]] == ["ya_skl", "DLL_FCpanther", "DLL_FCpanther.*"], DATA)
+gone = {}
+old = enemypaths.text({"s1": DATA}, moves=(enemypaths.OLD, False), unmoved=gone)
+ok("an older game gets only what it moves, and the level is named", " ya_skl " in old and "DLL_FCpanther" not in old and gone == {
+    "s1": ["DLL_FCpanther"]}, (old, gone))
+ok("a newer one gets all", enemypaths.text({"s1": DATA}, moves=(frozenset(enemypaths.CLASSES), True)).count("DLL_FCpanther") == 2)
+ok("a game that lists its classes but not this one", enemypaths.on_game("DLL_FCskl", frozenset({"DLL_FCpanther"}), True) is False and
+   enemypaths.on_game("DLL_FCpanther.*", frozenset({"DLL_FCpanther"}), False) is False and enemypaths.on_game("*", frozenset(), False))
+_stamp = enemyproxy._fork_stamp, enemyproxy.fork_host
+enemyproxy._fork_stamp, enemyproxy.fork_host = lambda e: {"path_classes": ["ya_skl", "DLL_FCpanther", "new_one"]}, lambda e: True
+ok("known(): what the build lists and these tools know", enemypaths.known("x.exe") == (frozenset({"ya_skl", "DLL_FCpanther"}), True), enemypaths.known("x.exe"))
+enemyproxy._fork_stamp = lambda e: {}
+ok("... a build without the list: the old ones", enemypaths.known("x.exe") == (enemypaths.OLD, False))
+enemyproxy._fork_stamp, enemyproxy.fork_host = _stamp
+_tree = os.environ.get("HOD_FORK_TREE")
+if _tree and os.path.isfile(os.path.join(_tree, "src", "hod", "levelrules", "paths_core.h")):
+    sys.path.insert(0, os.path.join(TOOLS, "recompfork"))
+    import write_stamp  # noqa: E402
+    ok("the fork tree moves what these tools say", set(write_stamp.path_classes(_tree)) == set(enemypaths.CLASSES), write_stamp.path_classes(_tree))
 # the AI's `move path` (phase 2): format 2, EXT path_move; refused on a DLC base; shown back as it was written
 from hodlib import enemyai  # noqa: E402
 _bc, _meta = enemyai.compile_script("state a:\n    if has_path:\n        move path 2\n    move path\n", base="zombi")
@@ -188,7 +263,11 @@ try:
     _why = ""
 except enemyai.ScriptError as e:
     _why = str(e)
-ok("`move path` on a DLC base is refused (its AI runs in its own module)", "own module" in _why, _why)
+ok("`move path` on a DLC base is refused in a game that can't", "newer OpenHoD" in _why, _why)
+_known, enemypaths.known = enemypaths.known, lambda exe=None: (frozenset(enemypaths.CLASSES), True)
+ok("... and taken where the game can, but never of a boss", not enemyai.path_errors([2], "DLL_FCskl") and not enemyai.path_errors([2], "DLL_FCbonep") and
+   "bosses" in enemyai.path_errors([2], "DLL_PsBeel")[0])
+enemypaths.known = _known
 ok("`move path` on a base-game copy passes the AI check",
    enemyai.check({"mode": "replace", "level": "script", "script": "state a:\n    move path\n"}, base="zombi")[2])
 ok("the rules' path move reads back as written", enemyai.action_text({"do": "move", "mode": "path", "speed": 0}) ==

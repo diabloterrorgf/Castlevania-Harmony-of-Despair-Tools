@@ -19,7 +19,7 @@ Rom can be built over synthetic bytes. The transcription uses Pillow (and numpy 
 them those comparisons are skipped. The converters themselves use neither.
 
   .venv/Scripts/python.exe -I tools/hodlib/test_cotm_nathan.py
-Synthetic checks always; with Simon (8-bit)'s files in the dev game (recomps/wrexxial/game) and the player's
+Synthetic checks always; with Simon (8-bit)'s files in the dev game (recomps/gamefiles) and the player's
 "Castlevania - Circle of the Moon (USA).zip" in the checkout's root, the ROM checks. Nothing is written but a temp
 folder; the ROM is only read (in memory).
 """
@@ -45,7 +45,8 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
-from hodlib import cotm_nathan as cn, cotm_nathan_audio as ca, sotn_sprites as ss, xact  # noqa: E402
+from hodlib import cotm_enemy_audio as cea, cotm_nathan as cn, cotm_nathan_audio as ca, sotn_sprites as ss, xact  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 try:
     from PIL import Image
@@ -59,8 +60,7 @@ if Image is not None:
     from test_ooe_glyphs import DANA as HS  # noqa: E402  (hodsprite.py transcription)
 
 COTM_ZIP = os.path.join(REPO, "Castlevania - Circle of the Moon (USA).zip")
-SIMON_DATA = os.path.join(REPO, "recomps", "wrexxial", "game", "user", "0000000000000000", "58410A7A", "00000002",
-                          "2DFBA40020122B64483033DAAF9ABDCA3D88E1CB58", "data")
+SIMON_DATA = os.path.join(gamefiles.PACKAGES, "2DFBA40020122B64483033DAAF9ABDCA3D88E1CB58", "data")
 DIVE_KICK = os.path.join(REPO, "work", "cvhdmods_dl", "x", "CVHDmods-main", "mods", "nathan", "art", "dive_kick")
 FAILS = []
 
@@ -986,7 +986,8 @@ def real_rom(tmp):
     check(all("audio_seconds" in c and "render_seconds" not in c and c["fade_frames"] == 110 for c in arep["cues"]),
           "the cues report audio_seconds (audio length; not gba_m4a's wall-clock render_seconds) and a 110-frame fade")
     for name, prefix in ca.BANKS:
-        ca.verify(files[name + ".xsb"], files[name + ".xwb"], channels=1)
+        cues = ["%s_NAT_S%03d" % (prefix, sid) for sid in ca.SOUND_IDS]   # (every one with the game's distance block)
+        cea.verify(files[name + ".xsb"], files[name + ".xwb"], cues, [ca.category(sid) for sid in ca.SOUND_IDS], ca.VOLUME, 1, True)
         wb = xact.read_wavebank(files[name + ".xwb"])
         check(len(wb.entries) == len(ca.SOUND_IDS),
               "%s.xwb: %d waves, read back by xact.read_wavebank" % (name, len(ca.SOUND_IDS)))

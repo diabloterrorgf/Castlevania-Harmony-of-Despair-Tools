@@ -34,8 +34,9 @@ sys.path.insert(0, TOOLS)
 import template as T  # noqa: E402
 import build as B  # noqa: E402
 from hodlib import playermodule as pm  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.EXE
 FAILS = []
 VT = 0x2890
 ID = 0x11068          # (li r3,11; blr: private, entries 143/144 only)
@@ -54,7 +55,7 @@ FUMA_FREE = [197, 198, 199, 200, 201, 203, 205, 206, 207, 208, 209, 210, 211, 21
 GROUPS = ["subweapon", "weapon_y", "weapon_x", "action_53"]
 SETTER = 0x147B8       # (ctrl vtable entry 136, vt+544: stw r4,752(r3); blr, the wave level's setter)
 LEVEL_SITES = {0x8244D518: 0x8244D4E8, 0x8244D5E4: 0x8244D4E8}   # (base_id_sites: return address -> function)
-GEN = os.path.join(REPO, "recomps", "wrexxial", "HarmonyRecomp", "generated", "default")
+GEN = os.path.join(gamefiles.RECOMPILED, "default")
 WEAPON = 0x9E         # (the test character's weapon index, make_test_character MODS["fuma"])
 
 
@@ -245,7 +246,7 @@ def real(t):
     path = T.default_module(t)
     from hodlib import enemyclone, recipes, xexclone
     if not path or not os.path.isfile(enemyclone.HODXEX):
-        print("skip  Getsu's module file (no recomps/wrexxial DLC 16 dllFuma.dll or no hodxex.exe)")
+        print("skip  Getsu's module file (no recomps/gamefiles DLC 16 dllFuma.dll or no hodxex.exe)")
         return
     with open(path, "rb") as f:
         src = f.read()

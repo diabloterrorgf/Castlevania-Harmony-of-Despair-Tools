@@ -60,11 +60,12 @@ static void test_remap() {
   CHECK(remap(3074, 0) == -1);
 }
 
-static sockaddr_in any_port(uint16_t p) {
+// 127.0.0.1 only: on every address each new build folder made Windows ask about the firewall (12 questions a run).
+static sockaddr_in local_port(uint16_t p) {
   sockaddr_in a{};
   a.sin_family = AF_INET;
   a.sin_port = htons(p);
-  a.sin_addr.s_addr = htonl(INADDR_ANY);
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   return a;
 }
 static uint16_t real_port(SOCKET s) {
@@ -83,7 +84,7 @@ static void test_two_copies(int base) {
   gameport::g_base = base;
   SOCKET c1 = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   SOCKET c2 = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  sockaddr_in a = any_port(49000);
+  sockaddr_in a = local_port(49000);
   int r1 = ::bind(c1, (sockaddr*)&a, sizeof a);   // copy 1: stock
   if (r1 != 0) {
     std::printf("  (port 49000 is in use on this PC: the stock half can't be shown; skipped)\n");
@@ -100,10 +101,12 @@ static void test_two_copies(int base) {
   sockaddr_in got{};
   int gl = sizeof got;
   CHECK(gameport::h_getsockname(c3, &got, &gl) == 0);
-  CHECK(ntohs(got.sin_port) == 49000);   // (what Wrexxial's Bind reads back: GamePort(49000) = 1000)
+  CHECK(ntohs(got.sin_port) == 49000);   // (what the older PC build's Bind reads back: GamePort(49000) = 1000)
   CHECK(got.sin_family == AF_INET);
   // the copy's datagrams still arrive on its real port
   SOCKET tx = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  sockaddr_in ta = local_port(0);
+  CHECK(::bind(tx, (sockaddr*)&ta, sizeof ta) == 0);   // (else sendto binds it on every address)
   sockaddr_in to{};
   to.sin_family = AF_INET;
   to.sin_port = htons(rp);
@@ -113,14 +116,14 @@ static void test_two_copies(int base) {
   CHECK(recv(c3, buf, sizeof buf, 0) == 2 && buf[0] == 'h');
   // other binds pass through: the lobby's port and the online client's any-port socket
   SOCKET lob = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  sockaddr_in la = any_port(47658);
+  sockaddr_in la = local_port(47658);
   if (gameport::h_bind(lob, &la, sizeof la) == 0) {
     CHECK(real_port(lob) == 47658);
     gl = sizeof got;
     CHECK(gameport::h_getsockname(lob, &got, &gl) == 0 && ntohs(got.sin_port) == 47658);
   }
   SOCKET on = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  sockaddr_in oa = any_port(0);
+  sockaddr_in oa = local_port(0);
   CHECK(gameport::h_bind(on, &oa, sizeof oa) == 0);
   gl = sizeof got;
   CHECK(gameport::h_getsockname(on, &got, &gl) == 0 && ntohs(got.sin_port) == real_port(on));
@@ -146,7 +149,7 @@ static void test_off() {
   std::printf("option off\n");
   gameport::g_base = -1;
   SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  sockaddr_in a = any_port(0);
+  sockaddr_in a = local_port(0);
   CHECK(gameport::h_bind(s, &a, sizeof a) == 0);
   CHECK(gameport::asked_for(s) == 0);
   closesocket(s);
@@ -185,7 +188,7 @@ static void test_install() {
   // this exe's own calls now go through the wrappers (the import slots were rewritten)
   SOCKET c1 = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   SOCKET c2 = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  sockaddr_in a = any_port(49000);
+  sockaddr_in a = local_port(49000);
   int r1 = bind(c1, (sockaddr*)&a, sizeof a);   // (through the wrapper too: any free port)
   int r2 = bind(c2, (sockaddr*)&a, sizeof a);
   CHECK(r1 == 0 && r2 == 0);   // (both "copies" bound "49000")

@@ -1,5 +1,5 @@
 // Custom collision shapes (spec v0.28 C; shapes.js): the Shapes group in the Collision list, codes given per room,
-// the 16-per-room limit, room changes and copy/paste keeping a shape's identity, missing mods as red cells and a level
+// the 16-per-room limit (none on OpenHoD: the shapes past a room's codes are kept per cell), room changes and copy/paste keeping a shape's identity, missing mods as red cells and a level
 // check error, the shape table a save writes (format 9) and the legacy levels that keep none. Run on a freshly loaded
 // editor page (needs the level suite_ch1, which tests/testlevel.js copies from Chapter 1):
 //   await (await fetch('/static/tests/shapes.js', { cache: 'no-store' })).text().then((t) => (0, eval)(t))
@@ -90,27 +90,35 @@
     S.collShape = `${MINE}/pool-half`; paintCell('collision', ...xy(B[0]));
     ok('codes are per room: the same shape in another room gets that room\'s first code', (p.hit[B[0]] & 0xFF) === 0x11 &&
        p.collision_shapes.some((r) => r.room === rb && r.code === 0x11 && r.shape === 'pool-half'));
-    // fill room A up: 16 different shapes, the 17th refused
+    // fill room A up: 16 different shapes; the old build refuses the 17th, OpenHoD keeps it per cell
+    const cells = onOpenHoD(), at = (i) => shapeKeyOfCell(p, p.hit[i], i), inA = () => new Set(A.map(at).filter(Boolean)).size;
     const keys = [...SHAPES.keys()].filter((k) => k.startsWith(MINE + '/'));
     for (let k = 0; k < keys.length; k++) { S.collShape = keys[k]; paintCell('collision', ...xy(A[4 + k])); }
     const codesA = new Set(); for (const i of A) if (shapeKeyOfCell(p, p.hit[i])) codesA.add(p.hit[i] & 0xFF);
-    ok('a room takes 16 different shapes (0x10 last)', codesA.size === 16 && codesA.has(0x10), [...codesA].map(hex));
-    ok('the 17th shape is refused there: the cell keeps its collision, the message names the room',
-       (p.hit[A[4 + keys.length - 1]] & 0xFF) === 0x03 && new RegExp(`Room ${ra} already has 16`).test($('status').textContent), $('status').textContent);
+    if (cells) {
+      ok('a room takes every shape, each cell the one painted there', inA() === keys.length + 2 && keys.every((k, n) => at(A[4 + n]) === k), [inA(), keys.length]);
+      ok('… 15 by room codes, the others by cell (0x10), nothing refused', codesA.size === 15 && !codesA.has(0x10) &&
+         A.filter((i) => cellShapeLive(p, i)).length === inA() - 15 && !/already has/.test($('status').textContent), [[...codesA].map(hex), $('status').textContent]);
+    } else {
+      ok('a room takes 16 different shapes (0x10 last)', codesA.size === 16 && codesA.has(0x10), [...codesA].map(hex));
+      ok('the 17th shape is refused there: the cell keeps its collision, the message names the room',
+         (p.hit[A[4 + keys.length - 1]] & 0xFF) === 0x03 && new RegExp(`Room ${ra} already has 16`).test($('status').textContent), $('status').textContent);
+    }
     // a room change keeps the shape
-    const key0 = shapeKeyOfCell(p, p.hit[A[5]]);
+    const key0 = at(A[5]);
     S.roomValue = rb; paintCell('room', ...xy(A[5]));
-    ok('the room brush moves a shape into the new room\'s codes', (p.hit[A[5]] >> 8) === rb && shapeKeyOfCell(p, p.hit[A[5]]) === key0, [p.hit[A[5]] >> 8, shapeKeyOfCell(p, p.hit[A[5]])]);
+    ok('the room brush moves a shape into the new room\'s codes', (p.hit[A[5]] >> 8) === rb && at(A[5]) === key0, [p.hit[A[5]] >> 8, at(A[5])]);
     const full = p.hit[B[1]];
     S.roomValue = ra; S.collShape = null;
     // (the moved cell was its shape's last one in room A: that code is free again, and the refused 17th shape fits now)
     S.collShape = keys[keys.length - 1]; paintCell('collision', ...xy(A[4 + keys.length - 1]));
-    ok('a code whose last cell left the room is free again', shapeKeyOfCell(p, p.hit[A[4 + keys.length - 1]]) === keys[keys.length - 1]);
+    ok('a code whose last cell left the room is free again', at(A[4 + keys.length - 1]) === keys[keys.length - 1]);
     // (room A is full again: a cell of a shape room A doesn't have can't move there)
     S.collShape = `${SHAPE_ELEF}/quarter-top-left`; paintCell('collision', ...xy(B[1])); S.collShape = null;
     const before = p.hit[B[1]];
     paintCell('room', ...xy(B[1]));
-    ok('moving into a full room: refused for that cell, which keeps its room', p.hit[B[1]] === before && (before >> 8) === rb, [before.toString(16), p.hit[B[1]].toString(16), full]);
+    if (cells) ok('moving into a room with every code taken: the cell goes there and keeps its shape', (p.hit[B[1]] >> 8) === ra && at(B[1]) === `${SHAPE_ELEF}/quarter-top-left`, [p.hit[B[1]].toString(16), at(B[1])]);
+    else ok('moving into a full room: refused for that cell, which keeps its room', p.hit[B[1]] === before && (before >> 8) === rb, [before.toString(16), p.hit[B[1]].toString(16), full]);
     // copy / paste across rooms
     S.area = { x0: xy(A[0])[0], y0: xy(A[0])[1], x1: xy(A[0])[0], y1: xy(A[0])[1] };
     $('area-one').checked = false; $('area-tiles').checked = false; $('area-phys').checked = true; $('area-objs').checked = false;
@@ -130,12 +138,12 @@
     // the save
     const q = S.project;
     const ser = serializeProject();
-    ok('a level with shapes saves its table and format 9', Array.isArray(ser.collision_shapes) && ser.format === 9 &&
+    ok('a level with shapes saves its table, and format 9 (13 with shapes per cell)', Array.isArray(ser.collision_shapes) && ser.format === (cells ? 13 : 9) &&
        ser.collision_shapes.every((r) => q.hit.some((v) => (v >> 8) === r.room && (v & 0xFF) === r.code)), [ser.format, ser.collision_shapes && ser.collision_shapes.length]);
     ok('… sorted by room and code, one row each', ser.collision_shapes.every((r, k, a) => !k || a[k - 1].room * 256 + a[k - 1].code < r.room * 256 + r.code));
     // the check lists them per room
     const chk = checkLevel();
-    ok('the level check names the mods and the shapes per room', chk.some((m) => m.sev === 'info' && /My shapes/.test(m.msg) && new RegExp(`room ${ra}: 16`).test(m.msg)),
+    ok('the level check names the mods and the shapes per room', chk.some((m) => m.sev === 'info' && /My shapes/.test(m.msg) && new RegExp(`room ${ra}: ${cells ? '(1[7-9]|2\\d)' : 16} `).test(m.msg) && /at most 16/.test(m.msg) === !cells),
        chk.filter((m) => /shape/i.test(m.msg)).map((m) => m.msg));
     // a shape whose mod is not installed
     q.collision_shapes.push({ room: rb, code: 0x1F, mod: GONE, shape: 'lost' });
@@ -159,7 +167,8 @@
     const probe = { hit: Uint16Array.from(keys.map((k, n) => (1 << 8) | 0x11)), collision_shapes: keys.map((k, n) => ({ room: 1 + n, code: 0x11, mod: MINE, shape: shapeKeySplit(k)[1] })) };
     probe.hit = Uint16Array.from(keys.map((k, n) => ((1 + n) << 8) | 0x11));
     const over = shapesRenumberRooms(probe, new Uint8Array(probe.hit.length).fill(4));
-    ok('renumbering rooms that would put 17 shapes in one room is refused', over.length === 1 && over[0] === 4 && (probe.hit[0] >> 8) === 1, over);
+    if (cells) ok('renumbering rooms that puts 17 shapes in one room: each cell keeps its shape there', !over.length && keys.every((k, n) => (probe.hit[n] >> 8) === 4 && shapeKeyOfCell(probe, probe.hit[n], n) === k), over);
+    else ok('renumbering rooms that would put 17 shapes in one room is refused', over.length === 1 && over[0] === 4 && (probe.hit[0] >> 8) === 1, over);
     // the checks read a shape as the block it is most like, whatever code the room gave it
     const t = { hit: Uint16Array.from([(1 << 8) | 0x17, (1 << 8) | 0x18, (1 << 8) | 0x19, (1 << 8) | 0x1A, (1 << 8) | 0x1B, (1 << 8) | 0x11]),
                 collision_shapes: [{ room: 1, code: 0x17, mod: SHAPE_ELEF, shape: 'quarter-top-left' }, { room: 1, code: 0x18, mod: MINE, shape: 'pool-half' },
@@ -176,10 +185,80 @@
     const st = { hit: Uint16Array.from([(2 << 8) | 0x17, (1 << 8) | 0x17]), collision_shapes: [{ room: 1, code: 0x17, mod: MINE, shape: 'ledge' }] };
     shapeMoveCell(st, 0, 1);
     ok('a stray 0x1N moved into a room where that code is a shape becomes the plain 0x0N', st.hit[0] === ((1 << 8) | 0x07), st.hit[0].toString(16));
+    // OpenHoD (CAPS.cell_shapes): more than 16 shapes in a room become per-cell shapes, code 0x10 + an entry
+    // (OPENHOD_LIMITS.md §5.3). On a plain level object first, then on the open level.
+    const capsWas = CAPS.cell_shapes;
+    try {
+      const mk = () => ({ width: 20, height: 2, hit: new Uint32Array(40).fill((1 << 8) | 0x03) });
+      const sp = mk();
+      for (let k = 0; k < 16; k++) shapeSetCell(sp, k, keys[k]);
+      ok('cells: 16 shapes take room codes, 0x10 last, no entries', (sp.hit[15] & 0xFF) === 0x10 && !sp.collision_shape_cells);
+      CAPS.cell_shapes = 0;
+      ok('cells: on Wrex the 17th is refused', shapeSetCell(sp, 16, keys[16]) === false && sp.hit[16] === ((1 << 8) | 0x03));
+      CAPS.cell_shapes = 1;
+      ok('cells: on OpenHoD the 17th becomes a per-cell shape', shapeSetCell(sp, 16, keys[16]) === true && (sp.hit[16] & 0xFF) === 0x10 &&
+         cellShapeLive(sp, 16) && shapeKeyOfCell(sp, sp.hit[16], 16) === keys[16], [sp.hit[16].toString(16), sp.collision_shape_cells]);
+      ok('… and the room\'s 0x10 shape becomes per-cell too (0x10 is the marker now)', !(sp.collision_shapes || []).some((r) => r.code === 0x10) &&
+         cellShapeLive(sp, 15) && shapeKeyOfCell(sp, sp.hit[15], 15) === keys[15], sp.collision_shapes.map((r) => r.code));
+      ok('… without the cell index only the room table answers (no row for 0x10: none)', shapeKeyOfCell(sp, sp.hit[16]) === null);
+      shapeSetCell(sp, 17, `${SHAPE_ELEF}/half-left`);
+      ok('… another new shape there: per-cell too', cellShapeLive(sp, 17) && shapeKeyOfCell(sp, sp.hit[17], 17) === `${SHAPE_ELEF}/half-left`);
+      ok('… a plain 0x10 painted there is air (a stray marker)', shapePlainCode(sp, 1, 0x10) === 0 && shapePlainCode(sp, 2, 0x10) === 0x10);
+      sp.hit[0] = (1 << 8) | 0x03;   // (keys[0]'s only cell painted over: its code 0x11 is free again)
+      shapeSetCell(sp, 18, keys[0]);
+      ok('… a freed room code is taken again (never 0x10)', (sp.hit[18] & 0xFF) === 0x11 && !cellShapeLive(sp, 18), sp.hit[18].toString(16));
+      const saved = cellShapesForSave(sp);
+      ok('… the save: [[index, mod, shape]] by index, no 0x10 room row', JSON.stringify(saved.map((r) => r[0])) === '[15,16,17]' &&
+         saved[1][1] === MINE && saved[1][2] === shapeKeySplit(keys[16])[1] && !shapesForSave(sp).some((r) => r.code === 0x10), saved);
+      ok('… and back from a file', JSON.stringify(cellShapesClean(JSON.parse(JSON.stringify(saved)), 40)) === JSON.stringify(sp.collision_shape_cells) &&
+         cellShapesClean([[99, MINE, 'x'], [1, 'nope', 'x'], 'junk'], 40) === undefined);
+      ok('… brushes carry them by identity (with the cell indices)', JSON.stringify(brushShapesOf(sp, [sp.hit[16]], [16])) === JSON.stringify([keys[16]]) &&
+         brushShapesOf(sp, [sp.hit[16]]) === null);
+      sp.hit[17] = (1 << 8) | 0x03; cellShapesPurge(sp);
+      ok('… a cell painted over loses its entry', !(17 in sp.collision_shape_cells) && 16 in sp.collision_shape_cells);
+      ok('… a per-cell shape moved to another room takes a code there', shapeMoveCell(sp, 16, 3) && (sp.hit[16] >> 8) === 3 &&
+         (sp.hit[16] & 0xFF) === 0x11 && !cellShapeLive(sp, 16) && shapeKeyOfCell(sp, sp.hit[16], 16) === keys[16], sp.hit[16].toString(16));
+      const rn = mk();
+      for (let k = 0; k < 17; k++) shapeSetCell(rn, k, keys[k]);
+      ok('Auto rooms on OpenHoD: 17 shapes into one room', shapesRenumberRooms(rn, new Uint16Array(40).fill(2)).length === 0 &&
+         keys.every((k, n) => shapeKeyOfCell(rn, rn.hit[n], n) === k && (rn.hit[n] >> 8) === 2) && Object.keys(rn.collision_shape_cells).length === 2 &&
+         rn.collision_shapes.length === 15 && !rn.collision_shapes.some((r) => r.code === 0x10), [rn.collision_shapes.length, rn.collision_shape_cells]);
+      CAPS.cell_shapes = 0;
+      const rw = mk();
+      for (let k = 0; k < 16; k++) shapeSetCell(rw, k, keys[k]);
+      rw.hit[16] = (5 << 8) | 0x11; rw.collision_shapes.push({ room: 5, code: 0x11, mod: MINE, shape: shapeKeySplit(keys[16])[1] });
+      ok('… on Wrex the same is refused', JSON.stringify(shapesRenumberRooms(rw, new Uint16Array(40).fill(2))) === '[2]');
+      // the open level: room A takes more shapes, saves format 13, undo and redraw keep them
+      CAPS.cell_shapes = 1;
+      const lv = S.project, cellsA = A.slice(20, 40);
+      snapshot();
+      const want = [...keys, `${SHAPE_ELEF}/half-left`, `${SHAPE_ELEF}/half-right`];
+      for (let k = 0; k < want.length && k < cellsA.length; k++) { S.collShape = want[k]; paintCell('collision', ...xy(cellsA[k])); }
+      S.collShape = null;
+      const allRead = want.slice(0, cellsA.length).every((k, n) => shapeKeyOfCell(lv, lv.hit[cellsA[n]], cellsA[n]) === k);
+      const ser2 = serializeProject();
+      ok('the open level: every painted cell reads its shape; the save has per-cell shapes and format 13', allRead &&
+         Array.isArray(ser2.collision_shape_cells) && ser2.collision_shape_cells.length > 0 && ser2.format === 13 &&
+         ser2.collision_shape_cells.every((r) => (lv.hit[r[0]] & 0xFF) === 0x10) && !ser2.collision_shapes.some((r) => r.room === ra && r.code === 0x10),
+         [allRead, ser2.format, ser2.collision_shape_cells && ser2.collision_shape_cells.length]);
+      S.chunks.clear(); drawNow();
+      const cellsNow = JSON.stringify(lv.collision_shape_cells);
+      snapshot(); paintCell('erase', ...xy(cellsA[0])); S.layer = 'hit'; paintCell('erase', ...xy(cellsA[16]));
+      restore(S.undo, S.redo); await sleep(50);
+      ok('… undo brings the entries back with the cells', JSON.stringify(S.project.collision_shape_cells) === cellsNow);
+    } finally {
+      CAPS.cell_shapes = capsWas;
+    }
     // turning Extended collision off turns every shape into solid and drops the table
     window.confirm = () => true;
     $('l-collext').checked = false; $('l-collext').dispatchEvent(new Event('change')); await sleep(50);
     ok('Extended collision off: shapes become solid, the table goes', !S.project.collision_shapes && extCells(S.project) === 0 && (S.project.hit[A[0]] & 0xFF) === 0x03);
+    // a mod with more shapes than the 64 the list once stopped at (S.index is put back below, which reads the real list again)
+    const HUNDREDS = '9e4d3b21-6a5c-4f70-8d1e-2b3c4d5e6f70';
+    shapesSetCatalogue([{ uuid: HUNDREDS, id: 'hundreds', title: 'Hundreds', on: true, builtin: false,
+      shapes: Array.from({ length: 300 }, (_, k) => ({ id: `h${k}`, name: `H ${k}`, kind: 'solid', rects: quarter(k) })) }]);
+    ok('a mod with 300 shapes: all of them in the list', SHAPES.has(shapeKey(HUNDREDS, 'h299')) &&
+       SHAPE_MODS.find((m) => m.mod.uuid === HUNDREDS).shapes.length === 300);
   } catch (e) {
     ok('no exception', false, String(e && e.stack || e));
   } finally {

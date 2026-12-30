@@ -7,7 +7,7 @@
 //     leaves empty (main attribute 0, overlay 0) are filled, so real terrain is never weakened. A cell this owner
 //     already holds gets the new time (a refresh). n: the cells of the box this owner now holds (0 for a stale owner,
 //     no stage, every cell taken or the cap reached). owner: a player, enemy, actor or shot handle, or nil (the mod
-//     itself); its cells go when it does. At most 64 cells per box. shape: "full" (default: attribute 0x03, the whole
+//     itself); its cells go when it does. At most 64 cells per box (OpenHoD: 6,249). shape: "full" (default: attribute 0x03, the whole
 //     cell) or "bottom" (0x33, the stock bottom half block: rows 8-15 solid, its top 8 px into the cell), so a block
 //     resting on a half ledge (0x21 / 0x31, also 8 px in) can stand flush on it. Asking for a cell this owner holds in
 //     the other shape changes it. An older proxy ignores the argument and makes full cells: a script can tell by
@@ -26,7 +26,8 @@
 // frame mark), at stage start and stage end, on the mod's unload, and on hod.solid_clear. A clear writes 0 only when
 // the byte still holds the fill's code (0x03 or 0x33) and the stage still has the overlay the fill wrote into (no
 // write into another map's).
-// Caps: 64 cells per mod, 256 in all. Each machine runs its own scripts, so each fills its own cells: nothing is synced
+// Caps: 64 cells per mod, 256 in all, 64 a box; OpenHoD: any number of cells (memory), a box as large as one handler's
+// script budget pays for (kSolidBoxMax). Each machine runs its own scripts, so each fills its own cells: nothing is synced
 // (the game's own terrain queries answer locally for every walker, as Dana's compiled Cubus).
 // Locks: one SRW leaf lock (g_solid_lk); under it only plain guest byte reads and writes (the bridge's cell op) and
 // the handle table's own leaf lock (the owners' liveness), never a game call or any lock that waits on another, so it
@@ -34,22 +35,39 @@
 #pragma once
 // (included by bh_api.h inside namespace bh, after bh_inputsup.h)
 
-static const int kSolidMax = 256, kSolidPerMod = 64, kSolidBoxMax = 64, kSolidMaxTicks = 3600;
-static const int kSolidStatMods = 64;   // (bh_loader.h's kMaxMods)
+static const int kSolidMaxTicks = 3600;
+#ifdef HOD_FORK_HOST
+static const int kSolidMax = INT32_MAX, kSolidPerMod = INT32_MAX;
+// A cell costs 4 * kGetCost instructions: a whole handler's budget pays for no more than these
+static const int kSolidBoxMax = 6249;
+static_assert((int64_t)kGetCost * (1 + 4 * (int64_t)kSolidBoxMax) <= kHandlerBudget, "a solid box within one handler's budget");
+#define BH_SOLID_BOX_MAX "6249"
+#else
+static const int kSolidMax = 256, kSolidPerMod = 64, kSolidBoxMax = 64;
+#define BH_SOLID_BOX_MAX "64"
+#endif
+static const int kSolidStatMods = 0x10000;   // (every mod index: bh_loader.h's kMaxMods)
 // The cell codes a script may fill, by shape (0 full, 1 bottom): COLLISION_SHAPES_SCOPE.md 1, 0x20 = a half cell and
 // 0x10 its bottom half, game-tested. The bridge takes the code in op's bits 8-15 (solid_op; 0 there means 0x03).
 static const uint8_t kSolidCodes[] = {0x03, 0x33};
 static const int kSolidShapes = (int)(sizeof(kSolidCodes) / sizeof(kSolidCodes[0]));
 static inline int solid_op(int op, uint8_t code) { return op | (int)code << 8; }
 struct SolidCell {
-  const Mod* mod;     // null: free
+  uint32_t key;       // solid_key(cx, cy); 0: an empty place of the map
+  const Mod* mod;     // null: no cell here any more
   uint64_t owner;     // the object handle, 0 = the mod itself
   int32_t cx, cy;     // the cell
   uint32_t stamp;     // the overlay the fill wrote into (stage + 24)
   uint32_t until;     // the stage frame mark (g_frame_no) it goes at
   uint8_t code;       // the byte the fill wrote (kSolidCodes)
 };
-static SolidCell g_solid[kSolidMax];
+// By cell (bh_livemap.h), so that the cell read's question (solid_at, for every probe while a cell lives) costs the same
+// with thousands of them. Under g_solid_lk; a dropped cell's place is used again or goes at the next rebuild
+static LiveMap<SolidCell, &SolidCell::key> g_solid;
+// A grid cell's key, 0 outside any grid (a stage is at most 4,095 cells a side)
+static inline uint32_t solid_key(int32_t cx, int32_t cy) {
+  return cx < 0 || cy < 0 || cx >= 0xFFFF || cy >= 0xFFFF ? 0 : (uint32_t)(cx + 1) << 16 | (uint32_t)(cy + 1);
+}
 static int g_solid_used;   // live entries
 static SRWLOCK g_solid_lk = SRWLOCK_INIT;
 static std::atomic<int> g_solid_n{0};   // (the sweep's quick test)
@@ -60,9 +78,8 @@ static SolidStats g_solid_stats[kSolidStatMods];   // (this stage's, per mod ind
 
 static inline int32_t solid_div(double v) { return (int32_t)std::floor(v / 16.0); }
 
-// Under g_solid_lk: makes entry i free, and its cell empty again when it still holds the fill's byte
-static void solid_drop(int i, uint8_t* base) {
-  SolidCell& c = g_solid[i];
+// Under g_solid_lk: makes entry c free, and its cell empty again when it still holds the fill's byte
+static void solid_drop(SolidCell& c, uint8_t* base) {
   if (!c.mod) return;
   if (base && g_game.cell) {
     uint32_t st = c.stamp;
@@ -87,7 +104,7 @@ static bool solid_range(double x0, double y0, double x1, double y1, int32_t r[4]
   r[0] = solid_div(x0), r[1] = solid_div(y0);
   r[2] = (int32_t)std::ceil(x1 / 16.0) - 1, r[3] = (int32_t)std::ceil(y1 / 16.0) - 1;
   if ((int64_t)(r[2] - r[0] + 1) * (int64_t)(r[3] - r[1] + 1) > kSolidBoxMax)
-    return *why = "the box covers more than 64 cells", false;
+    return *why = "the box covers more than " BH_SOLID_BOX_MAX " cells", false;
   return true;
 }
 
@@ -99,20 +116,20 @@ static int solid_fill(const Mod* mod, uint64_t owner, const int32_t r[4], int ti
   uint32_t until = g_frame_no.load(std::memory_order_relaxed) + (uint32_t)ticks;
   int held = 0;
   AcquireSRWLockExclusive(&g_solid_lk);
-  SolidStats* st = mod->index < kSolidStatMods ? &g_solid_stats[mod->index] : nullptr;
+  SolidStats* st = &g_solid_stats[mod->index];
   int mine = 0;
-  for (const SolidCell& c : g_solid)
-    if (c.mod == mod) mine++;
+#ifndef HOD_FORK_HOST
+  g_solid.each([&](const SolidCell& c) { mine += c.mod == mod; });
+#endif
   for (int32_t cy = r[1]; cy <= r[3]; cy++)
     for (int32_t cx = r[0]; cx <= r[2]; cx++) {
-      int have = -1;
-      for (int i = 0; i < kSolidMax; i++)
-        if (g_solid[i].mod && g_solid[i].cx == cx && g_solid[i].cy == cy) have = i;
+      const uint32_t key = solid_key(cx, cy);
+      SolidCell* have = key ? g_solid.find(key) : nullptr;
       uint32_t stamp = 0;
-      if (have >= 0) {   // (a script cell already: this owner's gets the new time; another's stays as it is)
-        SolidCell& c = g_solid[have];
+      if (have && have->mod) {   // (a script cell already: this owner's gets the new time; another's stays as it is)
+        SolidCell& c = *have;
         if (c.mod != mod || c.owner != owner) {
-          if (st) st->refused_taken++;
+          st->refused_taken++;
           continue;
         }
         stamp = c.stamp;
@@ -121,23 +138,23 @@ static int solid_fill(const Mod* mod, uint64_t owner, const int32_t r[4], int ti
           held++;
           continue;
         }
-        solid_drop(have, base);   // (the other shape asked, the byte changed under it, or another map: filled afresh)
+        solid_drop(c, base);   // (the other shape asked, the byte changed under it, or another map: filled afresh)
         mine--;
       }
-      int slot = -1;
-      for (int i = 0; i < kSolidMax && slot < 0; i++)
-        if (!g_solid[i].mod) slot = i;
-      if (mine >= kSolidPerMod || slot < 0) {
-        if (st) st->refused_cap++;
+      SolidCell* slot = nullptr;
+      if (key && mine < kSolidPerMod && g_solid_used < kSolidMax)
+        slot = g_solid.put(key, [](const SolidCell& c) { return c.mod != nullptr; });
+      if (key && !slot) {
+        st->refused_cap++;
         continue;
       }
-      if (g_game.cell(base, solid_op(SOLID_FILL, code), cx, cy, &stamp) != 1) {   // (stage terrain there, off the grid, or no stage)
-        if (st) st->refused_taken++;
+      if (!key || g_game.cell(base, solid_op(SOLID_FILL, code), cx, cy, &stamp) != 1) {   // (stage terrain there, off the grid, or no stage)
+        st->refused_taken++;
         continue;
       }
-      g_solid[slot] = {mod, owner, cx, cy, stamp, until, code};
+      *slot = {key, mod, owner, cx, cy, stamp, until, code};
       g_solid_used++, mine++, held++;
-      if (st) st->made++;
+      st->made++;
     }
   g_solid_n.store(g_solid_used, std::memory_order_relaxed);
   ReleaseSRWLockExclusive(&g_solid_lk);
@@ -150,13 +167,12 @@ static int solid_clear_owner(const Mod* mod, uint64_t owner, const int32_t* r) {
   uint8_t* base = game_read_base();
   int n = 0;
   AcquireSRWLockExclusive(&g_solid_lk);
-  for (int i = 0; i < kSolidMax; i++) {
-    SolidCell& c = g_solid[i];
-    if (c.mod != mod || c.owner != owner) continue;
-    if (r && (c.cx < r[0] || c.cx > r[2] || c.cy < r[1] || c.cy > r[3])) continue;
-    solid_drop(i, base);
+  g_solid.each([&](SolidCell& c) {
+    if (c.mod != mod || c.owner != owner) return;
+    if (r && (c.cx < r[0] || c.cx > r[2] || c.cy < r[1] || c.cy > r[3])) return;
+    solid_drop(c, base);
     n++;
-  }
+  });
   ReleaseSRWLockExclusive(&g_solid_lk);
   return n;
 }
@@ -166,8 +182,10 @@ static void solid_clear(const Mod* mod = nullptr) {
   if (!g_solid_n.load(std::memory_order_relaxed)) return;
   uint8_t* base = game_read_base();
   AcquireSRWLockExclusive(&g_solid_lk);
-  for (int i = 0; i < kSolidMax; i++)
-    if (g_solid[i].mod && (!mod || g_solid[i].mod == mod)) solid_drop(i, base);
+  g_solid.each([&](SolidCell& c) {
+    if (!mod || c.mod == mod) solid_drop(c, base);
+  });
+  if (!g_solid_used) g_solid.clear();   // (its memory too)
   ReleaseSRWLockExclusive(&g_solid_lk);
 }
 
@@ -176,33 +194,36 @@ static void solid_sweep(uint32_t now) {
   if (!g_solid_n.load(std::memory_order_relaxed)) return;
   uint8_t* base = game_read_base();
   AcquireSRWLockExclusive(&g_solid_lk);
-  for (int i = 0; i < kSolidMax; i++) {
-    const SolidCell& c = g_solid[i];
-    if (c.mod && ((int32_t)(now - c.until) >= 0 || c.mod->off.load() || !solid_owner_live(c.owner))) solid_drop(i, base);
-  }
+  g_solid.each([&](SolidCell& c) {
+    if (c.mod && ((int32_t)(now - c.until) >= 0 || c.mod->off.load() || !solid_owner_live(c.owner))) solid_drop(c, base);
+  });
   ReleaseSRWLockExclusive(&g_solid_lk);
 }
 
 // Whether a script cell is at (cx, cy)
 static bool solid_at(int32_t cx, int32_t cy) {
   if (!g_solid_n.load(std::memory_order_relaxed)) return false;
-  bool yes = false;
+  const uint32_t key = solid_key(cx, cy);
+  if (!key) return false;
   AcquireSRWLockShared(&g_solid_lk);
-  for (const SolidCell& c : g_solid)
-    if (c.mod && c.cx == cx && c.cy == cy) yes = true;
+  const SolidCell* c = g_solid.find(key);
+  const bool yes = c && c->mod;
   ReleaseSRWLockShared(&g_solid_lk);
   return yes;
 }
 
 // stage_end (bh_events.h): one line per mod that made or was refused cells this stage, then fresh counters
 static void solid_report(Mod& md) {
-  if (md.index >= kSolidStatMods) return;
   AcquireSRWLockExclusive(&g_solid_lk);
   SolidStats s = g_solid_stats[md.index];
   g_solid_stats[md.index] = {};
   ReleaseSRWLockExclusive(&g_solid_lk);
   if (s.made || s.refused_taken || s.refused_cap)
+#ifdef HOD_FORK_HOST
+    mod_log(md, "solid cells this stage: %u made, %u refused (not empty), %u refused (no memory)",
+#else
     mod_log(md, "solid cells this stage: %u made, %u refused (not empty), %u refused (the cap of 64 per mod, 256 in all)",
+#endif
             s.made, s.refused_taken, s.refused_cap);
 }
 
@@ -305,7 +326,7 @@ static int32_t wsolid_box(IM3Runtime runtime, int32_t wh, double x0, double y0, 
   if (!wsolid_owner(wh, &owner)) return *trap = "hod.solid_box: the owner must be a player, enemy, actor or shot handle, or 0", 0;
   int32_t r[4];
   const char* why = nullptr;
-  if (!solid_range(x0, y0, x1, y1, r, &why)) return *trap = "hod.solid_box: a bad box (x1 > x0, y1 > y0, at most 64 cells)", 0;
+  if (!solid_range(x0, y0, x1, y1, r, &why)) return *trap = "hod.solid_box: a bad box (x1 > x0, y1 > y0, at most " BH_SOLID_BOX_MAX " cells)", 0;
   if (ticks < 1 || ticks > kSolidMaxTicks) return *trap = "hod.solid_box: ticks must be from 1 to 3600", 0;
   if (shape < 0 || shape >= kSolidShapes) return *trap = "hod.solid_box: shape must be 0 (full) or 1 (bottom)", 0;
   if (!wm_pay(runtime, kGetCost * (1 + 4 * (r[2] - r[0] + 1) * (r[3] - r[1] + 1)))) return *trap = wm_pay_trap(runtime), 0;
@@ -351,7 +372,7 @@ m3ApiRawFunction(wapi_solid_clear) {
   int32_t r[4];
   const char* why = nullptr;
   bool box = !std::isnan(x0);
-  if (box && !solid_range(x0, y0, x1, y1, r, &why)) m3ApiTrap("hod.solid_clear: a bad box (x1 > x0, y1 > y0, at most 64 cells)");
+  if (box && !solid_range(x0, y0, x1, y1, r, &why)) m3ApiTrap("hod.solid_clear: a bad box (x1 > x0, y1 > y0, at most " BH_SOLID_BOX_MAX " cells)");
   if (!wm_pay(runtime, kGetCost * 4)) m3ApiTrap(wm_pay_trap(runtime));
   m3ApiReturn(owner == ~0ull ? 0 : solid_clear_owner(wm->mod, owner, box ? r : nullptr));
 }

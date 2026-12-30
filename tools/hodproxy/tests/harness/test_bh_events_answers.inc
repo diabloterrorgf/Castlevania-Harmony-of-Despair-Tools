@@ -25,7 +25,7 @@ static void test_wasm_answers() {
     return;
   }
   CHECK(ev_draw_body_wanted(), "wasm draw_body: wanted at boot (the draw hooks go in)");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   ev_frame_mark();
   ev_player_update(1.0 / 60, 0x1000, 0);   // (player 0's handle)
   // hurt
@@ -118,7 +118,7 @@ static void test_wasm_parity_proof() {
     printf("%s", g_log.c_str());
     return;
   }
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   ev_obj_spawn(0x3000, K_ENEMY);
   frame(1.0 / 60);
   double amt = 10;

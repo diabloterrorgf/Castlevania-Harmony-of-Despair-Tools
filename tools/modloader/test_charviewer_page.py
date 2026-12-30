@@ -18,7 +18,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
-sys.path.insert(0, os.path.join(ROOT, "docs", "start_here", "enemy_maker_scripts"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
 from cdpshot import WS, EDGE  # noqa: E402
 
 PY = os.path.join(ROOT, ".venv", "Scripts", "python.exe")

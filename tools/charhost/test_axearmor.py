@@ -31,8 +31,9 @@ sys.path.insert(0, TOOLS)
 import template as T  # noqa: E402
 import build as B  # noqa: E402
 from hodlib import playermodule as pm  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.EXE
 FAILS = []
 VT = 0x26C0
 ID = 0x11180          # (li r3,16; blr: private, entries 143/144 only)
@@ -101,7 +102,7 @@ def schema(t):
 
 SITES = {0x8244A8B4: 0x8244A450, 0x8244A024: 0x82449F80, 0x8246295C: 0x824626F0, 0x82462F98: 0x824626F0,
          0x82463748: 0x824626F0, 0x8246FBB0: 0x8246FB18}   # (base_id_sites: return address -> exe function)
-GEN = os.path.join(os.path.dirname(os.path.dirname(HERE)), "recomps", "wrexxial", "HarmonyRecomp", "generated", "default")
+GEN = os.path.join(gamefiles.RECOMPILED, "default")
 
 
 def id_sites(t):
@@ -177,14 +178,14 @@ def real(t):
     path = T.default_module(t)
     from hodlib import enemyclone, recipes, xexclone
     if not path or not os.path.isfile(enemyclone.HODXEX):
-        print("skip  Axe Armor's module file (no recomps/wrexxial data/player_dll/dllAxeArmor.dll or no hodxex.exe)")
+        print("skip  Axe Armor's module file (no recomps/gamefiles data/player_dll/dllAxeArmor.dll or no hodxex.exe)")
         return
     with open(path, "rb") as f:
         src = f.read()
     errs = T.check_module(t, src)
     check(errs == [], "dllAxeArmor.dll: sha, image sha, every vtable word, stock byte and fingerprint (%s)" % (
         "; ".join(errs[:3]) or "all hold"))
-    dpath = os.path.join(REPO, "recomps", "wrexxial", "game", "assets", "data", "player", "player_default.def")
+    dpath = os.path.join(gamefiles.DATA, "player", "player_default.def")
     with open(dpath, "rb") as f:
         ddata = f.read()
     derrs = T.check_def(t, ddata)

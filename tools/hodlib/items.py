@@ -27,7 +27,7 @@ import glob
 import os
 import struct
 
-from . import library, txrc
+from . import library, txrc, ziputil
 
 TYPES = {
     1: ("money", None, None), 3: ("weapon", "weaponset", 0), 4: ("armor", "guardset", 2),
@@ -210,9 +210,8 @@ def _clean_mod_items(raw, lang="en"):
 
 def _mod_manifest_items(path, lang="en"):
     import json
-    import zipfile
     try:
-        with zipfile.ZipFile(path) as z, z.open("hodmod.json") as f:
+        with ziputil.SafeZip(path) as z, z.open("hodmod.json") as f:
             m = json.loads(f.read(4 << 20).decode("utf-8"))
         return _clean_mod_items(m.get("items") if isinstance(m, dict) else None, lang)
     except Exception:  # noqa: BLE001  (a damaged mod file lists nothing)
@@ -263,9 +262,8 @@ def _manifest_id(path):
     """The mod id its hodmod.json gives (None when it can't be read): the mod's identity, not its file's name."""
     import json
     import re
-    import zipfile
     try:
-        with zipfile.ZipFile(path) as z, z.open("hodmod.json") as f:
+        with ziputil.SafeZip(path) as z, z.open("hodmod.json") as f:
             m = json.loads(f.read(4 << 20).decode("utf-8"))
         mid = m.get("id") if isinstance(m, dict) else None
         return mid if isinstance(mid, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", mid) else None

@@ -58,6 +58,15 @@
     $('os-add').click(); $('os-add').click();
     ok('two projectiles added', PS.cur.own.shots && PS.cur.own.shots.length === 2 && PS.cur.own.shots[1].name === 'shot 2', PS.cur.own.shots);
     const inp = (i, k) => $('os-list').querySelector(`[data-i="${i}"][data-k="${k}"]`);
+    const knows = PS.lib.shot_fall, cols = () => $('os-list').querySelector('tr').children.length === $('os-list').querySelectorAll('tr')[1].children.length;
+    PS.lib.shot_fall = false; w.eval('osRender()');
+    ok('a game that knows no falling shots: no Falls and no Strength', !inp(0, 'gravity') && !inp(0, 'power') && cols());
+    w.edit((x) => { x.own.shots[0].power = 0.5; }); w.eval('osRender()');
+    ok('but an enemy that has one shows them, so it can be taken out', !!inp(0, 'power') && inp(0, 'power').value === '0.5' && cols());
+    w.edit((x) => { delete x.own.shots[0].power; });
+    PS.lib.shot_fall = true; w.eval('osRender()');
+    ok('a game that knows them: both are there', !!inp(0, 'gravity') && !!inp(1, 'power') && cols());
+    PS.lib.shot_fall = knows; w.eval('osRender()');
     inp(0, 'name').value = '  Fire Ball '; fire(inp(0, 'name'), 'change');
     inp(0, 'anim').value = '1'; fire(inp(0, 'anim'), 'change');
     inp(0, 'at0').value = '14'; fire(inp(0, 'at0'), 'change');
@@ -87,12 +96,14 @@
     $('em-save').click();
     ok('saved', await until(() => !PS.dirty), $('status').textContent);
     let lib = (await api('/api/enemylib')).enemies.find((e) => e.id === made[0]);
-    const sb = lib && lib.own.shot_base;
-    ok('the shot module got a guest address of its own', sb && /^0x(8[67][0-9A-F]|89F|8A[0-9A-F]|8B[0-9A-E])00000$/.test(sb) && sb !== lib.own.image_base, lib && lib.own);
+    const sb = lib && lib.own.shot_base, sid = lib && lib.own.shot_id;
+    ok('its shots got an id from its uuid (OpenHoD), or their module a guest address of its own', lib && (lib.own.image_base === undefined
+      ? sb === undefined && sid >= 0x10000 && sid < 0x80000000
+      : sid >= 0x10000 || (/^0x(8[67][0-9A-F]|89F|8A[0-9A-F]|8B[0-9A-E])00000$/.test(sb) && sb !== lib.own.image_base)), lib && lib.own);
     ok('saved with its attack box and shot', lib.own.attack_box === true && lib.own.shots[0].name === 'fire ball');
     const r2 = await post('/api/enemylib/save', { enemy: lib });
     lib = (await api('/api/enemylib')).enemies.find((e) => e.id === made[0]);
-    ok('kept on the next save', lib.own.shot_base === sb, r2);
+    ok('kept on the next save', lib.own.shot_base === sb && lib.own.shot_id === sid, r2);
     // the AI check: its own shot fires; a DLC one is refused
     const chk = (script) => post('/api/enemylib/ai', { ai: { mode: 'replace', level: 'script', script }, base: 'own', own: { name: lib.name, own: lib.own } });
     const a = await chk('state a:\n    shoot "fire ball" speed 2 angle 10\n    wait 1\n');

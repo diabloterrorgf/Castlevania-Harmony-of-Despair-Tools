@@ -1,4 +1,4 @@
-"""Dump a range of guest memory from a running harmonyrecomp.exe.
+"""Dump a range of guest memory from a running OpenHoD.exe.
 
 ReXGlue maps the 4 GiB guest address space at host 0x1_0000_0000, so guest
 address G lives at host 0x100000000 + G.
@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hodlib import procs  # noqa: E402
+from hodlib import buildtarget, procs  # noqa: E402
 
 GUEST_BASE = 0x100000000
 PROCESS_VM_READ = 0x0010
@@ -23,7 +23,7 @@ TARGET = None   # the game exe's full path (set_target): only that file's proces
 
 
 def set_target(exe):
-    """Read and write only the game run from this exe file (a full path; None: any harmonyrecomp.exe), never another
+    """Read and write only the game run from this exe file (a full path; None: any OpenHoD.exe), never another
     install's game running at the same time."""
     global TARGET
     TARGET = exe or None
@@ -31,9 +31,10 @@ def set_target(exe):
 
 def find_pid(name=None):
     """The game's process id: `name` is an exe's full path (that file's process only) or an exe name; by default the
-    set_target exe, else any harmonyrecomp.exe. SystemExit when it is not running."""
-    name = name or TARGET or "harmonyrecomp.exe"
-    pid = procs.find_pid(name)   # (Windows' process calls: also dependable under Wine/Proton)
+    set_target exe, else any OpenHoD.exe. SystemExit when it is not running."""
+    names = [name or TARGET] if name or TARGET else list(buildtarget.exe_names())
+    name = names[0]
+    pid = next((p for p in map(procs.find_pid, names) if p), None)   # (Windows' process calls: also dependable under Wine/Proton)
     if pid is None:
         raise SystemExit(f"{name} is not running")
     return pid

@@ -1,9 +1,9 @@
 -- Jump Boots (Enhanced Level Editor Features): a pickup a level places with setItem. Touching it doubles the player's
 -- jump height for 10 seconds (user 2026-11-30: "only lasts 10 seconds for now"; SECONDS below), with an aura.
 --
--- The item is a consumable (item slots: the Mod Loader numbers it each start and writes the number into the data
--- file "items"). It works like HoD's sweets and food: touching it in the stage uses it at once (user 2026-11-30:
--- "instantly used"); it never goes into the inventory and never needs the item button. A consumable lying in a stage is
+-- The item is a consumable of the mod (format 2, OPENHOD_FORMAT2_STAGE_KEYS.md section 6): the script runs as api 2,
+-- so it names the item by its id ("jump-boots" in hodmod.json), never by a number. It works like HoD's sweets and food: touching it in the stage uses
+-- it at once (user 2026-11-30: "instantly used"); it never goes into the inventory and never needs the item button. A consumable lying in a stage is
 -- eaten on touch by the game itself (docs/research/ITEM_EVENTS_RE.md §3.2); this script answers the `pickup` event for
 -- it with the boost and "handled", which skips the game's give, so nothing lands in the inventory whatever the source
 -- (a pair from a chest included). The owner picks it up, so the buff is the owner's own; a second pair while the
@@ -12,15 +12,12 @@
 -- up, and refreshes the boost the same way.
 -- (The chest -> inventory -> item button path itself is kept for future items: tools/modloader/builtin/
 -- inventory-example/inventory_item.lua, docs/start_here/MODLOADER_DLC_START_HERE.md.)
--- Needs from the HoD proxy: the `pickup` and `item_use` events (ITEM_EVENTS_RE.md §5) and the "jump" modifier stat.
+-- Needs from OpenHoD's script engine (api 2): the `pickup` and `item_use` events (ITEM_EVENTS_RE.md §5) and the "jump" modifier stat.
 
-local IT = hod.data("items")
-local BOOTS = IT.boots and IT.boots.index
-assert(math.type(BOOTS) == "integer" and BOOTS >= 0, "items: boots, a consumable index")
-local CONSUMABLE = 13      -- the item type of consumables (hod.item_kinds)
+assert(hod.item("jump-boots"), "items: jump-boots, the mod's consumable")
+local MINE = {item = "jump-boots"}   -- (api 2: the item by name; a typo raises)
 local SCALE = math.sqrt(2) -- jump height x2: "jump" scales the take-off speed, and the height goes with its square
 local SECONDS = 10        -- how long the boost lasts (the modifier ends itself; stage_end withdraws it early)
-local MINE = {kind = CONSUMABLE, index = BOOTS}
 
 local boosted = {}         -- player handle -> {modifier handle, now it ends, aura phase}, this stage
 
@@ -36,13 +33,13 @@ local function boost(p)
   return true
 end
 
-hod.on("pickup", function(p)
+hod.on("pickup", function(p, e)
   boost(p)          -- (eaten at once, like a sweet: handled skips the game's give, so nothing goes to the inventory)
   return "handled"
 end, {filter = MINE})
 
-hod.on("item_use", function(p, kind, index, how)
-  if how == "pickup" then   -- (safety net: an instant pickup the `pickup` handler did not answer)
+hod.on("item_use", function(p, e)
+  if e.how == "pickup" then   -- (safety net: an instant pickup the `pickup` handler did not answer)
     boost(p)
     return "handled"
   end

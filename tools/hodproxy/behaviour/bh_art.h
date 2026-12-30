@@ -52,6 +52,8 @@ constexpr uint32_t kFileManager = 0x8291D9E8;   // the file records (825B5568): 
 // its free list (head at +0x78, linked through record +0x2C, -1 ends it). With none free it writes record -1, which
 // corrupts memory. Every file a stage loads shares the table (each opd, its col and csr pages, textures, sounds), so a
 // mod's sprite load is asked for only while kArtFileReserve records stay free for the game's own later loads.
+// OpenHoD's table grows, and without memory for more it refuses a file and writes nothing (ports/filetable.h): there
+// nothing is kept free. A file's number can be far above the table's count there, too.
 constexpr uint32_t kFileFreeHead = 0x78, kFileRecBytes = 0x34, kFileRecNextFree = 0x2C, kArtFileReserve = 128;
 // the records one sprite request is counted as until the table is read again (its opd, col and csr pages, which the
 // parse takes later: a stage's first update asks for every sprite at once)
@@ -76,12 +78,17 @@ static std::atomic<uint64_t> g_files_ms{0};    // (0: never read; else the read'
 static std::atomic<uint64_t> g_files_req{0};   // (the last request's time + 1; 0: none)
 static std::atomic<int64_t> g_files_free{-1};
 static int64_t art_files_free(uint8_t* b) {
+#ifdef HOD_FORK_HOST
+  (void)b;
+  return -1;   // (not asked: it grows)
+#else
   uint64_t now = GetTickCount64(), last = g_files_ms.load(std::memory_order_relaxed),
            req = g_files_req.load(std::memory_order_relaxed);
   bool quiet = !req || now + 1 - req >= kArtQuietMs || g_files_free.load() < 0 || now + 1 - last >= 10000;   // (10 s at most)
   if (!last || (now + 1 - last >= 50 && quiet))
     g_files_free.store(file_records_free(b)), g_files_ms.store(now + 1);
   return g_files_free.load();
+#endif
 }
 // at boot: is the art there, with every frame `last` names? (logs the answer)
 static bool art_check(Art& a, uint32_t last, bool layout_ok) {
@@ -221,7 +228,12 @@ static ArtRegistry art_registry(Art& a, uint8_t* b) {
   uint32_t entry = rd(b, low + 0x10), sprite = entry ? rd(b, entry) : 0;
   r.sprite = sprite != 0;
   uint32_t fm = rd(b, kFileManager), id = sprite ? rd(b, sprite + 4) : 0xFFFFFFFFu;
-  if (fm && id < rd(b, fm) && rd(b, fm + 8)) r.file_state = (int)rd(b, rd(b, fm + 8) + id * 0x34 + 0x18);
+#ifdef HOD_FORK_HOST
+  const bool there = id != 0xFFFFFFFFu;
+#else
+  const bool there = fm && id < rd(b, fm);
+#endif
+  if (fm && there && rd(b, fm + 8)) r.file_state = (int)rd(b, rd(b, fm + 8) + id * 0x34 + 0x18);
   return r;
 }
 // once per player update while the glyph is equipped or its effect is up: load the sprite with the stage, and look for
@@ -279,11 +291,11 @@ static void art_keep(Art& a, void* ctx, uint8_t* b, uint32_t body, float /*dt*/,
 // the Nth draw of one (list, depth) within a burst is raised by N float steps. A burst ends when the same pair has not
 // been drawn for kTieGapUs (a frame is 16 ms apart; one pass's draws follow within a few ms).
 static const uint64_t kTieGapUs = 8000;   // (the fine clock: GetTickCount64 steps by ~15.6 ms, which would cut a burst in two)
-static const int kTieSlots = 64;
 struct TieSlot {
-  uint32_t list, bits, count;
+  uint32_t list, bits, count;   // (count 0: a place nothing took yet)
   uint64_t last;
 };
+static bool tie_live(const TieSlot& t, uint64_t now) { return t.count && now - t.last < kTieGapUs; }
 #ifndef HOD_TIE_NOW_US
 static uint64_t tie_now_us() {
   static LARGE_INTEGER f = [] { LARGE_INTEGER q; QueryPerformanceFrequency(&q); return q; }();
@@ -293,7 +305,27 @@ static uint64_t tie_now_us() {
 }
 #define HOD_TIE_NOW_US() tie_now_us()
 #endif
-static TieSlot g_tie[kTieSlots];
+// Open addressing with linear probes; doubled when half full, the bursts that ended left out then (so it follows what is drawn)
+static TieSlot* g_tie;
+static uint32_t g_tie_cap, g_tie_used;
+static TieSlot* tie_at(TieSlot* t, uint32_t cap, uint32_t list, uint32_t bits) {   // (its place, or the free one it would take)
+  uint32_t i = (uint32_t)((((uint64_t)list << 32 | bits) * 0x9E3779B97F4A7C15ull) >> 32) & (cap - 1);
+  while (t[i].count && (t[i].list != list || t[i].bits != bits)) i = (i + 1) & (cap - 1);
+  return &t[i];
+}
+static bool tie_room(uint64_t now) {   // (false: no memory and no place left)
+  if ((g_tie_used + 1) * 2 <= g_tie_cap) return true;
+  uint32_t live = 0, cap = 128;
+  for (uint32_t i = 0; i < g_tie_cap; i++) live += tie_live(g_tie[i], now);
+  while (cap < (live + 1) * 4) cap *= 2;
+  TieSlot* t = static_cast<TieSlot*>(calloc(cap, sizeof(TieSlot)));
+  if (!t) return g_tie_used + 1 < g_tie_cap;
+  for (uint32_t i = 0; i < g_tie_cap; i++)
+    if (tie_live(g_tie[i], now)) *tie_at(t, cap, g_tie[i].list, g_tie[i].bits) = g_tie[i];
+  free(g_tie);
+  g_tie = t, g_tie_cap = cap, g_tie_used = live;
+  return true;
+}
 static SRWLOCK g_tie_lock = SRWLOCK_INIT;
 // depth raised by k representable steps (positive: toward larger values, through zero)
 static float depth_steps(float d, uint32_t k) {
@@ -319,20 +351,17 @@ static float draw_tiebreak(uint32_t list, float d) {
   memcpy(&bits, &d, 4);
   AcquireSRWLockExclusive(&g_tie_lock);
   uint64_t now = HOD_TIE_NOW_US();   // (read under the lock: another thread's later reading never comes before an earlier slot time)
-  TieSlot* s = nullptr;
-  TieSlot* free_slot = nullptr;
-  for (TieSlot& t : g_tie) {
-    if (t.count && now - t.last >= kTieGapUs) t.count = 0;
-    if (t.count && t.list == list && t.bits == bits) s = &t;
-    else if (!t.count && !free_slot) free_slot = &t;
-  }
   uint32_t k = 0;
-  if (s) {
-    k = s->count++;
-    s->last = now;
-  } else if (free_slot) {
-    *free_slot = {list, bits, 1, now};
-  }   // (all slots busy: this draw goes without a step)
+  if (tie_room(now)) {   // (else this draw goes without a step)
+    TieSlot* s = tie_at(g_tie, g_tie_cap, list, bits);
+    if (tie_live(*s, now)) {
+      k = s->count++;
+      s->last = now;
+    } else {
+      g_tie_used += !s->count;
+      *s = {list, bits, 1, now};
+    }
+  }
   ReleaseSRWLockExclusive(&g_tie_lock);
   return depth_steps(d, k);
 }

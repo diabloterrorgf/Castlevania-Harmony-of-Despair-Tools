@@ -118,7 +118,7 @@ def write_recipe(path, rom, src, frames, name):
                            "to": "package:data/%s/" % name, "pack": "rows", "palettes": [{"src": "src"}],
                            "frames": [{"src": "src", "frame": n} for n in frames]}]}
     romart.parse(params)   # (it parses, or this stops here)
-    frag = {"resources": resources_block(rom), "make": {"data/%s/p_%s.opd" % (name, name): {
+    frag = {"resources": resources_block(rom), "make": {"data/%s/" % name: {
         "kind": "rom-sprite", "params": params}}}
     _write(path, frag)
 

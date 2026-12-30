@@ -1,5 +1,5 @@
 {
- "character": 1,
+ "character": "game:character/soma",
  "jump_height": 0.5,
  "stat_change": -1,
  "stats": ["str", "int", "def", "lck", "atk"],

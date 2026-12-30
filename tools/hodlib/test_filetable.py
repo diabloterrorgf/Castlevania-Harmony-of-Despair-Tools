@@ -1,9 +1,10 @@
 r"""Offline checks of the game's file table raise (8,192 file records instead of 2,048; T-api-file-table-raise,
-SOUND_HEAP.md), the third part of the "Bigger sound and object memory" game mod (sound-heap,
-tools/make_hodmods.py file_table_parts): its two writes against Wrexxial v0.6.0's harmonyrecomp.exe (each form counted
+OPENHOD_LIMITS.md C6), the third part of the "Bigger sound and object memory" game mod (sound-heap,
+tools/make_hodmods.py file_table_parts): its two writes against HarmonyRecomp v0.6.0's harmonyrecomp.exe (each form counted
 in its function's unwind range, in both v0.6.0 builds here), the guest code the raise rests on (the default.xex image:
 the constructor's count, the vectors' heap, heap A's size, the boot order), the built tools/modloader/mods/sound-heap.hodmod
-(option, group, late check) and the Mod Loader's plan for it, and that the HoD proxy no longer does it.
+(option, group, late check) and the Mod Loader's plan for it, OpenHoD's side (no File table choice, the fork row named),
+and that the HoD proxy no longer does it.
 
 usage: .venv/Scripts/python.exe -I tools/hodlib/test_filetable.py"""
 import os
@@ -16,9 +17,9 @@ TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 import make_hodmods as M   # noqa: E402
-from hodlib import hodmod   # noqa: E402
+from hodlib import gamefiles, hodmod   # noqa: E402
 
-BUILDS = [os.path.join(ROOT, "recomps", "wrexxial", d) for d in ("game", "game_v060_tag")]
+BUILDS = [gamefiles.STOCK, gamefiles.STOCK_TAG] if gamefiles.OLD_BUILD else []   # (the writes are the stock build's)
 IMAGE = os.path.join(ROOT, "work", "re", "default_image.bin")
 MOD = os.path.join(TOOLS, "modloader", "mods", "sound-heap.hodmod")
 out = []
@@ -125,19 +126,19 @@ for d in BUILDS:
         ok("%s sub_%08X %s: once in its unwind range, past its first 16 bytes" % (name, g, wid),
            len(hits) == 1 and hits[0] >= 16, hits)
 if not checked:
-    print("(no Wrexxial v0.6.0 exe and map in recomps\\wrexxial: the forms are not checked against them)")
+    print("(no HarmonyRecomp v0.6.0 exe and map in recomps\\gamefiles\\stock_v060: the forms are not checked against them)")
 
 # ---------------------------------------------------------------- the built mod
 sh = hodmod.Patch(MOD)
-ok("sound-heap.hodmod: version 5, the file table in its title's limits", sh.m["version"] == 5 and "8192" in sh.m["summary"],
+ok("sound-heap.hodmod: version 6, the file table among its limits", sh.m["version"] == 6 and "2048 loaded files" in sh.m["summary"],
    sh.m["version"])
 opt = next((o for o in sh.m["options"] if o["id"] == "files"), None)
 ok("option files: default 8192, choices 2048 (the game's) and 8192",
    opt and opt["default"] == "8192" and [c["value"] for c in opt["choices"]] == ["2048", "8192"], opt)
 ok("the mod touches file-table-size", "file-table-size" in sh.m["touches"])
 grp = next((g for g in sh.m["groups"] if g["id"] == "file-table"), None)
-ok("group file-table: early, Wrexxial only, all or nothing, both writes",
-   grp and grp["when"] == "early" and grp["families"] == ["wrexxial"] and grp["all_or_nothing"]
+ok("group file-table: early, the older PC build only, all or nothing, both writes",
+   grp and grp["when"] == "early" and grp["families"] == ["harmonyrecomp"] and grp["all_or_nothing"]
    and [w["id"] for w in grp["writes"]] == ["file-table/heap-a", "file-table/records"], grp and grp["families"])
 if grp:
     for w in grp["writes"]:
@@ -148,8 +149,8 @@ if grp:
     ok("group file-table: late if heap A's size (0x8291A154) is set; its base (0x8291A16C) must follow",
        late.get("guest") == 0x8291A154 and late.get("then_nonzero") == 0x8291A16C and late.get("size") == 4, late)
 
-# ---------------------------------------------------------------- the Mod Loader's plan (Wrexxial v0.6.0)
-exe = os.path.join(BUILDS[0], "harmonyrecomp.exe")
+# ---------------------------------------------------------------- the Mod Loader's plan (HarmonyRecomp v0.6.0)
+exe = gamefiles.OLD_EXE
 if os.path.exists(exe):
     def ft(chosen):
         res = hodmod.check(sh, exe, chosen=chosen)
@@ -161,7 +162,28 @@ if os.path.exists(exe):
     st, ws = ft({"files": "2048"})
     ok("plan, files 2048: no file-table write", st == "compatible" and ws == [], ws)
 else:
-    print("(no recomps\\wrexxial\\game\\harmonyrecomp.exe: the plan is not checked)")
+    print("(no recomps\\gamefiles\\stock_v060\\game\\harmonyrecomp.exe: the plan is not checked)")
+
+# ---------------------------------------------------------------- OpenHoD: the fork's own table, no older PC build writes
+saved = (hodmod._fork_host, hodmod.heap_grows_for, hodmod.fork_file_table_grows)
+try:
+    hodmod._fork_host = lambda p: True
+    hodmod.heap_grows_for = lambda p: False
+    ok("OpenHoD (no heap-grow): no File table choice, the sizes stay",
+       [o["id"] for o in hodmod.shown_options(sh, "x.exe")] == ["size", "objects"])
+    hodmod.heap_grows_for = lambda p: True
+    ok("OpenHoD heap-grow: no choices", hodmod.shown_options(sh, "x.exe") == [])
+    hodmod.fork_file_table_grows = lambda p, f=None: False
+    ok("OpenHoD: the status names the fork row while its table stays 2048",
+       "T-recomp-fork-limit-file-table" in hodmod.fork_file_table_note("x.exe") and "2048" in hodmod.fork_file_table_note("x.exe"))
+    hodmod.fork_file_table_grows = lambda p, f=None: f != hodmod.FORK_FILE_TABLE_ANY
+    ok("OpenHoD with file-table-grow: the status says it holds 16384", "16384 files by itself" in hodmod.fork_file_table_note("x.exe"))
+    hodmod.fork_file_table_grows = lambda p, f=None: True
+    ok("OpenHoD with file-table-any: the status says it grows", "file table grows by itself" in hodmod.fork_file_table_note("x.exe"))
+    hodmod._fork_host = lambda p: False
+    ok("the older PC build: every choice shown", [o["id"] for o in hodmod.shown_options(sh, "x.exe")] == ["size", "objects", "files"])
+finally:
+    hodmod._fork_host, hodmod.heap_grows_for, hodmod.fork_file_table_grows = saved
 
 # ---------------------------------------------------------------- the HoD proxy no longer does it; its guard stays
 cpp = open(os.path.join(TOOLS, "hodproxy", "hodproxy.cpp"), encoding="utf-8").read()

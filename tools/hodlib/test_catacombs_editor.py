@@ -21,6 +21,9 @@ sys.path.insert(0, TOOLS)
 from PIL import Image  # noqa: E402
 
 from hodlib import build_package, chapterpack, items, sharepack, version  # noqa: E402
+from hodlib import gamelinks  # noqa: E402
+
+gamelinks.carry_all()   # (nothing linked: the pack's format then says what this test is about; links: test_gamelinks.py)
 
 out = []
 
@@ -120,6 +123,26 @@ try:
     ok("a plain share pack: no note, a new name beside the first", res2["notes"] == [] and res2["project"] != name, res2)
     ok("the same picture is reused, not copied again",
        not os.path.exists(os.path.join(sharepack.ASSETS, "zz_cata_wall_2.png")))
+    # ---- B-le-open-cuts-level: more own pictures than the older game's 32 come through whole; the build names the limit
+    from unittest import mock
+    from hodlib import ownwalls, toolcaps
+    many = format7_level()
+    many["own_walls"] = {"ewall": [{"image": "zz_cata_wall.png"}] * 90, "bwall": [{"image": "zz_cata_wall.png"}] * 40}
+    many["normal"]["gimmicks"].append(wall(200, 160, 60))
+    with mock.patch.object(toolcaps, "tool_exe", lambda: None):   # (the older game's numbers)
+        r90 = sharepack.import_any(share_pack(many, {"zz_cata_wall.png": wall_png}))
+        p90 = json.load(open(os.path.join(sharepack.PROJECTS, r90["project"] + ".json"), encoding="utf-8"))
+        ok("a share pack's own pictures are never cut (90 and 40)", [len(p90["own_walls"][k]) for k in ("ewall", "bwall")] == [90, 40] and
+           all(e.get("image") for e in p90["own_walls"]["ewall"]), [len(v) for v in p90["own_walls"].values()])
+        ok("pictures() gives them all (a share pack carries their files)", len(ownwalls.pictures(p90)["ewall"]) == 90)
+        try:
+            ownwalls.build(os.path.join(scratch, "pk"), 99, {"normal": {"gimmicks": [wall(0, 0, 60)]}}, p90, sharepack.ASSETS)
+            why = ""
+        except ownwalls.OwnWallError as e:
+            why = str(e)
+        ok("building a wall past the limit is refused with the limit", "own picture 60: at most 32 own pictures" in why, why)
+    with mock.patch.object(toolcaps, "is_fork", lambda exe: True):
+        ok("an OpenHoD build takes it", ownwalls.build(os.path.join(scratch, "pk"), 99, {"normal": {"gimmicks": [wall(0, 0, 60)]}}, p90, sharepack.ASSETS) == 1)
     try:
         sharepack.import_any(chapter(b"", with_editor=False))
         ok("a .hodchapter without an editor copy is refused", False)
@@ -259,7 +282,7 @@ try:
             active = staticmethod(real_ml.HODMODS.active)
 
         class FakeML:
-            chapter_needs, needs_text, config = real_ml.chapter_needs, real_ml.needs_text, staticmethod(lambda: {})
+            cant_run, chapter_needs, needs_text, config = real_ml.cant_run, real_ml.chapter_needs, real_ml.needs_text, staticmethod(lambda: {})
 
         saved_mlf = server.mod_loader
         try:
@@ -372,4 +395,6 @@ for what, good, detail in out:
     print(("PASS " if good else "FAIL ") + what + ("" if good or not detail else "  (%s)" % (detail,)))
 failed = [o for o in out if not o[1]]
 print("%d/%d passed" % (len(out) - len(failed), len(out)))
-sys.exit(1 if failed else 0)
+if __name__ == "__main__":   # (a script: run_all_tests runs a file without this line through unittest discover, where the
+    # exit below counts as an error)
+    sys.exit(1 if failed else 0)

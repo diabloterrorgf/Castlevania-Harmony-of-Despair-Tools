@@ -84,7 +84,7 @@ py -3 examples\wasm\pack_hodmod.py examples\wasm\refectio
 ```
 
 `pack_hodmod.py <folder>` writes `<id>.hodmod` into the folder. It runs the checks the Mod Loader runs when it reads a
-`.hodmod`: the manifest and `item_slots` rules, the `behaviour` limits, `wasmcheck` on every `.wasm`, and the rule that
+`.hodmod`: the manifest's rules (format 2 for `refectio`, format 1 for `bench`), the script limits, `wasmcheck` on every `.wasm`, and the rule that
 a mod holds no native code (`.dll`, `.exe`, `.o`, `.aot`). If a check fails, it prints the reason, writes nothing and
 exits with 1.
 
@@ -108,25 +108,25 @@ module. It does not start the game.
 3. Select the mod in the game mods list, turn it on with the arrow button, and press **Install**.
 4. Press **Start the game**.
 
-You need a HoD proxy build with the behaviour engine (the Mod Loader says "update the HoD proxy" if yours is too old).
-The examples are for the Wrexxial build family (`"families": ["wrexxial"]` in the manifest).
+`refectio` is a format 2 mod (no slot numbers): it runs on OpenHoD only. `bench` is format 1 and needs a HoD proxy build
+with the behaviour engine (the Mod Loader says "update the HoD proxy" if yours is too old).
 
 At each Start the Mod Loader compiles every WASM script to native code, when its compile tools (`hodwasmprep` and
 `wamrc`) are there. Then the proxy runs the compiled code. When the tools are not there, or a compile fails, the script
 runs on wasm3, the interpreter, and nothing else changes. The compiled copy is made on your PC and is kept in the
-Mod Loader's own `loader_data/aotcache` folder. It is never put into a `.hodmod`. More: `docs/research/behaviour_api/WASM_LOADTIME_COMPILE.md`
-section 11. In the benchmark, compiled code was 8 to 15 times faster on pure compute and no faster on host calls.
+Mod Loader's own `loader_data/aotcache` folder. It is never put into a `.hodmod`. In the benchmark, compiled code was 8 to 15 times faster on pure compute and no faster on host calls.
 
 ## Example 1: `refectio/`
 
-Refectio on the behaviour API, in C (`main.c`, about 280 lines). A cast of the glyph by the local player heals HP in
+Refectio on the behaviour API, in C (`main.c`, about 260 lines). A cast of the glyph by the local player heals HP in
 20 ticks, one a second, through the game's own recovery. Each tick that paid HP gives one mastery point.
 
-**The glyph.** `hodmod.json` has an `item_slots` entry (`refectio-wasm`, kind `glyph`). The Mod Loader gives it a glyph
-number at each Start, so it never clashes with other mods' glyphs. It writes the glyph's row on your PC by cloning
-Luminatio's row from your own Legend of Fuma DLC table (package 07), and sets the heal power, MP cost and name. The
-mod carries no game file. It needs that DLC installed. The script gets its number from the loader's data file `items`
-(`/refectio/index`), which the manifest asks for with `"items": {"refectio": {"item": "<uuid>"}}`.
+**The glyph.** `hodmod.json` is format 2 (docs/HODMOD_REFERENCE_FOR_AI.md section 2A): one item, `refectio`, kind
+`glyph`, `"copy_of": "game:glyph/luminatio"`, with its heal power, MP cost and name. The Mod Loader gives it a glyph
+number at each Start, so it never clashes with other mods' glyphs, and makes its row on your PC from your own Legend of
+Fuma DLC table (package 07). The mod carries no game file. It needs that DLC installed. The script never sees that
+number: it gets the glyph as a value from the import `item("refectio")` and passes it where `api 1` passed
+`(kind, index)`, as `(item, 0)`. Saves keep the glyph by its UUID, the same one the format 1 version had.
 This is a separate glyph from Dana's Refectio in the built-in `glyphs` mod. The two can be on together.
 
 **No game art.** The real glyphs mod draws a ring and flecks from art that a recipe builds from the player's own
@@ -143,12 +143,13 @@ it, give yourself the glyph with a save editor, or add chest rules to your own c
 | Import | What the example does with it |
 | --- | --- |
 | `hod.on(name, fn, order)` | Registers `cast`, `after_update` and `stage_end` handlers. |
-| `hod.data_num(file, path)` | Reads a number from a data file: `items` (`/refectio/index`) and `settings` (`/ticks`, `/tick_seconds`, `/art`). |
-| `hod.claim_skill(kind, index, result, mp, player, order)` | Tells the engine this script handles casts of the glyph. Without it the glyph's row is refused. |
-| `hod.skill_power(p, kind, index, level)` | The game's own heal power of the glyph at the cast's level. A heal is negative. |
+| `hod.item(name, len)` | The glyph as an item value (0: nothing installed has the name). |
+| `hod.data_num(file, path)` | Reads a number from the data file `settings` (`/ticks`, `/tick_seconds`, `/art`). |
+| `hod.claim_skill(item, 0, result, mp, player, order)` | Tells the engine this script handles casts of the glyph. Without it the glyph's row is refused. |
+| `hod.skill_power(p, item, 0, level)` | The game's own heal power of the glyph at the cast's level. A heal is negative. |
 | `hod.get_num(p, name)` | Reads the player: `alive`, `is_local`, `hp`, `hp_max`, `x`, `y`, `scale_x`, `scale_y`. |
 | `hod.heal(p, hp)` | Queues a heal through the game's recovery. |
-| `hod.add_mastery(p, kind, index, points)` | Gives mastery points to the glyph. |
+| `hod.add_mastery(p, item, 0, points)` | Gives mastery points to the glyph. |
 | `hod.rand()` | Random numbers for the flecks' spread. |
 | `hod.sprite`, `hod.sprite_ready`, `hod.draw` | Load the art sprite and draw its frames (only with `"art": 1`). |
 | `hod.log(level, text, len)` | Writes a line to the proxy's log. |

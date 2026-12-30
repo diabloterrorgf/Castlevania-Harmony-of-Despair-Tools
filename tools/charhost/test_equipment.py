@@ -4,7 +4,7 @@ exception for a host character's overlays, tools/charhost/equipment.py and both 
 
   .venv/Scripts/python.exe -I tools/charhost/test_equipment.py
 Always: the schema and its refusals, the recipe's refusals, the manifests. With the development checkout's game
-(recomps/wrexxial/game; skipped cleanly without it): every row the recipe makes for both templates and seats 12-15,
+(recomps/gamefiles; skipped cleanly without it): every row the recipe makes for both templates and seats 12-15,
 the bits overlays (pins, DLC conditions, the rows they open), both test mods built and read back, their overlays and
 package resolved for another seat.
 """
@@ -21,9 +21,10 @@ sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
 from charhost import equipment as E, template as T  # noqa: E402
 from hodlib import charseats, hodmod, itemslots, modpackage, recipes  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 FAILS = []
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.EXE
 
 
 def check(cond, what):

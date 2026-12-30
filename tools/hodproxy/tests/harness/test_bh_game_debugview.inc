@@ -76,7 +76,10 @@ static void test_colview_table() {
   bhcv::record(25, cv_rect(2, 0, 0, 1, 1, 0, false));
   CHECK(bhcv::take(25, out, bhcv::kRecs) == 0, "colview: frames skipped leave nothing complete");
   for (uint32_t i = 0; i < bhcv::kRecs + 5; i++) bhcv::record(30, cv_rect(0x1000 + i, 0, 0, 1, 1, 0, false));
-  CHECK(bhcv::take(31, out, bhcv::kRecs) == bhcv::kRecs, "colview: a frame keeps at most 1024 records");
+#ifdef HOD_FORK_HOST
+  CHECK(bhcv::count(31) == bhcv::kRecs + 5, "colview: a frame keeps every record (OpenHoD)");
+#endif
+  CHECK(bhcv::take(31, out, bhcv::kRecs) == bhcv::kRecs, "colview: at most 1024 of them are asked for (the older proxy keeps no more)");
   CHECK(bhcv::take(31, out, 3) == 3, "colview: take stops at its max");
   bhcv::reset();
 }
@@ -281,7 +284,7 @@ static void test_debugview_lua() {
   const std::string feed = feed_dir() + "\\t_lua.txt";
   write_text(feed, "line 0 0 32 48 40FF40 JUMP\npoint 3 4 - SPOT\n");
   DeleteFileA((feed_dir() + "\\t_none_here.txt").c_str());
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(num("df_n") == 2 && num("df_stamp") > 0 && gstr(m, "df_kind") == "line" && num("df_x1") == 32 &&
             num("df_color") == 0x40FF40 && gstr(m, "df_label") == "JUMP" && isnil("df_c2") && isnil("df_none") &&
@@ -402,7 +405,7 @@ static void test_overlay_script() {
   if (!m || !m->lua) return (void)printf("%s", g_log.c_str());
   CHECK(m->mod.nsprites == 2, "overlay: its two art sprites are declared (quads and 5x7 font; bold outlined font)");
   int g = m->mod.nsprites ? m->mod.sprites[0] : -1;
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   collect(0);
   CHECK(g_drawn.empty() && !m->mod.off.load(), "overlay: nothing drawn until its art is loaded");
@@ -508,7 +511,7 @@ static void test_overlay_script() {
     m = find("hboverlay");
     if (!ok || !m || !m->lua) return false;
     for (int i = 0; i < m->mod.nsprites; i++) sprite_set_state(m->mod.sprites[i], true, i ? 127 : 223), sprite_set_ready(m->mod.sprites[i], true);
-    ev_stage_start();
+    ev_stage_enter(); ev_stage_start();
     frame();
     bhcv::reset();   // (a reload may restart the frame count: the table refuses older frames)
     bhcv::record(g_frame_no.load(), hurt);

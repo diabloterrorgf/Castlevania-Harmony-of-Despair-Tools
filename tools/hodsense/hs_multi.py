@@ -1,7 +1,7 @@
 """hodsense part 10: per-instance reads and a desync snapshot across instances (mi_harness game_mi instances or any
-harmonyrecomp.exe processes). Reads only; never brings a window to the front.
+OpenHoD.exe processes). Reads only; never brings a window to the front.
 
-  hodsense.py instances                       every running harmonyrecomp.exe: pid, exe folder, presence, session,
+  hodsense.py instances                       every running OpenHoD.exe: pid, exe folder, presence, session,
                                               local player number, players and enemies count
   hodsense.py multi [--pids A B ..] [--tol 16] [--save F.json]
                                               one snapshot per instance taken back to back, then every field compared:
@@ -22,17 +22,18 @@ import os
 import time
 
 import hodsense as hs
+import hs_slots
 
-GUEST_BASE = 0x100000000
 SESSION = 0x829034E0 + 32
 
 
-def processes(name="harmonyrecomp.exe"):
-    """[(pid, exe path)] of running processes with that image name (Win32 EnumProcesses; no shell)."""
+def processes(name=None):
+    """[(pid, exe path)] of the games that run (name: of the processes with that image name) (Win32 EnumProcesses; no shell)."""
     psapi, k32 = ctypes.WinDLL("psapi"), ctypes.WinDLL("kernel32")
     arr = (wt.DWORD * 4096)()
     got = wt.DWORD()
     psapi.EnumProcesses(arr, ctypes.sizeof(arr), ctypes.byref(got))
+    names = {n.lower() for n in ([name] if name else hs_slots.game_names())}
     out = []
     k32.OpenProcess.restype = wt.HANDLE
     for pid in arr[:got.value // 4]:
@@ -41,7 +42,7 @@ def processes(name="harmonyrecomp.exe"):
             continue
         buf, n = ctypes.create_unicode_buffer(1024), wt.DWORD(1024)
         if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)) and \
-                os.path.basename(buf.value).lower() == name.lower():
+                os.path.basename(buf.value).lower() in names:
             out.append((pid, buf.value))
         k32.CloseHandle(h)
     return out
@@ -55,9 +56,11 @@ def snapshot(sn, label=""):
     mg = mem.u32(0x8291D9C8)
     if hs.is_ptr(mg):
         s["clock"] = mem.f32(mg + 0x50)
+        if s["chapter"] == 0xFF and 0xFF < mem.u32(mg + 0x0C) < 0xFFFFFFFF:   # (a list position past the byte: the running one)
+            s["chapter"] = mem.u32(mg + 0x0C)
     for slot, (e, ctrl, body) in hs.cm.players(sn.m).items():
         num = mem.s32(e + 0x938)
-        s["players"][num] = dict(slot=slot, local=mem.s32(e + 0x930), x=mem.f32(e + 0x8D4), y=mem.f32(e + 0x8D8),
+        s["players"][num] = dict(slot=slot, local=mem.s32(e + 0x930), x=mem.f32(e + 0x8D4), y=hs.player_feet(mem, e),
                                  hp=mem.f32(body + 4) if hs.is_ptr(body) else float("nan"),
                                  state=mem.s32(ctrl + 572) if hs.is_ptr(ctrl) else -1)
     for h, o in sn.table():
@@ -135,14 +138,14 @@ def compare(snaps, tol=16.0):
 def open_all(pids):
     out = []
     for pid in pids:
-        out.append((pid, hs.Sense(hs.cm.Live(pid, GUEST_BASE))))
+        out.append((pid, hs.Sense(hs.cm.Live(pid))))
     return out
 
 
 def cmd(args, sn=None):
     pids = args.pids or [p for p, _ in processes()]
     if not pids:
-        print("FAIL: no harmonyrecomp.exe running")
+        print("FAIL: no OpenHoD.exe running")
         return 1
     paths = dict(processes())
     snaps = []
@@ -186,5 +189,5 @@ def selftest():
     assert d == ["DIFF A vs B: player 0 at 300,736 / 340,736",
                  "DIFF A vs B: enemy #7 zombi hp 50 / 38 (pending 0 / 12)"], d
     live = processes()
-    print("multi: ok (snapshot, compare; %d harmonyrecomp.exe running now)" % len(live))
+    print("multi: ok (snapshot, compare; %d OpenHoD.exe running now)" % len(live))
     return 0

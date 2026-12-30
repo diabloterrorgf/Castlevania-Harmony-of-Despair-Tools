@@ -1,18 +1,60 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "example-pc98-rusty-art",
  "uuid": "6e0f5d52-3a4c-4d2f-8b6a-1d9a0c7b4e21",
- "version": 1,
+ "version": 2,
  "title": "Example: art from a PC-98 disk image",
- "summary": "Example for mod makers: the resources block that reads files from the player's own Rusty (PC-98) .hdi/.nhd disk image by path and sha256 (either release), and a rom-sprite recipe that turns PAGE1 frames 17-19 (Rusty's thrown bird) into a HoD sprite in a package. Nothing is shipped: the player takes the files from their own disk. Not a finished mod.",
+ "summary": "Example for mod makers: Rusty's thrown bird (PAGE1 frames 17-19) from the player's own Rusty (PC-98) .hdi or .nhd disk image: a pc98-hdi source and a rom-sprite recipe (pc98-tbl). A ring carries the sprite, and main.lua draws it beside whoever wears it. Nothing of the other game is shipped: the player takes the files from their own copy, which is only read. Not a finished mod.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": [
-  "resources",
-  "packages",
-  "pc98-convert"
+ "items": [
+  {
+   "id": "ring",
+   "uuid": "aeeed4a0-df68-5f3c-8268-d96445f75de3",
+   "kind": "armor",
+   "copy_of": "game:armor/gold-ring",
+   "name": "Rusty's Bird Ring",
+   "description": "Rusty's bird stands by you\nwhile you wear it.",
+   "art": {"art": "rusty-bird"},
+   "shop": {"price": 1, "unlock": "always"}
+  }
  ],
+ "characters": [
+  {"id": "game:character/soma", "equips": {"items": ["ring"]}},
+  {"id": "game:character/alucard", "equips": {"items": ["ring"]}},
+  {"id": "game:character/jonathan", "equips": {"items": ["ring"]}},
+  {"id": "game:character/julius", "equips": {"items": ["ring"]}},
+  {"id": "game:character/richter", "equips": {"items": ["ring"]}},
+  {"id": "game:character/shanoa", "equips": {"items": ["ring"]}},
+  {"id": "game:character/charlotte", "equips": {"items": ["ring"]}},
+  {"id": "game:character/yoko", "equips": {"items": ["ring"]}},
+  {"id": "game:character/maria", "equips": {"items": ["ring"]}},
+  {"id": "game:character/simon", "equips": {"items": ["ring"]}},
+  {"id": "game:character/fuma", "equips": {"items": ["ring"]}}
+ ],
+ "art": [
+  {
+   "id": "rusty-bird",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "PC98-RUSTY",
+    "sources": {"p1": {"format": "pc98-tbl", "tbl": "PAGE1.TBL", "rgb": "BG1.RGB", "origin": "center"}},
+    "template": {"opd": "opd/skill/rbc/p_rbc08.opd", "csr": "opd/skill/rbc/f_rbc08.csr", "col": "opd/skill/rbc/c_rbc08.col"},
+    "sprites": [
+     {
+      "opd": "p_rusty_bird.opd",
+      "pages": "f_rusty_bird",
+      "col": "c_rbird.col",
+      "to": "package:data/rusty/",
+      "pack": "rows",
+      "palettes": [{"src": "p1"}],
+      "frames": [{"src": "p1", "frame": 17}, {"src": "p1", "frame": 18}, {"src": "p1", "frame": 19}]
+     }
+    ]
+   }
+  }
+ ],
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
  "resources": {
   "sources": [
    {
@@ -25,17 +67,13 @@
       "label": "Japanese (C-Lab)",
       "game_code": "PC98-RUSTY",
       "folder": "RUSTY",
-      "files": {
-       "JO.EXE": "25c21c494bb8b7eb1f6664ba13d34ea4042a6ee3a9596169b72e6df3d9b6b111"
-      }
+      "files": {"JO.EXE": "25c21c494bb8b7eb1f6664ba13d34ea4042a6ee3a9596169b72e6df3d9b6b111"}
      },
      {
       "id": "en",
       "label": "English patch (46 OkuMen v1.0.3)",
       "game_code": "PC98-RUSTY",
-      "files": {
-       "JO.EXE": "94a543108e0770ad92ead333334672bdfe851569d5fcac4119db123ac8596804"
-      }
+      "files": {"JO.EXE": "94a543108e0770ad92ead333334672bdfe851569d5fcac4119db123ac8596804"}
      }
     ]
    }
@@ -44,85 +82,22 @@
    {
     "name": "raw/rusty/PAGE1.TBL",
     "from": "rusty",
-    "get": {
-     "path": "PAGE1.TBL"
-    },
+    "get": {"path": "PAGE1.TBL"},
     "sha256": "21a23b261fa31084995750a2813828495f8102f26408c96e0630ed75a8032798"
    },
    {
     "name": "raw/rusty/PAGE1.DAT",
     "from": "rusty",
-    "get": {
-     "path": "PAGE1.DAT"
-    },
+    "get": {"path": "PAGE1.DAT"},
     "sha256": "1c9e8a4472806611bb89cd640a580ca48d06e1e90758a4c42dfd2fdff20e9777"
    },
    {
     "name": "raw/rusty/BG1.RGB",
     "from": "rusty",
-    "get": {
-     "path": "BG1.RGB"
-    },
+    "get": {"path": "BG1.RGB"},
     "sha256": "9c6933fb2b5a72e30445b8367f579bb8b9915f10681edc020faca829ba0e522f"
    }
   ],
   "make": []
- },
- "packages": [
-  {
-   "id": "ex-rusty-art",
-   "uuid": "6e0f5d52-3a4c-4d2f-8b6a-1d9a0c7b4e22",
-   "title": "Example Rusty art",
-   "built_package": 17,
-   "make": {
-    "data/rusty/": {
-     "kind": "rom-sprite",
-     "params": {
-      "rom": "PC98-RUSTY",
-      "sources": {
-       "p1": {
-        "format": "pc98-tbl",
-        "tbl": "PAGE1.TBL",
-        "rgb": "BG1.RGB",
-        "origin": "center"
-       }
-      },
-      "template": {
-       "opd": "opd/skill/rbc/p_rbc08.opd",
-       "csr": "opd/skill/rbc/f_rbc08.csr",
-       "col": "opd/skill/rbc/c_rbc08.col"
-      },
-      "sprites": [
-       {
-        "opd": "p_rusty_bird.opd",
-        "pages": "f_rusty_bird",
-        "col": "c_rbird.col",
-        "to": "package:data/rusty/",
-        "pack": "rows",
-        "palettes": [
-         {
-          "src": "p1"
-         }
-        ],
-        "frames": [
-         {
-          "src": "p1",
-          "frame": 17
-         },
-         {
-          "src": "p1",
-          "frame": 18
-         },
-         {
-          "src": "p1",
-          "frame": 19
-         }
-        ]
-       }
-      ]
-     }
-    }
-   }
-  }
- ]
+ }
 }

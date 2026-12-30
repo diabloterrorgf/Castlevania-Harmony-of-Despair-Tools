@@ -95,6 +95,8 @@ class EnemyUuid(unittest.TestCase):
         out = enemylib.export_pack("tuid1", os.path.join(self.tmp, "out"))
         with zipfile.ZipFile(out) as z:
             self.assertEqual(json.loads(z.read("enemy.json"))["uuid"], a["uuid"])
+            ids = json.loads(z.read("ids.json"))   # (the pair an OpenHoD install copies: hodlib/forkids.py)
+            self.assertEqual((ids["version"], ids["enemy"]["uuid"], ids["enemy"]["name"]), (1, a["uuid"], a["name"]))
         data = open(out, "rb").read()
         enemylib.delete("tuid1")
         r = enemylib.import_pack(data)

@@ -1,6 +1,4 @@
 -- Example: a ring that poisons enemies on hit and curses its wearer now and then (spec "Statuses inflicted").
--- Goes in a .hodmod as the behaviour script (manifest: "behaviour"."scripts" [{"id", "lua"}], needs "behaviour").
--- Needs a HoD proxy newer than 0.7.0 (hod.add_status).
 --
 -- Enemies: there is no "add a status to an enemy" call. The game poisons an enemy from a hit's status bit, through
 -- that enemy's own table (most bosses refuse; some enemies only by chance), on the attacker's machine. So the ring
@@ -13,9 +11,8 @@
 -- sends no "equip" event), forget the handles at stage_start (rules made after the load are stage rules), and
 -- withdraw exactly what this script made when the ring comes off.
 
-local IT = hod.data("items")   -- this start's numbers for the mod's item_slots (the Mod Loader writes them)
-local RING = IT.ring and IT.ring.id
-assert(math.type(RING) == "integer", "items: ring, the ring's item id")
+local RING = hod.item("ring")   -- the mod's item (its "id" in hodmod.json): a value, compared with ==
+assert(RING, "items: ring")
 
 local CURSE_EVERY, CURSE_FOR = 20, 3   -- seconds
 

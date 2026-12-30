@@ -73,7 +73,7 @@ from . import dumps
 
 FORMAT = "hodresources"
 FORMAT_VERSION = 1
-MAX_SOURCES, MAX_ACCEPT, MAX_FILES, MAX_CHECKS = 4, 8, 256, 8
+MAX_SOURCES, MAX_ACCEPT, MAX_FILES, MAX_CHECKS = 4, 8, 4096, 8   # (files: 256 until the fork's redirect table, 200000 rows, took more)
 MAX_TOTAL = 256 << 20                      # everything one mod may take out
 SID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,19}\Z")
 NAME_RE = re.compile(r"^raw/[a-z0-9][a-z0-9_.-]{0,40}(/[A-Za-z0-9_.-]{1,64}){1,6}\Z")

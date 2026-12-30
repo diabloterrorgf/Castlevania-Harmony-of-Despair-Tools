@@ -68,6 +68,14 @@
 // (included by bh_api.h inside namespace bh)
 
 static const int kRuleCallCost = 16;   // instructions per call (plus per frame-map pair)
+// ... plus what publishing a long table costs: every change copies the table once (OpenHoD, where it may be any length;
+// a table of up to 64 costs nothing more, as before)
+static size_t rule_cost(const Mod& m, RuleTable t) {
+  int n = rules_count(m.rules, t);
+  return (size_t)kRuleCallCost + (n > 64 ? (size_t)n / 16 : 0);
+}
+// The same for a handle's table (0 or another kind: the call's own cost)
+static size_t rule_cost_of(Mod& m, uint64_t h);
 
 // --- the operations (plain C; the mod's own entry, under its lock) ------------------------------------------------------
 
@@ -86,11 +94,40 @@ static bool rule_of(Mod& m, uint64_t h, RuleTable* t, uint32_t* id) {
   *id = (uint32_t)hs.ref;
   return *t < RT_BODY;
 }
+static size_t rule_cost_of(Mod& m, uint64_t h) {
+  RuleTable t;
+  uint32_t id;
+  return rule_of(m, h, &t, &id) ? rule_cost(m, t) : (size_t)kRuleCallCost;
+}
+// Room for one more entry in table s of mod m: past free_ones its memory counts in the mod's 16 MB (the copy hooks read is
+// not counted). False: the table has max entries (the older proxy), or the memory is out
+template <class T>
+static bool rules_room(Mod& m, RuleSnap<T>& s, int max, int free_ones = kFreeRules) {
+  if (s.n >= max || s.cap > INT32_MAX / 2) return false;
+  if (s.n < s.cap) return true;
+  size_t old = mem_list_bytes(sizeof(T), s.cap, free_ones);   // (snap_room: 16, then twice as many)
+  size_t now = mem_list_bytes(sizeof(T), s.cap ? s.cap * 2 : 16, free_ones);
+  if ((now > old && !mem_list_room(m.mem, now - old)) || !snap_room(s, s.n + 1)) return false;
+  mem_book(m.mem, old, now, false);
+  return true;
+}
+// A reload's fresh start: the emptied tables give their room back
+template <class T>
+static void rules_room_back(Mod& m, RuleSnap<T>& s, int free_ones = kFreeRules) {
+  if (s.n) return;
+  mem_book(m.mem, mem_list_bytes(sizeof(T), s.cap, free_ones), 0, false);
+  mem_book(m.mem, mem_list_bytes(sizeof(uint32_t), s.wcap, kFreeBodyWords), 0, false);
+  rules_free_copy(s);
+}
+static void rules_reload(Mod& m) {   // (after rules_undo; the claims stay: added rows are among them)
+  rules_room_back(m, m.rules.damage), rules_room_back(m, m.rules.attack), rules_room_back(m, m.rules.mods);
+  rules_room_back(m, m.rules.body, kFreeBodies);
+}
 static uint64_t rule_expiry(double s) { return s > 0 ? now_ms() + (uint64_t)(s * 1000.0 + 0.5) : 0; }
 
 // (char1: the index + 1 of the mod's host character the claim reaches only, 0 any; part of the claim's key, v0.47)
 static uint64_t rules_claim(Mod& m, int32_t kind, int32_t index, uint64_t player, uint8_t result, float mp,
-                            int32_t order, bool* full, uint8_t char1 = 0) {
+                            int32_t order, bool* full, uint16_t char1 = 0) {
   ModRules& r = m.rules;
   *full = false;
   int i = 0;
@@ -98,7 +135,7 @@ static uint64_t rules_claim(Mod& m, int32_t kind, int32_t index, uint64_t player
                              r.claims.r[i].player == player && r.claims.r[i].char1 == char1))
     i++;
   if (i == r.claims.n) {
-    if (r.claims.n >= kMaxClaims) {
+    if (!rules_room(m, r.claims, kMaxClaims)) {
       *full = true;
       return 0;
     }
@@ -120,7 +157,7 @@ static uint64_t rules_claim(Mod& m, int32_t kind, int32_t index, uint64_t player
 
 // A claim's character (WASM claim_skill_character, v0.47): char1 the index + 1 of one of the mod's host characters, 0
 // any; refused (-1) on an added row or a claim with a player; 0 when h is not one of the mod's claims, 1 done
-static int rules_claim_character(Mod& m, uint64_t h, uint8_t char1) {
+static int rules_claim_character(Mod& m, uint64_t h, uint16_t char1) {
   RuleTable t;
   uint32_t id;
   if (!rule_of(m, h, &t, &id) || t != RT_CLAIM) return 0;
@@ -133,9 +170,18 @@ static int rules_claim_character(Mod& m, uint64_t h, uint8_t char1) {
   return 1;
 }
 
-// A full table first drops its expired rules (time out, or an attack rule's swings used up)
+// A table of 64 (then of twice what the last look left) first drops its expired rules (time out, or an attack rule's
+// swings used up), so rules made with a lifetime don't pile up; the older proxy's table is full there
+static int rules_purge_next(int left) {
+#ifdef HOD_FORK_HOST
+  return left > INT32_MAX / 2 ? INT32_MAX : left * 2 > kRulesPurgeAt ? left * 2 : kRulesPurgeAt;
+#else
+  (void)left;
+  return kRulesPurgeAt;
+#endif
+}
 template <class S>
-static int rules_purge_expired(S& s, RuleCounter* ctr) {
+static int rules_purge_expired(S& s) {
   uint64_t now = now_ms();
   int k = 0;
   for (int i = 0; i < s.n; i++) {
@@ -143,7 +189,6 @@ static int rules_purge_expired(S& s, RuleCounter* ctr) {
     if (dead) rules_release(s.r[i].h);
     else s.r[k++] = s.r[i];
   }
-  (void)ctr;
   int gone = s.n - k;
   s.n = k;
   return gone;
@@ -154,7 +199,7 @@ static bool rules_target_stale(uint64_t t) {
   return t && !handle_get(g_handles, t, K_NONE, &hs);
 }
 static void rules_make_room(ModRules& r, RuleTable t) {
-  if (t == RT_DAMAGE && r.damage.n >= kMaxDamageRules) {   // (expired, or a stale target: a mod's dead enemies)
+  if (t == RT_DAMAGE && r.damage.n >= r.purge_at[t]) {   // (expired, or a stale target: a mod's dead enemies)
     uint64_t now = now_ms();
     int k = 0;
     for (int i = 0; i < r.damage.n; i++) {
@@ -164,42 +209,47 @@ static void rules_make_room(ModRules& r, RuleTable t) {
     }
     if (k != r.damage.n) {
       r.damage.n = k;
-      r.slots_damage = rules_slots_of(r.damage);
+      rules_slots_sync(r.ctr_damage, r.damage);
       rules_publish(r, RT_DAMAGE);
     }
+    r.purge_at[t] = rules_purge_next(r.damage.n);
   }
-  if (t == RT_ATTACK && r.attack.n >= kMaxAttackRules) {
+  if (t == RT_ATTACK && r.attack.n >= r.purge_at[t]) {
     int k = 0;
     uint64_t now = now_ms();
     for (int i = 0; i < r.attack.n; i++) {
       const AttackRule& a = r.attack.r[i];
-      bool dead = (a.expires_ms && now >= a.expires_ms) || (a.hits && r.ctr_attack[a.slot].uses.load() >= (uint32_t)a.hits &&
-                                                            r.ctr_attack[a.slot].covered.load() == 0);
+      bool dead = (a.expires_ms && now >= a.expires_ms) || (a.hits && r.ctr_attack.c[a.slot].uses.load() >= (uint32_t)a.hits &&
+                                                            r.ctr_attack.c[a.slot].covered.load() == 0);
       if (dead) rules_release(a.h);
       else r.attack.r[k++] = a;
     }
     if (k != r.attack.n) {
       r.attack.n = k;
-      r.slots_attack = rules_slots_of(r.attack);
+      rules_slots_sync(r.ctr_attack, r.attack);
       rules_publish(r, RT_ATTACK);
     }
+    r.purge_at[t] = rules_purge_next(r.attack.n);
   }
-  if (t == RT_MODIFIER && r.mods.n >= kMaxModifiers && rules_purge_expired(r.mods, nullptr)) rules_publish(r, RT_MODIFIER);
+  if (t == RT_MODIFIER && r.mods.n >= r.purge_at[t]) {
+    if (rules_purge_expired(r.mods)) rules_publish(r, RT_MODIFIER);
+    r.purge_at[t] = rules_purge_next(r.mods.n);
+  }
 }
 
 static uint64_t rules_damage(Mod& m, const DamageRule& in) {
   ModRules& r = m.rules;
   rules_make_room(r, RT_DAMAGE);
-  int slot = rules_slot(r.slots_damage, kMaxDamageRules);
-  if (r.damage.n >= kMaxDamageRules || slot < 0) return 0;
+  if (!rules_room(m, r.damage, kMaxDamageRules)) return 0;
+  int slot = rules_slot(r.ctr_damage);
+  if (slot < 0) return 0;
   DamageRule d = in;
   d.id = r.next_id++;
-  d.slot = (uint8_t)slot;
+  d.slot = slot;
   d.stage = !m.loading;
   d.h = rule_make_handle(m, K_RULE, RT_DAMAGE, d.id, d.target);
   if (!d.h) return 0;
-  r.ctr_damage[slot].uses.store(0);
-  r.slots_damage |= 1ull << slot;
+  r.ctr_damage.c[slot].taken = true;
   r.damage.r[r.damage.n++] = d;
   rules_publish(r, RT_DAMAGE);
   return d.h;
@@ -208,18 +258,16 @@ static uint64_t rules_damage(Mod& m, const DamageRule& in) {
 static uint64_t rules_attack(Mod& m, const AttackRule& in) {
   ModRules& r = m.rules;
   rules_make_room(r, RT_ATTACK);
-  int slot = rules_slot(r.slots_attack, kMaxAttackRules);
-  if (r.attack.n >= kMaxAttackRules || slot < 0) return 0;
+  if (!rules_room(m, r.attack, kMaxAttackRules)) return 0;
+  int slot = rules_slot(r.ctr_attack);
+  if (slot < 0) return 0;
   AttackRule a = in;
   a.id = r.next_id++;
-  a.slot = (uint8_t)slot;
+  a.slot = slot;
   a.stage = !m.loading;
   a.h = rule_make_handle(m, K_RULE, RT_ATTACK, a.id, a.player);
   if (!a.h) return 0;
-  r.ctr_attack[slot].uses.store(0);
-  r.ctr_attack[slot].last_weapon.store(0);
-  r.ctr_attack[slot].covered.store(0);
-  r.slots_attack |= 1ull << slot;
+  r.ctr_attack.c[slot].taken = true;
   r.attack.r[r.attack.n++] = a;
   rules_publish(r, RT_ATTACK);
   return a.h;
@@ -228,7 +276,7 @@ static uint64_t rules_attack(Mod& m, const AttackRule& in) {
 static uint64_t rules_modifier(Mod& m, const Modifier& in) {
   ModRules& r = m.rules;
   rules_make_room(r, RT_MODIFIER);
-  if (r.mods.n >= kMaxModifiers) return 0;
+  if (!rules_room(m, r.mods, kMaxModifiers)) return 0;
   Modifier x = in;
   x.id = r.next_id++;
   x.stage = !m.loading;
@@ -252,6 +300,16 @@ static bool rules_set_modifier(Mod& m, uint64_t h, bool has_add, double add, boo
   if (round >= 0) m.rules.mods.r[i].round = (uint8_t)round;
   rules_publish(m.rules, RT_MODIFIER);
   return true;
+}
+// Whether these limits, with the ones modifier h keeps, would put at_least above at_most
+static bool rules_limits_cross(Mod& m, uint64_t h, uint8_t set, uint8_t clear, double lo, double hi) {
+  RuleTable t;
+  uint32_t id;
+  if (!rule_of(m, h, &t, &id) || t != RT_MODIFIER) return false;
+  int i = rules_find(m.rules.mods, id);
+  if (i < 0) return false;
+  const Modifier& x = m.rules.mods.r[i];
+  return (((x.lim & ~clear) | set) & 3) == 3 && (set & 1 ? lo : x.lo) > (set & 2 ? hi : x.hi);
 }
 // at_least / at_most of a modifier: set (bit set in `set`, value in lo / hi) or cleared (bit in `clear`)
 static bool rules_limit_modifier(Mod& m, uint64_t h, uint8_t set, uint8_t clear, double lo, double hi) {
@@ -298,8 +356,8 @@ static bool rules_withdraw(Mod& m, uint64_t h) {
     return true;
   }
   bool ok = false;
-  if (t == RT_DAMAGE && (ok = rules_remove_id(r.damage, id))) r.slots_damage = rules_slots_of(r.damage);
-  if (t == RT_ATTACK && (ok = rules_remove_id(r.attack, id))) r.slots_attack = rules_slots_of(r.attack);
+  if (t == RT_DAMAGE && (ok = rules_remove_id(r.damage, id))) rules_slots_sync(r.ctr_damage, r.damage);
+  if (t == RT_ATTACK && (ok = rules_remove_id(r.attack, id))) rules_slots_sync(r.ctr_attack, r.attack);
   if (t == RT_MODIFIER) ok = rules_remove_id(r.mods, id);
   if (ok) rules_publish(r, t);
   return ok;
@@ -312,11 +370,11 @@ static int64_t rules_uses(Mod& m, uint64_t h) {
   if (!rule_of(m, h, &t, &id)) return -1;
   if (t == RT_DAMAGE) {
     int i = rules_find(m.rules.damage, id);
-    return i < 0 ? -1 : (int64_t)m.rules.ctr_damage[m.rules.damage.r[i].slot].uses.load();
+    return i < 0 ? -1 : (int64_t)m.rules.ctr_damage.c[m.rules.damage.r[i].slot].uses.load();
   }
   if (t == RT_ATTACK) {
     int i = rules_find(m.rules.attack, id);
-    return i < 0 ? -1 : (int64_t)m.rules.ctr_attack[m.rules.attack.r[i].slot].uses.load();
+    return i < 0 ? -1 : (int64_t)m.rules.ctr_attack.c[m.rules.attack.r[i].slot].uses.load();
   }
   return -1;
 }
@@ -324,33 +382,53 @@ static int64_t rules_uses(Mod& m, uint64_t h) {
 // Sets (or, with nothing to override, clears) the body override of player p; false when the table is full
 // (palette_of: FNV-1 of a resource name, 0 none; it only matters with frame_map entries)
 // (tint: ntint colours 0xRRGGBB, blended over tint_ms; ntint 0: none)
-static bool rules_body(Mod& m, uint64_t p, int32_t palette, bool hide, const int32_t* from, const int32_t* to, int n,
+// pairs: n times (from, to)
+static void rules_body_words_drop(BodySnap& s, int i) {   // (entry i's words go, the others' close up)
+  BodyOverride& b = s.r[i];
+  const int k = 2 * b.nmap + b.ntint;
+  if (k) memmove(s.w + b.words, s.w + b.words + k, sizeof(uint32_t) * (size_t)(s.wn - b.words - k));
+  for (int j = 0; j < s.n; j++)
+    if (s.r[j].words > b.words) s.r[j].words -= k;
+  s.wn -= k, b.nmap = b.ntint = 0;
+}
+static bool rules_body(Mod& m, uint64_t p, int32_t palette, bool hide, const int32_t* pairs, int n,
                        uint32_t palette_of = 0, const uint32_t* tint = nullptr, int ntint = 0, uint32_t tint_ms = 0) {
-  ModRules& r = m.rules;
+  BodySnap& s = m.rules.body;
   int i = 0;
-  while (i < r.body.n && r.body.r[i].player != p) i++;
+  while (i < s.n && s.r[i].player != p) i++;
   if (!n && palette < 0 && !hide && !ntint) {
-    if (i < r.body.n) {
-      r.body.r[i] = r.body.r[--r.body.n];
-      rules_publish(r, RT_BODY);
+    if (i < s.n) {
+      rules_body_words_drop(s, i);
+      s.r[i] = s.r[--s.n];
+      rules_publish(m.rules, RT_BODY);
     }
     return true;
   }
-  if (i == r.body.n) {
-    if (r.body.n >= kMaxBodyOverrides) return false;
-    r.body.n++;
+  const int64_t need = (int64_t)s.wn + 2 * (int64_t)n + ntint;   // (with the entry's old words still there: out of memory changes nothing)
+  if (need > INT32_MAX) return false;
+  if (need > s.wcap) {
+    const size_t old = mem_list_bytes(sizeof(uint32_t), s.wcap, kFreeBodyWords), now = mem_list_bytes(sizeof(uint32_t), (int)need, kFreeBodyWords);
+    if ((now > old && !mem_list_room(m.mem, now - old)) || !snap_words(s, (int)need)) return false;
+    mem_book(m.mem, old, now, false);
   }
-  BodyOverride& b = r.body.r[i];
+  if (i == s.n) {
+    if (!rules_room(m, s, kMaxBodyOverrides, kFreeBodies)) return false;
+    s.r[s.n++] = {};
+  } else {
+    rules_body_words_drop(s, i);
+  }
+  BodyOverride& b = s.r[i];
   b.player = p;
   b.palette = palette;
   b.palette_of = n ? palette_of : 0;
   b.hide = hide;
-  b.nmap = (uint8_t)n;
-  for (int k = 0; k < n; k++) b.from[k] = from[k], b.to[k] = to[k];
-  b.ntint = (uint8_t)ntint;
-  for (int k = 0; k < kMaxBodyTint; k++) b.tint[k] = k < ntint ? tint[k] & 0xFFFFFF : 0;
+  b.words = s.wn;
+  b.nmap = n;
+  for (int k = 0; k < 2 * n; k++) s.w[s.wn++] = (uint32_t)pairs[k];
+  b.ntint = ntint;
+  for (int k = 0; k < ntint; k++) s.w[s.wn++] = tint[k] & 0xFFFFFF;
   b.tint_ms = ntint > 1 ? tint_ms : 0;
-  rules_publish(r, RT_BODY);
+  rules_publish(m.rules, RT_BODY);
   return true;
 }
 
@@ -429,6 +507,9 @@ static int rl_push_handle(lua_State* L, uint64_t h) {
 }
 
 static int api_claim_skill(lua_State* L) {
+#ifdef HOD_FORK_HOST
+  if (lua_api2(L)) lua_item_table(L, 1, "hod.claim_skill", "kind", "index", false);   // (api 2: item = ...)
+#endif
   static const char* const kOk[] = {"kind", "index", "result", "mp_cost", "player", "order", "character", nullptr};
   const char* fn = "hod.claim_skill";
   luaL_checktype(L, 1, LUA_TTABLE);
@@ -450,17 +531,17 @@ static int api_claim_skill(lua_State* L) {
   Mod& m = *lm_of(L)->mod;
   int owner = rules_row_owner((int32_t)kind, (int32_t)index);
   if (owner >= 0 && owner != m.index) luaL_error(L, "%s: %d/%d is another mod's added row", fn, (int)kind, (int)index);
-  uint8_t char1 = 0;   // (character, v0.47: one of the mod's host characters, by its local name)
+  uint16_t char1 = 0;   // (character, v0.47: one of the mod's host characters, by its local name)
   if (lua_getfield(L, 1, "character") != LUA_TNIL) {
     if (!m.nchars) luaL_error(L, "%s: character needs one of this mod's host characters (behaviour.txt character lines)", fn);
     for (int i = 0; i < m.nchars && !char1 && lua_type(L, -1) == LUA_TSTRING; i++)
-      if (!strcmp(m.chars[i].name, lua_tostring(L, -1))) char1 = (uint8_t)(i + 1);
+      if (!strcmp(m.chars[i].name, lua_tostring(L, -1))) char1 = (uint16_t)(i + 1);
     if (!char1) luaL_error(L, "%s: character must be the name of one of this mod's host characters", fn);
     if (player) luaL_error(L, "%s: character and player can't be given together", fn);
     if (owner >= 0) luaL_error(L, "%s: an added row answers for every player: no character", fn);
   }
   lua_pop(L, 1);
-  lm_charge(L, kRuleCallCost);
+  lm_charge(L, rule_cost(m, RT_CLAIM));
   bool full = false;   // phase 2
   uint64_t h = rules_claim(m, (int32_t)kind, (int32_t)index, player, (uint8_t)result, (float)mp, order, &full, char1);
   return rl_push_handle(L, h);   // phase 3
@@ -507,9 +588,9 @@ static int api_damage_rule(lua_State* L) {
     int w = lua_gettop(L);
     rl_keys(L, w, "hod.damage_rule when", kWhen, nullptr, kGone);
     lua_getfield(L, w, "elements");
-    d.elements = bits_of(L, -1) & kElementMask;
+    d.elements = bits_arg(L, -1, kElementMask, "hod.damage_rule: when.elements");
     lua_getfield(L, w, "status");
-    d.status = bits_of(L, -1) & kStatusMask;
+    d.status = bits_arg(L, -1, kStatusMask, "hod.damage_rule: when.status");
     lua_pop(L, 2);
     has_when = true;
   }
@@ -529,7 +610,7 @@ static int api_damage_rule(lua_State* L) {
   double set = 0;
   if (rl_num(L, 1, "set", 0, 1e9, fn, &set)) d.op = DO_SET, d.value = set, ops++;
   if (ops > 1) luaL_error(L, "%s: one of cancel, scale, set and absorb", fn);
-  if (lua_getfield(L, 1, "strip_status") != LUA_TNIL) d.strip = bits_of(L, -1) & kStatusMask;
+  if (lua_getfield(L, 1, "strip_status") != LUA_TNIL) d.strip = bits_arg(L, -1, kStatusMask, "hod.damage_rule: strip_status");
   lua_pop(L, 1);
   if (!ops && !d.strip) luaL_error(L, "%s: cancel, scale, set, absorb or strip_status is required", fn);
   int hty = lua_getfield(L, 1, "heals");   // (v0.47: true damage and heals, "only" heals only; left out: damage only)
@@ -546,7 +627,7 @@ static int api_damage_rule(lua_State* L) {
   double after = 0;   // (after_hit_seconds, v0.47: 1/60 s-60 s after a hit that took the target's HP)
   if (rl_num(L, 1, "after_hit_seconds", 1.0 / 60, 60, fn, &after)) d.after_hit_ms = (uint32_t)(after * 1000.0 + 0.5);
   d.order = rl_order(L, 1, fn);
-  lm_charge(L, kRuleCallCost);
+  lm_charge(L, rule_cost(m, RT_DAMAGE));
   return rl_push_handle(L, rules_damage(m, d));
 }
 
@@ -561,7 +642,7 @@ static int api_attack_rule(lua_State* L) {
   AttackRule a = {};
   a.player = rl_player(L, 1, "player", fn, true);
   lua_getfield(L, 1, "add_elements");
-  a.add = bits_of(L, -1);
+  a.add = bits_arg(L, -1, kElementMask | kStatusMask, "hod.attack_rule: add_elements");
   lua_pop(L, 1);
   a.scale = 1;   // (scale, v0.47: the covered swings' damage x n, as the attack answer's scale)
   bool scaled = rl_num(L, 1, "scale", 0, 1000, fn, &a.scale);
@@ -571,7 +652,7 @@ static int api_attack_rule(lua_State* L) {
   a.hits = (int32_t)hits;
   a.expires_ms = rl_seconds(L, 1, fn);
   a.order = rl_order(L, 1, fn);
-  lm_charge(L, kRuleCallCost);
+  lm_charge(L, rule_cost(*lm_of(L)->mod, RT_ATTACK));
   return rl_push_handle(L, rules_attack(*lm_of(L)->mod, a));
 }
 
@@ -611,7 +692,37 @@ static void rl_limits(lua_State* L, int idx, const char* fn, bool allow_false, u
   if ((*set & 3) == 3 && *lo > *hi) luaL_error(L, "%s: at_least is above at_most", fn);
 }
 
+#ifdef HOD_FORK_HOST
+// api 2: hod.modifier's `item` (a value or a name), with stat "atk" (a weapon: the getter's index) or "subweapon_cost". A copy
+// takes the table's place; gives the item's id for subweapon_cost, 0 otherwise
+static uint32_t lua_modifier_item(lua_State* L) {
+  const char* fn = "hod.modifier";
+  if (lua_type(L, 1) != LUA_TTABLE) return 0;   // (the call itself raises)
+  const bool row = lua_getfield(L, 1, "weapon") != LUA_TNIL;
+  lua_pop(L, 1);
+  if (row) luaL_error(L, "%s: weapon is given as item = \"<name>\"", fn);
+  if (lua_getfield(L, 1, "item") == LUA_TNIL) return lua_pop(L, 1), 0;
+  const bhfork::ItemArg item = lua_item(L, -1, fn);
+  lua_pop(L, 1);
+  const bool stat = lua_getfield(L, 1, "stat") == LUA_TSTRING;
+  const bool atk = stat && !strcmp(lua_tostring(L, -1), "atk"), cost = stat && !strcmp(lua_tostring(L, -1), "subweapon_cost");
+  lua_pop(L, 1);
+  if (!atk && !cost) luaL_error(L, "%s: item is for atk and subweapon_cost only", fn);
+  if (atk && item.type != 3) luaL_error(L, "%s: the item of atk must be a weapon", fn);
+  lua_newtable(L);
+  lua_pushnil(L);
+  while (lua_next(L, 1)) lua_pushvalue(L, -2), lua_insert(L, -2), lua_rawset(L, -4);
+  lua_pushnil(L), lua_setfield(L, -2, "item");
+  if (atk) lua_pushinteger(L, (lua_Integer)item.index), lua_setfield(L, -2, "weapon");
+  lua_replace(L, 1);
+  return cost ? item.id : 0;
+}
+#endif
 static int api_modifier(lua_State* L) {
+#ifdef HOD_FORK_HOST
+  uint32_t api2_cost_item = 0;   // (api 2: item = ... for atk and subweapon_cost; an item id has no 16-bit bound there)
+  if (lua_api2(L)) api2_cost_item = lua_modifier_item(L);
+#endif
   static const char* const kOk[] = {"player", "stat", "add", "scale", "source", "seconds", "order", "weapon",
                                     "at_least", "at_most", "item", "round", nullptr};
   static const RlGone kGone[] = {{"part", "was removed (v0.3 A): use the modifier's scale"}, {nullptr, nullptr}};
@@ -677,12 +788,15 @@ static int api_modifier(lua_State* L) {
     if (x.stat != MS_SUBWEAPON_COST) luaL_error(L, "%s: item is for subweapon_cost only", fn);
     x.weapon1 = (int32_t)item + 1;
   }
+#ifdef HOD_FORK_HOST
+  if (api2_cost_item) x.weapon1 = (int32_t)api2_cost_item + 1;
+#endif
   uint8_t none = 0;
   rl_limits(L, 1, fn, false, &x.lim, &none, &x.lo, &x.hi);
   x.round = (uint8_t)rl_round(L, 1, fn, RM_NONE);
   x.expires_ms = rl_seconds(L, 1, fn);
   x.order = rl_order(L, 1, fn);
-  lm_charge(L, kRuleCallCost);
+  lm_charge(L, rule_cost(*lm_of(L)->mod, RT_MODIFIER));
   return rl_push_handle(L, rules_modifier(*lm_of(L)->mod, x));
 }
 
@@ -697,7 +811,9 @@ static int api_set_modifier(lua_State* L) {
   uint8_t set = 0, clear = 0;
   rl_limits(L, 2, fn, true, &set, &clear, &lo, &hi);
   int round = rl_round(L, 2, fn, -1);
-  lm_charge(L, kRuleCallCost);
+  if (h && rules_limits_cross(*lm_of(L)->mod, h, set, clear, lo, hi))   // (with the limit it already has)
+    luaL_error(L, "%s: at_least is above at_most", fn);
+  lm_charge(L, rule_cost(*lm_of(L)->mod, RT_MODIFIER));
   bool ok = h && rules_set_modifier(*lm_of(L)->mod, h, ha, add, hs, scale, round);
   if (ok && (set | clear)) ok = rules_limit_modifier(*lm_of(L)->mod, h, set, clear, lo, hi);
   lua_pushboolean(L, ok);
@@ -707,7 +823,7 @@ static int api_set_modifier(lua_State* L) {
 static bool hurtbox_withdraw(Mod& m, uint64_t h);   // (bh_hurtbox.h, included after this file: hod.hurtbox's boxes)
 static int api_withdraw(lua_State* L) {
   uint64_t h = lm_to_handle(L, 1, K_NONE);
-  lm_charge(L, kRuleCallCost);
+  lm_charge(L, rule_cost_of(*lm_of(L)->mod, h));
   lua_pushboolean(L, h && (handle_kind(h) == K_HURTBOX ? hurtbox_withdraw(*lm_of(L)->mod, h) : rules_withdraw(*lm_of(L)->mod, h)));
   return 1;
 }
@@ -724,13 +840,20 @@ static int api_rule_uses(lua_State* L) {
 static bool sprite_name_ok(const char* s, size_t n);
 static uint32_t draw_name_hash(const char* s, size_t n);
 
+#ifdef HOD_FORK_HOST
+#define BODY_TINT_FORM "%s: tint is {colour, ... (0x000000-0xFFFFFF), period = seconds}"
+#else
+#define BODY_TINT_FORM "%s: tint is {colour, ... (1-8 colours 0x000000-0xFFFFFF), period = seconds}"
+#endif
 static int api_body_override(lua_State* L) {
   static const char* const kOk[] = {"frame_map", "palette", "palette_of", "hide", "tint", nullptr};
   const char* fn = "hod.body_override";
   uint64_t p = lm_to_handle(L, 1, K_PLAYER);
   if (!p) luaL_error(L, "%s: the first argument must be a player", fn);
-  int32_t from[kMaxBodyMap], to[kMaxBodyMap], n = 0, palette = -1;
-  uint32_t palette_of = 0, tint[kMaxBodyTint] = {}, tint_ms = 0;
+  int32_t few[2 * 32], n = 0, palette = -1;
+  uint32_t palette_of = 0, tint1 = 0, tint_ms = 0;
+  int32_t* pairs = few;      // (more than 32: a userdata, so an error below frees it)
+  uint32_t* tint = &tint1;   // (more than one: the same)
   int ntint = 0;
   bool hide = false;
   if (!lua_isnoneornil(L, 2)) {
@@ -738,15 +861,23 @@ static int api_body_override(lua_State* L) {
     rl_keys(L, 2, fn, kOk, nullptr);
     if (lua_getfield(L, 2, "frame_map") != LUA_TNIL) {
       if (lua_type(L, -1) != LUA_TTABLE) luaL_error(L, "%s: frame_map must be a table {[from] = to}", fn);
-      int t = lua_gettop(L);
+      int t = lua_gettop(L), most = 0;
+      lua_pushnil(L);
+      while (lua_next(L, t)) most++, lua_pop(L, 1);
+      if (most > kMaxBodyMap) luaL_error(L, "%s: at most %d frame_map entries", fn, kMaxBodyMap);
+      lm_charge(L, (size_t)most);
+      if (most > 32) {
+        pairs = (int32_t*)lua_newuserdatauv(L, sizeof(int32_t) * 2 * (size_t)most, 0);
+        lua_insert(L, 3);   // (kept below the option values until the call is done)
+        t++;
+      }
       lua_pushnil(L);
       while (lua_next(L, t)) {
         int ik = 0, iv = 0;
         lua_Integer k = lua_tointegerx(L, -2, &ik), v = lua_tointegerx(L, -1, &iv);
         if (lua_type(L, -2) != LUA_TNUMBER || !ik || !iv || k < 0 || k > 65535 || v < 0 || v > 65535)
           luaL_error(L, "%s: frame_map entries are frame numbers 0-65535", fn);
-        if (n >= kMaxBodyMap) luaL_error(L, "%s: at most %d frame_map entries", fn, kMaxBodyMap);
-        from[n] = (int32_t)k, to[n] = (int32_t)v, n++;
+        pairs[2 * n] = (int32_t)k, pairs[2 * n + 1] = (int32_t)v, n++;
         lua_pop(L, 1);
       }
     }
@@ -769,7 +900,7 @@ static int api_body_override(lua_State* L) {
       int isint = 0;
       lua_Integer c = lua_tointegerx(L, -1, &isint);
       if (!isint || c < 0 || c > 0xFFFFFF) luaL_error(L, "%s: tint is a colour 0x000000-0xFFFFFF", fn);
-      tint[0] = (uint32_t)c, ntint = 1;
+      tint1 = (uint32_t)c, ntint = 1;
     } else if (ty == LUA_TTABLE) {
       int t = lua_gettop(L), nkeys = 0;
       lua_pushnil(L);
@@ -778,23 +909,24 @@ static int api_body_override(lua_State* L) {
         int ik = 0;
         lua_Integer k = lua_type(L, -2) == LUA_TNUMBER ? lua_tointegerx(L, -2, &ik) : 0;
         if (!ok && !(ik && k >= 1 && k <= kMaxBodyTint))
-          luaL_error(L, "%s: tint is {colour, ... (1-%d), period = seconds}", fn, kMaxBodyTint);
+          luaL_error(L, BODY_TINT_FORM, fn);
         nkeys += !ok;
         lua_pop(L, 1);
       }
-      for (int k = 1; k <= kMaxBodyTint + 1; k++) {
-        int vt = lua_rawgeti(L, t, k);
-        lua_pop(L, 1);
-        if (vt == LUA_TNIL) break;
-        lua_rawgeti(L, t, k);
+      lm_charge(L, (size_t)nkeys);
+      if (nkeys > 1) {
+        tint = (uint32_t*)lua_newuserdatauv(L, sizeof(uint32_t) * (size_t)nkeys, 0);
+        lua_insert(L, 3);
+        t++;
+      }
+      for (int k = 1; k <= nkeys; k++) {
         int isint = 0;
-        lua_Integer c = lua_tointegerx(L, -1, &isint);
+        lua_Integer c = lua_rawgeti(L, t, k) == LUA_TNIL ? -1 : lua_tointegerx(L, -1, &isint);
         lua_pop(L, 1);
-        if (k > kMaxBodyTint || !isint || c < 0 || c > 0xFFFFFF)
-          luaL_error(L, "%s: tint is {colour, ... (1-%d colours 0x000000-0xFFFFFF), period = seconds}", fn, kMaxBodyTint);
+        if (!isint || c < 0 || c > 0xFFFFFF) luaL_error(L, BODY_TINT_FORM, fn);   // (a gap too: every number from 1 on)
         tint[ntint++] = (uint32_t)c;
       }
-      if (!ntint || ntint != nkeys) luaL_error(L, "%s: tint is {colour, ... (1-%d colours), period = seconds}", fn, kMaxBodyTint);
+      if (!ntint) luaL_error(L, BODY_TINT_FORM, fn);
       double period = 1;
       rl_num(L, t, "period", 0.1, 60, fn, &period);
       tint_ms = (uint32_t)(period * 1000 + 0.5);
@@ -803,8 +935,8 @@ static int api_body_override(lua_State* L) {
     }
     lua_pop(L, 1);
   }
-  lm_charge(L, (size_t)kRuleCallCost + (size_t)n + (size_t)ntint);
-  lua_pushboolean(L, rules_body(*lm_of(L)->mod, p, palette, hide, from, to, n, palette_of, tint, ntint, tint_ms));
+  lm_charge(L, (size_t)kRuleCallCost);   // (each frame and colour was charged as it was read)
+  lua_pushboolean(L, rules_body(*lm_of(L)->mod, p, palette, hide, pairs, n, palette_of, tint, ntint, tint_ms));
   return 1;
 }
 
@@ -829,7 +961,10 @@ m3ApiRawFunction(wapi_claim_skill) {
   m3ApiGetArg(int32_t, wp);
   m3ApiGetArg(int32_t, order);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  if (!wm_pay(runtime, kRuleCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wm_pay(runtime, rule_cost(*wm->mod, RT_CLAIM))) m3ApiTrap(wm_pay_trap(runtime));
+#ifdef HOD_FORK_HOST
+  if (wasm_api2(runtime)) BH_WITEM_CAST("hod.claim_skill", kind, index, false);   // (api 2: (item value, 0))
+#endif
   if (kind < 1 || kind > 11 || index < 0 || index > 65535 || result < 0 || result > 2 || !(mp >= 0 && mp <= 9999) ||
       !wr_order_ok(order))
     m3ApiTrap("hod.claim_skill: kind 1-11, index 0-65535, result 0-2, mp_cost 0-9999, order within 1000000");
@@ -838,10 +973,15 @@ m3ApiRawFunction(wapi_claim_skill) {
   bool bad = false, full = false;
   uint64_t p = wr_player(wp, &bad);
   if (bad) m3ApiReturn(0);
-  uint64_t h = rules_claim(*wm->mod, kind, index, p, (uint8_t)result, (float)mp, order, &full);
+  uint64_t h = 0;   // (wm_keep, here and below: a table that grows counts in the mod's 16 MB)
+  wm_keep(wm, [&] { return (h = rules_claim(*wm->mod, kind, index, p, (uint8_t)result, (float)mp, order, &full)) != 0; });
   m3ApiReturn(h ? wasm_handle(h) : 0);
 }
 
+// (bits of the wrong kind masked to 0 would read as "any hit": B-bh-element-name-typo)
+static bool wr_bits_ok(int32_t elements, int32_t status, int32_t strip) {
+  return !((uint32_t)elements & ~kElementMask) && !(((uint32_t)status | (uint32_t)strip) & ~kStatusMask);
+}
 m3ApiRawFunction(wapi_damage_rule) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, wt);
@@ -853,11 +993,12 @@ m3ApiRawFunction(wapi_damage_rule) {
   m3ApiGetArg(double, seconds);
   m3ApiGetArg(int32_t, order);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  if (!wm_pay(runtime, kRuleCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wm_pay(runtime, rule_cost(*wm->mod, RT_DAMAGE))) m3ApiTrap(wm_pay_trap(runtime));
   bool vok = op == DO_SCALE ? value >= 0 && value <= 1e6 : op == DO_SET ? value >= 0 && value <= 1e9 : true;
   if (!wt || op < 0 || op > 3 || !vok || (op == DO_NONE && !(strip & (int32_t)kStatusMask)) || !wr_seconds_ok(seconds) ||
       !wr_order_ok(order))
     m3ApiTrap("hod.damage_rule: a target, op 0-3 (0 needs strip), scale 0-1e6 / set 0-1e9, seconds 0 or 1/60 s-1 year");
+  if (!wr_bits_ok(elements, status, strip)) m3ApiTrap("hod.damage_rule: elements 0x1FE0, status and strip 0xE000 bits only");
   bool bad = false;
   DamageRule d = {};
   d.target = wr_player(wt, &bad);
@@ -869,7 +1010,8 @@ m3ApiRawFunction(wapi_damage_rule) {
   d.strip = (uint32_t)strip & kStatusMask;
   d.expires_ms = rule_expiry(seconds);
   d.order = order;
-  uint64_t h = rules_damage(*wm->mod, d);
+  uint64_t h = 0;
+  wm_keep(wm, [&] { return (h = rules_damage(*wm->mod, d)) != 0; });
   m3ApiReturn(h ? wasm_handle(h) : 0);
 }
 
@@ -889,7 +1031,8 @@ m3ApiRawFunction(wapi_damage_rule_ex) {
   m3ApiGetArg(int32_t, heals);
   m3ApiGetArg(double, after);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  if (!wm_pay(runtime, kRuleCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wm_pay(runtime, rule_cost(*wm->mod, RT_DAMAGE))) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wr_bits_ok(elements, status, strip)) m3ApiTrap("hod.damage_rule_ex: elements 0x1FE0, status and strip 0xE000 bits only");
   uint32_t el = (uint32_t)elements & kElementMask, stv = (uint32_t)status & kStatusMask, sb = (uint32_t)strip & kStatusMask;
   bool vok = op == DO_SCALE ? value >= 0 && value <= 1e6 : op == DO_SET ? value >= 0 && value <= 1e9 : true;
   if (!wt || op < 0 || op > DO_ABSORB || !vok || (op == DO_NONE && !sb) || heals < 0 || heals > DH_ONLY ||
@@ -918,7 +1061,8 @@ m3ApiRawFunction(wapi_damage_rule_ex) {
   d.after_hit_ms = after > 0 ? (uint32_t)(after * 1000.0 + 0.5) : 0;
   d.expires_ms = rule_expiry(seconds);
   d.order = order;
-  uint64_t h = rules_damage(*wm->mod, d);
+  uint64_t h = 0;
+  wm_keep(wm, [&] { return (h = rules_damage(*wm->mod, d)) != 0; });
   m3ApiReturn(h ? wasm_handle(h) : 0);
 }
 
@@ -930,7 +1074,7 @@ m3ApiRawFunction(wapi_attack_rule) {
   m3ApiGetArg(double, seconds);
   m3ApiGetArg(int32_t, order);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  if (!wm_pay(runtime, kRuleCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wm_pay(runtime, rule_cost(*wm->mod, RT_ATTACK))) m3ApiTrap(wm_pay_trap(runtime));
   uint32_t bits = (uint32_t)add & (kElementMask | kStatusMask);
   if (!wp || !bits || hits < 0 || hits > 1000000 || !wr_seconds_ok(seconds) || !wr_order_ok(order))
     m3ApiTrap("hod.attack_rule: a player, element bits, hits 0-1000000, seconds 0 or 1/60 s-1 year");
@@ -943,7 +1087,8 @@ m3ApiRawFunction(wapi_attack_rule) {
   a.expires_ms = rule_expiry(seconds);
   a.order = order;
   a.scale = 1;
-  uint64_t h = rules_attack(*wm->mod, a);
+  uint64_t h = 0;
+  wm_keep(wm, [&] { return (h = rules_attack(*wm->mod, a)) != 0; });
   m3ApiReturn(h ? wasm_handle(h) : 0);
 }
 
@@ -957,7 +1102,7 @@ m3ApiRawFunction(wapi_attack_rule_ex) {
   m3ApiGetArg(double, seconds);
   m3ApiGetArg(int32_t, order);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  if (!wm_pay(runtime, kRuleCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wm_pay(runtime, rule_cost(*wm->mod, RT_ATTACK))) m3ApiTrap(wm_pay_trap(runtime));
   uint32_t bits = (uint32_t)add & (kElementMask | kStatusMask);
   if (!wp || !(scale >= 0 && scale <= 1000) || (!bits && scale == 1) || hits < 0 || hits > 1000000 ||
       !wr_seconds_ok(seconds) || !wr_order_ok(order))
@@ -972,7 +1117,8 @@ m3ApiRawFunction(wapi_attack_rule_ex) {
   a.hits = hits;
   a.expires_ms = rule_expiry(seconds);
   a.order = order;
-  uint64_t h = rules_attack(*wm->mod, a);
+  uint64_t h = 0;
+  wm_keep(wm, [&] { return (h = rules_attack(*wm->mod, a)) != 0; });
   m3ApiReturn(h ? wasm_handle(h) : 0);
 }
 
@@ -986,10 +1132,19 @@ m3ApiRawFunction(wapi_modifier) {
   m3ApiGetArg(double, seconds);
   m3ApiGetArg(int32_t, order);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  if (!wm_pay(runtime, kRuleCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wm_pay(runtime, rule_cost(*wm->mod, RT_MODIFIER))) m3ApiTrap(wm_pay_trap(runtime));
   // (atk: source is the weapon index, Lua's weapon; parity 2b. subweapon_cost: source is the item id 1-65535, Lua's
   //  item; -1 every item)
   bool ab = stat == MS_ABILITY, atk = stat == MS_ATK, sw = stat == MS_SUBWEAPON_COST;
+#ifdef HOD_FORK_HOST
+  int32_t item1 = 0;   // (api 2: source is an item value for atk (a weapon) and subweapon_cost, -1 any; kept as weapon1 is)
+  if (wasm_api2(runtime) && (atk || sw) && source != -1) {
+    bhfork::ItemArg item;
+    BH_WITEM("hod.modifier", source, item);
+    if (atk && item.type != 3) m3ApiTrap("hod.modifier: the item of atk must be a weapon");
+    item1 = (atk ? (int32_t)item.index : (int32_t)item.id) + 1, source = -1;
+  }
+#endif
   if (stat < MS_MP_GAIN || stat > MS_LAST ||
       (ab ? (source < 1 || source >= kAbilities)
           : atk ? (source < -1 || source > 65535)
@@ -1005,11 +1160,15 @@ m3ApiRawFunction(wapi_modifier) {
   x.stat = (uint8_t)stat;
   x.source = source < 0 || atk || sw ? kAnySource : (uint8_t)source;
   if ((atk || sw) && source >= 0) x.weapon1 = source + 1;   // (stored as Lua's weapon / item are)
+#ifdef HOD_FORK_HOST
+  if (item1) x.weapon1 = item1;
+#endif
   x.add = add;
   x.scale = scale;
   x.expires_ms = rule_expiry(seconds);
   x.order = order;
-  uint64_t h = rules_modifier(*wm->mod, x);
+  uint64_t h = 0;
+  wm_keep(wm, [&] { return (h = rules_modifier(*wm->mod, x)) != 0; });
   m3ApiReturn(h ? wasm_handle(h) : 0);
 }
 
@@ -1019,7 +1178,7 @@ m3ApiRawFunction(wapi_set_modifier) {
   m3ApiGetArg(double, add);
   m3ApiGetArg(double, scale);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  if (!wm_pay(runtime, kRuleCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wm_pay(runtime, rule_cost(*wm->mod, RT_MODIFIER))) m3ApiTrap(wm_pay_trap(runtime));
   if (!(add >= -1e9 && add <= 1e9) || !(scale >= 0 && scale <= 1e6))
     m3ApiTrap("hod.set_modifier: add within 1e9, scale 0-1e6");
   uint64_t h = wh ? handle_of_wasm(wh) : 0;
@@ -1032,7 +1191,7 @@ m3ApiRawFunction(wapi_modifier_limits) {
   m3ApiGetArg(double, lo);
   m3ApiGetArg(double, hi);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  if (!wm_pay(runtime, kRuleCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wm_pay(runtime, rule_cost(*wm->mod, RT_MODIFIER))) m3ApiTrap(wm_pay_trap(runtime));
   bool has_lo = lo == lo, has_hi = hi == hi;   // (NaN: no limit on that side)
   if ((has_lo && !(lo >= -1e9 && lo <= 1e9)) || (has_hi && !(hi >= -1e9 && hi <= 1e9)) || (has_lo && has_hi && lo > hi))
     m3ApiTrap("hod.modifier_limits: at_least / at_most within 1e9 (NaN: none), at_least not above at_most");
@@ -1047,7 +1206,7 @@ m3ApiRawFunction(wapi_modifier_round) {
   m3ApiGetArg(int32_t, wh);
   m3ApiGetArg(int32_t, mode);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  if (!wm_pay(runtime, kRuleCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wm_pay(runtime, rule_cost(*wm->mod, RT_MODIFIER))) m3ApiTrap(wm_pay_trap(runtime));
   if (mode < RM_NONE || mode > RM_NEAREST) m3ApiTrap("hod.modifier_round: mode 0 none, 1 floor, 2 ceil, 3 nearest");
   uint64_t h = wh ? handle_of_wasm(wh) : 0;
   m3ApiReturn(h && rules_set_modifier(*wm->mod, h, false, 0, false, 1, mode) ? 1 : 0);
@@ -1062,13 +1221,13 @@ m3ApiRawFunction(wapi_claim_skill_character) {
   m3ApiGetArgMem(const char*, np);
   m3ApiGetArg(int32_t, len);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  if (!wm_pay(runtime, kRuleCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wm_pay(runtime, rule_cost(*wm->mod, RT_CLAIM))) m3ApiTrap(wm_pay_trap(runtime));
   if (len < 0 || len > 40) m3ApiTrap("hod.claim_skill_character: a host character's name, 1-40 bytes (0: any)");
   if (len) m3ApiCheckMem(np, (size_t)len);
   Mod& m = *wm->mod;
-  uint8_t char1 = 0;
+  uint16_t char1 = 0;
   for (int i = 0; i < m.nchars && len && !char1; i++)
-    if (strlen(m.chars[i].name) == (size_t)len && !memcmp(m.chars[i].name, np, (size_t)len)) char1 = (uint8_t)(i + 1);
+    if (strlen(m.chars[i].name) == (size_t)len && !memcmp(m.chars[i].name, np, (size_t)len)) char1 = (uint16_t)(i + 1);
   if (len && !char1) m3ApiTrap("hod.claim_skill_character: not one of this mod's host characters");
   uint64_t h = wh ? handle_of_wasm(wh) : 0;
   int r = h ? rules_claim_character(m, h, char1) : 0;
@@ -1080,7 +1239,7 @@ m3ApiRawFunction(wapi_withdraw) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, wh);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  if (!wm_pay(runtime, kRuleCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wm_pay(runtime, rule_cost_of(*wm->mod, handle_of_wasm(wh)))) m3ApiTrap(wm_pay_trap(runtime));
   uint64_t h = wh ? handle_of_wasm(wh) : 0;
   m3ApiReturn(h && (handle_kind(h) == K_HURTBOX ? hurtbox_withdraw(*wm->mod, h) : rules_withdraw(*wm->mod, h)) ? 1 : 0);
 }
@@ -1096,7 +1255,7 @@ m3ApiRawFunction(wapi_rule_uses) {
 
 // body_override / body_override_palette after their argument checks (pairs checked in memory): a trap message or 0
 static const char* wr_body(IM3Runtime runtime, int32_t wp, int32_t palette, int32_t hide, const int32_t* pairs,
-                           int32_t n, uint32_t palette_of, int32_t* out, const uint32_t* tint = nullptr,
+                           int32_t n, uint32_t palette_of, int32_t* out, const int32_t* colours = nullptr,
                            int32_t ntint = 0, uint32_t tint_ms = 0) {
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   *out = 0;
@@ -1104,18 +1263,27 @@ static const char* wr_body(IM3Runtime runtime, int32_t wp, int32_t palette, int3
   bool bad = false;
   uint64_t p = wp ? wr_player(wp, &bad) : 0;
   if (!p || bad) return nullptr;
-  int32_t from[kMaxBodyMap], to[kMaxBodyMap];
-  for (int i = 0; i < n; i++) {
-    int32_t f, t;
-    memcpy(&f, (const uint8_t*)pairs + i * 8, 4);
-    memcpy(&t, (const uint8_t*)pairs + i * 8 + 4, 4);
-    if (f < 0 || f > 65535 || t < 0 || t > 65535) return "hod.body_override: frame numbers 0-65535";
-    from[i] = f, to[i] = t;
-  }
-  *out = rules_body(*wm->mod, p, palette, hide != 0, from, to, n, palette_of, tint, ntint, tint_ms) ? 1 : 0;
+  struct Room {   // (the module's memory may be unaligned)
+    int32_t* v;
+    ~Room() { free(v); }
+  } room = {n || ntint ? (int32_t*)malloc(sizeof(int32_t) * (2 * (size_t)n + (size_t)ntint)) : nullptr};
+  if (!room.v && (n || ntint)) return nullptr;   // (no memory: 0, as when the mod's is out)
+  if (n) memcpy(room.v, pairs, sizeof(int32_t) * 2 * (size_t)n);
+  for (int i = 0; i < 2 * n; i++)
+    if (room.v[i] < 0 || room.v[i] > 65535) return "hod.body_override: frame numbers 0-65535";
+  int32_t* tint = room.v + 2 * (size_t)n;
+  if (ntint) memcpy(tint, colours, sizeof(int32_t) * (size_t)ntint);
+  for (int i = 0; i < ntint; i++)
+    if (tint[i] < 0 || tint[i] > 0xFFFFFF) return "hod.body_override: tint colours 0x000000-0xFFFFFF";
+  *out = wm_keep(wm, [&] { return rules_body(*wm->mod, p, palette, hide != 0, room.v, n, palette_of, (const uint32_t*)tint, ntint, tint_ms); }) ? 1 : 0;
   return nullptr;
 }
 
+#ifdef HOD_FORK_HOST
+#define BODY_ARGS_FORM "hod.body_override: palette -1-255, 0-65536 frame pairs"
+#else
+#define BODY_ARGS_FORM "hod.body_override: palette -1-255, 0-32 frame pairs"
+#endif
 m3ApiRawFunction(wapi_body_override) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, wp);
@@ -1124,7 +1292,7 @@ m3ApiRawFunction(wapi_body_override) {
   m3ApiGetArgMem(const int32_t*, pairs);
   m3ApiGetArg(int32_t, n);
   if (n < 0 || n > kMaxBodyMap || palette < -1 || palette > 255)
-    m3ApiTrap("hod.body_override: palette -1-255, 0-32 frame pairs");
+    m3ApiTrap(BODY_ARGS_FORM);
   if (n) m3ApiCheckMem(pairs, (size_t)n * 8);
   int32_t out = 0;
   if (const char* e = wr_body(runtime, wp, palette, hide, pairs, n, 0, &out)) m3ApiTrap(e);
@@ -1142,7 +1310,7 @@ m3ApiRawFunction(wapi_body_override_palette) {
   m3ApiGetArgMem(const char*, np);
   m3ApiGetArg(int32_t, nlen);
   if (n < 0 || n > kMaxBodyMap || palette < -1 || palette > 255)
-    m3ApiTrap("hod.body_override: palette -1-255, 0-32 frame pairs");
+    m3ApiTrap(BODY_ARGS_FORM);
   if (n) m3ApiCheckMem(pairs, (size_t)n * 8);
   if (nlen < 0 || nlen > 31) m3ApiTrap("hod.body_override: palette_of is a resource name, 1-31 printable bytes");
   if (nlen) m3ApiCheckMem(np, (size_t)nlen);
@@ -1169,25 +1337,18 @@ m3ApiRawFunction(wapi_body_override_tint) {
   m3ApiGetArg(int32_t, nc);
   m3ApiGetArg(double, period);
   if (n < 0 || n > kMaxBodyMap || palette < -1 || palette > 255)
-    m3ApiTrap("hod.body_override: palette -1-255, 0-32 frame pairs");
+    m3ApiTrap(BODY_ARGS_FORM);
   if (n) m3ApiCheckMem(pairs, (size_t)n * 8);
   if (nlen < 0 || nlen > 31) m3ApiTrap("hod.body_override: palette_of is a resource name, 1-31 printable bytes");
   if (nlen) m3ApiCheckMem(np, (size_t)nlen);
   if (nlen && !sprite_name_ok(np, (size_t)nlen))
     m3ApiTrap("hod.body_override: palette_of is a resource name, 1-31 printable bytes");
-  if (nc < 0 || nc > kMaxBodyTint) m3ApiTrap("hod.body_override: tint, 0-8 colours");
+  if (nc < 0 || nc > kMaxBodyTint) m3ApiTrap("hod.body_override: tint, a number of colours (the older proxy: 0-8)");
   if (nc > 1 && !(period >= 0.1 && period <= 60)) m3ApiTrap("hod.body_override: tint period 0.1-60 seconds");
-  uint32_t tint[kMaxBodyTint] = {};
   if (nc) m3ApiCheckMem(colours, (size_t)nc * 4);
-  for (int i = 0; i < nc; i++) {
-    int32_t c;
-    memcpy(&c, (const uint8_t*)colours + i * 4, 4);
-    if (c < 0 || c > 0xFFFFFF) m3ApiTrap("hod.body_override: tint colours 0x000000-0xFFFFFF");
-    tint[i] = (uint32_t)c;
-  }
   uint32_t hash = nlen ? draw_name_hash(np, (size_t)nlen) : 0;
   int32_t out = 0;
-  if (const char* e = wr_body(runtime, wp, palette, hide, pairs, n, hash, &out, tint, nc,
+  if (const char* e = wr_body(runtime, wp, palette, hide, pairs, n, hash, &out, colours, nc,
                               nc > 1 ? (uint32_t)(period * 1000 + 0.5) : 0))
     m3ApiTrap(e);
   m3ApiReturn(out);

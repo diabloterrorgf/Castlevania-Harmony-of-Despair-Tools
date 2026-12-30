@@ -140,10 +140,18 @@ static const char* wants_new(const WantSnap& a, const WantSnap& b, Mod& m, bool 
       if (!what) what = name;
     }
   };
+#ifdef HOD_FORK_HOST
+  flag(a.strikes, b.strikes, g_wants_strikes, "hod.strike / hod.grab");
+#else
   flag(a.strikes, b.strikes, g_wants_strikes, "hod.strike");
+#endif
   flag(a.guard, b.guard, g_wants_guard, "hod.guard_box");
   flag(a.targets, b.targets, g_wants_targets, "hod.nearest_enemy");
+#ifdef HOD_FORK_HOST   // (g_wants_sizes needs no hook of its own: a reload may turn it on)
+  flag(a.boxes, b.boxes, g_wants_boxes, "hod.enemy_boxes / hod.enemy_info / hod.grab");
+#else
   flag(a.boxes, b.boxes, g_wants_boxes, "hod.enemy_boxes");
+#endif
   flag(a.colview, b.colview, g_wants_colview, "hod.debug.collision_boxes");
   flag(a.body_art, b.body_art, g_wants_body_art, "hod.body_sprite");
   flag(a.history, b.history, g_wants_history, "hod.body_history");
@@ -164,27 +172,41 @@ static const char* wants_new(const WantSnap& a, const WantSnap& b, Mod& m, bool 
 
 // What changed between two behaviour.txt texts, for the refusal (both parse; text: "" when one doesn't)
 static const char* manifest_change(const char* a, size_t an, const char* b, size_t bn, int api) {
-  std::unique_ptr<Manifest, void (*)(void*)> ma((Manifest*)calloc(1, sizeof(Manifest)), &free),
-      mb((Manifest*)calloc(1, sizeof(Manifest)), &free);
+  std::unique_ptr<Manifest, void (*)(void*)> ma((Manifest*)calloc(1, sizeof(Manifest)), &manifest_delete),
+      mb((Manifest*)calloc(1, sizeof(Manifest)), &manifest_delete);
   char why[160];
   if (!ma || !mb) return "behaviour.txt";
   if (!manifest_parse(a, an, api, ma.get(), why, sizeof why) || !manifest_parse(b, bn, api, mb.get(), why, sizeof why))
     return "behaviour.txt (it no longer reads)";
   const Manifest &x = *ma, &y = *mb;
 #define BH_SAME(n, arr) (x.n == y.n && !memcmp(x.arr, y.arr, sizeof x.arr[0] * (size_t)x.n))
-  if (!BH_SAME(n, s)) return "its scripts";
-  if (!BH_SAME(ndata, data)) return "its data files";
-  if (!BH_SAME(nbin, bin)) return "its binary files";
-  if (!BH_SAME(nrows, rows)) return "its added rows";
-  if (!BH_SAME(nitems, items)) return "its item rows";
-  if (!BH_SAME(nenemies, enemies)) return "its enemies and shots";
-  if (!BH_SAME(nchars, chars)) return "its host characters";
-  if (!BH_SAME(npure, pure)) return "its pure functions";
-  if (!BH_SAME(nmotions, motions)) return "its base-module motions";
+  if (!BH_SAME(n, s.p)) return "its scripts";
+  if (!BH_SAME(ndata, data.p)) return "its data files";
+  if (!BH_SAME(nbin, bin.p)) return "its binary files";
+  if (!BH_SAME(nrows, rows.p)) return "its added rows";
+  if (!BH_SAME(nitems, items.p)) return "its item rows";
+  auto same_enemies = [&] {   // (its field lines stand beside it: their bytes, not where they are)
+    for (int i = 0; i < x.nenemies; i++) {
+      EnemyDecl p, q;
+      memcpy(&p, &x.enemies[i], sizeof p), memcpy(&q, &y.enemies[i], sizeof q);
+      p.fields = q.fields = nullptr, p.fields_cap = q.fields_cap = 0;
+      if (memcmp(&p, &q, sizeof p) ||
+          (p.nfields && memcmp(x.enemies[i].fields, y.enemies[i].fields, sizeof(FieldLine) * (size_t)p.nfields)))
+        return false;
+    }
+    return true;
+  };
+  if (x.nenemies != y.nenemies || !same_enemies() || !BH_SAME(npreloads, preloads)) return "its enemies and shots";
+  if (!BH_SAME(nchars, chars.p)) return "its host characters";
+  if (!BH_SAME(npure, pure.p)) return "its pure functions";
+  if (!BH_SAME(nmotions, motions.p)) return "its base-module motions";
 #undef BH_SAME
   if (strcmp(x.uuid, y.uuid) || x.nfrom != y.nfrom || memcmp(x.from, y.from, sizeof x.from) ||
       x.debug_store != y.debug_store || x.mod_version != y.mod_version)
     return "its store lines (uuid, store_from, debug_store, mod_version)";
+#ifdef HOD_FORK_HOST
+  if (strcmp(x.mod_uuid, y.mod_uuid)) return "its mod_uuid line";
+#endif
   if (x.debug != y.debug) return "its debug line";
   if (x.api != y.api) return "its api line";
   return "behaviour.txt (comments or spacing)";
@@ -208,8 +230,9 @@ enum ReloadResult { RL_DONE, RL_REFUSED, RL_FAILED, RL_BUSY, RL_NOT_NOW, RL_ROLL
 static void reload_takeback(Mod& md) {
   ev_draws_clear(md);
   rules_undo(md.rules);
+  rules_reload(md);
   defer_clear(md, md.defer);
-  timers_init(md.timers);   // (their Lua references go with the state)
+  timers_free(md.timers, md.mem);   // (their Lua references go with the state)
   sound_stops_queue(md);   // (its live cues: stopped at the next player update, bh_sound.h)
   handle_release_mod(g_handles, md.index, now_ms(), [](const HandleSlot&, uint64_t) {});
   menu_text_drop(&md);
@@ -427,21 +450,21 @@ static void* precheck_alloc(void*, void* p, size_t, size_t nsize) {
 
 // --- the pre-check (spec v0.70): the new files compile and parse, before anything of the running version goes ------
 static bool reload_precheck(LoadedMod* lm, const wchar_t* dir, const Manifest& man, char* why, size_t whyn) {
-  wchar_t path[MAX_PATH + 64];
+  wchar_t path[1300];
   uint8_t* buf = nullptr;
   size_t len = 0;
   for (int i = 0; i < man.ndata; i++) {
-    if (_snwprintf_s(path, _countof(path), _TRUNCATE, L"%s\\%S.json", dir, man.data[i]) < 0)
+    if (_snwprintf_s(path, _countof(path), _TRUNCATE, L"%s\\%S.json", dir, man.data[i].s) < 0)
       return snprintf(why, whyn, "the mod's folder path is too long"), false;
     ReadResult rr = read_file(path, kDataMaxBytes, &buf, &len);
-    if (rr != READ_OK) return snprintf(why, whyn, "%s.json %s", man.data[i], read_text(rr)), false;
+    if (rr != READ_OK) return snprintf(why, whyn, "%s.json %s", man.data[i].s, read_text(rr)), false;
     DataSet* t = data_new(&lm->mod);
     char w[120];
     snprintf(w, sizeof w, "no memory");
-    bool ok = t && data_add(t, man.data[i], buf, len, w, sizeof w);
+    bool ok = t && data_add(t, man.data[i].s, buf, len, w, sizeof w);
     data_free(t);
     free(buf);
-    if (!ok) return snprintf(why, whyn, "%s.json: %s", man.data[i], w), false;
+    if (!ok) return snprintf(why, whyn, "%s.json: %s", man.data[i].s, w), false;
   }
   lua_State* T = nullptr;
   for (int i = 0; i < man.n; i++) {
@@ -563,35 +586,42 @@ static void reload_undo_attempt(LoadedMod* lm, int old_nwasm, int nsprites_befor
   shared_free(md.shared, md);
   lm_hollow(lm->lua);   // (lm_new failed: the old closed state is there; closing it again does nothing)
   for (int w = 0; w < lm->nwasm; w++) wm_hollow(lm->wasm[w]);   // (a failed wm_load left the old closed one)
-  for (int w = 0; w < kMaxScripts; w++) {   // (slots past the new count still hold the old closed modules)
-    free(lm->wasm_bytes[w]);
-    lm->wasm_bytes[w] = nullptr;
+  for (int w = 0; uint8_t** b = lm->wasm_bytes.get((size_t)w); w++) {   // (every slot made: those past the new count
+    free(*b);                                                           //  still hold the old closed modules)
+    *b = nullptr;
   }
   if (lm->nwasm < old_nwasm) lm->nwasm = old_nwasm;
 }
 
 // The runtime structs one reload saw: those no slot holds at its end go to the graves (each once)
-struct ReloadSeen {
-  void* p[2 + 3 * (1 + kMaxScripts)];
-  bool wasm[2 + 3 * (1 + kMaxScripts)];
-  int n;
+struct SeenRuntime {
+  void* p;
+  bool wasm;
+};
+struct ReloadSeen {   // (seen_bury frees the list)
+  Grow<SeenRuntime, INT32_MAX> r;
 };
 static void seen_add(ReloadSeen& s, void* p, bool wasm) {
   if (!p) return;
-  for (int i = 0; i < s.n; i++)
-    if (s.p[i] == p) return;
-  if (s.n < (int)(sizeof s.p / sizeof s.p[0])) s.p[s.n] = p, s.wasm[s.n++] = wasm;
+  for (const SeenRuntime& x : s.r)
+    if (x.p == p) return;
+  if (SeenRuntime* x = s.r.add()) *x = {p, wasm};   // (no memory for the note: the small struct stays, never freed)
 }
 static void seen_slots(ReloadSeen& s, LoadedMod* lm) {
   seen_add(s, lm->lua, false);
-  for (int w = 0; w < kMaxScripts; w++) seen_add(s, lm->wasm[w], true);
+  for (int w = 0; WasmMod** m = lm->wasm.get((size_t)w); w++) seen_add(s, *m, true);
 }
 static void seen_bury(ReloadSeen& s, LoadedMod* lm) {
-  for (int i = 0; i < s.n; i++) {
-    bool held = s.p[i] == lm->lua;
-    for (int w = 0; w < kMaxScripts && !held; w++) held = s.p[i] == lm->wasm[w];
-    if (!held) grave_add(s.p[i], s.wasm[i]);
+  for (const SeenRuntime& x : s.r) {
+    bool held = x.p == lm->lua;
+    for (int w = 0; !held; w++) {
+      WasmMod** m = lm->wasm.get((size_t)w);
+      if (!m) break;
+      held = x.p == *m;
+    }
+    if (!held) grave_add(x.p, x.wasm);
   }
+  s.r.release();
 }
 
 // One reload of lm (now: the "now" kind, inside a stage). why: the refusal or the failure
@@ -600,6 +630,10 @@ static ReloadResult reload_mod(LoadedMod* lm, bool now, int engine_api, char* wh
   if (g_net_role.load(std::memory_order_relaxed) != 0)
     return snprintf(why, whyn, "not while playing online"), RL_REFUSED;
   if (!md.debug) return snprintf(why, whyn, "only for a mod in debug mode (its Debug option, then a new start)"), RL_REFUSED;
+#ifdef HOD_FORK_HOST
+  if (lm->level_chapter != -1)   // (bh_levelscript.h: it loads from its folder at every start of its chapter)
+    return snprintf(why, whyn, "a level script loads its folder's version at the next start of its chapter"), RL_REFUSED;
+#endif
   if (!lm->declared || !lm->manifest)
     return snprintf(why, whyn, "it did not get past its declarations at the start (see its first lines): a new start"),
            RL_REFUSED;
@@ -607,7 +641,7 @@ static ReloadResult reload_mod(LoadedMod* lm, bool now, int engine_api, char* wh
     return snprintf(why, whyn, "a mod with host characters reloads only with a new start (their states, motions and "
                                "commands are set up once)"), RL_REFUSED;
   if (!g_feature_dir[0]) return snprintf(why, whyn, "HOD_FEATURE_DATA not given"), RL_REFUSED;
-  wchar_t dir[MAX_PATH + 64], path[MAX_PATH + 96];
+  wchar_t dir[1300], path[1300];
   if (_snwprintf_s(dir, _countof(dir), _TRUNCATE, L"%s\\behaviour\\%S", g_feature_dir, md.id) < 0 ||
       _snwprintf_s(path, _countof(path), _TRUNCATE, L"%s\\behaviour.txt", dir) < 0)
     return snprintf(why, whyn, "the mod's folder path is too long"), RL_REFUSED;
@@ -620,7 +654,7 @@ static ReloadResult reload_mod(LoadedMod* lm, bool now, int engine_api, char* wh
     free(buf);
     return snprintf(why, whyn, "behaviour.txt changed (%s): that needs a new start", what), RL_REFUSED;
   }
-  std::unique_ptr<Manifest, void (*)(void*)> man_p((Manifest*)calloc(1, sizeof(Manifest)), &free);
+  std::unique_ptr<Manifest, void (*)(void*)> man_p((Manifest*)calloc(1, sizeof(Manifest)), &manifest_delete);
   bool parsed = man_p && manifest_parse((const char*)buf, len, engine_api, man_p.get(), why, whyn);
   free(buf);
   if (!parsed) {
@@ -678,6 +712,7 @@ static ReloadResult reload_mod(LoadedMod* lm, bool now, int engine_api, char* wh
       }
     }
   }
+  heard_publish(lm);   // (before it is on: the events of the version that runs now, none after a failure)
   src_commit(lm, ok);   // (the folder's version that started is the last good one now; a rollback's load made none)
   if (ok || rolled) {
     if (md.store) {   // (the store stays in memory, v0.20 H; the new scripts get store("loaded") again)
@@ -704,7 +739,7 @@ static void reload_read() {
     for (int i = 0; i < g_nmods; i++) g_reload_on |= g_mods[i]->mod.debug ? 1 : 0;
   }
   if (!g_reload_on || !g_feature_dir[0]) return;
-  wchar_t path[MAX_PATH + 32];
+  wchar_t path[1300];
   if (_snwprintf_s(path, _countof(path), _TRUNCATE, L"%s\\behaviour\\reload.txt", g_feature_dir) < 0) return;
   WIN32_FILE_ATTRIBUTE_DATA fa;
   DWORD err = GetLastError();

@@ -46,7 +46,7 @@ import uuid
 import zipfile
 import zlib
 
-from . import chapterpack, identity, library, safejson, stfs, txrc, version, xact, ziputil
+from . import chapterpack, identity, library, ownfiles, pkgnum, safejson, saveio, stfs, toolcaps, txrc, version, xact, ziputil
 
 EXT = ".hodmusic"
 FORMAT = "hodmusic"
@@ -68,11 +68,12 @@ MAX_FILE = 272 << 20           # one file of a pack: the largest track the Bigge
 TRACK_BUDGET = 5138432         # the largest shipped music bank (Music Pack 1): plays on any stage
 DRAFTS = os.path.join(library.ROOT, "projects", "musicpacks")
 EXPORTS = os.path.join(DRAFTS, "exports")
-ROMS_FILE = os.path.join(DRAFTS, "roms.json")   # (where this PC's copies of the games are: {code: path}; never shipped)
+ROMS_FILE = _ROMS_FILE = os.path.join(DRAFTS, "roms.json")   # (the list before Your games, hodlib/gamelibrary.py: read in once)
 SHA_RE = re.compile(r"^[0-9a-f]{64}\Z")
 TEXT_GROUP = 12
-# Packages above 63 name another package's text bank (chapterpack.text_bank): their track titles would be wrong.
-MAX_PACKAGE = chapterpack.NAMED_PACKAGES
+# Packages above 63 name another package's text bank (chapterpack.text_bank) except on a game with "wide-text-banks",
+# where titlepack.sync puts their ids right: the Mod Loader picks the number (chapterpack.top_package).
+MAX_PACKAGE = chapterpack.MAX_PACKAGE
 
 
 class MusicPackError(ValueError):
@@ -137,7 +138,7 @@ def _norm(path):
     while p.startswith("./"):
         p = p[2:]
     parts = p.split("/")
-    if any(x in ("", ".", "..") or ":" in x for x in parts):
+    if any(x in ("", ".", "..") or ":" in x or ziputil.DEVICE_RE.match(x) for x in parts):
         raise MusicPackError("unsafe file name in the pack: %r" % path)
     return p
 
@@ -155,7 +156,7 @@ def _tree_root(names):
     """The folder (prefix) holding a pack's 000info/packageNN.dat among `names`; None when there is none."""
     roots = set()
     for k in names:
-        if re.match(r"^(.*?)(?:^|/)000info/package\d\d\.dat\Z", k, re.I):
+        if re.match(r"^(.*?)(?:^|/)000info/package%s\.dat\Z" % pkgnum.NUM, k, re.I):
             roots.add(k[:len(k) - len(k.split("/")[-1]) - len("000info/")])
     if len(roots) > 1:
         raise MusicPackError("this holds more than one pack (%d package folders): give one at a time" % len(roots))
@@ -243,7 +244,7 @@ def read_source(data, name="", info=None):
     if data[:2] == b"PK":
         try:
             ziputil.check_directory(data, 10000)
-            z = zipfile.ZipFile(io.BytesIO(data))
+            z = ziputil.SafeZip(io.BytesIO(data), max_entries=10000)
         except ziputil.ZipLimitError as e:
             raise MusicPackError("that zip can't be a music pack: %s" % e)
         except (zipfile.BadZipFile, OSError, NotImplementedError, ValueError, EOFError, zlib.error) as e:
@@ -301,8 +302,8 @@ def _track_info(xwb):
         return {"codec": "?", "rate": 0, "channels": 0, "seconds": 0, "loop": False, "loop_start_s": 0, "bytes": len(xwb)}
 
 
-ALLOWED = re.compile(r"^(000info/package\d\d\.dat|data/sound/[A-Za-z0-9_]{1,31}\.(xsb|xwb)|data/sound/bgm\d\d_def\.dat"
-                     r"|data/text/textres\d\d_[a-z]{2}\.txrc|icon\.png|data/text/(?!(con|prn|aux|nul|com\d|lpt\d)\.)"
+ALLOWED = re.compile(r"^(000info/package" + pkgnum.NUM + r"\.dat|data/sound/[A-Za-z0-9_]{1,31}\.(xsb|xwb)|data/sound/bgm" +
+                     pkgnum.NUM + r"_def\.dat|data/text/textres" + pkgnum.NUM + r"_[a-z]{2}\.txrc|icon\.png|data/text/(?!(con|prn|aux|nul|com\d|lpt\d)\.)"
                      r"[A-Za-z0-9_ -]{1,40}\.png)\Z", re.I)
 
 
@@ -314,10 +315,11 @@ def parse_files(files, source=""):
         n = collections.Counter(k.lower() for k in files)
         twice = sorted(k for k in files if n[k.lower()] > 1)
         raise MusicPackError("this pack has the same file twice in different case (%s)" % ", ".join(twice[:2]))
-    pk = [k for k in low if re.fullmatch(r"000info/package\d\d\.dat", k)]
+    # (a .hodmusic file's package has the number 0: package_files)
+    pk = [m for m in (re.fullmatch(r"000info/package(%s)\.dat" % pkgnum.NUM, k) for k in low) if m]
     if len(pk) != 1:
         raise MusicPackError("not a pack: it needs exactly one 000info/packageNN.dat (found %d)" % len(pk))
-    pkg = int(pk[0][15:17])
+    pkg = int(pk[0][1])
     other = sorted(k for k in files if not ALLOWED.match(k))
     if other:
         kinds = "stages" if any("/stage/" in o.lower() or "/arc/" in o.lower() for o in other) else \
@@ -436,11 +438,7 @@ def write_hodmusic(out_path, meta, tracks, banks, pictures):
            "created": time.strftime("%Y-%m-%d %H:%M:%S"),
            "made_with": {"tool": "HoD Editor Music tab", "version": version.VERSION},
            "tracks": [_clean_track(t) for t in tracks]}
-    need = needs_heap(man["tracks"])
-    if need is None:
-        from . import music
-        big = max(man["tracks"], key=lambda t: t["bytes"])
-        raise MusicPackError(music.heap_note(big["bytes"], '"%s"' % big["title"]))
+    need = _need_or_refuse(man["tracks"])
     man["needs_sound_heap_mib"] = need   # (16: the stock game; more: the Bigger sound and object memory game mod)
     if meta.get("converted_from"):
         man["converted_from"] = _text(meta["converted_from"])[:120]
@@ -471,7 +469,7 @@ def read_hodmusic(path_or_bytes):
     try:
         src = io.BytesIO(path_or_bytes) if isinstance(path_or_bytes, (bytes, bytearray)) else path_or_bytes
         ziputil.check_directory(src, MAX_ENTRIES)
-        z = zipfile.ZipFile(src)
+        z = ziputil.SafeZip(src, max_entries=MAX_ENTRIES)
     except ziputil.ZipLimitError as e:
         raise MusicPackError("damaged pack (%s)" % e)
     except (zipfile.BadZipFile, OSError, NotImplementedError, ValueError, EOFError, zlib.error) as e:   # (whatever zipfile raises on a damaged file list)
@@ -547,11 +545,7 @@ def read_hodmusic(path_or_bytes):
             del man["forked_from"]
     man["cues"] = [t["cue"] for t in man["tracks"]]
     man["banks"] = man["cues"]
-    need = needs_heap(man["tracks"])   # (from the files, not the manifest's word)
-    if need is None:
-        from . import music
-        big = max(man["tracks"], key=lambda t: t["bytes"])
-        raise MusicPackError(music.heap_note(big["bytes"], '"%s"' % big["title"]))
+    need = _need_or_refuse(man["tracks"])   # (from the files, not the manifest's word)
     man["needs_sound_heap_mib"] = need
     return man, files, parsed
 
@@ -564,7 +558,7 @@ def lacks_uuid(path):
     """A .hodmusic whose manifest has no "uuid" (made before UUIDs: still read, legacy): its manifest only, not its
     banks (the Music tab's exports list asks for each file). False for a file that can't be read."""
     try:
-        with zipfile.ZipFile(path) as z:
+        with ziputil.SafeZip(path) as z:
             man = safejson.loads(_zip_read(z, "manifest.json", 1 << 20).decode("utf-8"))
         return isinstance(man, dict) and man.get("uuid") is None
     except Exception:  # noqa: BLE001  (a damaged pack: the Mod Loader says why)
@@ -602,10 +596,7 @@ def _read_recipe(man):
         m["forked_from"] = _fork_note(man["forked_from"])
     m["cues"] = [t["cue"] for t in out]
     m["banks"] = m["cues"]
-    need = needs_heap(out)
-    if need is None:
-        big = max(out, key=lambda t: t["bytes"])
-        raise MusicPackError(music.heap_note(big["bytes"], '"%s"' % big["title"]))
+    need = _need_or_refuse(out)
     m["needs_sound_heap_mib"] = need
     return m
 
@@ -628,10 +619,7 @@ def write_recipe_pack(out_path, meta, recipe, infos):
     for t in man["tracks"]:
         if t["bytes"] > min(MAX_FILE, music.max_track()):
             raise MusicPackError(music.heap_note(t["bytes"], '"%s"' % t["title"]))
-    need = needs_heap(man["tracks"])
-    if need is None:
-        big = max(man["tracks"], key=lambda t: t["bytes"])
-        raise MusicPackError(music.heap_note(big["bytes"], '"%s"' % big["title"]))
+    need = _need_or_refuse(man["tracks"])
     man["needs_sound_heap_mib"] = need
     if isinstance(meta.get("forked_from"), dict):
         man["forked_from"] = _fork_note(meta["forked_from"])
@@ -698,22 +686,31 @@ def render_recipe_pack(src, rom_path, out_path, progress=None):
     return out, notes
 
 
-def rom_paths():
-    """{game code: path} of the copies of games this PC's Music tab was given."""
+def _games_list():
+    from . import gamelibrary
+    return gamelibrary.of(None if ROMS_FILE == _ROMS_FILE else os.path.dirname(ROMS_FILE))
+
+
+def rom_paths(single=False):
+    """{game code: path} of the linked games music can be taken from (Settings > Your games). single: only files that hold
+    one game, for a place that opens a file without saying which game."""
+    from . import gamelibrary, romsound
     try:
-        with open(ROMS_FILE, encoding="utf-8") as f:
-            d = safejson.load(f)
-    except (OSError, ValueError):
+        lib = _games_list()
+        out = lib.paths_for({c: g["source"] for c, g in romsound.ROMS.items() if "Music" in gamelibrary.uses_of(c)})
+        if single:
+            many = {e["path"] for e in lib.files() if len(e["games"] or []) > 1}
+            out = {c: p for c, p in out.items() if p not in many and list(out.values()).count(p) == 1}   # (a Double Pack: two)
+        return out
+    except (gamelibrary.LibraryError, OSError):
         return {}
-    return {str(k): str(v) for k, v in d.items() if isinstance(v, str)} if isinstance(d, dict) else {}
 
 
 def remember_rom(code, path):
-    d = rom_paths()
-    if d.get(code) != path:
-        d[code] = path
-        os.makedirs(DRAFTS, exist_ok=True)
-        _write_json(ROMS_FILE, d)
+    """The player's copy of the game `code` linked."""
+    from . import romsound
+    if rom_paths().get(code) != path:
+        _games_list().link_quietly(path, romsound.ROMS[code]["source"], code)
 
 
 # ---------------------------------------------------------------- install / uninstall (the Mod Loader)
@@ -722,7 +719,7 @@ def installed(content_dir):
     out = {}
     for d in sorted(os.listdir(content_dir)) if os.path.isdir(content_dir) else []:
         full = os.path.join(content_dir, d)
-        if d.startswith(PREFIX) and re.fullmatch(r"[0-9]{2}", d[len(PREFIX):]) and os.path.isdir(full):
+        if pkgnum.after(PREFIX, d) is not None and os.path.isdir(full):
             try:
                 with open(os.path.join(full, "mod.json"), encoding="utf-8") as f:
                     info = safejson.load(f)
@@ -758,9 +755,9 @@ def install(pack_path, content_dir, headers_dir, pkg, header_template, extra=Non
     if parsed is None:
         raise MusicPackError("this soundtrack pack is made from your own %s: the Mod Loader makes its music from your "
                              "copy first" % man["rom"]["name"])
-    if not 1 <= pkg <= MAX_PACKAGE:
-        raise MusicPackError("music packs need a package number 1-%d (above it the track titles show another "
-                             "package's text)" % MAX_PACKAGE)
+    top = toolcaps.top_number()
+    if not 1 <= pkg <= top:
+        raise MusicPackError("music packs need a package number 1-%d" % top)
     content_id = "%s%02d" % (PREFIX, pkg)
     final = os.path.join(content_dir, content_id)
     os.makedirs(content_dir, exist_ok=True)
@@ -791,8 +788,7 @@ def install(pack_path, content_dir, headers_dir, pkg, header_template, extra=Non
         os.makedirs(headers_dir, exist_ok=True)
         header = os.path.join(headers_dir, content_id + ".header")
         old_header = open(header, "rb").read() if os.path.exists(header) else None
-        with open(header, "wb") as f:
-            f.write(hdr)
+        saveio.write_whole(header, hdr)
         backup = None
         if os.path.exists(final):
             backup = "%s.%s.old" % (final, uuid.uuid4().hex[:6])
@@ -864,6 +860,7 @@ def _write_json(path, obj):
 def _clean_draft(d, pid):
     if not isinstance(d, dict):
         raise MusicPackError("damaged pack draft")
+    from . import music
     tracks = []
     for t in (d.get("tracks") if isinstance(d.get("tracks"), list) else [])[:MAX_TRACKS]:
         if not isinstance(t, dict):
@@ -878,9 +875,19 @@ def _clean_draft(d, pid):
             if not isinstance(t.get("rom"), dict):
                 continue
             c["rom"] = t["rom"]
-        from . import music
-        c["needs_heap"] = music.heap_needed(c["bytes"]) or 0   # (0: too large even with the sound-heap mod)
         e = _clean_edit(t.get("edit"))
+        if c["source"] == "library":   # (the track as the library has it now: it may have been imported again)
+            lib, was = _library_track(c["cue"]), str(t.get("audio") or "")[:16]
+            if lib:
+                c.update({k: lib[k] for k in ("seconds", "rate", "channels", "codec", "loop", "bytes", "audio")})
+                if e and was != lib["audio"]:   # (an edit made for another sound)
+                    e, c["edit_dropped"] = None, True
+            else:
+                c.update(audio=was, missing=True)
+            if not e and t.get("edit_dropped"):   # (said until its Edit is saved again)
+                c["edit_dropped"] = True
+        # (0: too large even with the sound-heap mod; 16 on a game whose sound memory grows: it needs no mod)
+        c["needs_heap"] = 16 if c["bytes"] <= music.grow_room() else music.heap_needed(c["bytes"]) or 0
         if e:
             c["edit"] = e
         tracks.append(c)
@@ -949,12 +956,21 @@ def new_draft(title="My music pack"):
 @_locked
 def save_draft(pid, d):
     """Save the page's draft: title, author, summary and the track list (order, titles). Carried tracks keep their
-    banks; library tracks must be in the music library."""
+    banks; library tracks come from the music library, and one removed from it since stays as it was (missing: only
+    the export needs it)."""
     old = load_draft(pid)
+    if isinstance(d, dict) and isinstance(d.get("tracks"), list):   # (no "audio" with a track: its edit is for the track as it is now)
+        d = dict(d, tracks=[dict(t, audio=(_library_track(str(t.get("cue"))) or {}).get("audio"))
+                            if isinstance(t, dict) and "audio" not in t else t for t in d["tracks"]])
+        # (an edit dropped here that the page has not heard of yet: still said)
+        dropped = {t["cue"].lower() for t in old["tracks"] if t.get("edit_dropped")}
+        d["tracks"] = [dict(t, edit_dropped=str(t.get("cue")).lower() in dropped)
+                       if isinstance(t, dict) and "edit_dropped" not in t else t for t in d["tracks"]]
     new = _clean_draft(dict(d, created=old["created"], converted_from=old["converted_from"], uuid=old["uuid"],
                             forked_from=old.get("forked_from"), rom=old.get("rom")), pid)
     # (only the order and the titles come from the page: what a track is comes from its banks or the library)
     carried = {t["cue"].lower(): t for t in old["tracks"] if t["source"] in ("carried", "rom")}
+    missing = {t["cue"].lower(): t for t in old["tracks"] if t.get("missing")}
     tracks = []
     for t in new["tracks"]:
         if t["source"] in ("carried", "rom"):
@@ -964,13 +980,14 @@ def save_draft(pid, d):
             tracks.append(dict({k: v for k, v in o.items() if k != "edit"}, title=t["title"], titles=t["titles"],
                                **({"edit": t["edit"]} if t.get("edit") else {})))
         else:
-            lib = _library_track(t["cue"])
+            lib = _library_track(t["cue"]) or missing.get(t["cue"].lower())
             if not lib:
                 raise MusicPackError("%s is not in your music library" % t["cue"])
             tracks.append({"cue": lib["cue"], "title": t["title"], "titles": t["titles"], "seconds": lib["seconds"],
                            "rate": lib["rate"], "channels": lib["channels"], "codec": lib.get("codec") or "PCM",
-                           "loop": lib["loop"], "bytes": lib["bytes"], "source": "library",
-                           "preview": _library_preview(lib["cue"]), **({"edit": t["edit"]} if t.get("edit") else {})})
+                           "loop": lib["loop"], "bytes": lib["bytes"], "source": "library", "audio": lib["audio"],
+                           "preview": _library_preview(lib["cue"]), **({"edit": t["edit"]} if t.get("edit") else {}),
+                           **({"edit_dropped": True} if t.get("edit_dropped") else {})})
     new["tracks"] = tracks
     cues = [t["cue"].lower() for t in new["tracks"]]
     if len(set(cues)) != len(cues):
@@ -1002,12 +1019,15 @@ def delete_draft(pid):
 
 def _library_preview(cue):
     from . import music
-    return any(os.path.isfile(os.path.join(music.ROOT, cue + x)) for x in (".wav", ".mp3"))
+    return any(os.path.isfile(p) and os.path.getsize(p) for p in (os.path.join(music.ROOT, cue + x) for x in (".wav", ".mp3")))
 
 
 def _library_track(cue):
     from . import music
-    return music.track(cue) if music.CUE_RE.match(cue) else None
+    try:
+        return music.track(cue) if music.CUE_RE.match(cue) else None
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, AttributeError):   # (a damaged track file)
+        return None
 
 
 @_locked
@@ -1179,7 +1199,7 @@ def _convert_into(d, parsed, written, progress=None):
         xsb, xwb = parsed["banks"][t["cue"]]
         for ext, data in ((".xsb", xsb), (".xwb", xwb)):
             written.append(os.path.join(sd, t["cue"] + ext))
-            open(written[-1], "wb").write(data)
+            saveio.write_whole(written[-1], data)
         written += [os.path.join(_draft_dir(d["id"]), "preview", t["cue"] + ext) for ext in (".wav", ".mp3")]
         t["preview"] = _preview(d["id"], t["cue"], xwb)
         d["tracks"].append(dict(t, source="carried"))
@@ -1195,7 +1215,7 @@ def _convert_into(d, parsed, written, progress=None):
         n_pics, pic_bytes = n_pics + 1, pic_bytes + len(v)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         written.append(p)
-        open(p, "wb").write(v)
+        saveio.write_whole(p, v)
     raw = os.path.join(_draft_dir(d["id"]), "pack.json")
     with _DRAFT_LOCK:   # (a new pack is listed while it is converted: what was saved to it meanwhile stays)
         with open(raw, encoding="utf-8") as f:
@@ -1225,6 +1245,8 @@ def draft_banks(d):
             out[t["cue"]] = (open(base + ".xsb", "rb").read(), open(base + ".xwb", "rb").read())
         except OSError:
             raise MusicPackError("the banks of %s are missing: import it again or take it out of the pack" % t["cue"])
+        if t["source"] == "library" and not music.banks_ok(*out[t["cue"]]):   # (never a cut-off bank in a pack)
+            raise MusicPackError("%s is damaged in your music library: import it again or take it out of the pack" % t["cue"])
         if t.get("edit"):
             try:
                 xsb, xwb, _notes = apply_edit(*out[t["cue"]], t["edit"])
@@ -1357,17 +1379,28 @@ def draft_pictures(d):
     for dp, _, fs in os.walk(pics):
         for f in fs:
             full = os.path.join(dp, f)
-            out[os.path.relpath(full, pics).replace("\\", "/")] = open(full, "rb").read()
+            if not ownfiles.LEFTOVER.search(f):   # (of a write that was cut off)
+                out[os.path.relpath(full, pics).replace("\\", "/")] = open(full, "rb").read()
     return out
 
 
 def draft_warnings(d):
     w = []
     from . import music
+    gone = [t["title"] for t in d["tracks"] if t.get("missing")]
+    if gone:
+        w.append("%s: no longer in your music library. Import %s again or take %s out of the pack; it can't be exported "
+                 "before that" % (", ".join('"%s"' % x for x in gone[:3]) + (" and %d more" % (len(gone) - 3) if len(gone) > 3
+                                                                             else ""), *(("it", "it") if len(gone) == 1 else ("them", "them"))))
+    for t in [t for t in d["tracks"] if t.get("edit_dropped")][:5]:
+        w.append('"%s" was imported again with other audio: the loop and volume set in this pack were for the old one and '
+                 "are gone (open its Edit and Save to set them again, or to leave it as imported)" % t["title"])
     for t in sorted((t for t in d["tracks"] if t.get("bytes", 0) > TRACK_BUDGET), key=lambda t: -t["bytes"])[:5]:
-        w.append(music.heap_note(t["bytes"], '"%s"' % t["title"]))
+        note = music.heap_note(t["bytes"], '"%s"' % t["title"])
+        if note:   # (none on a game that holds it as it is)
+            w.append(note)
     need = needs_heap(d["tracks"])
-    if need and need > 16:
+    if need and need > 16 and not music.grow_room():
         w.append("This pack needs the %s game mod (in the Mod Loader) set to %d MiB or more: without it, its "
                  "largest tracks do not play. The Mod Loader shows this next to the pack."
                  % (music.HEAP_MOD_TITLE, need))
@@ -1389,6 +1422,19 @@ def draft_warnings(d):
                  "muffled next to the game's own XMA music" % (len(pcm), " is" if len(pcm) == 1 else "s are",
                                                                "it" if len(pcm) == 1 else "they"))
     return w
+
+
+def _need_or_refuse(tracks):
+    """needs_heap, or -1 for a track past every size of the sound-heap game mod that the target game (an OpenHoD build with
+    sound memory that grows) holds all the same; MusicPackError when it holds it neither way."""
+    from . import music
+    need = needs_heap(tracks)
+    if need is None:
+        big = max(tracks, key=lambda t: t["bytes"])
+        if big["bytes"] > music.max_track():
+            raise MusicPackError(music.heap_note(big["bytes"], '"%s"' % big["title"]))
+        return -1
+    return need
 
 
 def needs_heap(tracks):
@@ -1476,7 +1522,7 @@ def soundtrack_recipe(d):
                 r["loop"], r["seconds"] = "none", max(1.0, min(rommusic.MAX_SECONDS, float(t["seconds"])))
             else:
                 info = bank_info(*track_banks(d, t["cue"]))
-                ls = e["loop_start_s"] if e.get("loop_start_s") is not None else info["loop_start_s"]
+                ls = e.get("loop_start_s") or 0.0   # (none: the track's start, as the page and apply_edit mean it)
                 le = e["loop_end_s"] if e.get("loop_end_s") is not None else info["loop_end_s"]
                 if not info["loop"] or abs(ls - info["loop_start_s"]) * info["rate"] >= 1 or \
                         abs(le - info["loop_end_s"]) * info["rate"] >= 1:
@@ -1563,8 +1609,7 @@ def add_rom_track(pid, rom_path, source, title="", loop="auto", rate=None, chann
     sd = os.path.join(_draft_dir(pid), "sound")
     os.makedirs(sd, exist_ok=True)
     for ext, data in ((".xsb", xsb), (".xwb", xwb)):
-        with open(os.path.join(sd, cue + ext), "wb") as f:
-            f.write(data)
+        saveio.write_whole(os.path.join(sd, cue + ext), data)
     t = p["tracks"][0]
     keep = {k: v for k, v in rommusic.plain(p)["tracks"][0].items() if k not in ("cue", "title", "titles")}
     keep.update(rate=t["rate"], channels=t["channels"])

@@ -187,6 +187,34 @@
     ok('re-grid keeps a frame on a cell still there (its pivot)', await until(() => !$('own-grid-dlg').open) && PS.cur.own.frames[1].src === 2 && JSON.stringify(PS.cur.own.frames[1].pivot) === '[3,4]', PS.cur.own.frames);
     $('em-save').click();
     ok('Save keeps the sheet', await until(() => !PS.dirty && (PS.lib.enemies.find((e) => e.id === made[0]) || { own: {} }).own.sheet), $('status').textContent);
+    // ROM frames stay when a sheet or pictures come or go (page only: nothing of it is saved)
+    const keepOwn = JSON.stringify(PS.cur.own), sheetR = { sheet: JSON.parse(keepOwn).sheet, frames: [{ src: 0, pivot: [8, 16] }], empty: [] };
+    const romOwn = (more) => Object.assign(JSON.parse(keepOwn), { rom: { game: 'x' }, frames: [0, 1, 2].map((i) => ({ rom: { src: 'a', frame: i }, palette: 0, pivot: [0, 0], boxes: [] })),
+      anims: [{ name: 'a', keys: [[0, 4], [2, 6]], loop: true }] }, more);
+    const romLeft = () => PS.cur.own.frames.filter((f) => f.rom).length + ' ' + JSON.stringify(PS.cur.own.anims[0].keys);
+    PS.cur.own = romOwn({});
+    w.ownRemoveSheet();
+    ok('a sheet no longer used is removed: the ROM frames and their animation keys stay', !PS.cur.own.sheet && romLeft() === '3 [[0,4],[2,6]]', romLeft());
+    PS.cur.own = romOwn({ sheet: undefined, images: [] });
+    w.ownApplySheet(sheetR);
+    ok('a sheet added to ROM frames: its frame first, the keys follow the ROM frames', PS.cur.own.frames.length === 4 && romLeft() === '3 [[1,4],[3,6]]', romLeft());
+    PS.cur.own = romOwn({});
+    await w.ownAddFiles([await asFile(flat('#c03030'), 'zz_ownmaker_a.png')]);
+    ok('pictures instead of the sheet: the ROM frames stay too', PS.cur.own.frames.length === 4 && romLeft() === '3 [[0,4],[2,6]]', romLeft());
+    PS.cur.own = JSON.parse(keepOwn); PS.dirty = false;
+    // pictures chosen for this enemy, another one picked while they upload
+    const n2 = (await post('/api/enemylib/new', { base: 'own', kind: 'own' })).enemy;
+    const second = (await post('/api/enemylib/save', { enemy: Object.assign(n2, { name: 'T Second' }) })).enemy;
+    made.push(second.id);
+    await w.loadLib(); await w.select(made[0]);
+    const realFetch = w.fetch.bind(w);
+    w.fetch = async (u, o) => { if (/own_import/.test(String(u))) await new Promise((r) => setTimeout(r, 400)); return realFetch(u, o); };
+    const adding = w.ownAddFiles([await asFile(flat('#c03030'), 'zz_ownmaker_a.png'), await asFile(flat('#3030c0'), 'zz_ownmaker_a.png')]);
+    await new Promise((r) => setTimeout(r, 100));
+    await w.select(second.id); await adding;
+    w.fetch = realFetch;
+    ok('pictures for the enemy left meanwhile are not given to the next', PS.cur.id === second.id && !PS.cur.own.frames.length && !PS.dirty && /not added to/.test($('status').textContent), [PS.cur.own.frames.length, $('status').textContent]);
+    await w.select(made[0]);
     // switching to another enemy kind hides the tabs
     const other = PS.lib.enemies.find((e) => e.kind !== 'own' && !e.error);
     if (other) {

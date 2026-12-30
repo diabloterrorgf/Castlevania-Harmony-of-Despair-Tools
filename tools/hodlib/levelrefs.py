@@ -15,14 +15,14 @@ text and game-file names only; what a level means is the UUID.
   item whose number moved on this PC are rewritten (`remap_items`), then the map.
 
 The item numbers of this PC come from a "numbers" dict (`slot_numbers`): {"at": {item uuid: (kind, index)} for every
-item the Mod Loader's registry numbers (on or off), "items": {item uuid: {"kind", "index", "name", "mod_uuid",
+item the Mod Loader's registry numbers (on or off) and every format 2 item the last start numbered, "items": {item uuid: {"kind", "index", "name", "mod_uuid",
 "mod_id", "mod_title", "on"}}}. The editor's server sets NUMBERS to a function that makes it; without one (tests, the
 command line) words are left as they are.
 """
 import copy
 import os
 
-from . import identity, itemslots, musiczones, stagetime
+from . import identity, itemslots, musiczones, stagetime, ziputil
 
 BUILTIN_DIR = None   # (None: <tools>/tools/modloader/mods; the tests point it elsewhere)
 NUMBERS = None       # () -> numbers dict, or None: set by the editor's server (the Mod Loader's registry)
@@ -49,8 +49,7 @@ def _builtin_dir():
 
 def _read_manifest(path):
     import json
-    import zipfile
-    with zipfile.ZipFile(path) as z, z.open("hodmod.json") as f:
+    with ziputil.SafeZip(path) as z, z.open("hodmod.json") as f:
         m = json.loads(f.read(4 << 20).decode("utf-8"))
     return m if isinstance(m, dict) else None
 
@@ -84,6 +83,8 @@ def builtin_mods(builtin_dir=None):
             continue
         feats = [x.get("id") for x in m.get("features") or [] if isinstance(x, dict) and isinstance(x.get("id"), str)]
         bh = m.get("behaviour") if isinstance(m.get("behaviour"), dict) else {}
+        if m.get("format_version") == 2:   # (format 2: the shapes and tags are in "levels", OPENHOD_FORMAT2_STAGE_KEYS.md)
+            bh = m.get("levels") if isinstance(m.get("levels"), dict) else {}
         # (engine kinds took over the old proxy features, kinds.LEGACY_FEATURES: levels that name them still find the mod)
         feats += [f for f, key in (("collision-shapes", "collision_shapes"), ("hidden-warp", "gimmick_tags"))
                   if bh.get(key) and f not in feats]
@@ -270,6 +271,26 @@ def enemy_uuid(mod_uuid, name):
     return identity._v5(mod_uuid, ["enemy", name], "mod enemy")
 
 
+def kit_enemy_uuid(mod_uuid, name, uuids=None):
+    """The uuid of the enemy `name` of a mod: the one its manifest gives it (uuids: {name: uuid}, a format 2 mod's), else
+    enemy_uuid's."""
+    return (uuids or {}).get(name) or enemy_uuid(mod_uuid, name)
+
+
+def moved_enemy(base, kits=None):
+    """The base today of a mod enemy that a level names by its mod's id and its old module name only ("mod:cotm-enemies/DLL_PWorm"),
+    or None. A mod moved to format 2 gives its enemy the UUID that came from the old name (hodlib/modernize_enemies.py).
+    kits: customenemies.kit_mods()."""
+    from . import customenemies
+    p = customenemies.mod_base_parts(base)
+    k = (customenemies.kit_mods() if kits is None else kits).get(p[0]) if p else None
+    if not k or not k["uuid"] or p[1] in k["names"]:
+        return None
+    eu = enemy_uuid(k["uuid"], p[1])
+    n = next((n for n, u in (k.get("uuids") or {}).items() if u == eu), None)
+    return None if n is None else "%s%s/%s" % (customenemies.MOD_PREFIX, p[0], n)
+
+
 def _enemy_names(mod_id):
     from . import customenemies
     names = set()
@@ -284,9 +305,29 @@ def _enemy_names(mod_id):
     except Exception:  # noqa: BLE001
         pass
     k = customenemies.kit_mods().get(mod_id)
-    if k and not k["builtin"]:   # (an added mod's enemies are the ones its manifest names)
+    if k and customenemies.own_names(k):   # (an added or format 2 mod's enemies are the ones its manifest names)
         names = set(k["names"])
     return sorted(names)
+
+
+def complete(project):
+    """scriptenemies.complete, for a level that is played or given away: the items of the enemies that come along from the
+    library are in the level's item map too. (Their words are this PC's numbers: the level's own words come there first.)"""
+    from . import scriptenemies
+    done = scriptenemies.complete(project)
+    if not isinstance(done, dict) or len(done.get("custom_enemies") or []) == len(project.get("custom_enemies") or []):
+        return done
+    numbers = numbers_now()
+    if numbers is None:
+        return done
+    p = copy.deepcopy(project)
+    remap_items(p, numbers)
+    p = dict(scriptenemies.complete(p))
+    m = item_map(p, numbers)
+    p.pop("item_slots", None)
+    if m:
+        p["item_slots"] = m
+    return p
 
 
 def resolve_mod_enemies(project, mods=None, names=None, strict=True, only=None):
@@ -322,7 +363,12 @@ def _resolve_one(c, mods, names):
         if customenemies.is_mod_base(c.get("base")) and not identity.legacy_allowed():
             raise ValueError("%s: its game mod enemy is named by mod id only (%s): it was made for an older version; "
                              "open and save the level in the editor" % (c.get("name") or c.get("id"), c["base"]))
-        return None
+        base = moved_enemy(c.get("base"))   # (its mod gives its enemies other names now)
+        if base is None:
+            return None
+        one = (c.get("id"), c["base"], base)
+        c["base"] = base
+        return one
     try:
         mu, mname = identity.read_ref(mod, "its game mod")
         eu, ename = identity.read_ref(en, "its game mod enemy")
@@ -333,7 +379,8 @@ def _resolve_one(c, mods, names):
         raise ValueError("%s comes from the game mod %s, which this PC's Mod Loader does not have: add its .hodmod in "
                          "Game mods and turn it on (or update the tools, if it comes with newer ones), or take that "
                          "enemy out" % (c.get("name") or c.get("id"), mname or identity.short(mu)))
-    n = next((x for x in names(m["id"]) if enemy_uuid(mu, x) == eu), None)
+    uuids = (customenemies.kit_mods().get(m["id"]) or {}).get("uuids")
+    n = next((x for x in names(m["id"]) if kit_enemy_uuid(mu, x, uuids) == eu), None)
     if n is None:
         raise ValueError("%s: the game mod %s has no enemy %s on this PC (build that mod's enemies, or take it out)"
                          % (c.get("name") or c.get("id"), m["title"], ename or identity.short(eu)))
@@ -405,23 +452,30 @@ def clean_map(v):
     for u, e in (v.items() if isinstance(v, dict) else []):
         if not (identity.is_uuid(u) and isinstance(e, dict) and e.get("kind") in itemslots.KINDS):
             continue
-        k = itemslots.KINDS[e["kind"]]
-        i = e.get("index")
-        if not (isinstance(i, int) and not isinstance(i, bool) and 0 <= i < k.count):
+        i = e.get("index")   # (past the stock range: an OpenHoD extension index, up to the chest form's 0xFFFF)
+        if not (isinstance(i, int) and not isinstance(i, bool) and
+                0 <= i < min(itemslots.index_cap(e["kind"], True), 0x10000)):
             continue
         r = {"kind": e["kind"], "index": i, "name": " ".join(str(e.get("name") or "").split())[:60]}
         if isinstance(e.get("mod"), dict) and identity.is_uuid(e["mod"].get("uuid")):
             r["mod"] = {"uuid": identity.parse(e["mod"]["uuid"]), "name": " ".join(str(e["mod"].get("name") or "").split())[:80]}
         out[identity.parse(u)] = r
-        if len(out) >= 256:
+        if len(out) >= 0x10000:   # (more than a level has words for: a file from outside)
             break
     return out
+
+
+def _free_index(kind, taken):
+    """The highest index of a kind whose word isn't in taken (far from the numbers items get), or None."""
+    top = min(itemslots.index_cap(kind, True), 0x10000)
+    return next((i for i in range(top - 1, -1, -1) if _word(kind, i) not in taken), None)
 
 
 def remap_items(project, numbers):
     """Rewrite the words of the level's mapped items whose number moved on this PC (old type << 16 | index -> new),
     all at once (two items that swapped numbers swap back right), then the map. Items the registry here doesn't
-    number keep their words. -> [(name, old word, new word)]."""
+    number keep their words, but for one whose word is another item's number here: that one moves to a word nobody
+    has (_free_index), or the two would be one item from the next save on. -> [(name, old word, new word)]."""
     m = clean_map(project.get("item_slots"))
     at = (numbers or {}).get("at") or {}
     move, moved = {}, []
@@ -435,6 +489,17 @@ def remap_items(project, numbers):
             shown = (((numbers or {}).get("items") or {}).get(u) or {}).get("name") or e["name"] or identity.short(u)
             moved.append((shown, old, new))
             e["kind"], e["index"] = now
+    here = {_word(kind, index) for kind, index in at.values()}
+    lost = [e for u, e in m.items() if not at.get(u) and _word(e["kind"], e["index"]) in here]
+    if lost:
+        taken = here | {_word(e["kind"], e["index"]) for e in m.values()} | {get() for get, _put in _words(project)}
+        for e in lost:
+            old = _word(e["kind"], e["index"])
+            index = _free_index(e["kind"], taken)
+            if index is not None:
+                move[old] = _word(e["kind"], index)
+                e["index"] = index
+                taken.add(move[old])
     if move:
         for get, put in _words(project):
             v = get()
@@ -507,10 +572,10 @@ def prepare(project, numbers=None, mods=None, names=None, strict=True):
     """What open, Play, Install and Export do to a level before using it: mod enemies' bases from their UUIDs, the
     words of items whose number moved rewritten, the item map made again. Works on a deep copy -> (project, notes):
     notes say what moved. Raises ValueError for a mod enemy that can't be resolved (strict=False: open, which keeps it)."""
-    from . import customenemies
+    from . import customenemies, scriptenemies
     p = copy.deepcopy(project)
     notes = []
-    resolve_mod_enemies(p, mods, names, strict, only=set(customenemies.placed_ids(p)))
+    resolve_mod_enemies(p, mods, names, strict, only=set(customenemies.placed_ids(scriptenemies.complete(p))) if strict else None)   # (whom a placed one lets go counts too)
     if numbers is None:
         numbers = numbers_now()
     if numbers is not None:
@@ -554,31 +619,54 @@ def _item_name(it):
     return name if isinstance(name, str) and name else it.get("id")
 
 
-def slot_numbers(patches, saved, registry_path, catalog=None, migrate=None):
+def slot_numbers(patches, saved, registry_path, catalog=None, migrate=None, given=None, places=None):
     """This PC's numbers (see the module doc): the ones the Mod Loader's registry already holds (its starts wrote them;
-    the seeds too), never a guess at a new item's number, which only the loader's start can give (its checks may
-    leave a mod out and number the rest otherwise). A mod's item added since the last start has none until the next
-    start, so it isn't offered yet. patches: every readable mod (hodmod.Patch, as the loader lists its files);
-    saved: the loader's state ({mod id: {"enabled"}}); registry_path: its item_slots.json; catalog: identity.Catalog
-    (unused, kept for callers); migrate: how a v1 registry key migrates (hodmods.Mods.v1_item_uuid)."""
-    seen, ids, info = set(), set(), {}
+    the seeds too) for format 1 items, and for format 2 items the ones the last start gave them (given: {item uuid:
+    (kind, index, ...)}, the installed shared package's, mod2check.installed_numbers: a start runs only with the
+    package of the mods that are on, so these are its numbers). Never a guess at a new item's number, which only the
+    loader's start can give (its checks may leave a mod out and number the rest otherwise). A mod's item added since
+    the last start has none until the next start, so it isn't offered yet. A format 2 item keeps no registry number:
+    an item of a mod that moved from format 1 to 2 (the boots of Enhanced Level Editor Features) is at the number its
+    format 2 start gave it, and the levels that place it at its old one are rewritten to that. patches: every readable
+    mod (hodmod.Patch, as the loader lists its files); saved: the loader's state ({mod id: {"enabled"}}); registry_path:
+    its item_slots.json; catalog: identity.Catalog (unused, kept for callers); migrate: how a v1 registry key migrates
+    (hodmods.Mods.v1_item_uuid); places: {item uuid: (kind, index)} for items that are part of the game (builtinmods.PLACES),
+    which a level may give before any start has numbered them."""
+    seen, ids, info, mod2 = set(), set(), {}, set()
     for p in patches:   # (the first listed of one id or one uuid wins, as in the scan)
         if p.uuid in seen or p.id in ids:
             continue
         seen.add(p.uuid)
         ids.add(p.id)
         on = bool((saved.get(p.id) or {}).get("enabled"))
+        head = {"mod_uuid": p.uuid, "mod_id": p.id, "mod_title": str(p.m.get("title") or p.id)[:80], "on": on}
         for it in p.m.get("item_slots") or []:
             name = _item_name(it)
-            info[it["uuid"]] = {"kind": it["kind"], "name": " ".join(str(name or "").split())[:60], "mod_uuid": p.uuid,
-                                "mod_id": p.id, "mod_title": str(p.m.get("title") or p.id)[:80], "on": on,
-                                "id_name": it.get("id")}
+            info[it["uuid"]] = dict(head, kind=it["kind"], name=" ".join(str(name or "").split())[:60], id_name=it.get("id"))
+        for it in (p.m["mod2"].items if p.m.get("mod2") else ()):   # (format 2: hodmod2.Item)
+            u = identity.parse(it.uuid)
+            name = it.name.get("en") if it.name is not None else None
+            info[u] = dict(head, kind=it.kind, name=" ".join(str(name or "").split())[:60], id_name=it.id)
+            mod2.add(u)
     slots = itemslots.assign(itemslots.load_registry(registry_path, migrate), [], {})   # (the registry and its seeds)
     at = {}
     for kind, entries in slots.registry.items():
         if kind in itemslots.KINDS:
             for u, idx in entries.items():
                 at[u] = (kind, idx)
+    for u in mod2:   # (the last start's number, never the registry's)
+        g = (given or {}).get(u)
+        if g and g[0] == info[u]["kind"] and isinstance(g[1], int) and not isinstance(g[1], bool):
+            at[u] = (g[0], g[1])
+        else:
+            at.pop(u, None)
+    used = set(at.values())
+    for u, (kind, i) in (places or {}).items():
+        if u in mod2 and u not in at:
+            while (kind, i) in used:   # (another item is there: the next one below)
+                i -= 1
+            used.add((kind, i))
+            at[u] = (kind, i)
     for u, it in info.items():
         if u in at and at[u][0] == it["kind"]:
             it["index"] = at[u][1]

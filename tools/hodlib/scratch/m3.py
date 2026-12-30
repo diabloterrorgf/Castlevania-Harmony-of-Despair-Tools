@@ -1,7 +1,7 @@
 """Milestone M3 (FROM_SCRATCH_ENEMY_DESIGN.md "M3 results"): a from-scratch enemy run by an Enemy Maker AI compiled to
 PowerPC, end to end.
 
-  python -m hodlib.scratch.m3 [--no-modules] [--profiles dojutsu,wrexxial]     (from tools/)
+  python -m hodlib.scratch.m3 [--no-modules] [--profiles dojutsu,harmonyrecomp]     (from tools/)
 
 "Snort": an original little boar (brown bristles, a pale tusk, a pink snout), drawn here with PIL (no game art): idle,
 walk, alert, run and bite animations, each frame with hitbox 0 (the bite's reaches forward: the attack box). Its
@@ -258,7 +258,7 @@ def level_cells():
     return g
 
 
-def make_level():
+def level():
     from .. import aiscenarios, enemypreview
     cells = level_cells()
     room = {"cells": cells, "cols": COLS, "rows": ROWS}
@@ -278,13 +278,18 @@ def make_level():
          "hit": base64.b64encode(hit.tobytes()).decode(), "far": enemypreview.TILE_STAGE, "far_image": "",
          "bgm": "BGM_1_1", "bgm_boss": "BGM_1_B1", "area": 0, "flag34": 0, "boss_room": 0, "normal": pl,
          "hard": json.loads(json.dumps(pl)), "format": 3, "custom_enemies": [entry], "spawner_x": "px"}
+    return p
+
+
+def make_level():
+    """level() saved as projects/zz_test_scratch_m3.json, for the editor and the game."""
     with open(LEVEL, "w", encoding="utf-8") as f:
-        json.dump(p, f)
+        json.dump(level(), f)
     return LEVEL
 
 
 # ---------------------------------------------------------------------- build
-def build(modules=True, profiles=("dojutsu", "wrexxial"), log=print):
+def build(modules=True, profiles=("dojutsu", "harmonyrecomp"), log=print):
     rep = {}
     stems.check(["p_" + STEM, "f_" + STEM, "c_" + STEM], skip=FOLDER)
     packed, opd_blob, files, png = make_art()
@@ -318,7 +323,7 @@ def _build_profile(prof, log, name, image_base):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-modules", action="store_true")
-    ap.add_argument("--profiles", default="dojutsu,wrexxial")
+    ap.add_argument("--profiles", default="dojutsu,harmonyrecomp")
     a = ap.parse_args()
     t = time.time()
     rep = build(not a.no_modules, tuple(p for p in a.profiles.split(",") if p))

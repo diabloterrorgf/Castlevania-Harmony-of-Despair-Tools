@@ -73,7 +73,7 @@ def main():
     m["needs"] = sorted(set(m["needs"]) | {"behaviour"})
     lua = "files/behaviour/a.lua"
     names |= {lua}
-    m["behaviour"] = {"api": 1, "families": ["wrexxial"], "scripts": [{"id": "a", "lua": lua}],
+    m["behaviour"] = {"api": 1, "families": ["harmonyrecomp"], "scripts": [{"id": "a", "lua": lua}],
                       "enemies": [{"id": "pw", "module": "DLL_PWorm", "slot": "auto", "think": "instead", "base": "bat"}],
                       "shots": [{"id": "pws", "module": "dllshotPWorm", "slot": "auto", "think": "beside",
                                  "base": "legion_body"}]}
@@ -91,6 +91,17 @@ def main():
         check(False, "a mod without an enemy_kit refuses a module (it parsed)")
     except hodmod.PatchError as e:
         check("enemy_kit" in str(e), "a mod without an enemy_kit refuses a module (%s)" % str(e)[:80])
+    # run-time spawn kinds (OpenHoD): the block's "spawn" needs "spawn-enemy" in needs_features
+    m3 = copy.deepcopy(m)
+    m3["behaviour"]["spawn"] = ["zombi", "DLL_FCzombi"]
+    try:
+        hodmod.parse_manifest(m3, names)
+        check(False, "spawn without needs_features spawn-enemy is refused (it parsed)")
+    except hodmod.PatchError as e:
+        check("spawn-enemy" in str(e), "spawn without needs_features spawn-enemy is refused (%s)" % str(e)[:80])
+    m3["needs_features"] = ["spawn-enemy"]
+    p3 = hodmod.parse_manifest(m3, names)
+    check(p3["behaviour"]["spawn"] == ["zombi", "DLL_FCzombi"], "with the feature: the spawn kinds parse")
     print("\nall passed" if not FAILS else "\n%d FAILED" % len(FAILS))
     return 1 if FAILS else 0
 

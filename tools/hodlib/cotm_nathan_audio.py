@@ -235,7 +235,8 @@ def render_clips(rom, ids=SOUND_IDS, rate=22050, channels=1, renders=None, max_s
 
 
 def wavebank(name, clips, rate=DANA_RATE, channels=2):
-    """nathan_audio_assets.wavebank, for any rate and channel count: clips [(big-endian PCM16 bytes, frames)]."""
+    """nathan_audio_assets.wavebank, for any rate and channel count: clips [(big-endian PCM16 bytes, frames)], or
+    (bytes, frames, loop start, loop length) with the wave's loop region in frames (romsound's "loop")."""
     _check_format(rate, channels)
     raw = name.encode("ascii") if isinstance(name, str) else b""
     _need(0 < len(raw) <= 63, "bank name length")
@@ -243,14 +244,17 @@ def wavebank(name, clips, rate=DANA_RATE, channels=2):
     _need(clips, "a bank needs at least one clip")
     block = 2 * channels
     meta, payload = bytearray(), bytearray()
-    for data, frames in clips:
+    for clip in clips:
+        data, frames = clip[0], clip[1]
+        loop_start, loop_len = (clip[2], clip[3]) if len(clip) > 2 else (0, 0)
         _need(isinstance(data, (bytes, bytearray)) and len(data) == frames * block and 0 < frames < (1 << 28),
               "clip size does not match its frames")
+        _need(0 <= loop_start and 0 <= loop_len and loop_start + loop_len <= frames, "loop region past the clip")
         offset = _align(len(payload))
         payload.extend(bytes(offset - len(payload)))
         payload.extend(data)
         fmt = (channels << 2) | (rate << 5) | (block << 23) | (1 << 31)
-        meta.extend(struct.pack(">6I", frames << 4, fmt, offset, len(data), 0, 0))
+        meta.extend(struct.pack(">6I", frames << 4, fmt, offset, len(data), loop_start, loop_len))
     _need(len(payload) < (1 << 32), "wave bank too large")
     bankdata = struct.pack(">II64sIIIIQ", 0, len(clips), raw, 24, 0, 2048, 0, 0)
     start = _align(52 + 96 + len(meta))
@@ -319,15 +323,19 @@ def verify(xsb, xwb, ids=SOUND_IDS, channels=2):
 def dss_sound_banks(rom, rate=22050, channels=1, ids=SOUND_IDS, renders=None, max_seconds=10.0):
     """The two Nathan banks (Dana's VX_NATHN / VXJ_NATHN: same waves, cue names VX_/VXJ_NAT_S<id>) ->
     ({name.xsb/.xwb: bytes}, report). rom: the ROM bytes (or an opened GbaRom); gba_m4a finds the m4a tables."""
+    from . import cotm_enemy_audio as cea   # (it imports this module)
     ids = _as_list(ids, "ids")
+    _check_ids(ids)
     if hasattr(rom, "read_range") and not (isinstance(renders, dict) and all(sid in renders for sid in ids)):
         rom = rom.read_range(0, rom.size)       # (not read when every sound comes from renders)
     clips = render_clips(rom, ids, rate, channels, renders, max_seconds)
     files = {}
     for name, prefix in BANKS:
         xwb = wavebank(name, [(c["pcm"], c["frames"]) for c in clips], rate, channels)
-        xsb = soundbank(name, prefix, ids)
-        verify(xsb, xwb, ids, channels)
+        cues = ["%s_NAT_S%03d" % (prefix, sid) for sid in ids]   # (soundbank's names; with the game's distance block)
+        cats = [category(sid) for sid in ids]
+        xsb = cea.soundbank(name, cues, cats, VOLUME, True)
+        cea.verify(xsb, xwb, cues, cats, VOLUME, channels, True)
         files[name + ".xsb"], files[name + ".xwb"] = xsb, xwb
     heap = sum(len(b) for n, b in files.items() if n.endswith(".xwb")) // len(BANKS)
     report = {"rate": rate, "channels": channels, "banks": [b for b, _ in BANKS], "volume_byte": VOLUME,

@@ -62,7 +62,7 @@ HOD_IMPORTS = {
     "spend_mp": "i(iF)", "restore_mp": "i(iF)", "floor_push": "F(FF)", "wall": "i(FF)", "stage_size": "i(*)", "camera": "i(*)",
     "bytes_len": "i(*i)", "bytes_read": "i(*ii*i)", "sound": "i(*iFF)", "sound_bank": "i(*i*i)", "music": "i(*i)", "music_now": "i(*i)", "voice_language": "i(*ii)", "stage": "i(*i)",
     # v0.45 small calls (bh_sound.h, bh_game_api.h): sound handles, the live objects of a kind, a run-time shot preload
-    "sound_play": "i(*iFF)", "stop_sound": "i(i)", "sound_playing": "i(i)", "actors": "i(i*i)", "preload_shot": "i(ii)",
+    "sound_play": "i(*iFF)", "sound_everywhere": "i(*i)", "stop_sound": "i(i)", "sound_playing": "i(i)", "actors": "i(i*i)", "preload_shot": "i(ii)",
     "net_send": "i(i*ii)", "strike": "i(iFFFFFiFiFi)", "strike_touched": "i(i)", "guard_box": "i(i*)",
     "nearest_enemy": "i(FFF*)",
     # hod.hurtbox (bh_hurtbox.h): a player's box 0 replaced or grown (mode 0 / 1), the crouch box NaN for none
@@ -121,6 +121,45 @@ HOD_IMPORTS = {
     # Lua/WASM parity 2c and 2d (bh_draw_api.h, bh_api.h): hod.draw's pivot_x / pivot_y; hod.on's miss=
     "draw_pivot": "i(iiFFFFFFiiFii*iii)", "on_miss": "i(*iiii)",
 }
+# OpenHoD's own (the HOD_FORK_HOST entries of the same table): taken here too; a build without them refuses the module
+# at its start, so such a mod lists the feature ("spawn-enemy", "enemy-info", "enemy-grab") in its needs_features.
+OPENHOD_IMPORTS = {
+    "spawn_enemy": "i(*iFFii)", "spawned": "i(i)",   # (bh_spawn.h)
+    "enemy_info": "i(i*i)",                          # (bh_enemyinfo.h)
+    "grab": "i(iiiFFFFi)", "grab_offset": "i(iFF)", "throw_held": "i(i*i)", "release_held": "i(i)", "held": "i(i*)", "things": "i(FFFF*i)",   # (bh_grab.h)
+    "item": "i(*i)", "character_value": "i(*i)", "value_str": "i(i*i*i)", "text": "i(*i)",   # (bh_values_api.h: api 2 modules)
+    "stage_uuid": "i(*i)", "shot": "i(*i)", "item_text_str": "i(i*i)", "shared_value": "i(*i)", "shared_set_value": "i(*ii)",
+    "net_send_num": "i(i*iF)", "net_missed": "i()", "net_send_str": "i(i*i*i)", "arg_type": "i(i)", "arg_num": "F(i)", "arg_str": "i(i*i)",   # (bh_net.h)
+    "mirror_num": "i(iFF)", "mirrored_num": "i(i*)", "stream_num": "i(iF)", "streamed_num": "i(i*)",   # (bh_character_api.h)
+}
+
+# An enemy's own script (a mod's enemy with "body": "own"): the functions it has, and no others (bh_enemyscript.h
+# es_link_wasm: its kMeCalls as me_<name>, then a few of the mods'). test_wasmcheck.py compares it with that source too.
+ENEMY_IMPORTS = {
+    "me_stop": "v()", "me_walk_toward": "v(*iF)", "me_walk_away": "v(*iF)", "me_walk_forward": "v(F)",
+    "me_go_home": "v(F)", "me_patrol": "v(F)", "me_fly_toward": "v(*iF)", "me_hover": "v()", "me_follow_path": "v(F)",
+    "me_velocity": "v(FF)", "me_leash": "v(F)", "me_face": "v(*i)", "me_turn": "v()", "me_jump": "v(F)",
+    "me_gravity": "v(i)", "me_walls": "v(i)", "me_teleport": "v(FF)", "me_teleport_home": "v()", "me_play": "v(*i)",
+    "me_show": "v()", "me_hide": "v()", "me_opacity": "v(F)", "me_rotate": "v(F)", "me_scale": "v(F)",
+    "me_offset": "v(FF)", "me_say": "v(*i)", "me_attack": "v(*i)", "me_attack_box": "v(FFFF)",
+    "me_attack_box_of_frame": "v(F)", "me_shoot": "i(*iFFFF)", "me_shoot_later": "i(*iFFFFF)", "me_sound": "i(*i)", "me_voice": "i(*i)",
+    "me_let_go": "i(*iFF)", "me_let_go_alive": "F(*i)",
+    "me_part_move": "v(*iFFFF)", "me_part_show": "v(*iFi)", "me_part_opacity": "v(*iFF)", "me_part_harmless": "v(*iFi)", "me_part_mend": "v(*iF)",
+    "me_part_play": "v(*iF*i)", "me_part_hp": "F(*iF)", "me_part_x": "F(*iF)", "me_part_y": "F(*iF)", "me_part_turn": "F(*iF)",
+    "me_part_was_hit": "i(*iF)", "me_part_was_broken": "i(*iF)", "me_parts_left": "F(*i)",
+    "me_effect": "i(FFF)", "me_harmless": "v(i)", "me_heal": "v()", "me_own_attack": "i(F)", "me_own_state": "v(FF)",
+    "me_form": "v(F)", "me_chance": "i(F)", "me_random": "F(FF)", "me_random_int": "F(FF)", "me_distance": "F(*i)",
+    "me_dx": "F(*i)", "me_dy": "F(*i)", "me_facing_player": "i()", "me_on_ground": "i()", "me_wall_ahead": "i()",
+    "me_ledge_ahead": "i()", "me_hp": "F()", "me_hp_percent": "F()", "me_time_in_state": "F()",
+    "me_animation_done": "i()", "me_animation_frame": "F()", "me_has_player": "i()", "me_players": "F()",
+    "me_sees_player": "i()", "me_was_hit": "i()", "me_vx": "F()", "me_vy": "F()", "me_frame_time": "F()",
+    "me_hard_mode": "i()", "me_in_water": "i()", "me_has_path": "i()", "me_room": "F(*i)", "me_room_left": "F()",
+    "me_room_right": "F()", "me_setting": "F(*i)", "me_own_state_running": "i()",
+    "me_every": "i(iF)", "me_state": "i()", "me_set_state": "v(i)", "log": "v(i*i)", "wall": "i(FF)", "cell": "i(FF)",
+    "ray_cell": "i(FFFF*i*)", "stage_size": "i(*)", "is_host": "i()",
+}
+# What the game calls in it: {export: (parameters, must it be there)}
+ENEMY_EXPORTS = {"think": ("iF", True), "start": ("i", False), "gone": ("i", False)}
 
 I32, I64, F32, F64 = 0x7F, 0x7E, 0x7D, 0x7C
 VALTYPES = (I32, I64, F32, F64)
@@ -575,8 +614,9 @@ def _namesec(s, names):
     return names
 
 
-def check(raw):
-    """raw: a .wasm file's bytes. None when the HoD proxy's behaviour engine would take it; else WasmError(why)."""
+def check(raw, enemy=False):
+    """raw: a .wasm file's bytes. None when the HoD proxy's behaviour engine would take it; else WasmError(why).
+    enemy: it is an enemy's script (ENEMY_IMPORTS and ENEMY_EXPORTS), not a mod's."""
     raw = bytes(raw)
     if len(raw) > MAX_BYTES:
         raise WasmError("module over 4 MB")
@@ -638,7 +678,10 @@ def check(raw):
                 ti = s.uleb()
                 if ti >= len(m.types):
                     raise WasmError("import hod.%s: a type that doesn't exist" % _show(fn))
-                sig = HOD_IMPORTS.get(fn)
+                sig = ENEMY_IMPORTS.get(fn) if enemy else HOD_IMPORTS.get(fn) or OPENHOD_IMPORTS.get(fn)
+                if sig is None and enemy:
+                    raise WasmError("import hod.%s: an enemy's script has no such function (it has the me_ ones, log, wall, cell, "
+                                    "ray_cell, stage_size and is_host)" % _show(fn))
                 if sig is None:
                     raise WasmError("import hod.%s: not in the behaviour API of these tools (update the tools, or a "
                                     "misspelt name)" % _show(fn))
@@ -740,6 +783,14 @@ def check(raw):
         r.p = s.end
     if nfuncs and nbodies != nfuncs:
         raise WasmError("functions without bodies")
+    if enemy:
+        for nm, (args, needed) in ENEMY_EXPORTS.items():
+            e = exports.get(nm)
+            if e is None and needed:
+                raise WasmError("no exported function think(me i32, dt f64): the game calls it every frame")
+            if e is not None and (e[0] != 0 or m.types[m.funcs[e[1]]] != _sig_types("v(%s)" % args)):
+                raise WasmError("export %s: it must be a function %s" % (nm, _fmt(*_sig_types("v(%s)" % args))))
+        return None
     init = exports.get("hod_init")
     if init is not None and (init[0] != 0 or m.types[m.funcs[init[1]]] != ((), ())):
         raise WasmError("hod_init must be a function that takes and returns nothing")

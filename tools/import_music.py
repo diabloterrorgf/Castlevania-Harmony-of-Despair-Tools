@@ -32,7 +32,7 @@ import tempfile
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hodlib import ffmpegtools, library, soundfonts, xact  # noqa: E402
+from hodlib import ffmpegtools, library, saveio, soundfonts, xact  # noqa: E402
 
 ROOT = library.ROOT
 # ffmpeg decodes mp3/ogg/flac/...: the player's set path, the tools' own copy (the Music tab's "Get ffmpeg"), the
@@ -84,7 +84,7 @@ def decode_audio(path, rate, channels):
                            "ffmpeg.exe into %s (WAV and MIDI files work without it)" % ROOT)
     # (-t: a source longer than any game music is cut while decoding, never held whole in memory first;
     # the importers refuse what is longer than 30 minutes)
-    cmd = [ff, "-hide_banner", "-v", "error", "-i", path, "-vn", "-t", str(MAX_DECODE_SECONDS), "-f", "s16le",
+    cmd = [ff, "-hide_banner", "-v", "error", *ffmpegtools.input_args(path), "-vn", "-t", str(MAX_DECODE_SECONDS), "-f", "s16le",
            "-acodec", "pcm_s16le", "-ac", str(channels), "-ar", str(rate), "-"]
     r = subprocess.run(cmd, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if r.returncode != 0 or not r.stdout:
@@ -95,22 +95,43 @@ def decode_audio(path, rate, channels):
 
 
 def read_wav(path):
-    """Minimal RIFF WAVE reader (PCM 8/16-bit) -> (int16 array (frames, channels), rate)."""
-    b = open(path, "rb").read()
+    """Minimal RIFF WAVE reader (PCM 8/16/24/32-bit and float) -> (int16 array (frames, channels), rate)."""
+    with open(path, "rb") as f:
+        b = f.read()
     if b[:4] != b"RIFF" or b[8:12] != b"WAVE":
         raise ValueError("not a WAV file")
     p, fmt, data = 12, None, None
     while p + 8 <= len(b):
         cid, n = b[p:p + 4], struct.unpack_from("<I", b, p + 4)[0]
         if cid == b"fmt ":
+            if n < 16 or p + 24 > len(b):
+                raise ValueError("that WAV file is damaged (its format is cut off)")
             fmt = struct.unpack_from("<HHIIHH", b, p + 8)
+            if fmt[0] == 0xFFFE and n >= 26 and p + 34 <= len(b):   # ("extensible": the real format is in its GUID)
+                fmt = struct.unpack_from("<H", b, p + 32) + fmt[1:]
         elif cid == b"data":
             data = b[p + 8:p + 8 + n]
         p += 8 + n + (n & 1)
+    if fmt is None or data is None:
+        raise ValueError("that WAV file is damaged (it has no %s)" % ("format" if fmt is None else "audio"))
     tag, ch, rate, _, _, bits = fmt
-    if tag != 1 or bits not in (8, 16):
-        raise ValueError("only PCM 8/16-bit WAV is supported")
-    a = (np.frombuffer(data, np.uint8).astype(np.int16) - 128) << 8 if bits == 8 else np.frombuffer(data, "<i2")
+    if not ch or not rate:
+        raise ValueError("that WAV file is damaged (%d channels at %d Hz)" % (ch, rate))
+    if (tag, bits) not in ((1, 8), (1, 16), (1, 24), (1, 32), (3, 32), (3, 64)):
+        raise ValueError("that kind of WAV file (format %d, %d-bit) needs ffmpeg: get it in the Music tab (Get ffmpeg…)"
+                         % (tag, bits))
+    data = data[:len(data) - len(data) % (bits // 8)]   # (a cut-off file: its last whole sample)
+    if tag == 3:
+        f = np.nan_to_num(np.frombuffer(data, "<f%d" % (bits // 8)).astype(np.float64))
+        a = np.clip(np.round(f * 32768), -32768, 32767).astype(np.int16)
+    elif bits == 8:
+        a = (np.frombuffer(data, np.uint8).astype(np.int16) - 128) << 8
+    elif bits == 16:
+        a = np.frombuffer(data, "<i2")
+    else:   # (24 and 32-bit: the top 16 bits, the last two bytes of each sample)
+        a = np.frombuffer(np.frombuffer(data, np.uint8).reshape(-1, bits // 8)[:, -2:].tobytes(), "<i2")
+    if a.size < ch:
+        raise ValueError("that WAV file holds no audio")
     return a[:a.size - a.size % ch].reshape(-1, ch), rate
 
 
@@ -136,7 +157,7 @@ def write_wav(path, pcm, rate):
     frames, ch = a.shape
     hdr = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + a.nbytes, b"WAVE", b"fmt ", 16, 1, ch, rate,
                       rate * ch * 2, ch * 2, 16, b"data", a.nbytes)
-    open(path, "wb").write(hdr + a.tobytes())
+    saveio.write_new(path, hdr + a.tobytes())
 
 
 # ---------------------------------------------------------------------------------------------- MIDI
@@ -397,8 +418,8 @@ def import_track(src_path, cue_name, out_dir, loop=True, loop_start_s=None, loop
         raise ValueError(_music.heap_note(len(xwb), cue_name) + "; shorten the loop, lower the rate or use mono")
     os.makedirs(out_dir, exist_ok=True)
     xsb_path, xwb_path = os.path.join(out_dir, cue_name + ".xsb"), os.path.join(out_dir, cue_name + ".xwb")
-    open(xsb_path, "wb").write(xsb)
-    open(xwb_path, "wb").write(xwb)
+    saveio.write_new(xsb_path, xsb)
+    saveio.write_new(xwb_path, xwb)
     meta = {
         "cue": cue_name, "xsb": xsb_path, "xwb": xwb_path, "xsb_bytes": len(xsb), "xwb_bytes": len(xwb),
         "source": how, "soundfont": sf, "rate": rate, "channels": channels, "frames": len(pcm),
@@ -461,7 +482,7 @@ def main():
                         a.rate, 1 if a.mono else 2, False if a.synth else a.soundfont)
     if a.def_pkg:
         p = os.path.join(a.out_dir, "bgm%02d_def.dat" % a.def_pkg)
-        open(p, "wb").write(write_bgm_def([a.cue], a.def_pkg))
+        saveio.write_new(p, write_bgm_def([a.cue], a.def_pkg))
         meta["bgm_def"] = p
     print(json.dumps(meta, indent=1))
     if meta.get("warning"):

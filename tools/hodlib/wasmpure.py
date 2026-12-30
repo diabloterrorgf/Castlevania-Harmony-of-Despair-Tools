@@ -34,7 +34,7 @@ KINDS = {
                   "a declared shot's offset from where it started (t its age in seconds, p0-p2 its shot line's "
                   "path_args, axis 0 x / 1 y) -> pixels, x mirrored for a shot that starts moving left"),
 }
-MAX_PURE = 8
+MAX_PURE = 8   # (an engine without behaviourmod.COUNTS_FEATURE)
 MAX_FRAME_LOCALS = 64   # params + locals of each reachable function (bh_wasmpure.h kPureMaxFrameLocals)
 MAX_PAGES = 8           # a pure script's initial memory (kPureMaxPages)
 

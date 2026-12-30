@@ -27,13 +27,14 @@
        S.index.custom_enemy_bases.some((b) => b.name === 'DLL_FCzombi' && b.installed && b.values.hp > 0), (S.index.custom_enemy_bases || []).length);
     ok('and the 50 base-game ones (7 bosses among them) (they need the HoD proxy)', S.index.custom_enemy_bases.filter((b) => b.basegame && b.proxy).length === 50 &&
        S.index.custom_enemy_bases.some((b) => b.name === 'zombi' && b.basegame && b.installed && b.values.hp > 0));
-    ok('limits: 10 per level, 5 per base, packages 9, 10, 17-99', lim.per_level === 10 && lim.per_base === 5 && lim.packages.length === 85 &&
-       lim.packages.slice().sort((a, b) => a - b).slice(0, 7).join() === '9,10,17,18,19,20,21' && lim.packages_text === '9, 10 and 17-99' && lim.kill_count_packages === 20);
+    ok('limits: 10 per level (99 when the tools are set to OpenHoD), 5 per base (none on the newest OpenHoD), packages 9, 10, 17-99',
+       (lim.per_level === 10 || lim.per_level === 99) && (lim.per_base === 5 || (lim.per_level === 99 && lim.per_base === Infinity)) && lim.packages.length === 85 &&
+       lim.packages.slice().sort((a, b) => a - b).slice(0, 7).join() === '9,10,17,18,19,20,21' && lim.packages_text === '9, 10 and 17-99' && (lim.kill_count_packages === 20 || (lim.kill_count_packages === null && lim.per_level === 99)));
 
     // a new one from R. Zombie: the original's values
     ceOpen();
     ok('the dialog opens with the base list', $('dlg-enemies').open && $('ce-base').options.length === 90 + S.index.custom_enemy_bases.filter((b) => b.modenemy).length &&
-       [...$('ce-base').querySelectorAll('optgroup')].some((g) => /^Base game \(needs the HoD proxy\)/.test(g.label)));
+       [...$('ce-base').querySelectorAll('optgroup')].some((g) => /^Base game( \(needs the HoD proxy\)| \(not installed\)|$)/.test(g.label)));
     const u0 = S.undo.length;
     $('ce-base').value = 'DLL_FCzombi'; $('ce-add').click(); await sleep(50);
     let c = ceList()[0];
@@ -98,7 +99,8 @@
     ok('it costs object memory like its base', enemyBytes(baseOf('@' + c.id), 0) === enemyBytes('DLL_FCzombi', 0));
     ok('level check: the install note, no unknown-enemy warning', msgs(/installs into package/).length === 1 && !msgs(/not a known enemy/).length);
     L.push({ x: ((ps[0] >> 1) + 260) << 1, y: ps[1] & 0x3FFF, name: 'DLL_FCzombi', flags: 0, params: '0000000000000000' });
-    ok('level check: original + recoloured custom share sprite files (warned)', msgs(/share sprite files/).length === 1);
+    const own = ceOwnColours('DLL_FCzombi');   // (OpenHoD with dlc-variant-names: the variant has sprite names of its own)
+    ok('level check: original + recoloured custom share sprite files (warned, but where the variant has its own)', msgs(/share sprite files/).length === (own ? 0 : 1));
     S.project.enemy_art = {};
     ok('…not when the colours are the original\'s', !msgs(/share sprite files/).length);
     L.length = n0 + 1;
@@ -126,9 +128,11 @@
     // limits
     ceOpen(c.id);
     for (let k = 0; k < 6; k++) { $('ce-base').value = 'DLL_FCzombi'; $('ce-add').click(); }
-    ok('at most 5 of one base', ceList().filter((x) => x.base === 'DLL_FCzombi').length === 5);
+    const most = ceLimits();   // (OpenHoD: no limit per base, more a level)
+    ok('at most 5 of one base (OpenHoD: no limit)', ceList().filter((x) => x.base === 'DLL_FCzombi').length === Math.min(7, most.per_base));
     for (const b of ['DLL_FCbat', 'DLL_FCskl', 'DLL_FCcrow', 'DLL_FCghost', 'DLL_FCmummy', 'DLL_FCnomi']) { $('ce-base').value = b; $('ce-add').click(); }
-    ok('at most 10 in a level', ceList().length === 10 && $('ce-add').disabled);
+    if (most.per_level > 10) ok('more than 10 in a level (OpenHoD)', ceList().length === Math.min(7, most.per_base) + 6 && !$('ce-add').disabled, String(ceList().length));
+    else ok('at most 10 in a level', ceList().length === 10 && $('ce-add').disabled);
 
     // shared colours: Black Knight and Axe-Man draw from one set of sprite files
     S.project.custom_enemies = [c];

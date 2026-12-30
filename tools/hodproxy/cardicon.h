@@ -42,9 +42,13 @@
 //   Martial Arts rows in features.h). For a listed character, after the game's function, that call is made again with
 //   the label (in a hub block of its own, one 32-byte row per slot: the widget may keep the pointer). Everyone else, and
 //   the other slots: native.
+//   OpenHoD ("slot-headers"): the file may begin with "kinds 2" and then has rows "header <slot number 0-14> <character>
+//   <mod id> <text id: 8 hex digits>" too: any slot of the equipment list, and a text of any length in the player's language
+//   (a mod's text key, src/hod/textkeys.h), read by the game's own 823DC188 (buffer, size, id).
 #pragma once
 
 #include <atomic>
+#include <vector>
 
 #include "hubcore.h"
 #include "gamecore.h"   // (the settings reader, the guest helpers: audit A1)
@@ -58,19 +62,32 @@ constexpr uint32_t kFnGame = 0x82223348, kCharacterOffset = 0xFC1, kEnchantedSlo
 constexpr int kChars = 5;   // (Alucard + the four character seats)
 const char* const kKeys[] = {"card_frame", "card_dim_frame", "character_1", "character_2", "character_3",
                              "character_4", "character_5"};
+#ifdef HOD_FORK_HOST
+// OpenHoD: a row may name a mod character by its UUID ("icon enchanted <uuid> <frame> <dim_frame> <mod id>", "label <slot>
+// <uuid> <mod id> <text>"): its character id is a run id, which no file can know. Any number of rows (the file: 1 MB)
+struct Icon { uint32_t character, frame, dim; char uuid[37]; };
+#else
 struct Icon { uint32_t character, frame, dim; };
+#endif
 static gc::Settings g_set;
 static SRWLOCK g_set_lock = SRWLOCK_INIT;
 static uint32_t g_frame, g_dim, g_char[kChars];   // (card-icon.txt's values)
-static Icon g_icons[kChars];   // (the merged table: immutable once g_ok is set)
-static int g_nicons;
+static std::vector<Icon> g_icons;   // (the merged table: immutable once g_ok is set)
 // menu_labels: the list header per (slot, character)
 constexpr int kLabelSlots = 2, kLabelBytes = 24;
 constexpr uint32_t kListSlot = 348, kListHeader = 184, kLabelSlot0 = 2;   // (display slots 2 RB, 3 Enchanted)
 const char* const kLabelSlotNames[kLabelSlots] = {"rb", "enchanted"};
+#ifdef HOD_FORK_HOST
+// (slot: the list's display slot - kLabelSlot0, so 0 and 1 for the label rows' two; text_id: a header row's, 0 a label row)
+struct Label { uint32_t character; int slot; char text[kLabelBytes + 1]; char uuid[37]; uint32_t text_id; };
+// The display slot (the list screen's row, 823EAC40's table at 821D3C80 the other way round) of each equipment slot
+constexpr int kEquipSlots = 15;
+constexpr uint8_t kRowOfSlot[kEquipSlots] = {0, 1, 8, 9, 11, 10, 12, 13, 4, 5, 6, 7, 2, 3, 14};
+constexpr uint32_t kFnText = 0x823DC188, kHeaderBytes = 256;
+#else
 struct Label { uint32_t character; int slot; char text[kLabelBytes + 1]; };
-static Label g_labels[kLabelSlots * kChars];
-static int g_nlabels;
+#endif
+static std::vector<Label> g_labels;   // (immutable once g_labels_ok is set)
 static std::atomic<bool> g_labels_ok;
 // The Mod Loader looks for this text in the DLL before it writes menu_labels.txt (kinds.LABELS_MARK); it is logged too
 static const char kLabelsMark[] = "hodlabels 1";
@@ -85,10 +102,41 @@ static uint32_t menu_frames() {   // the frame count of the menu sprite the game
   return have ? gc::opd_frames(host) : 0;
 }
 static bool icon_character(uint32_t c) { return c == 2 || (c >= 12 && c <= 15); }
+// A row's character token into r.character (OpenHoD: or r.uuid, character 0); false: neither
+template <class Row> static bool row_character(const char* s, Row& r) {
+#ifdef HOD_FORK_HOST
+  if (bhfork::uuid_text(s, strlen(s), r.uuid)) return r.character = 0, true;
+  r.uuid[0] = 0;
+#endif
+  int used = 0;
+  unsigned c = 0;
+  if (sscanf(s, "%u%n", &c, &used) != 1 || s[used] || !icon_character(c)) return false;
+  return r.character = c, true;
+}
+template <class Row> static bool same_character(const Row& a, const Row& b) {
+#ifdef HOD_FORK_HOST
+  if (strcmp(a.uuid, b.uuid)) return false;
+#endif
+  return a.character == b.character;
+}
+// Whether row r is character id's (id: the current character)
+template <class Row> static bool row_is(const Row& r, uint32_t id) {
+#ifdef HOD_FORK_HOST
+  if (r.uuid[0]) return bhfork::g_run_of_uuid && bhfork::g_run_of_uuid(r.uuid) == (int)id;
+#endif
+  return r.character == id;
+}
+// The current character's id: the game context's byte +0xFC1 (OpenHoD: the kept id, which may not fit the byte)
+static uint32_t current_id(uint8_t* b, uint32_t game) {
+#ifdef HOD_FORK_HOST
+  if (bhfork::g_current) return bhfork::g_current(b);
+#endif
+  return rd8(b, game + kCharacterOffset);
+}
 
 // menu_icons.txt -> rows (false with the reason; nothing added)
-static bool parse_icons(const std::string& text, Icon* out, int* n, std::string& mods, char* why, size_t whyn) {
-  *n = 0;
+static bool parse_icons(const std::string& text, std::vector<Icon>& out, std::string& mods, char* why, size_t whyn) {
+  out.clear();
   size_t pos = 0;
   int line_no = 0;
   while (pos < text.size()) {
@@ -97,95 +145,121 @@ static bool parse_icons(const std::string& text, Icon* out, int* n, std::string&
     pos = e == std::string::npos ? text.size() : e + 1;
     line_no++;
     if (!ln.empty() && ln.back() == '\r') ln.pop_back();
-    auto fail = [&](const char* w) { return snprintf(why, whyn, "line %d: %s", line_no, w), *n = 0, false; };
+    auto fail = [&](const char* w) { return snprintf(why, whyn, "line %d: %s", line_no, w), out.clear(), false; };
     if (line_no == 1) {
       if (ln != "kinds 1") return fail("the file does not start with \"kinds 1\"");
       continue;
     }
     if (ln.find_first_not_of(' ') == std::string::npos) continue;
-    char a[16], slot[32], mod[80];
-    unsigned c = 0, f = 0, d = 0;
+    char a[16], slot[32], mod[80], c[40];
+    unsigned f = 0, d = 0;
     int used = 0;
-    if (sscanf(ln.c_str(), "%15s %31s %u %u %u %79s %n", a, slot, &c, &f, &d, mod, &used) != 6 || strcmp(a, "icon") ||
+    if (sscanf(ln.c_str(), "%15s %31s %39s %u %u %79s %n", a, slot, c, &f, &d, mod, &used) != 6 || strcmp(a, "icon") ||
         (size_t)used != ln.size())
       return fail("not \"icon <slot> <character> <frame> <dim_frame> <mod>\"");
     if (strcmp(slot, "enchanted")) return fail("an unknown slot (v1: enchanted)");
-    if (!icon_character(c)) return fail("a character outside 2, 12-15");
+    Icon row{};
+    if (!row_character(c, row)) return fail("a character outside 2, 12-15");
     if (!f || !d || f > 65535 || d > 65535) return fail("a frame outside 1-65535");
     bool dup = false;
-    for (int i = 0; i < *n; i++)
-      if (out[i].character == c) {
-        if (out[i].frame != f || out[i].dim != d) return fail("two different rows for one character");
+    for (const Icon& o : out)
+      if (same_character(o, row)) {
+        if (o.frame != f || o.dim != d) return fail("two different rows for one character");
         dup = true;
       }
     if (dup) continue;
-    out[(*n)++] = Icon{c, f, d};
+    row.frame = f, row.dim = d;
+    out.push_back(row);
     if (mods.find(mod) == std::string::npos) mods += (mods.empty() ? "" : ", ") + std::string(mod);
   }
-  if (!*n) return snprintf(why, whyn, "the file has no icon rows"), false;
+  if (out.empty()) return snprintf(why, whyn, "the file has no icon rows"), false;
   return true;
 }
 
 static void read_menu_icons(uint32_t frames) {
   std::string text, mods;
   char why[200];
-  Icon rows[kChars];
-  int n = 0;
+  std::vector<Icon> rows;
   int r = hub::kind_text("menu_icons.txt", text);
   if (r == 0) return logf("kinds: menu_icons off (no menu_icons.txt)");
   if (r < 0) return logf("kinds: menu_icons off (menu_icons.txt can't be read or is over 1 MB)");
-  if (!parse_icons(text, rows, &n, mods, why, sizeof why)) return logf("kinds: menu_icons off (menu_icons.txt %s)", why);
-  for (int i = 0; i < n; i++)
-    if (!frames || rows[i].frame >= frames || rows[i].dim >= frames)
+  if (!parse_icons(text, rows, mods, why, sizeof why)) return logf("kinds: menu_icons off (menu_icons.txt %s)", why);
+  for (const Icon& row : rows)
+    if (!frames || row.frame >= frames || row.dim >= frames)
       return logf("kinds: menu_icons off (frames %u/%u are not in data/opd/menu/p_ui_equip0.opd (%u frames))",
-                  (unsigned)rows[i].frame, (unsigned)rows[i].dim, (unsigned)frames);
-  for (int i = 0; i < n; i++) g_icons[g_nicons++] = rows[i];
+                  (unsigned)row.frame, (unsigned)row.dim, (unsigned)frames);
+  g_icons = std::move(rows);
   if (mods.size() > 200) mods = mods.substr(0, 197) + "...";
-  logf("kinds: menu_icons on (%d icons from %s)", n, mods.c_str());
+  logf("kinds: menu_icons on (%d icons from %s)", (int)g_icons.size(), mods.c_str());
 }
 
 // menu_labels.txt -> rows (false with the reason; nothing added)
-static bool parse_labels(const std::string& text, Label* out, int* n, std::string& mods, char* why, size_t whyn) {
-  *n = 0;
+static bool parse_labels(const std::string& text, std::vector<Label>& out, std::string& mods, char* why, size_t whyn) {
+  out.clear();
   size_t pos = 0;
   int line_no = 0;
+#ifdef HOD_FORK_HOST
+  bool headers = false;   // ("kinds 2")
+#endif
   while (pos < text.size()) {
     size_t e = text.find('\n', pos);
     std::string ln = text.substr(pos, (e == std::string::npos ? text.size() : e) - pos);
     pos = e == std::string::npos ? text.size() : e + 1;
     line_no++;
     if (!ln.empty() && ln.back() == '\r') ln.pop_back();
-    auto fail = [&](const char* w) { return snprintf(why, whyn, "line %d: %s", line_no, w), *n = 0, false; };
+    auto fail = [&](const char* w) { return snprintf(why, whyn, "line %d: %s", line_no, w), out.clear(), false; };
     if (line_no == 1) {
+#ifdef HOD_FORK_HOST
+      if ((headers = ln == "kinds 2")) continue;
+#endif
       if (ln != "kinds 1") return fail("the file does not start with \"kinds 1\"");
       continue;
     }
     if (ln.find_first_not_of(' ') == std::string::npos) continue;
-    char a[16], slot[32], mod[80];
-    unsigned c = 0;
+    char a[16], slot[32], mod[80], c[40];
     int used = 0;
-    if (sscanf(ln.c_str(), "%15s %31s %u %79s %n", a, slot, &c, mod, &used) != 4 || strcmp(a, "label"))
+#ifdef HOD_FORK_HOST
+    unsigned n = 0, id = 0;
+    if (headers && sscanf(ln.c_str(), "header %u %39s %79s %8x%n", &n, c, mod, &id, &used) == 4) {
+      Label row{};
+      if (n >= (unsigned)kEquipSlots || !id || used != (int)ln.size()) return fail("not \"header <0-14> <character> <mod> <text id>\"");
+      if (!row_character(c, row)) return fail("a character outside 2, 12-15");
+      row.slot = (int)kRowOfSlot[n] - (int)kLabelSlot0, row.text_id = id;
+      bool dup = false;
+      for (const Label& o : out)
+        if (same_character(o, row) && o.slot == row.slot) {
+          if (o.text_id != id) return fail("two different labels for one slot and character");
+          dup = true;
+        }
+      if (dup) continue;
+      out.push_back(row);
+      if (mods.find(mod) == std::string::npos) mods += (mods.empty() ? "" : ", ") + std::string(mod);
+      continue;
+    }
+    used = 0;
+#endif
+    if (sscanf(ln.c_str(), "%15s %31s %39s %79s %n", a, slot, c, mod, &used) != 4 || strcmp(a, "label"))
       return fail("not \"label <slot> <character> <mod> <text>\"");
     int s = -1;
     for (int i = 0; i < kLabelSlots; i++)
       if (!strcmp(slot, kLabelSlotNames[i])) s = i;
     if (s < 0) return fail("an unknown slot (v1: rb, enchanted)");
-    if (!icon_character(c)) return fail("a character outside 2, 12-15");
+    Label row{};
+    if (!row_character(c, row)) return fail("a character outside 2, 12-15");
     std::string t = ln.substr((size_t)used);
     if (t.empty() || t.size() > (size_t)kLabelBytes || t.front() == ' ' || t.back() == ' ') return fail("a text of 1-24 bytes");
     for (char ch : t)
       if ((uint8_t)ch < 0x20 || (uint8_t)ch > 0x7E) return fail("a text byte outside 0x20-0x7E");
     bool dup = false;
-    for (int i = 0; i < *n; i++)
-      if (out[i].character == c && out[i].slot == s) {
-        if (t != out[i].text) return fail("two different labels for one slot and character");
+    for (const Label& o : out)
+      if (same_character(o, row) && o.slot == s) {
+        if (t != o.text) return fail("two different labels for one slot and character");
         dup = true;
       }
     if (dup) continue;
-    if (*n == kLabelSlots * kChars) return fail("more than 10 labels");
-    Label& l = out[(*n)++];
-    l.character = c, l.slot = s;
-    memcpy(l.text, t.c_str(), t.size() + 1);
+    row.slot = s;
+    memcpy(row.text, t.c_str(), t.size() + 1);
+    out.push_back(row);
     if (mods.find(mod) == std::string::npos) mods += (mods.empty() ? "" : ", ") + std::string(mod);
   }
   return true;   // (no rows: nothing to show, not an error)
@@ -197,10 +271,13 @@ static void read_menu_labels() {
   int r = hub::kind_text("menu_labels.txt", text);
   if (r == 0) return;   // (no labels in this start: nothing to say)
   if (r < 0) return logf("kinds: menu_labels off (menu_labels.txt can't be read or is over 1 MB)");
-  if (!parse_labels(text, g_labels, &g_nlabels, mods, why, sizeof why))
+  if (!parse_labels(text, g_labels, mods, why, sizeof why)) {
+    g_labels.clear();
     return logf("kinds: menu_labels off (menu_labels.txt %s)", why);
+  }
   if (mods.size() > 200) mods = mods.substr(0, 197) + "...";
-  if (g_nlabels) logf("kinds: menu_labels on (%d labels from %s; %s)", g_nlabels, mods.c_str(), kLabelsMark);
+  if (!g_labels.empty())
+    logf("kinds: menu_labels on (%d labels from %s; %s)", (int)g_labels.size(), mods.c_str(), kLabelsMark);
 }
 
 #ifndef HOD_RETIRED_NATHAN
@@ -229,14 +306,14 @@ static void read_card_icon(uint32_t frames) {
   for (int i = 0; i < kChars; i++) {
     if (!g_char[i]) continue;
     bool have = false;
-    for (int k = 0; k < g_nicons; k++)
-      if (g_icons[k].character == g_char[i]) {
+    for (const Icon& o : g_icons)
+      if (o.character == g_char[i]) {
         have = true;
-        if (g_icons[k].frame != g_frame || g_icons[k].dim != g_dim)
+        if (o.frame != g_frame || o.dim != g_dim)
           logf("kinds: warning: menu_icons: character %u is in menu_icons.txt and card-icon.txt: the kind's frames %u/%u "
-               "are used", (unsigned)g_char[i], (unsigned)g_icons[k].frame, (unsigned)g_icons[k].dim);
+               "are used", (unsigned)g_char[i], (unsigned)o.frame, (unsigned)o.dim);
       }
-    if (!have && g_nicons < kChars) g_icons[g_nicons++] = Icon{g_char[i], g_frame, g_dim};
+    if (!have) g_icons.push_back(Icon{g_char[i], g_frame, g_dim});
   }
 }
 #endif  // HOD_RETIRED_NATHAN
@@ -245,8 +322,8 @@ static bool ready() {
   AcquireSRWLockExclusive(&g_set_lock);
   if (!g_set.loaded) {
     g_set.loaded = true;
-    g_nicons = 0;
-    g_nlabels = 0;
+    g_icons.clear();
+    g_labels.clear();
     bool menu = hub::named("menu-icons");
     uint32_t frames = menu_frames();
     if (menu) read_menu_icons(frames);
@@ -254,8 +331,8 @@ static bool ready() {
 #ifndef HOD_RETIRED_NATHAN
     if (!menu || hub::named("card-icon")) read_card_icon(frames);
 #endif
-    g_labels_ok = g_nlabels > 0;
-    g_ok = g_nicons > 0;
+    g_labels_ok = !g_labels.empty();
+    g_ok = !g_icons.empty();
   }
   bool ok = g_ok.load();
   ReleaseSRWLockExclusive(&g_set_lock);
@@ -274,10 +351,10 @@ static const Icon* card_character(void* ctx, uint8_t* b) {
   if (!g_ok.load(std::memory_order_acquire)) return nullptr;
   uint64_t a[1] = {0}, game = 0;
   if (!hub::call(ctx, b, kFnGame, a, 1, &game) || !(uint32_t)game) return nullptr;
-  uint8_t id = rd8(b, (uint32_t)game + kCharacterOffset);
+  uint32_t id = current_id(b, (uint32_t)game);
   if (!id) return nullptr;
-  for (int i = 0; i < g_nicons; i++)
-    if (id == g_icons[i].character) return &g_icons[i];
+  for (const Icon& o : g_icons)
+    if (row_is(o, id)) return &o;
   return nullptr;
 }
 
@@ -311,21 +388,40 @@ static void list_header(const hub::Next& next, void* ctx, uint8_t* b) {
   next(ctx, b);
   if (!screen || !g_labels_ok.load(std::memory_order_acquire) || !hubcore::block_ok(b, screen + kListSlot, 4)) return;
   uint32_t ds = gc::rd(b, screen + kListSlot);
+#ifdef HOD_FORK_HOST
+  if (ds >= (uint32_t)kEquipSlots) return;
+#else
   if (ds < kLabelSlot0 || ds >= kLabelSlot0 + kLabelSlots) return;
-  int slot = (int)(ds - kLabelSlot0);
+#endif
+  int slot = (int)ds - (int)kLabelSlot0;
   uint64_t a[1] = {0}, game = 0;
   if (!hub::call(ctx, b, kFnGame, a, 1, &game) || !(uint32_t)game) return;
-  uint8_t id = rd8(b, (uint32_t)game + kCharacterOffset);
+  uint32_t id = current_id(b, (uint32_t)game);
   const Label* l = nullptr;
-  for (int i = 0; i < g_nlabels && !l; i++)
-    if (g_labels[i].character == id && g_labels[i].slot == slot) l = &g_labels[i];
+  for (const Label& o : g_labels)
+    if (o.slot == slot && row_is(o, id)) {
+      l = &o;
+      break;
+    }
   if (!l) return;
-  uint32_t s = hub::block("menu-labels", 32 * kLabelSlots, ctx, b);
-  if (!s) return;
-  uint32_t at = s + 32u * (uint32_t)slot;
-  for (int i = 0; i <= kLabelBytes; i++) {
-    wr8(b, at + i, (uint8_t)l->text[i]);
-    if (!l->text[i]) break;
+  uint32_t at = 0;
+#ifdef HOD_FORK_HOST
+  if (l->text_id) {   // (one list is open at a time: one buffer. A text the game doesn't have leaves its own header)
+    uint64_t ask[3] = {hub::block("menu-headers", kHeaderBytes, ctx, b), kHeaderBytes, l->text_id}, got = 0;
+    if (!ask[0]) return;
+    wr8(b, (uint32_t)ask[0], 0);
+    if (!hub::call(ctx, b, kFnText, ask, 3, &got) || !rd8(b, (uint32_t)ask[0])) return;
+    at = (uint32_t)ask[0];
+  }
+#endif
+  if (!at) {
+    uint32_t s = hub::block("menu-labels", 32 * kLabelSlots, ctx, b);
+    if (!s) return;
+    at = s + 32u * (uint32_t)slot;
+    for (int i = 0; i <= kLabelBytes; i++) {
+      wr8(b, at + i, (uint8_t)l->text[i]);
+      if (!l->text[i]) break;
+    }
   }
   uint32_t widget = hubcore::block_ok(b, screen + kListHeader, 4) ? gc::rd(b, screen + kListHeader) : 0;
   uint32_t holder = widget && hubcore::block_ok(b, widget + 0x10, 4) ? gc::rd(b, widget + 0x10) : 0;

@@ -54,7 +54,7 @@ static void test_equip_lua() {
   CHECK(run("gequip") == 1, "equip: the mod loads");
   LoadedMod* m = find("gequip");
   if (!m || !m->lua) return;
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   g_p[0].equip[13] = 0x6CE;
   frame();   // (step 1: the calls queued)
   frame();   // (the drain has run; step 2: the remote copy)
@@ -104,7 +104,7 @@ static void test_equip_wasm() {
   CHECK(run("gequipw") == 1, "equip wasm: the mod loads");
   LoadedMod* m = find("gequipw");
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   for (int i = 0; i < 4; i++) frame();
   CHECK(g_log.find("equip: 1 0") != std::string::npos, "equip wasm: queued for player 0, 0 for the remote copy");
   CHECK(equip_calls(0x1000, 12, 0x6DB) == 1 && g_p[0].equip[12] == 0x6DB && equip_calls(0x2000) == 0,

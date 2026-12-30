@@ -7,7 +7,7 @@ Synthetic tests always run: packing and every check of the proxy's parse_art() (
 builder's own stricter checks and the settings text and its read-back through a copy of the proxy's settings reader
 (the compiled familiars.h was deleted in K7, so the layout/range check against its source is gone). If the player's own
 "Castlevania - Symphony of the Night (USA).chd" is in the repository root and the dev game's data folder exists
-(recomps/wrexxial/game/assets/data or HOD_GAME_DATA), the disc tests build the file twice (deterministic), check it
+(recomps/gamefiles/assets/data or HOD_GAME_DATA), the disc tests build the file twice (deterministic), check it
 against the frame map hodlib/sotn_sprites.familiars() gives, and, when the game's input files are the TU2 ones, against
 the sha256 of Dana's alucard_familiar_art.h packed. HOD_FAMILIARS_DANA (Dana's installer resources
 SOURCE_AND_LICENSES.zip, or a folder holding alucard_familiar_art.h / alucard_familiar_balance.h) additionally compares
@@ -25,10 +25,11 @@ TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import sotn_familiars as sf  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from hodlib import sotn_sprites as ss  # noqa: E402
 
 DISC = os.path.join(REPO, "Castlevania - Symphony of the Night (USA).chd")
-GAME_DATA = os.environ.get("HOD_GAME_DATA") or os.path.join(REPO, "recomps", "wrexxial", "game", "assets", "data")
+GAME_DATA = os.environ.get("HOD_GAME_DATA") or gamefiles.DATA
 DANA = os.environ.get("HOD_FAMILIARS_DANA")
 ITEMS = (0x6E3, 0x6E2, 0x6E4, 0x6E5, 0x6E6)
 FAILS = []

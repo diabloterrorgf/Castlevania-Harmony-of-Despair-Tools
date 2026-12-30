@@ -15,6 +15,7 @@ import time
 
 import hodsense as hs
 import hs_nav
+import hs_stage
 
 END_TOL = 6.0        # px: a floor this close to an end is "at" it
 BOARD_RANGE = 160.0  # px: stand spots this close to a floor's end are tried as boarding spots
@@ -137,8 +138,9 @@ def movers_from_level(path):
         if not (hs.fin(sw) and hs.fin(per)) or per <= 0 or sw < 1.0:
             continue
         th = math.radians(min(sw, 89.0))
-        ty = o["y"] + arm * math.cos(th) + FURIKO_TOP
-        a, b = (o["x"] - arm * math.sin(th), ty), (o["x"] + arm * math.sin(th), ty)
+        x, y = hs_stage.gimmick_px(o)
+        ty = y + arm * math.cos(th) + FURIKO_TOP
+        a, b = (x - arm * math.sin(th), ty), (x + arm * math.sin(th), ty)
         out.append(dict(i=len(out), obj=None, id=o.get("id"), solid=False, floor=True, a=a, b=b, w=FURIKO_W, h=16.0,
                         speed=max((b[0] - a[0]) / (per / 2.0), 1.0), axis="x", src="level furiko"))
     return out
@@ -230,6 +232,8 @@ class RideNav:
     """Mixin for hs_nav.Nav (first in the bases): runs "ride" moves. The Nav's map must be a RideMap."""
 
     def mover_box(self, m):
+        if hasattr(self.a.sn, "api"):   # (OpenHoD: stage.solids, by the object's key)
+            return self.a.sn.solid_now(m["obj"])
         return box_of(self.a.sn.mem, m["obj"])
 
     def wait_mover(self, m, end, limit, centre=False):
@@ -300,7 +304,7 @@ class RideNav:
             return None
         a = em.fly(n["x"], n["y"], inner["d"], release=inner.get("release"), jumps=inner.get("jumps", 1),
                    start="jump" if inner["kind"] == "jump" else "walk", full=inner.get("full", False),
-                   late=inner.get("late", 0.0))
+                   late=inner.get("late", 0.0), max_t=4.0 if inner["kind"] == "jump" else em.fall_t(n["y"]))
         return a.t if a and a.key == mv["spot_on"] else None
 
     def timed_board(self, m, mv, src, tf, limit):

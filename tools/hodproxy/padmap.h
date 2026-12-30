@@ -26,6 +26,11 @@
 // No new imports (GetProcAddress is called through the slot's own value).
 #pragma once
 #include <windows.h>
+#if !defined(_WIN32)
+namespace padmap {
+static bool reads(DWORD) { return true; }   // (OpenHoD: the SDK reads the pads, and the pad per copy is its own option)
+}  // namespace padmap
+#else
 #include <cstdint>
 #include <cstring>
 #include "copyopts.h"
@@ -279,3 +284,4 @@ static void install(HMODULE runtime, const wchar_t* dir, void (*log)(const char*
 }
 
 }  // namespace padmap
+#endif

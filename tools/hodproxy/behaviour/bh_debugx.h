@@ -237,7 +237,7 @@ static const char* dx_hook_status(int where, int8_t st) {   // (st: 1 ok, 0 miss
   return !where || st == -2 ? "unchecked" : st > 0 ? "ok" : "missing";
 }
 static void dx_hook_module(int where, char* out, size_t n) {
-  if (where >= 12 && where <= 15) snprintf(out, n, "seat %d", where);
+  if (seat_ok(where)) snprintf(out, n, "seat %d", where);
   else snprintf(out, n, "%s", where ? "player module" : "not in memory");
 }
 
@@ -315,8 +315,8 @@ static void dx_stage_report(Mod& m) {
 
 // The handler row's name: its label, "#k" for the k-th handler of an event (k > 1)
 static void dx_row_name(const HandlerStat& r, char* out, size_t n) {
-  uint32_t rank = r.key != kStatNoKey ? (r.key & 0xFF) : 0;
-  uint32_t module = r.key != kStatNoKey && r.rt == 1 ? (r.key >> 16 & 0xFF) : 0;
+  uint32_t rank = r.key != kStatNoKey ? stat_rank(r.key) : 0;
+  uint32_t module = r.key != kStatNoKey && r.rt == 1 ? stat_module(r.key) : 0;
   char pre[12] = "";
   if (module) snprintf(pre, sizeof pre, "wasm%u:", (unsigned)module + 1);
   if (rank) snprintf(out, n, "%s%s#%u", pre, r.label, (unsigned)rank + 1);
@@ -324,7 +324,7 @@ static void dx_row_name(const HandlerStat& r, char* out, size_t n) {
 }
 static int dx_timers_live(const TimerSet& t) {
   int n = 0;
-  for (int i = 0; i < kMaxTimers; i++) n += t.t[i].kind != TK_FREE && !t.t[i].dead;
+  for (int i = 0; i < t.cap; i++) n += t.t[i].kind != TK_FREE && !t.t[i].dead;
   return n;
 }
 static const char* const kLimitNames[] = {"draws", "draw_frame", "strikes", "debug_draws", "watch", "trace",
@@ -410,8 +410,10 @@ static void dx_lua_pair(lua_State* L, const char* key, lua_Integer used, lua_Int
   lua_createtable(L, 0, 2);
   lua_pushinteger(L, used);
   lua_setfield(L, -2, "used");
-  lua_pushinteger(L, max);
-  lua_setfield(L, -2, "max");
+  if (max != INT32_MAX) {   // (OpenHoD has no most for some: no max then)
+    lua_pushinteger(L, max);
+    lua_setfield(L, -2, "max");
+  }
   lua_setfield(L, -2, key);
 }
 static int api_debug_stats(lua_State* L) {
@@ -548,7 +550,11 @@ m3ApiRawFunction(wapi_debug_fields) {
   if (cap < 0) m3ApiTrap("hod.debug_fields: negative buffer length");
   m3ApiCheckMem(dst, (size_t)cap);
   uint64_t h = wh ? handle_of_wasm(wh) : 0;
-  if (!h) m3ApiTrap("hod.debug_fields: the first argument must be a live handle");
+  if (!wh) m3ApiTrap("hod.debug_fields: the first argument must be a handle");
+  if (!h) {   // (its object has gone: an empty list; it must not turn the mod off, as Lua's doesn't)
+    if (cap >= 2) memcpy(dst, "[]", 2);
+    m3ApiReturn(2);
+  }
   WasmMod* wm = dx_wm(runtime);
   DxField f[kDxFieldsMax];
   int n = dx_fields_list(*wm->mod, h, f, kDxFieldsMax);
@@ -624,9 +630,17 @@ static int dx_stats_json(Mod& m, DxJson& j, size_t limit) {
   uint32_t ev_n = m.defer.evicted, rf = m.defer.refused, dr = m.defer.dropped;
   ReleaseSRWLockShared(&m.defer.lk);
   dxj_put(j, "{\"memory\":{\"used\":%zu,\"cap\":%zu},", m.mem.total.load(std::memory_order_relaxed), m.mem.cap);
-  dxj_put(j, "\"limits\":{\"handlers\":{\"used\":%d,\"max\":%d},\"timers\":{\"used\":%d,\"max\":%d},"
-             "\"watches\":{\"used\":%d,\"max\":32},\"measures\":{\"used\":%d,\"max\":%d}},",
-          m.nhandlers, kMaxHandlers, dx_timers_live(m.timers), kMaxTimers, m.nwatch, d.nmeasure, kMeasureMax);
+  dxj_put(j, "\"limits\":{");
+  auto pair = [&](const char* key, int used, int max) {   // (as dx_lua_pair)
+    dxj_put(j, "%s\"%s\":{\"used\":%d", !strcmp(key, "handlers") ? "" : ",", key, used);
+    if (max != INT32_MAX) dxj_put(j, ",\"max\":%d", max);
+    dxj_put(j, "}");
+  };
+  pair("handlers", m.nhandlers, kMaxHandlers);
+  pair("timers", dx_timers_live(m.timers), kMaxTimers);
+  pair("watches", m.nwatch, 32);
+  pair("measures", d.nmeasure, kMeasureMax);
+  dxj_put(j, "},");
   dxj_put(j, "\"queue\":{\"queued\":%d,\"evicted\":%u,\"refused\":%u,\"dropped\":%u},\"overruns\":%d,\"limits_hit\":[",
           m.defer.nqueued.load(std::memory_order_relaxed), ev_n, rf, dr, dx_overruns(m));
   uint32_t said = m.limits_said.load(std::memory_order_relaxed);

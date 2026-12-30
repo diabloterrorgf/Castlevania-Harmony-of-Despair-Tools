@@ -17,7 +17,10 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-from hodlib import build_package as bp, roomids as ri  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "modloader"))
+from hodlib import build_package as bp, kinds, roomids as ri  # noqa: E402
+import make_hodmods  # noqa: E402
+from modloader import modloader as ml  # noqa: E402
 from hodlib.stage import Hit2  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -73,9 +76,38 @@ def build(q):
         raise
 
 
+def loader_table(pk, stage):
+    """The shape table the Mod Loader reads from an editor install -> (collision_shapes.txt text, its error or None)."""
+    ml.game_data_dir = lambda cfg: ""
+    elef = make_hodmods.BUILTIN_UUIDS["collision-shapes"][""]
+    plan = {"mods": [("collision-shapes", elef, "Enhanced Level Editor Features", kinds.legacy_block())],
+            "feats": {"kinds": "HOD_KINDS"}, "notes": []}
+    pkg = {"kind": "editor", "name": "HoDEditor_33", "title": "Editor", "stages": [{"stage": stage}], "folder": pk}
+    try:
+        got = ml._kinds_tables({"exe": None}, plan, [pkg], lambda f: True)
+    except ml.chapterpack.PackError as e:
+        return "", str(e)
+    return got["texts"].get(kinds.FILES["collision_shapes"], ""), None
+
+
+def table_text(pk, stage, rows):
+    """The same text made from the install with a game-id table as its only one."""
+    d = tempfile.mkdtemp()
+    try:
+        proj = json.load(open(os.path.join(pk, "editor_project.json")))
+        proj.pop("collision_shapes_game", None)
+        proj["collision_shapes"] = rows
+        json.dump(proj, open(os.path.join(d, "editor_project.json"), "w"))
+        return loader_table(d, stage)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 # 1. a level with 300 rooms
 p = base()
 q, hit_ed, (cw, ch) = wide_level(p, shape_rooms=(10, 290))
+# (rows of its own, so the level keeps a table: rooms 10 and 290 use another block's shape for code 0x11)
+q["collision_shapes"] = [{"room": n, "code": 0x11, "mod": bp.ELEF_UUID, "shape": bp.LEGACY_SHAPES[0x12]} for n in (10, 290)]
 r, out = build(q)
 try:
     pk = r["path"]
@@ -109,6 +141,21 @@ try:
     check(saved.get("hit32") and not saved.get("hit"), "the saved project keeps its own cells (hit32)")
     check(not saved.get("collision_shapes") or all(t["room"] in (10, 290) for t in saved["collision_shapes"]),
           "the saved project's shape rows are in editor room numbers")
+    text, err = loader_table(pk, stage)
+    check(err is None, "the Mod Loader takes the renumbered editor install (%s)" % err)
+    check(bool(man) and text == table_text(pk, stage, man)[0] and "\nstage %s\n" % stage in text,
+          "… with its shape rows in game ids, as the package's table")
+    # (an install made before "collision_shapes_game": made again from the saved project and room_ids.json)
+    ppath = os.path.join(pk, "editor_project.json")
+    now = json.load(open(ppath))
+    old = {k: v for k, v in now.items() if k != "collision_shapes_game"}
+    json.dump(old, open(ppath, "w"))
+    otext, oerr = loader_table(pk, stage)
+    check(oerr is None and bool(text) and otext == text, "an older install loads the same table (%s)" % oerr)
+    check(bp.installed_shape_table(pk, old) == now["collision_shapes_game"], "… the same rows as the build's")
+    bare = {k: v for k, v in old.items() if k != "collision_shapes"}   # (six default blocks only: no table)
+    check(bp.installed_shape_table(pk, bare) == [], "… and none for a level with the default blocks only")
+    json.dump(now, open(ppath, "w"))
     check(os.path.exists(os.path.join(pk, "data", "stage", "map%s.dds" % stage[5:7 + 3])) or
           any(f.startswith("map") and f.endswith(".dds") for f in os.listdir(os.path.join(pk, "data", "stage"))),
           "the pause map is made")

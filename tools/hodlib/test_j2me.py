@@ -449,9 +449,9 @@ def synthetic_tools(tmp, jp, zp):
                    shots=[{"name": "bolt", "anim": 1}])
         use = em.own_rom_use({"enemy": {"name": "t", "own": own}, "table": "oos", "id": "bone_thing"})
         u = use["own"]
-        check(u["anims"] == [{"name": "frames", "keys": [[0, 8], [1, 8], [2, 8]], "loop": True}] and
+        check(u["anims"] == [{"name": "frames", "keys": [[0, 8], [1, 8]], "loop": True}] and len(u["frames"]) == 2 and
               u["move"]["patrol"]["walk"] == 0 and u["shots"][0]["anim"] == 0 and "animates it in code" in use["note"],
-              "Enemy Maker Use: one stand-in animation (every frame), the patrol's and the projectile's clamped to it")
+              "Enemy Maker Use: one stand-in animation (every frame but the third, which shows nothing), the patrol's and the projectile's clamped to it")
         snd = em.own_rom_sound({"enemy": {"name": "t", "own": u, "sounds": use["sounds"]}, "table": "oos",
                                 "name": "Tune", "pick": "30"})
         check(snd["sounds"][-1] == {"name": "Tune", "rom": {"format": "j2me-midi", "file": "30"}} and
@@ -538,7 +538,7 @@ def golden(tmp):
     from hodlib import test_romart
     read = test_romart.game_reader()
     if read is None:
-        print("skip: the dev Wrexxial game is not here: the rom-sprite run needs its template")
+        print("skip: the older PC build is not here: the rom-sprite run needs its template")
     else:
         png36 = files.read_file("36")
         rects = j2me.frame_rects(png36, props, 36)

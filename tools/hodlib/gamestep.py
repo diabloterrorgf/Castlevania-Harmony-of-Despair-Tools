@@ -1,0 +1,17 @@
+#//@game-copies 9467ff066e8efc28e92c488febb55e553e46d103a5c7051820ee45b4dd4503a3
+#//@game-file default sub_823F82A0
+#// (59 lines that follow the game's function closely: packed, your own game opens them)
+#//@game-like 1LNuckISlcqAbrdaOGsAOLyxRE6LYNVRdQ1jHoY1hcNSmAWkUdZwp1TC7MtfWDHmcjpkYGmHSHcrAX8tbR7vWo4Czhb6Hfg5d4qCH2oxMdJWk/p0vaKUz0wu
+#//@game-like Eq1/oUcvLUaVBlaixBsA9A3TQmbRybBAiciOrSt0TvVdVxSAHfWYdr8MZGHbLJWK8hQPoR+93pL/7HHBdwP80hriMxXBLaWzOq27GMtI1hiBqbCPRyELQ3hA
+#//@game-like gsWl8Kst/P/T3QUyPEpyGv0zeSs/4rRql8CTG1NfCqGK3uMQfqf+Up8QcrruNllrqkwNEH+kA8NOiQw4/J7LQZcj3jEFSoIXG/CITau116lW+mYIQHEIihk7
+#//@game-like ZOb4cNCVjHLLAkCA03mIydRLswjurKHgDLeMXIqb0b9eZzs4/qTfbj9VczjYsh234JGWJpOrqvOey0fyGxwxhkY7/i+914EIJW+IxSNvBrTZhbVuMv5osiBI
+#//@game-like OlggV/QQkcUhHESEr4cmypdAZE0WHwY8nAPoD5DfgXZpqquKPKuq/Oxyy0qYP+aS9h+V5b+0ltuz01VFw3KZD1AD8i/UcfcEccJqxVmgZZ1ogy2qG24KI6IY
+#//@game-like 4ISItHKwHP418Xm3dnmNrW3b33gUexJQFqFl/bswDXJckNon5a461+yleaKiIGxf0PqIfBxIGVdOFvf+kONqWrxrMjM+VgC0okrjJXp78yEWDIL1HNmACw2v
+#//@game-like Pw6PfMcTbnyv6wtmZzMo9ocbfPD7S2iBgYZDl/RVUdBqflULyRNYtxPMGhpTY32JCGXCLQLYGsCPwhvhAs/cu3bSe0dhl9me04aVbiGgbLHH9qRUd/2jjVju
+#//@game-like xlK1ueS3xSl/XA0cB51tADm/wuiTfTKpvsW5UPC3qOgwzJBn8vRDQz4D1cbaYmHCybHdjqXhYWDL5DFr8Tf3D6qX4InG1PRHFYnAyzJ7xooa3SW0nAN80sPn
+#//@game-like Sh8bGOpXajnhy1ReOzCsVqHvHg0eRUylAT9HtFbaKM9LUTgmFYcTTW7bjLiMEszJezdCZU6wyD8Au+bPXmrqT1ZMAjJPeLgXnNO2NVhfQo3P+l/j2HxOdsoS
+#//@game-like 3fRZMk/fHmAiSXaIkPy/pKpytX4zLVqgm5YiF1KrTAer2utJz/jJRRg6M6Zmyo3P8HAG/MWxU8/RdjEXY1kFV2FAD9Eb8z4MRJO3FL4uKDXPKhPgoCOt4g+x
+#//@game-like adeqPeIR8u+Ex0Fu2RRC6qjZRSHOnj9MVUmT9mGei9gZpZDcpIRfSwLWcI5KDlXG+G/7+ZqbKwmzJxMeSSNgrRvwZOz0tjAxBKUzpgUKSyzMEvWnvhDJuv33
+#//@game-like 7XFyO8QK1BcBU/859/VHu3cvbnMtXkDxKalKXOLDlVkqhaXQmfNd7AfZptmuWkVcwJGHosp8oEdb6+IpItApnOMzdmn/pYk7UnR/LsSOAWzMqghj55BPfq7z
+#//@game-like DfLVs5W3iCiVS2OyRBi+QiWMnmUAjQ72Z7jP2262k2CjiV5HgX+iCqfpzyUthGY+gGmvsW3q5iiL2hykmEL5MxKdNA3tmcCZJBfwSVztwpiHgOloDDEjuvl5
+#//@game-like lvrhadwrW93Y8Jb8LoO7V9N2/ae9ebogiUh3QgZkZPV7xPYNtY7M2YFS1aMLV1mYRjBHVl/fYhzSQleBYG3A

@@ -5,9 +5,12 @@ lists and levels can place (docs/HODMOD_REFERENCE_FOR_AI.md 9.0a).
   .venv/Scripts/python.exe -I examples/mod_enemies/make_example.py [-o OUT.hodmod] [--check]
 
 The .hodmod holds hodmod.json and every file under files/ (the manifest names each one). The zip is made the same way
-every time (fixed time stamp, sorted entries). Before writing, the manifest is checked as the Mod Loader checks a mod
-you add: hodlib.hodmod.parse_manifest (the manifest, its enemy_kit and behaviour blocks, the files it names), the
-enemy kit is made of module-clone recipes only, its shots (none here) fit the shot pool, and no file is native code.
+every time (fixed time stamp, sorted entries). The manifest is format 2 (no slot, package or index numbers; its
+"enemies" block); the Mist Bat's UUID is levelrefs.enemy_uuid(<mod uuid>,
+"DLL_ExBat"), the one levels placed with the format 1 example know it by. Before writing, the manifest is checked as the
+Mod Loader checks a mod you add: hodlib.hodmod.parse_manifest (the format 2 reader, then the enemy kit and script block
+it gives, the files it names), the enemy kit is made of module-clone recipes only, its shots (none here) pass their
+checks, and no file is native code. The enemy has no address slot (OpenHoD only, "needs_features": ["enemy-by-module"]).
 --check: check only, write nothing. Exits 1 with the reason when anything fails.
 """
 import argparse

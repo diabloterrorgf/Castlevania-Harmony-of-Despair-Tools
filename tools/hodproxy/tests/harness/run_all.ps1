@@ -3,7 +3,7 @@
 param([switch]$NoBuild)
 $d = $PSScriptRoot
 Set-Location $d
-$suites = @("core", "lua", "wasm", "loader", "api", "data", "timers", "state", "debug", "events", "deferred", "rules", "budget", "game", "store", "char", "fields_golden", "timing", "art", "castfire", "hubguest", "hubparts", "pure", "waits", "panel")
+$suites = @("core", "lua", "wasm", "loader", "api", "data", "timers", "state", "debug", "events", "deferred", "rules", "budget", "game", "store", "char", "fields_golden", "timing", "art", "castfire", "hubguest", "hubparts", "pure", "waits", "query", "panel", "soundlang", "stagelife")
 if (-not $NoBuild) {
   foreach ($s in $suites) {
     $o = cmd /c "`"$d\build_$s.cmd`"" 2>&1 | Select-String -NotMatch "vswhere|operable program"
@@ -39,11 +39,13 @@ foreach ($t in @("ovl_raster", "ovl_d3d12", "ovl_font")) {
   $ov | Where-Object { $_ -match "^FAIL" } | ForEach-Object { "   $_" }
   if ($last -notmatch " 0 failed$") { $bad++ }
 }
-$es = & "$d\out\test_enemysync.exe" 2>&1
-$last = $es | Select-Object -Last 1
-"enemysync : $last"
-$es | Where-Object { $_ -match "^FAIL" } | ForEach-Object { "   $_" }
-if ($last -notmatch " 0 failed$") { $bad++ }
+foreach ($t in @("enemysync", "enemysync_fork")) {   # (the proxy's form, OpenHoD's: the record's width differs)
+  $es = & "$d\out\test_$t.exe" 2>&1
+  $last = $es | Select-Object -Last 1
+  "$t : $last"
+  $es | Where-Object { $_ -match "^FAIL" } | ForEach-Object { "   $_" }
+  if ($last -notmatch " 0 failed$") { $bad++ }
+}
 $wm = & "$d\out\test_widemap.exe" 2>&1   # (wide stages online, widemap.h)
 $last = $wm | Select-Object -Last 1
 "widemap : $last"

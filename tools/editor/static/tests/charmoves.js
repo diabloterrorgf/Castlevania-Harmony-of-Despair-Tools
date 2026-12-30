@@ -131,6 +131,9 @@
        JSON.stringify(res()).slice(0, 300));
     const atT = t => { M.t = t; CharCustom.refresh(); return M.pos; };
     ok('the preview: at 0 the body is where the node starts', atT(0).x === 0);
+    { const was = CB.plan.floor, at = () => (atT(0), M.pivot.floor - M.pivot.y);   // (Alucard's frame has its position 25 px over the floor)
+      CB.plan.floor = 0; const low = at(); CB.plan.floor = 25; const high = at(); CB.plan.floor = was;
+      ok('the preview: a frame with its position in the body has the pivot over the floor line', low === 0 && Math.abs(high - 25 * M.pivot.z) < 1e-6, low + ' / ' + high); }
     const m1 = atT(0.1).x, m2 = atT(0.2).x, m3 = atT(0.45).x;
     ok('it slides 120 px/s while the span runs, then stops', Math.abs(m1 - 12) < 0.01 && Math.abs(m2 - 24) < 0.01 && Math.abs(m3 - 24) < 0.01,
        [m1, m2, m3].join(' '));
@@ -227,6 +230,23 @@
     const ca = await post('/api/charbuild/check', {parts: pa});
     ok('the server takes the parts with it', ca.parts && ca.parts.body.art && ca.parts.body.art[0].name === 'strip' &&
        JSON.stringify(ca.parts.body.art[0].ticks) === '[4,5,6]', JSON.stringify(ca).slice(0, 300));
+    // the pivots at the feet (B-tools-own-animation-height): new ones are; an older parts file's stand at the frame's position
+    { const was = CB.plan.floor, offer = () => box.querySelector('[data-cc-art-high]'), D = () => M.artDrawn.y;
+      CB.plan.floor = 25; CharCustom.refresh(); atT(0);
+      ok('a new own animation carries the mark and stands on the floor on every frame', pa.body.art_feet === true && !offer() &&
+         Math.abs(D() - M.pivot.floor) < 1e-6 && !M.pale, D() + ' / ' + M.pivot.floor);
+      ok('the server keeps the mark', ca.parts.body.art_feet === true);
+      CharCustom.setArt(JSON.parse(JSON.stringify(pa.body.art)));
+      await until(() => M.art[0] && M.art[0].w === 96); CharCustom.refresh(); atT(0);
+      ok('an older file on Alucard\'s frame: drawn 25 px over the floor, and pale on it, with the offer', offer() && offer().textContent.includes('25 px') && M.pale &&
+         Math.abs(M.pivot.floor - D() - 25 * M.pivot.z) < 1e-6 && !CharCustom.artFeet() && !parts().body.art_feet, D() + ' / ' + M.pivot.floor);
+      CB.plan.floor = 0; CharCustom.refresh(); atT(0);
+      ok('on a frame with its position at the feet: no offer', !offer() && !M.pale);
+      CB.plan.floor = 25; CharCustom.refresh();
+      box.querySelector('[data-cc-art-feet]').click(); atT(0);
+      ok('Put them on the floor: the mark set, the offer gone', CharCustom.artFeet() && parts().body.art_feet === true && !offer() && !M.pale &&
+         Math.abs(D() - M.pivot.floor) < 1e-6);
+      CB.plan.floor = was; CharCustom.refresh(); }
     const savedArt = JSON.stringify(CharCustom.art()), savedMv = JSON.stringify(CharCustom.value());
     CharCustom.setArt([]); CharCustom.set([]);
     ok('cleared: no own animations', CharCustom.art().length === 0);
@@ -264,6 +284,16 @@
     ok('a parts file\'s names are not markup', !document.getElementById('cc-evil') && !document.getElementById('cc-evil2') &&
        !document.getElementById('cc-evil3'));
     ok('and its check is refused cleanly', await until(() => res() && res().error), JSON.stringify(res()));
+    {
+      // nor do a library move's settings: only a value its control can hold is taken
+      const lib = CharMoves._M.cat.find(h => Object.values(h.params).some(d => d.kind !== 'bool'));
+      const key = Object.keys(lib.params).find(k => lib.params[k].kind !== 'bool'), d = lib.params[key];
+      CharMoves.set([{id: lib.id, params: {[key]: '"><img id="cm-evil" src=x>'}}]);
+      ok('a parts file\'s setting is not markup', !document.getElementById('cm-evil') && CharMoves._M.cfg[lib.id].params[key] === undefined);
+      CharMoves.set([{id: lib.id, params: {[key]: d.max}}]);
+      ok('a good setting is kept', CharMoves._M.cfg[lib.id].params[key] === d.max);
+      CharMoves.set([]);
+    }
     click('[data-cc-del]');
     ok('Delete move: none left', CharCustom.value().length === 0);
     ok('no page errors', !(window.__errs || []).length, JSON.stringify(window.__errs || []));

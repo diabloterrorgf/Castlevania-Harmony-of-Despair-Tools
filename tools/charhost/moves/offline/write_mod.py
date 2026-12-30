@@ -28,13 +28,13 @@ def main():
     files = dict(pieces["files"])
     files["files/behaviour/movetest/main.lua"] = b"-- the builder's entry script (the test's stand-in)\n"
     files["files/behaviour/movetest/motions.json"] = json.dumps(pieces["motions"]).encode()
-    block = {"api": 1, "families": ["wrexxial"],
+    block = {"api": 1, "families": ["harmonyrecomp"],
              "scripts": [{"id": "movetest", "lua": "files/behaviour/movetest/main.lua"}] + pieces["scripts"],
              "data": dict(pieces["data"], motions="files/behaviour/movetest/motions.json"),
              "characters": {"movetest": {"character": UUID, "host": "simon",
                                          "scripts": ["movetest"] + [s["id"] for s in pieces["scripts"]],
                                          "motions": "motions"}}}
-    parsed = behaviourmod.parse_block(block, set(files), ["wrexxial"])
+    parsed = behaviourmod.parse_block(block, set(files), ["harmonyrecomp"])
     behaviourmod.check_files(parsed, files)
     n = parsed["characters"]["movetest"]
     seat = {"uuid": UUID, "name": None, "id": 13, "bit": 1 << 12, "index": 12, "base": 0}

@@ -26,6 +26,8 @@ m2_slope, m2_wall_ahead, m2_ledge_ahead.
 """
 import struct
 
+from .. import aiscenarios
+
 OWN = 17600                       # guestlib.BASE_SIZE: the enemy's own fields start here
 F_DIR, F_STATE, F_TIMER, F_ANIM, F_COOL, F_TURNS, F_PAUSES = (OWN + 4 * i for i in range(7))
 STATE_NEW, STATE_WALK, STATE_PAUSE = 0, 1, 2
@@ -34,10 +36,8 @@ BOX_DATA, BOX_PENDING = 668, 688
 S_GETVEL, S_SETVEL, S_SETGRAVITY, S_FLIP, S_SETANIM = 129, 123, 163, 186, 199
 # hodai_game.h / aiscenarios: kWallBeyond, kFloorX, kFloorY, kBackMax, kLedgeMargin, kDrop, kNearGround
 WALL_BEYOND, FLOOR_X, FLOOR_Y, BACK_MAX, LEDGE_MARGIN, DROP, NEAR_GROUND = 2, 12, 6, 10, 2, 16, 8
-# the slope codes the game's wall loop skips (hodai_game.h slope(): 0x45, 0x47 and the sets of sub_82245998 /
-# sub_82245A80; aiscenarios.WALL_SLOPES)
-SLOPES = (0x45, 0x47, 65, 133, 165, 129, 161, 245, 229, 213, 197, 241, 225, 209, 193, 73, 77, 137, 169, 173, 141, 201,
-          217, 233, 249, 205, 221, 237, 253, 67, 135, 167, 131, 163, 247, 231, 215, 199, 243, 227, 211, 195)
+# the slope codes at which the game's wall points take no push
+SLOPES = tuple(sorted(aiscenarios.WALL_SLOPES))
 LEDGES = ("turn", "walk off")
 
 
@@ -45,19 +45,9 @@ class WalkError(ValueError):
     pass
 
 
-def _fdiv2(v):
-    return v // 2   # (Python's floor division: floor(v / 2) for negative v too)
-
-
 def box_points(l, t, r, b):
-    """sub_82243B90's points from a box (hodai_game.h box_points; aiscenarios.box_points): (walls [(|x|, y)], feet
-    [(x, y)])."""
-    f1, f2 = max(_fdiv2(l - r), -25), min(_fdiv2(r - l), 25)
-    feet = [(_fdiv2(l + r), b - 1), (f1, b - 1), (f2, b - 1)]
-    n = min(max((abs(b - t) - 4) // 16, 0), 10)
-    hw = abs(f1)
-    walls = [(hw, _fdiv2(t + b))] if n == 0 else [(hw, b - 4 - 16 * i) for i in range(n + 1)]
-    return walls, feet
+    """The points the game tests for a body's box (aiscenarios.box_points): (walls [(|x|, y)], feet [(x, y)])."""
+    return aiscenarios.box_points(l, t, r, b)[1:]
 
 
 def box_from_hitbox(hb, half=None):

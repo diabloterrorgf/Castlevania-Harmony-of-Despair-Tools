@@ -2,6 +2,8 @@ r"""Vendors the part of WAMR 2.4.6 (WebAssembly Micro Runtime, Apache-2.0 WITH L
 compiles into tools/hodproxy/behaviour/wamr/src, unchanged, from the release tarball (tag WAMR-2.4.6, sha256 below; the
 same source C1 built wamrc from). Only the AOT runtime's files and the headers they include are taken (build_wamr.cmd
 compiles them; the W2/W3 platform changes live in hod_wamr_platform.c, never in WAMR's files), plus WAMR's LICENSE.
+OpenHoD builds off Windows use the same files with a target's own relocation, call and platform files instead
+(SOURCES_BY_TARGET; PLATFORMS_PLAN.md G3) and hod_wamr_platform_posix.c instead of hod_wamr_platform.c.
 
   py -3 tools/hodproxy/behaviour/wamr/vendor_wamr.py [WAMR-2.4.6.tar.gz]   (default: work/wamr_dl_2.4.6/WAMR-2.4.6.tar.gz)
 
@@ -30,6 +32,16 @@ SOURCES = [   # (what build_wamr.cmd compiles; keep both lists in step)
     "core/shared/utils/bh_common.c", "core/shared/utils/bh_hashmap.c", "core/shared/utils/bh_leb128.c",
     "core/shared/utils/bh_list.c", "core/shared/utils/bh_log.c", "core/shared/utils/bh_vector.c",
     "core/shared/platform/common/memory/mremap.c", "core/iwasm/common/arch/invokeNative_em64.asm"]
+# What a target off Windows compiles instead of aot_reloc_x86_64.c and invokeNative_em64.asm (the .s files hold #ifdef
+# lines: compile them with -x assembler-with-cpp). The targets: hodlib/aotcache.py TARGETS.
+WINDOWS_ONLY = ["core/iwasm/common/arch/invokeNative_em64.asm"]
+SOURCES_BY_TARGET = {
+    "x86_64-linux": ["core/iwasm/aot/arch/aot_reloc_x86_64.c", "core/iwasm/common/arch/invokeNative_em64.s"],
+    "aarch64": ["core/iwasm/aot/arch/aot_reloc_aarch64.c", "core/iwasm/common/arch/invokeNative_aarch64.s"]}
+# Its CPU defines, instead of build_wamr.cmd's BUILD_TARGET_X86_64 (which the Linux x86-64 build keeps). The rest of
+# build_wamr.cmd's defines stay, without the Windows ones: BH_PLATFORM_WINDOWS, HAVE_STRUCT_TIMESPEC, _WINSOCK_*, _CRT_*.
+DEFINES_BY_TARGET = {"x86_64-linux": ["BUILD_TARGET_X86_64"],
+                     "aarch64": ["BUILD_TARGET_AARCH64", 'BUILD_TARGET="AARCH64"']}
 HEADERS = [   # (clang -MM over SOURCES with build_wamr.cmd's flags, plus hod_wamr_platform.c / hod_wamr_glue.c)
     "core/config.h", "core/version.h", "core/iwasm/aot/aot_intrinsic.h", "core/iwasm/aot/aot_reloc.h",
     "core/iwasm/aot/aot_runtime.h", "core/iwasm/common/wasm_c_api_internal.h", "core/iwasm/common/wasm_exec_env.h",
@@ -41,11 +53,20 @@ HEADERS = [   # (clang -MM over SOURCES with build_wamr.cmd's flags, plus hod_wa
     "core/shared/mem-alloc/ems/ems_gc_internal.h", "core/shared/mem-alloc/mem_alloc.h",
     "core/shared/platform/include/platform_api_extension.h", "core/shared/platform/include/platform_api_vmcore.h",
     "core/shared/platform/include/platform_common.h", "core/shared/platform/include/platform_wasi_types.h",
-    "core/shared/platform/windows/platform_internal.h", "core/shared/utils/bh_assert.h", "core/shared/utils/bh_atomic.h",
+    "core/shared/platform/windows/platform_internal.h", "core/shared/platform/linux/platform_internal.h",
+    "core/shared/platform/android/platform_internal.h", "core/shared/utils/bh_assert.h", "core/shared/utils/bh_atomic.h",
     "core/shared/utils/bh_bitmap.h", "core/shared/utils/bh_common.h", "core/shared/utils/bh_hashmap.h",
     "core/shared/utils/bh_leb128.h", "core/shared/utils/bh_list.h", "core/shared/utils/bh_log.h",
     "core/shared/utils/bh_platform.h", "core/shared/utils/bh_queue.h", "core/shared/utils/bh_vector.h",
     "core/shared/utils/gnuc.h", "core/shared/utils/runtime_timer.h"]
+
+
+def sources_for(target):
+    """WAMR's files a build for one target compiles ("x86_64": Windows), without the hod_*.c files beside this script."""
+    if target == "x86_64":
+        return list(SOURCES)
+    own = SOURCES_BY_TARGET[target]
+    return [s for s in SOURCES if s not in WINDOWS_ONLY and "/aot/arch/" not in s] + own
 
 
 def main():
@@ -55,7 +76,7 @@ def main():
     if got != SHA256:
         raise SystemExit("%s: sha256 %s, want %s" % (tgz, got, SHA256))
     top = "wasm-micro-runtime-WAMR-%s/" % VERSION
-    want = SOURCES + HEADERS + ["LICENSE"]
+    want = sorted(set(SOURCES + [s for t in SOURCES_BY_TARGET.values() for s in t] + HEADERS + ["LICENSE"]))
     if os.path.isdir(OUT):
         shutil.rmtree(OUT)
     with tarfile.open(tgz) as t:

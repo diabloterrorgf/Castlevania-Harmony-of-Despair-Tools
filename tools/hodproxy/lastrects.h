@@ -1,5 +1,5 @@
-// lastrects.h: Menace copies' player rects on an online host (T-proxy-menace-online-rects) [code, 2026-12-08, wrexxial
-// recomp generated/default, sub_822AB0C0 / sub_822ABC00].
+// lastrects.h: Menace copies' player rects on an online host (T-proxy-menace-online-rects) [code, 2026-12-08, HarmonyRecomp v0.6.0's
+// generated/default, sub_822AB0C0 / sub_822ABC00].
 // His target pick 822AB0C0 (from his vt+0x6C 8229EBA8) takes its online path when the session object 8243F6D0 answers
 // true (offline it returns his target handle +44's position: no rects). There, for each player (x, y - 16) it calls the
 // rect test 822ABC00(point r3, x0 f1, y0 f2, x1 f3, y1 f4: x0 <= x <= x1 and y0 <= y <= y1, a pure leaf) four times:

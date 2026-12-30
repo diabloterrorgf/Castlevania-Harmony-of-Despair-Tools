@@ -1,21 +1,35 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "example-equip-moves",
  "uuid": "a1b63d14-bfa2-4953-8e96-3859a29cf765",
- "version": 1,
+ "version": 2,
  "title": "Example: equipment moves",
- "summary": "Example for mod makers: a modifier that depends on a worn item (jump, air jumps, backdash, dive kick), kept across stages. Not a finished mod.",
+ "summary": "Example for mod makers: movement changes that follow a worn item: a pair of boots with a higher jump, a third jump, a longer backdash and a faster dive kick (hod.modifier). Not a finished mod.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": ["behaviour"],
- "builds": [
-  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
-  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ "items": [
+  {
+   "id": "boots",
+   "uuid": "f5ef9f12-5060-51b1-8fc5-c5357bc93f35",
+   "kind": "armor",
+   "copy_of": "game:armor/sandals",
+   "name": "Springy Sandals",
+   "description": "Jump higher, and once more\nin the air.",
+   "shop": {"price": 1, "unlock": "always"}
+  }
  ],
- "behaviour": {
-  "api": 1,
-  "families": ["wrexxial"],
-  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
- }
+ "characters": [
+  {"id": "game:character/soma", "equips": {"items": ["boots"]}},
+  {"id": "game:character/alucard", "equips": {"items": ["boots"]}},
+  {"id": "game:character/jonathan", "equips": {"items": ["boots"]}},
+  {"id": "game:character/julius", "equips": {"items": ["boots"]}},
+  {"id": "game:character/richter", "equips": {"items": ["boots"]}},
+  {"id": "game:character/shanoa", "equips": {"items": ["boots"]}},
+  {"id": "game:character/charlotte", "equips": {"items": ["boots"]}},
+  {"id": "game:character/yoko", "equips": {"items": ["boots"]}},
+  {"id": "game:character/maria", "equips": {"items": ["boots"]}},
+  {"id": "game:character/simon", "equips": {"items": ["boots"]}},
+  {"id": "game:character/fuma", "equips": {"items": ["boots"]}}
+ ],
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
 }

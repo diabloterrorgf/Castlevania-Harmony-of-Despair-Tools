@@ -160,11 +160,19 @@ def t_romunit():
                 change(o)
                 _refused(lambda: ownedit.validate(o), words)
                 n += 1
-            bad(lambda o: o.update(v=3), "made with newer tools")
+            bad(lambda o: o.update(v=ownedit.V_FALL + 1), "made with newer tools")
             bad(lambda o: o.pop("rom"), "has no ROM block")
             bad(lambda o: o["frames"][0]["rom"].update(src="legs"), "of its ROM sources")
             bad(lambda o: o["frames"][0]["rom"].update(step=1), "of its ROM sources")
             bad(lambda o: o["frames"][0].update(src=0), "or a ROM frame (rom)")
+            both = json.loads(json.dumps(own))
+            first = both["frames"][0]["rom"]
+            first["with"] = [{"src": first["src"], "frame": 0, "at": [3, -2], "over": True}]
+            v3 = ownedit.validate(both)
+            assert v3["v"] == ownedit.V_FALL and v3["frames"][0]["rom"] == first, v3["frames"][0]
+            for k, x in (("src", "legs"), ("at", [1]), ("over", 1), ("frame", -1)):
+                bad(lambda o: o["frames"][0]["rom"].update({"with": [dict(first["with"][0], **{k: x})]}), "drawn with it")
+            bad(lambda o: o["frames"][0]["rom"].update({"with": []}), "1 to 4 others")
             bad(lambda o: o["rom"].update(game="NOPE"), "not one the tools read")
             bad(lambda o: [o["rom"]["resources"]["sources"][0].update(id="disc")] +
                 [f.update({"from": "disc"}) for f in o["rom"]["resources"]["files"]], "exactly one source")
@@ -237,7 +245,7 @@ def t_romunit():
             from .selftest_m4 import _enemymaker
             em = _enemymaker()
             g = em.own_rom_games()["tables"]
-            assert g == [{"table": "zztest", "game": "RKS-STEAM", "label": LABEL, "kind": "dxlib-game", "enemies": 1,
+            assert g == [{"linked": "", "table": "zztest", "game": "RKS-STEAM", "label": LABEL, "kind": "dxlib-game", "enemies": 1, "imports": 0,
                           "ready": True}], g
             assert em.own_rom_take({"table": "zztest", "path": exe})["ready"]
             _refused(lambda: em.own_rom_take({"table": "zztest", "path": os.path.join(tmp, "none.exe")}),
@@ -279,6 +287,7 @@ def t_rompackage():
     enemylib.LIB, enemylib.ASSETS = os.path.join(tmp, "lib"), assets
     out = []
     real_wav = os.path.join(library.ROOT, "projects", "assets", "zqrom_moan.wav")
+    os.makedirs(os.path.dirname(real_wav), exist_ok=True)
     if os.path.exists(real_wav):
         raise AssertionError("%s is there already (a test left it?)" % real_wav)
     try:
@@ -310,9 +319,8 @@ def t_rompackage():
             local = {fn: open(os.path.join(sd, "sprites", fn), "rb").read() for fn in os.listdir(os.path.join(sd, "sprites"))}
             local_portrait = open(os.path.join(sd, "portrait.dds"), "rb").read()
             _fake_modules(name, ib, info["sha256"][name + ".xex"], store)
-            out.append("built: own.json's rom record (art) and rebuild record, nothing shareable but own.json and the XEX")
-            with open(m3.LEVEL, encoding="utf-8") as f:
-                project = json.load(f)
+            out.append("built: own.json's rom record (art) and rebuild record, a level gets own.json and the XEX, no picture")
+            project = m3.level()
             entry, _ = enemylib.to_level(e)
             project["custom_enemies"] = [dict(entry, id="snort")]
             r = build_package.build(project, install=False, out_dir=os.path.join(tmp, "pk"))
@@ -372,19 +380,10 @@ def t_rompackage():
                     assert LABEL in (ownrom.pack_refusal(pack, "ROM") or ""), ownrom.pack_refusal(pack, "ROM")
                     out.append("the Mod Loader's card: needs %s; Install refused" % LABEL)
                 finally:
+                    shutil.rmtree(os.path.join(tmp, "loader_data"), ignore_errors=True)   # (the list of linked games, looked at meanwhile)
                     os.rename(hold, os.path.join(tmp, "loader_data"))
             finally:
                 os.rename(away, sd)
-            # a share pack's store: what it may carry, and a refused one with ROM-drawn sprites
-            files = {rel: open(os.path.join(sd, *rel.split("/")), "rb").read()
-                     for rel in ownkind.shared_files(sd, info)}
-            ownkind.check_pack_store(files, name, ib)
-            files["sprites/p_%s.opd" % eid] = local["p_%s.opd" % eid]
-            _refused(lambda: ownkind.check_pack_store(files, name, ib), "must not carry game pictures or ROM pictures")
-            files.pop("sprites/p_%s.opd" % eid)
-            files["portrait.dds"] = local_portrait
-            _refused(lambda: ownkind.check_pack_store(files, name, ib), "must not carry")
-            out.append("share pack store: own.json + XEX taken, ROM sprites or drawn portrait refused")
             # stage on a PC without the ROM: refused before anything is packed
             hold = os.path.join(tmp, "loader_data.away")
             os.rename(os.path.join(tmp, "loader_data"), hold)
@@ -392,13 +391,14 @@ def t_rompackage():
                 _refused(lambda: build_package.build(project, install=False, out_dir=os.path.join(tmp, "pk2")),
                          "needs your %s" % LABEL)
             finally:
+                shutil.rmtree(os.path.join(tmp, "loader_data"), ignore_errors=True)
                 os.rename(hold, os.path.join(tmp, "loader_data"))
             out.append("stage without the ROM refused")
     finally:
         enemylib.LIB, enemylib.ASSETS = old_lib, old_assets
         shutil.rmtree(os.path.join(store, name), ignore_errors=True)
         shutil.rmtree(os.path.join(store, name) + ".away", ignore_errors=True)
-        for prof in ("dojutsu", "wrexxial", "xex"):
+        for prof in ("dojutsu", "harmonyrecomp", "xex"):
             shutil.rmtree(os.path.join(library.ROOT, "work", "enemy_modules", prof, name), ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
         if os.path.exists(real_wav):

@@ -16,7 +16,7 @@ Inputs:
     each P_ARSH sprite its frame count, frame 61's palette and the pivots of frames 61+ (the spell art frames are
     appended after them, so every frame number in the file depends on them), and the Axe Knight frames' hitboxes.
     hod_read (a callable rel -> bytes over the game's data/ folder, hodlib.sotn_sprites.folder_reader) reads them
-    from the player's files; without it the TU2 numbers (Wrexxial v0.6.0, the files Dana's package was made from)
+    from the player's files; without it the TU2 numbers (HarmonyRecomp v0.6.0, the files Dana's package was made from)
     below are used. The art frame numbers are those hodlib/sotn_sprites.shield_spells() gives the P_ARSH outputs of
     the same inputs, so the .dat must be built from the same HoD files as the sprites the Mod Loader serves.
 
@@ -76,7 +76,7 @@ SHIELD_ROD_ROW = 0x04
 SHIELD_ROWS = (0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0xA7)   # by spell
 COMBO_FIRST, COMBO_END = 0xAA, 0xD9
 
-# HoD TU2 (Wrexxial v0.6.0 data, sha256s in sotn_sprites.DANA_INPUT_SHA256): used when no hod_read is given.
+# HoD TU2 (HarmonyRecomp v0.6.0 data, sha256s in sotn_sprites.DANA_INPUT_SHA256): used when no hod_read is given.
 TU2 = {
     # by spell: (item id, Alucard sprite id ar/P_ARSH%02X)
     "shields": ((0x9A, 0x01), (0x98, 0x02), (0x97, 0x03), (0x94, 0x04), (0x90, 0x05), (0x95, 0x06), (0x91, 0x07),
@@ -149,23 +149,21 @@ def settings_text(rod_item, rod_weapon, **values):
 # ------------------------------------------------------------------------------------------------ the disc side
 
 def spell_rows(dra):
-    """[(mp, power, element)] by spell: each shield's Shield Rod spell row in DRA.BIN's equipment table, matched by
-    combo bits as the game (and Dana's sotn_disc.shield_spells) does."""
+    """[(mp, power, element)] by spell, from DRA.BIN's equipment table. A row holds two sets of combo bits, +0x20 for
+    the item as the first of the pair (here the rod) and +0x1C as the second (the shield). A bit both have is their
+    combo, and the hidden rows from COMBO_FIRST on carry it at +0x1C too; the first such row is the spell."""
     _need(len(dra) >= EQUIP_AT + EQUIP_COUNT * EQUIP_SIZE, "DRA.BIN is too short")
-
-    def row(i):
-        e = dra[EQUIP_AT + i * EQUIP_SIZE:EQUIP_AT + (i + 1) * EQUIP_SIZE]
-        attack, element = struct.unpack_from("<h", e, 8)[0], struct.unpack_from("<H", e, 12)[0]
-        sub, main = struct.unpack_from("<II", e, 0x1C)
-        return attack, element, sub, main, struct.unpack_from("<H", e, 0x24)[0]
-    rod_main = row(SHIELD_ROD_ROW)[3]
+    at = [EQUIP_AT + i * EQUIP_SIZE for i in range(EQUIP_COUNT)]
+    second_bits = [struct.unpack_from("<I", dra, o + 0x1C)[0] for o in at]
+    rod_bits = struct.unpack_from("<I", dra, at[SHIELD_ROD_ROW] + 0x20)[0]
     out = []
-    for sid in SHIELD_ROWS:
-        bits = row(sid)[2] & rod_main
-        hit = [row(i) for i in range(COMBO_FIRST, COMBO_END) if row(i)[2] & bits]
-        _need(bits and hit, "no Shield Rod spell row for equipment row %#x" % sid)
-        attack, element, _, _, mp = hit[0]
-        out.append((mp, attack, element))
+    for shield in SHIELD_ROWS:
+        combo = rod_bits & second_bits[shield]
+        spell = next((o for o, bits in zip(at[COMBO_FIRST:COMBO_END], second_bits[COMBO_FIRST:COMBO_END])
+                      if bits & combo), None)
+        _need(spell is not None, "no Shield Rod spell row for equipment row %#x" % shield)
+        power, element, mp = struct.unpack_from("<h2xH22xH", dra, spell + 8)      # (+8, +0xC, +0x24)
+        out.append((mp, power, element))
     return out
 
 

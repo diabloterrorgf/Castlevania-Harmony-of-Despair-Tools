@@ -70,6 +70,8 @@ Kinds (one run makes every output of the kind; an overlay or a feature's data fi
                          or files of the mod's package ("package:data/..."). Its inputs, capability (the ROM's:
                          ooe-convert / dos-convert / por-convert / cotm-convert), fallback and carried files come from its params (rom_of,
                          capability, carried); the static KINDS entry has none of them.
+  rom-picture            {rom, file, crop, clear, size}   one picture of the player's PC-98 disk as portrait.png
+                         (hodlib/rompicture.py, ROM_ART_RECIPES.md 23), for a format 2 character's menu_art
   rom-sound              {rom, sounds, banks, rate, channels, trim, fade}   the generic ROM sound kind
                          (hodlib/romsound.py, ROM_ART_RECIPES.md 7): XACT banks (VX_... .xsb/.xwb, an optional VXJ_
                          twin) with named cues, made from m4a songs of the player's Circle of the Moon ROM or SDAT
@@ -83,7 +85,8 @@ folder: hodlib/modpackage.py), never game files. The ROM kinds read the player's
 taken into raw/ as one {offset: 0, size: 8 MB} file (capability "cotm-convert"); the others read only the game's files
 (official DLC 15, Simon (8-bit), as dlc:15/data/...) and the mod's own files ("files": {name: "files/..."}: the art
 of the mod's author it carries, here Dana's).
-  cotm-nathan-art        {"files": {"graves_down_spike.png", "graves_diagonal_spike.png": files/...}[, "weapon": "game"]}
+  cotm-nathan-art        {"files": {"graves_down_spike.png", "graves_diagonal_spike.png": files/...}[, "weapon": "game"]}, or
+                         {"kicks": "rom"}: the two dive kicks cut from the ROM's own frames (cotm_nathan.dive_kick_poses).
                          Nathan's body,
                          DSS art and invisible weapon sprites (cotm_nathan.body_sprite + cotm_dss_art.build, one run)
                          from the ROM, Simon's dlc:15 sprites and the base game's opd/skill/uy art: package files
@@ -102,13 +105,17 @@ of the mod's author it carries, here Dana's).
                          the portrait, Simon's dlc:15/data/menu/*09.dds and the base game's ui_face00-02, 05, 06.dds:
                          package files data/menu/chara_SEL11, ui_chara11, ui_face11, g_face11.dds. Capability "packages".
                          Optional "seat": 12-15 (a character's seat): the names take NN = seat - 1, the pixels are the same.
-                         Runs character-menu-art with Simon's reference and seat 12 by default
+                         Runs character-menu-art with Simon's reference and seat 12 by default. It cuts every
+                         portrait where Nathan's face is in his: for another picture use character-menu-art
   character-menu-art     {"files": {"portrait.png": files/...}, "reference": "dlc:NN", "slot": n, "seat": 12-15,
-                         optional "crops"}   any character's menu textures from a portrait (nathan_menu_art.build), laid
+                         "crops": {"select", "panel", "face": box}}   any character's menu textures from a portrait (nathan_menu_art.build), laid
                          out like the reference character's (official DLC NN's data/menu/*<slot>.dds; base game:
                          "base"): package files data/menu/chara_SEL, ui_chara, ui_face, g_face<seat - 1>.dds. The
+                         HUD's face is the box "face", or a picture of its own: "files" names "hud.png" too, and
+                         crops has no "face". The
                          face-panel frame is the recorded one for Simon's (dlc:15, slot 9), else Dana's rule over the
-                         reference's panel and the base game's five. Capability "packages". (Audit A4)
+                         reference's panel and the base game's five. Without the reference's DLC: Simon's layout from
+                         the base game's files (nathan_menu_art.base_layout). Capability "packages". (Audit A4)
   cotm-worm-art, cotm-cerberus-art, cotm-bomber-art   {}   the CotM enemies mod's (cotm-enemies, CATACOMBS_PORT.md
                          §5) art of one enemy each, from the ROM and the template sprites of official DLC 04 (8-bit Bat)
                          or 02 (Legion): package files data/enemy/<module>/ (the sprites its shot, soul and spell modules
@@ -120,7 +127,9 @@ of the mod's author it carries, here Dana's).
   module-clone           {template, name, slot, strings, set, what, art}: one clone of a DLC module (moduleclone.clone_spec, any
                          mod): an enemy template's in the enemy kit (<name>/module/<name>.dll), a shot template's in
                          the package (dll/shot/<name>.dll); "art": "template" also copies the template's sheets from
-                         the player's DLC into the kit (<name>/sprites/<name>/; moduleclone.TEMPLATE_ART)
+                         the player's DLC into the kit (<name>/sprites/<name>/; moduleclone.TEMPLATE_ART). Without a
+                         slot (OpenHoD) the name is the mod's own and names the kit's folder only: the files have the
+                         module's name on this PC, which the run's params get first (moduleclone.local_params)
                          (their host libraries are built on this PC beside the installed package: hodlib/cotmkit.py)
   card-icon-art          {"files": {"card_slot_icon_source.png": files/...}}   the Enchanted row's card icon
                          (card_icon_art.card_icon_from): the game's data/opd/menu/p_ui_equip0.opd and f_ui_equip1a.csr,
@@ -151,10 +160,17 @@ of the mod's author it carries, here Dana's).
                          another base character's body art for a host character (hodlib/hostparts.py,
                          docs/research/charhost/CHARACTER_PARTS_DESIGN.md §3): its body .opd and the pages and palette
                          it names, byte for byte from the player's game, in data/opd/player/hostbody/ (the host package
-                         takes them at its placeholder names). Capability "packages"
+                         takes them at its placeholder names). Optional "files" (own animations, hodlib/moveart.py) and
+                         "costumes" ({"0"-"7": {"1"-"15": "rrggbb"}}: own colours in the palette's costume rows 0-7, in
+                         a copy of the palette under a name of its own). Capability "packages"
   host-voice-bank        {"from": <voiced character>, "host": <frame template>, "seat": 12-15}   its VX_/VXJ_ banks with
                          the cues renamed to the frame's seat cue names and the banks to VX_CH<seat> (hostparts, §4):
-                         data/sound/VX_CH.xsb/.xwb, VXJ_CH.xsb/.xwb. Capability "packages"
+                         data/sound/VX_CH.xsb/.xwb, VXJ_CH.xsb/.xwb. Optional "lines" ({"ATK1": source or null}: single
+                         lines from another character or an own recording) and "files" ({"<name>.wav": "files/..."},
+                         the recordings). Capability "packages"
+  host-voice-lines       {"name": "K" + 8 hex digits, "cues": {"<NAME>": source}, "files" (recordings)}   a sound bank
+                         of the character's own for its script and its select voice: cues VX_<name>_<NAME> (VXJ_ twin),
+                         data/sound/VX_<name>.xsb/.xwb, VXJ_<name>.xsb/.xwb. Capability "packages"
 
 Inputs: `disc`, anything with read_file(path) and sha256(path) over the disc files the kind reads (KINDS[kind]["disc"];
 resources.Reader.dump gives one over the mod's raw/ files, never the disc itself), or for a ROM kind (KINDS[kind]["rom"])
@@ -180,10 +196,12 @@ from . import item_icons as _ii
 from . import ooe_glyphs as _og
 from . import romart as _ra
 from . import romsound as _rs
+from . import rompicture as _rp
 from . import romweapon as _rw
 
-VERSION = 2          # (part of every cache key: raise it when a converter's output changes; the code hash below reads
-#                      source files, so a build without them keys by VERSION alone. 2: seat-aware outputs, 499a1fb)
+VERSION = 3          # (part of every cache key: raise it when a converter's output changes; the code hash below reads
+#                      source files, so a build without them keys by VERSION alone. 2: seat-aware outputs, 499a1fb;
+#                      3: packed pages of Harmony of Dissonance and Aria of Sorrow without stripes)
 AR = "data/opd/weapon/ar/"
 ARU = "data/opd/player/aru/"
 SOUND = "data/sound/"
@@ -199,6 +217,7 @@ COTM_ROM = _og.range_key(0, 8 << 20)     # (the whole 8 MB ROM, taken into raw/ 
 DIVE_KICK_FILES = ("graves_down_spike.png", "graves_diagonal_spike.png")
 MENU_PORTRAIT, CARD_DRAWING = "nathan_menu_art.png", "card_slot_icon_source.png"
 MENU_ART = "portrait.png"   # (character-menu-art's carried portrait)
+HUD_ART = "hud.png"          # (its HUD face as a picture of its own, when the mod has one)
 FAMILIARS_ART = "art.json"   # (sotn-familiar-art {"behaviour": true}: the Lua Familiars' frame map, a behaviour data file)
 MENU_REFERENCE_RE = re.compile(r"(dlc:[0-9][0-9]|base)\Z")
 NATHAN_BODY, NATHAN_WEAPON = "data/opd/player/nathan/", "data/opd/weapon/wp/"
@@ -339,12 +358,14 @@ KINDS = {
     # (a host character's body art and voices from another base character, hodlib/hostparts.py: copied, never shipped)
     "host-body-art": {"game": True, "package": ("data/opd/player/hostbody/",)},
     "host-voice-bank": {"game": True, "package": (SOUND,)},
+    "host-voice-lines": {"game": True, "package": (SOUND,)},
     # (the generic ROM art kind: its ROM, inputs, fallback, carried files, capability and package folders are its
     # params', hodlib/romart.py; "package" here only lists it among the kinds a package's make may name)
     "rom-sprite": {"generic": True, "package": ()},
     "rom-sound": {"generic": True, "package": ()},   # (the generic ROM sound kind, hodlib/romsound.py)
     "rom-icon": {"generic": True},   # (the generic ROM icon kind, hodlib/item_icons.py: game files only, no package)
     "rom-weapon": {"generic": True},   # (the generic SotN weapon sprite kind, hodlib/romweapon.py: new game files)
+    "rom-picture": {"generic": True},   # (one picture of a PC-98 disk as a .png, hodlib/rompicture.py: a portrait for "menu_art")
 }
 # (a kind's capability; rom-sprite's is its ROM's, capability(kind, params), so it is not in this table)
 CAPABILITY = {k: ("ooe-convert" if v["rom"]["game_code"] == _og.OOE_GAME_CODE else "cotm-convert") if "rom" in v else
@@ -366,8 +387,8 @@ def _generic(kind, p):
 
 def _gen(kind):
     """The module of a generic kind (romart for rom-sprite, romsound for rom-sound, item_icons for rom-icon, romweapon
-    for rom-weapon)."""
-    return {"rom-sound": _rs, "rom-icon": _ii, "rom-weapon": _rw}.get(kind, _ra)
+    for rom-weapon, rompicture for rom-picture)."""
+    return {"rom-sound": _rs, "rom-icon": _ii, "rom-weapon": _rw, "rom-picture": _rp}.get(kind, _ra)
 
 
 def rom_of(kind, p=None):
@@ -417,7 +438,7 @@ def carried(kind, p):
     rom-sprite: the pages its fallback reads, by their own names)."""
     if KINDS[kind].get("generic"):
         return _gen(kind).carried(_generic(kind, p))
-    if kind == "host-body-art":   # (its own animations' spec and PNGs, when the character has any: hodlib/moveart.py)
+    if kind in HOST_FILES:   # (own animations' spec and PNGs, own recordings, when the character has any)
         return dict(p.get("files") or {})
     return dict(p.get("files", {})) if KINDS[kind].get("carried") else {}
 
@@ -485,14 +506,15 @@ CODE_FILES = ("resrecipes.py", "sotn_sprites.py", "sotn_trace.py", "sotn_shieldr
               "cotm_nathan_audio.py", "gba_m4a.py", "xexclone.py", "enemyclone.py", "nathan_menu_art.py", "dds.py",
               "card_icon_art.py", "cotm_gfx.py", "cotm_enemy_art.py", "cotm_cerberus_art.py", "cotm_bomber_art.py",
               "gba_art.py",   # (the GBA releases and readers: romart, item_icons and romsound run on it)
-              "cotm_enemy_audio.py", "moduleclone.py", "gamepaths.py",   # (gamepaths: nathan_menu_art imports it)
+              "cotm_enemy_audio.py", "moduleclone.py", "relocmodule.py", "gamepaths.py",   # (gamepaths: nathan_menu_art imports it)
               "item_icons.py", "romart.py", "rom_art/refectio.json", "rom_art/arma_custos.json", "rom_art/cotm_worm.json",
               "romsound.py", "pc98.py", "dxlib.py", "pcgames.py", "fsb5vorbis.py", "fsb5/vorbis_headers.bin", "cavestory_lamulana.py", "j2me.py", "inti.py", "nes_gfx.py", "nes_sound.py", "nes_cpu.py", "rom_art/nathan_bank.json", "rom_art/cotm_voices.json", "xact.py",
               "rom_art/shield_rod_bank.json", "rom_art/familiar_bank.json", "rom_art/sotn_card_icon.json",
-              "romweapon.py", "rom_art/shield_rod_sprite.json", "debug_font_art.py",
+              "romweapon.py", "rompicture.py", "rom_art/nathan_kicks.json", "rom_art/shield_rod_sprite.json", "debug_font_art.py",
               "debug_font_bold.py")
 CODE_FILES += ("hostparts.py", "moveart.py", "scratch/artpack.py", "scratch/opdfile.py", "scratch/csrcol.py")
 #              (host-body-art, host-voice-bank; moveart and the scratch packer: host-body-art's own animations)
+CODE_FILES += ("nds_sseq.py",)   # (rom-sound sdat-seq: romsound plays a DS game's short sequences with it)
 CODE_FILES += ("../import_music.py",)   # (its built-in MIDI synthesizer renders rom-sound j2me-midi: hodlib/j2me.py)
 # (the old kinds that run rom-sprite, or rom-sound, with canned params: kind -> its file in rom_art/)
 CANNED = {"ooe-refectio-art": "refectio.json", "ooe-arma-custos-art": "arma_custos.json",
@@ -578,8 +600,24 @@ def code_hash():
     return _CODE_HASH
 
 
+STOP = None   # (the phone's app: a function that says whether the player pressed Stop; asked at each file a run reads)
+
+
+class Stopped(BaseException):
+    """The player stopped the run. No Exception: a mod whose files were not made is no mod that can't be made."""
+
+
+def stopped():
+    if STOP and STOP():
+        raise Stopped()
+
+
 class RecipeError(ValueError):
     """A resource recipe whose parameters are not valid, or whose inputs are not what it can convert."""
+
+
+class MissingFile(RecipeError):
+    """A file of the game that a kind reads is not there (made())."""
 
 
 def _whole(v, lo, hi):
@@ -663,39 +701,51 @@ def parse(kind, p):
             raise RecipeError("rom-icon: %s" % e) from None
         except (TypeError, KeyError, AttributeError, OverflowError) as e:
             raise RecipeError("rom-icon: a value of the wrong type in the params (%s)" % e) from None
+    if kind == "rom-picture":   # (hodlib/rompicture.py checks its params)
+        try:
+            return _rp.parse(p)
+        except _rp.RomPictureError as e:
+            raise RecipeError("rom-picture: %s" % e) from None
     if kind == "module-clone":   # (a DLC module's clone: moduleclone.clone_spec checks it; slot "0x..." or a number)
         from . import moduleclone
         try:
+            if moduleclone.LOCAL in p:
+                raise moduleclone.ModuleCloneError("module-clone: unknown key %s" % moduleclone.LOCAL)
             slot = moduleclone.clone_spec(p, "module-clone")["slot"]
         except moduleclone.ModuleCloneError as e:
             raise RecipeError(str(e)) from None
-        return dict({k: p[k] for k in ("template", "name", "strings", "set", "what", "art") if k in p}, slot=slot)
+        return dict({k: p[k] for k in ("template", "name", "strings", "set", "what", "art") if k in p},
+                    **({} if slot is None else {"slot": slot}))   # (no slot: made for any address)
     if kind == "character-menu-art":   # (any character's menu textures from a portrait, audit A4)
         fl, ref, slot, seat = p.get("files"), p.get("reference"), p.get("slot"), p.get("seat")
         if not set(p) <= {"files", "reference", "slot", "seat", "crops"} or not isinstance(fl, dict) or \
-                set(fl) != {MENU_ART} or not isinstance(fl[MENU_ART], str) or not CARRIED_RE.match(fl[MENU_ART]) or \
-                any(x in ("", ".", "..") for x in fl[MENU_ART].split("/")) or \
+                not {MENU_ART} <= set(fl) <= {MENU_ART, HUD_ART} or \
+                not all(isinstance(v, str) and CARRIED_RE.match(v) and not any(x in ("", ".", "..") for x in v.split("/"))
+                        for v in fl.values()) or \
                 not isinstance(ref, str) or not MENU_REFERENCE_RE.match(ref) or \
                 (ref != "base" and int(ref[4:]) not in OFFICIAL_PACKAGES) or not _whole(slot, 0, 15) or \
                 not _whole(seat, 12, 15):
             raise RecipeError("character-menu-art: params are {files: {%s: the mod's file, files/...}, reference: "
                               "\"dlc:NN\" (an official DLC package) or \"base\", slot: the reference character's "
-                              "menu number 0 to 15, seat: 12 to 15, crops (optional)}" % MENU_ART)
-        out = {"files": {MENU_ART: fl[MENU_ART]}, "reference": ref, "slot": slot, "seat": seat}
-        if "crops" in p:
-            from . import nathan_menu_art as nm
-            try:
-                nm._check_crops(p["crops"])
-            except (nm.NathanMenuArtError, TypeError, ValueError, AttributeError) as e:
-                raise RecipeError("character-menu-art: crops: %s" % e) from None
-            out["crops"] = {k: list(v) for k, v in p["crops"].items()}
-        return out
+                              "menu number 0 to 15, seat: 12 to 15, crops: {select, panel, face: [left, top, right, "
+                              "bottom] as parts of the portrait}}" % MENU_ART)
+        if "crops" not in p:
+            raise RecipeError("character-menu-art: crops is missing: which parts of the portrait are the HUD's face (\"face\"), "
+                              "the face panel (\"panel\") and the select picture (\"select\"), each [left, top, right, bottom] "
+                              "from 0 to 1")
+        from . import nathan_menu_art as nm
+        try:
+            nm._check_crops(p["crops"], HUD_ART in fl)
+        except (nm.NathanMenuArtError, TypeError, ValueError, AttributeError) as e:
+            raise RecipeError("character-menu-art: crops: %s" % e) from None
+        return {"files": dict(fl), "reference": ref, "slot": slot, "seat": seat,
+                "crops": {k: list(v) for k, v in p["crops"].items()}}
     if kind == "host-weapon-art":   # (the character host template whose weapon art the package copies)
         if set(p) != {"host"} or not _host_art(p["host"]):
             raise RecipeError("host-weapon-art: params are {host: a character host template whose equipment weapon "
                               "lists its art}")
         return {"host": p["host"]}
-    if kind in ("host-body-art", "host-voice-bank"):   # (hodlib/hostparts.py)
+    if kind in HOST_FILES:   # (hodlib/hostparts.py)
         return _host_parts_params(kind, p)
     seat = None
     if kind == "nathan-menu-art" and "seat" in p:   # (the character's seat 12-15: names the textures, NN = seat - 1)
@@ -709,6 +759,10 @@ def parse(kind, p):
         if weapon != "game":
             raise RecipeError("cotm-nathan-art: weapon is \"game\" (the weapon sprite files as game files) or left out")
         p = {k: v for k, v in p.items() if k != "weapon"}
+    if kind == "cotm-nathan-art" and "kicks" in p:   # (the two dive kicks cut from the ROM: no file of the mod's)
+        if p != {"kicks": "rom"}:
+            raise RecipeError("cotm-nathan-art: kicks is \"rom\", without files")
+        return {"kicks": "rom", **({"weapon": weapon} if weapon is not None else {})}
     roles = KINDS[kind].get("carried")
     if roles:   # (the mod's own files the converter reads: each named once, by the name the converter knows)
         fl = p.get("files")
@@ -822,12 +876,13 @@ def output(kind, p, name):
             return ("package", "dll/shot/" + name)
     elif kind == "module-clone":
         from . import moduleclone
-        if name == p["name"] + ".dll":
+        module = moduleclone.module_name(p)   # (without a slot: this PC's name; the kit's folder keeps the mod's own)
+        if module is not None and name == module + ".dll":
             if moduleclone.template_kind(p["template"]) == "enemy":
                 return ("kit", "%s/module/%s" % (p["name"], name))
             return ("package", "dll/shot/" + name)
-        if name in {n for _src, n in moduleclone.art_files(p)}:   # (art: the template's sheets, kit sprites)
-            return ("kit", "%s/sprites/%s/%s" % (p["name"], p["name"], name))
+        if module is not None and name in {n for _src, n in moduleclone.art_files(p)}:   # (art: the template's sheets, kit sprites)
+            return ("kit", "%s/sprites/%s/%s" % (p["name"], module, name))
     elif kind == "host-weapon-art":
         if name in {n for _path, n, _sha in _host_art(p["host"])}:
             return ("package", HOST_WEAPON + name)
@@ -838,6 +893,10 @@ def output(kind, p, name):
     elif kind == "host-voice-bank":
         from . import hostparts as hp
         if name in hp.VOICE_OUTPUTS:
+            return ("package", SOUND + name)
+    elif kind == "host-voice-lines":
+        from . import hostparts as hp
+        if name in hp.voice_lines_outputs(p):
             return ("package", SOUND + name)
     elif kind in GENERIC_KINDS:
         dst = _gen(kind).outputs(_generic(kind, p)).get(name)
@@ -1032,8 +1091,11 @@ def run(kind, p, disc, read, carried_files=None):
     mine = dict(carried_files or {})
     want = set(_gen(kind).carried(_generic(kind, p))) if kind in GENERIC_KINDS else \
         set(KINDS.get(kind, {}).get("carried", ()))
-    if kind in ("item-icon-art", "host-body-art"):   # (their params' files: drawings; host-body-art's own animations)
+    if kind in ("item-icon-art", "character-menu-art") or kind in HOST_FILES:
+        # (their params' files: drawings, a HUD face, own animations, recordings)
         want = set(p.get("files") or ())
+    if kind == "cotm-nathan-art" and p.get("kicks"):
+        want = set()
     if set(mine) != want:
         raise RecipeError("%s: the mod's own files it reads are %s" % (kind, ", ".join(sorted(want)) or "none"))
     try:
@@ -1045,12 +1107,16 @@ def run(kind, p, disc, read, carried_files=None):
             return _ii.run(p, disc, read, mine)
         if kind == "rom-weapon":
             return _rw.run(p, disc, read, mine)
+        if kind == "rom-picture":
+            return _rp.run(p, disc, read, mine)
         if kind == "cotm-nathan-art":
             from . import cotm_dss_art as da
             from . import cotm_nathan as cn
             from . import cotm_trace as ct
             from . import nathan_dss_data as nd
             lib = cn.Library(disc.read_file(COTM_ROM))
+            if p.get("kicks"):
+                mine = cn.dive_kick_poses(lib)
 
             def simon(rel):   # (cotm_nathan reads Simon's package data/ folder by paths under it)
                 return read(SIMON_DATA + rel)
@@ -1077,22 +1143,25 @@ def run(kind, p, disc, read, carried_files=None):
             return _menu_art(kind, p, read, mine[MENU_PORTRAIT],
                              {"reference": SIMON_DATA[:6], "slot": 9, "seat": p.get("seat", 12)})
         if kind == "character-menu-art":
-            return _menu_art(kind, p, read, mine[MENU_ART], p)
+            return _menu_art(kind, p, read, mine.get(MENU_ART), p, mine.get(HUD_ART))
         if kind in COTM_ART or kind in ("cotm-voice-banks", "cotm-enemy-modules", "cotm-kit-modules"):
             return _cotm_enemies(kind, p, disc, read)
         if kind == "host-weapon-art":
             return _host_weapon_art(p, read)
-        if kind in ("host-body-art", "host-voice-bank"):
+        if kind in HOST_FILES:
             from . import hostparts as hp
             try:
-                return hp.body_art(p, read, mine) if kind == "host-body-art" else hp.voice_banks(p, read)
+                return {"host-body-art": hp.body_art, "host-voice-bank": hp.voice_banks,
+                        "host-voice-lines": hp.voice_lines_bank}[kind](p, read, mine)
             except hp.HostPartsError as e:
                 raise RecipeError("%s: %s" % (kind, e)) from None
         if kind == "module-clone":
             from . import moduleclone
-            spec = moduleclone.clone_spec(p, kind)
-            made = moduleclone.clone_module(p["name"], read(moduleclone.template_source(p["template"])), spec=spec)
-            out = {p["name"] + ".dll": made[0]}
+            spec, module = moduleclone.clone_spec(p, kind), moduleclone.module_name(p)
+            if module is None:
+                raise RecipeError("module-clone %s: its module has no file name on this PC yet" % p["name"])
+            made = moduleclone.clone_module(module, read(moduleclone.template_source(p["template"])), spec=spec)
+            out = {module + ".dll": made[0]}
             for src, n in moduleclone.art_files(p):   # (art "template": the player's own DLC sheets, byte for byte)
                 raw = read(src)
                 if raw is None:
@@ -1150,7 +1219,8 @@ def run(kind, p, disc, read, carried_files=None):
             from . import sotn_shieldrod as sr
             from . import sotn_sprites as ss
             from . import sotn_trace
-            traces = ss.Traces.from_dicts(*sotn_trace.all_traces(disc))   # (once: the sprites and the data share it)
+            ss.unconverted_shields(read)
+            traces = ss.Traces.from_dicts(*sotn_trace.all_traces(disc, progress=lambda _what: stopped()))   # (once: the sprites and the data share it)
             out, frame_map = ss.shield_spells(disc, read, traces)
             dat, _report = sr.shield_rod_data(disc, read, traces)
             _agree(out, frame_map, dat)
@@ -1187,14 +1257,24 @@ def run(kind, p, disc, read, carried_files=None):
     raise RecipeError("resource recipe kind is one of %s" % ", ".join(KINDS))
 
 
-def _menu_art(kind, p, read, portrait, spec):
+def _menu_art(kind, p, read, portrait, spec, hud=None):
     """character-menu-art (nathan_menu_art.build): the reference character's four menu textures, the base game's
-    five face panels, the recorded frame for Simon's panel (dlc:15 slot 9) and Dana's rule over these panels else."""
+    five face panels, the recorded frame for Simon's panel (dlc:15 slot 9) and Dana's rule over these panels else. When the
+    reference character is a DLC's that isn't in the game: Simon's layout from the base game's files (nm.base_layout), so
+    no portrait needs a DLC."""
     from . import nathan_menu_art as nm
     folder = "menu/" if spec["reference"] == "base" else spec["reference"] + "/data/menu/"
     reference = {}
     for n in nm.NAMES:
-        b = read(folder + "%s%02d.dds" % (n, spec["slot"]))
+        try:
+            b = read(folder + "%s%02d.dds" % (n, spec["slot"]))
+        except MissingFile:
+            if (spec["reference"], spec["slot"]) not in nm.DLC_LAYOUTS:
+                raise
+            b = None
+        if b is None and (spec["reference"], spec["slot"]) in nm.DLC_LAYOUTS:
+            reference = None
+            break
         if b is None:
             raise RecipeError("%s: %s%s%02d.dds is not in the game (the reference character's menu textures)" % (
                 kind, folder, n, spec["slot"]))
@@ -1202,10 +1282,17 @@ def _menu_art(kind, p, read, portrait, spec):
     base = {s: read("menu/ui_face%02d.dds" % s) for s in nm.BASE_SLOTS}
     if any(b is None for b in base.values()):
         raise RecipeError("%s: the base game's face panels ui_face00-02, 05, 06.dds are not all there" % kind)
-    frame = "recorded" if (spec["reference"], spec["slot"]) == (SIMON_DATA[:6], nm.REFERENCE_SLOT) else "shared"
-    crops = {k: tuple(v) for k, v in spec["crops"].items()} if "crops" in spec else None
-    files, _report = nm.build(portrait, reference, base, crops=crops, seat=spec["seat"], reference_slot=spec["slot"],
-                              frame=frame)
+    slot, stand_in = spec["slot"], reference is None
+    if stand_in:
+        textures = {n: read("menu/%s%02d.dds" % (n, s)) for n, s in nm.LAYOUT_SLOTS.items()}
+        if any(b is None for b in textures.values()):
+            raise RecipeError("%s: the base game's menu textures %s are not all there" % (
+                kind, ", ".join("%s%02d.dds" % x for x in nm.LAYOUT_SLOTS.items())))
+        reference, slot = nm.base_layout(textures), nm.REFERENCE_SLOT
+    frame = "stored" if stand_in else "recorded" if (spec["reference"], spec["slot"]) == (SIMON_DATA[:6], nm.REFERENCE_SLOT) else "shared"
+    crops = {k: tuple(v) for k, v in spec["crops"].items()} if "crops" in spec else None   # (None: nathan-menu-art)
+    files, _report = nm.build(portrait, reference, base, crops=crops, seat=spec["seat"], reference_slot=slot,
+                              frame=frame, **({} if hud is None else {"hud": hud}))
     return _flat(kind, p, files)
 
 
@@ -1224,12 +1311,55 @@ HOST_CHARACTERS = ("simon", "soma", "maria", "charlotte", "shanoa", "julius", "j
                    "fuma", "axearmor")   # (the 12 base characters, by their host template's name)
 
 
-def _host_parts_params(kind, p):
-    """host-body-art / host-voice-bank params checked (hodlib/hostparts.py)."""
+HOST_PARTS = {"host-body-art": "a body", "host-voice-bank": "a voice", "host-voice-lines": "voice lines", "host-weapon-art": "a weapon sprite"}
+
+
+def host_parts_of(kind, p):
+    """The game's characters (host template names) whose own files a HOST_PARTS recipe copies, sorted: each one's DLC is needed.
+    Not theirs: every character's select voice (SELECT) and some DLC characters' weapon sprites are the base game's."""
+    if kind not in HOST_PARTS or not isinstance(p, dict):
+        return []
+    lines = [s for k in ("lines", "cues") for s in (p[k].values() if isinstance(p.get(k), dict) else ())]
+    names = [p.get("from")] + [s.get("from") for s in lines if isinstance(s, dict) and s.get("line") != "SELECT"]
+    if kind == "host-weapon-art" and any(path.startswith("dlc:") for path, _name, _sha in _host_art(p.get("host"))):
+        names = [p["host"]]
+    return sorted({n for n in names if n in HOST_CHARACTERS})
+
+
+HOST_FILES = ("host-body-art", "host-voice-bank", "host-voice-lines")   # (hodlib/hostparts.py; optional carried files)
+
+
+def _voice_files(kind, p, lines):
+    """A voice kind's "files" checked: {"<name>.wav": the mod's file} of exactly the recordings its lines use."""
     from . import hostparts as hp
+    own, fl = hp.own_names(lines), p.get("files", {})
+    if not isinstance(fl, dict) or sorted(fl) != [n + ".wav" for n in own] or len(own) > hp.OWN_MAX or \
+            ("files" in p and not fl) or not all(
+                isinstance(v, str) and CARRIED_RE.match(v) and not any(x in ("", ".", "..") for x in v.split("/"))
+                for v in fl.values()):
+        raise RecipeError("%s: files is {\"<recording>.wav\": files/...} for the own recordings its lines use (%s)" % (
+            kind, ", ".join(own) or "none: leave it out"))
+    return {"files": dict(fl)} if fl else {}
+
+
+def _host_parts_params(kind, p):
+    """host-body-art / host-voice-bank / host-voice-lines params checked (hodlib/hostparts.py)."""
+    from . import hostparts as hp
+    if kind == "host-voice-lines":
+        if not isinstance(p, dict) or set(p) - {"files"} != {"name", "cues"} or not isinstance(p["name"], str) or \
+                not hp.BANK_RE.match(p["name"]) or not p["cues"]:
+            raise RecipeError("host-voice-lines: params are {name: K and 8 hex digits (0-9 A-F), cues: {NAME: source}, "
+                              "files}")
+        try:
+            cues = hp.check_lines(p["cues"], "cues", silence=False)
+        except hp.HostPartsError as e:
+            raise RecipeError("host-voice-lines: %s" % e) from None
+        return dict({"name": p["name"], "cues": cues}, **_voice_files(kind, p, cues))
     keys = {"from", "host", "sha256"} if kind == "host-body-art" else {"from", "host", "seat"}
-    if kind == "host-body-art" and isinstance(p, dict) and "files" in p:
-        keys = keys | {"files"}
+    if kind == "host-body-art" and isinstance(p, dict):
+        keys = keys | ({"files", "costumes", "mist"} & set(p))
+    if kind == "host-voice-bank" and isinstance(p, dict):
+        keys = keys | ({"lines", "files"} & set(p))
     if not isinstance(p, dict) or set(p) != keys or p.get("from") not in HOST_CHARACTERS or \
             p.get("host") not in HOST_CHARACTERS:
         raise RecipeError("%s: params are {%s}: from and host each one of %s" % (
@@ -1248,6 +1378,18 @@ def _host_parts_params(kind, p):
                 raise RecipeError("host-body-art: files is {%s: files/..., <animation name>.png: files/..., ...}" %
                                   moveart.SPEC)
             out["files"] = dict(fl)
+        if "costumes" in p:   # (own costume colours: the palette's rows 0-7)
+            try:
+                cs = hp.check_costumes(p["costumes"])
+            except hp.HostPartsError as e:
+                raise RecipeError("host-body-art: %s" % e) from None
+            if cs is None:
+                raise RecipeError("host-body-art: costumes names no colour (leave it out)")
+            out["costumes"] = cs
+        if "mist" in p:   # (Alucard's fog in another character's body)
+            if p["mist"] is not True or p["from"] == "alucard":
+                raise RecipeError("host-body-art: mist is true, for a body that isn't Alucard's (leave it out)")
+            out["mist"] = True
         return out
     if not _whole(p["seat"], 12, 15):
         raise RecipeError("host-voice-bank: seat is a character seat, 12 to 15")
@@ -1258,7 +1400,17 @@ def _host_parts_params(kind, p):
             raise RecipeError("host-voice-bank: the %s frame plays no voices" % p["host"])
     except hp.HostPartsError as e:
         raise RecipeError("host-voice-bank: %s" % e) from None
-    return {"from": p["from"], "host": p["host"], "seat": p["seat"]}
+    out = {"from": p["from"], "host": p["host"], "seat": p["seat"]}
+    lines = {}
+    if "lines" in p:
+        try:
+            lines = hp.check_lines(p["lines"])
+        except hp.HostPartsError as e:
+            raise RecipeError("host-voice-bank: %s" % e) from None
+        if not lines:
+            raise RecipeError("host-voice-bank: lines names no line (leave it out)")
+        out["lines"] = lines
+    return dict(out, **_voice_files(kind, p, lines))
 
 
 def _host_weapon_art(p, read):
@@ -1447,12 +1599,13 @@ def made(kind, p, disc, read, cache_dir=None, files=None):
             rec = {}
 
             def hod_read(rel):   # (the converters read paths under data/, or an official DLC's file, dlc:NN/data/...)
+                stopped()
                 rel = rel.replace("\\", "/").lower()
                 path = rel if re.match(r"dlc:\d\d/(data|dll)/", rel) else "data/" + rel
                 b = read(path)
                 rec[path] = None if b is None else _sha(b)
                 if b is None:
-                    raise RecipeError("the game's %s is missing" % path)
+                    raise MissingFile("the game's %s is missing" % path)
                 return b
             outputs = run(kind, p, disc, hod_read, mine) if mine else run(kind, p, disc, hod_read)
             hit = (rec, outputs)
@@ -1551,6 +1704,7 @@ class ResourceFiles:
         return self.names[key]
 
     def read_file(self, key):
+        stopped()
         return self.reader.read(self._name(key))
 
     def program_shas(self):

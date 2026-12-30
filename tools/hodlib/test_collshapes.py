@@ -16,6 +16,10 @@ TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import build_package, chapterpack, hodmod, sharepack, version  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
+from hodlib import gamelinks  # noqa: E402
+
+gamelinks.carry_all()   # (nothing linked: the pack's format then says what this test is about; links: test_gamelinks.py)
 from modloader import hodmods  # noqa: E402
 import make_hodmods  # noqa: E402
 
@@ -116,42 +120,39 @@ try:
     # the built-in game mod
     mod = os.path.join(TOOLS, "modloader", "mods", "collision-shapes.hodmod")
     pm = hodmod.Patch(mod)
-    # (version 8 since KINDS_IN_MOD / JUMP_BOOTS_IN_MOD: the blocks and mirror tags as engine kinds, the boots; the
-    # features version 5/6 is checked below from collision_shapes_manifest(kinds_markup=False))
+    # (format 2 since version 13, OPENHOD_FORMAT2_STAGE_KEYS.md section 6: the blocks and mirror tags in "levels", which
+    # the shim gives the start as engine kinds; the boots as format 2 items. Only OpenHoD runs it: the format 1 builds,
+    # version 5/6 (features) and 12 (engine kinds), are checked below from collision_shapes_manifest_format1)
     from hodlib import kinds
     bh = pm.m.get("behaviour") or {}
-    ok("collision-shapes.hodmod parses: version 11, engine kinds and the boots, no writes",
-       pm.m["version"] == 11 and {f["id"] for f in pm.m["features"]} == {"behaviour", "kinds"}
-       and not {"collision-shapes", "hidden-warp"} & set(pm.m["needs"])
-       and pm.m["groups"] == [] and pm.m["title"] == "Enhanced Level Editor Features"
-       and len(pm.m["item_slots"]) == 2 and "kinds" in bh
+    ok("collision-shapes.hodmod parses: version 14, format 2, engine kinds and the boots, no writes",
+       pm.m["version"] == 14 and pm.m.get("mod2") and {f["id"] for f in pm.m["features"]} == {"behaviour", "kinds"}
+       and not pm.m["needs"] and pm.m["groups"] == [] and pm.m["title"] == "Enhanced Level Editor Features"
+       and len(pm.m["mod2"].items) == 2 and "kinds" in bh
        and len(bh["kinds"].get("collision_shapes") or []) == len(kinds.ELEF_SHAPES)
        and len(bh["kinds"].get("gimmick_tags") or []) == len(kinds.ELEF_TAGS),
        (pm.m["version"], pm.m["features"], pm.m["needs"], sorted(bh)))
-    gd = hodmod._wrexxial_game_data(os.path.join(ROOT, r"recomps\wrexxial\game\harmonyrecomp.exe"))
-    exe = os.path.join(ROOT, r"recomps\wrexxial\game\harmonyrecomp.exe")
+    gd = gamefiles.ASSETS
+    exe = gamefiles.OLD_EXE   # (what the tools say about the stock build)
     if os.path.exists(exe):
         res = hodmod.check(pm, exe, gd, None, set(hodmod.CAPABILITIES))
-        ok("Wrexxial v0.6.0: compatible, plan names engine kinds", res["status"] in ("compatible", "potential") and "kinds" in (res["plan"].get("features") or []),
-           (res["status"], res.get("reason"), res.get("plan") and res["plan"].get("features")))
-        res = hodmod.check(pm, exe, gd, None, set(hodmod.CAPABILITIES) - {"behaviour"})
-        ok("not allowed (a user's mod without behaviour): incompatible", res["status"] == "incompatible")
-    w51 = os.path.join(ROOT, r"recomps\wrexxial\backup_v0.5.1_bin\harmonyrecomp.exe")
+        ok("HarmonyRecomp v0.6.0: incompatible (format 2: OpenHoD only, decision Q1)", res["status"] == "incompatible" and
+           "OpenHoD" in (res.get("reason") or ""), (res["status"], res.get("reason")))
+    w51 = os.path.join(gamefiles.HOME, "stock_v051", "harmonyrecomp.exe")
     if os.path.exists(w51):
         res = hodmod.check(pm, w51, gd, None, set(hodmod.CAPABILITIES))
-        ok("Wrexxial v0.5.1: incompatible (the proxy runs it on v0.6.0 only)", res["status"] == "incompatible" and "v0.6.0" in res["reason"], res.get("reason"))
-    # Play's own check (the editor server): the same builds as the Mod Loader's
+        ok("HarmonyRecomp v0.5.1: incompatible", res["status"] == "incompatible", res.get("reason"))
+    # Play's own check (the editor server): the same as the Mod Loader's
     sys.path.insert(0, os.path.join(TOOLS, "editor"))
     import server  # noqa: E402
     if os.path.exists(exe):
-        ok("Play: v0.6.0 runs the blocks", server.collision_build_problem(exe) == "", server.collision_build_problem(exe))
-    if os.path.exists(w51):
-        ok("Play: v0.5.1 can't (Play refuses a level with blocks there)", "v0.6.0" in server.collision_build_problem(w51))
+        ok("Play: the older PC build can't run the blocks any more (format 2: OpenHoD only)", "OpenHoD" in server.collision_build_problem(exe),
+           server.collision_build_problem(exe))
     ok("Play: no game, no blocks", server.collision_build_problem("") != "")
     dj = os.path.join(ROOT, r"runtime\release\HarmonyRecomp-windows-amd64\harmonyrecomp.exe")
     if os.path.exists(dj):
         res = hodmod.check(pm, dj, gd, None, set(hodmod.CAPABILITIES))
-        ok("Dojutsu: incompatible (Wrexxial's builds only)", res["status"] == "incompatible", res.get("reason"))
+        ok("Dojutsu: incompatible (the older PC build only)", res["status"] == "incompatible", res.get("reason"))
     ok("user mods can't have the feature", "collision-shapes" not in hodmods.Mods.allowed(hodmods.Mods, {}, False))
     act = [{"check": {"plan": {"features": ["collision-shapes"]}}}, {"check": {"plan": {}}}]
     ok("the Mod Loader's start sets HOD_COLLSHAPES", hodmods.Mods.features(act) == {"collision-shapes": "HOD_COLLSHAPES"})
@@ -182,10 +183,11 @@ try:
             "build": {"kind": "item-icon-art", "params": make_hodmods.JUMP_BOOTS_ICON_PARAMS,
                       "output": "icon00_item.dds"}, "expect_sha256": "0" * 64, "sha256": "1" * 64}
     jb_files = make_hodmods.jump_boots_files()
-    ok("the default build is engine kinds (version 11)",
-       make_hodmods.collision_shapes_manifest(icon)["version"] == 11 and make_hodmods.KINDS_IN_MOD is True
-       and make_hodmods.JUMP_BOOTS_IN_MOD is True)
-    base = make_hodmods.collision_shapes_manifest(icon, False)   # (the features build, version 6)
+    ok("the last format 1 build is engine kinds (version 12); the shipped one is format 2 (version 14)",
+       make_hodmods.collision_shapes_manifest_format1(icon)["version"] == 12 and make_hodmods.KINDS_IN_MOD is True
+       and make_hodmods.JUMP_BOOTS_IN_MOD is True and make_hodmods.collision_shapes_manifest()["format_version"] == 2
+       and make_hodmods.collision_shapes_manifest()["version"] == 14)
+    base = make_hodmods.collision_shapes_manifest_format1(icon, False)   # (the features build, version 6)
     base["uuid"] = "11111111-1111-4111-8111-111111111111"
     for _i, _s in enumerate(base.get("item_slots") or []):
         _s["uuid"] = "2222222%d-2222-4222-8222-222222222222" % _i
@@ -207,7 +209,7 @@ try:
         ok("the mod as built is accepted", False, e)
     for what, change in (("feature not in needs", {"needs": [n for n in base["needs"] if n != "hidden-warp"]}),
                          ("unknown family", {"features": [{"id": "collision-shapes", "families": ["nope"]}]}),
-                         ("unknown feature", {"features": [{"id": "nope", "families": ["wrexxial"]}]})):
+                         ("unknown feature", {"features": [{"id": "nope", "families": ["harmonyrecomp"]}]})):
         m = dict(base, **change)
         try:
             hodmod.build_patch(m, jb_files)

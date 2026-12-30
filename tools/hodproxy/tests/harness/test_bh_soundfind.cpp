@@ -76,6 +76,25 @@ int main() {
     CHECK(bhsnd::cue_as_played("VX_a", true, false, -1, tiny, sizeof tiny));
   }
 
+  // voice_twin
+  {
+    char t[64], tiny[6];
+    CHECK(bhsnd::voice_twin("VX_a_b", t, sizeof t) && !strcmp(t, "VXJ_a_b"));
+    CHECK(bhsnd::voice_twin("VXJ_a_b", t, sizeof t) && !strcmp(t, "VX_a_b"));
+    CHECK(!bhsnd::voice_twin("SE_a", t, sizeof t) && !bhsnd::voice_twin("VXa", t, sizeof t) && !bhsnd::voice_twin("", t, sizeof t));
+    CHECK(bhsnd::voice_twin("VX_a", tiny, sizeof tiny) && !bhsnd::voice_twin("VX_ab", tiny, sizeof tiny));
+  }
+  // bank_use: (name, japanese, has a twin, both) -> the bank named, its twin
+  {
+    auto use = [](const char* n, bool jp, bool twin, bool both) {
+      const bhsnd::BankUse u = bhsnd::bank_use(n, jp, twin, both);
+      return (u.named ? 1 : 0) | (u.twin ? 2 : 0);
+    };
+    CHECK(use("VX_a", false, true, false) == 1 && use("VX_a", true, true, false) == 2 && use("VX_a", true, false, false) == 1);
+    CHECK(use("VXJ_a", true, true, false) == 1 && use("VXJ_a", false, true, false) == 2 && use("VXJ_a", false, false, false) == 1);
+    CHECK(use("VX_a", true, true, true) == 3 && use("VX_a", false, true, true) == 1 && use("SE_a", true, true, false) == 1);
+  }
+
   // cue_in_banks
   {
     FakeGuest g;
@@ -107,7 +126,15 @@ int main() {
   {
     FakeGuest g;
     make_banks(g, 200, {});
-    CHECK(bhsnd::cue_in_banks(g, 0x7000) == -1);  // capacity out of reason
+    g.mem[bhsnd::kSbCap] = 0xFFFFFFFF;
+    CHECK(bhsnd::cue_in_banks(g, 0x7000) == -1);  // capacity past guest memory
+  }
+  {
+    FakeGuest g;   // (OpenHoD's list grows past the game's 64: a cue in the 100th entry)
+    make_banks(g, 200, {});
+    const uint32_t at = 0x40000000 + 99 * bhsnd::kEntry + bhsnd::kEntryHandle, h = 0x50000000;
+    g.mem[at] = h, g.mem[h] = h + 0x100, g.mem[h + 0x100] = 0x82001234, g.answer[h] = 3;
+    CHECK(bhsnd::cue_in_banks(g, 0x7000) == 1);
   }
   {
     FakeGuest g;
@@ -151,7 +178,9 @@ int main() {
   CHECK(bhsnd::package_number(L"HoDEditor_40") == 40);
   CHECK(bhsnd::package_number(L"HoDMusic_02") == 2);
   CHECK(bhsnd::package_number(L"HoDGameMod_1") == -1);
-  CHECK(bhsnd::package_number(L"HoDGameMod_123") == -1);
+  CHECK(bhsnd::package_number(L"HoDGameMod_123") == 123);
+  CHECK(bhsnd::package_number(L"HoDGameMod_4096") == 4096);
+  CHECK(bhsnd::package_number(L"HoDGameMod_012") == -1);
   CHECK(bhsnd::package_number(L"HoDGameMod_1a") == -1);
   CHECK(bhsnd::package_number(L"DLC_13") == -1);
 

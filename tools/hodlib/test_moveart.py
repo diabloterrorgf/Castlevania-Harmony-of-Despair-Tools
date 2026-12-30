@@ -5,10 +5,11 @@ T-charmods-move-art) and its recipe step (resrecipes host-body-art with "files")
 Always: a made-up donor body (opd, page, palette): the art checks and refusals, the merge (new frames render as the
 PNG at the palette's 5-bit depth, the donor's frames / animations / pages / used rows unchanged, only free rows
 written, the hurt box copied, new stems), the same bytes twice, the one-row fallback. With the development
-checkout's game (recomps/wrexxial/game): the same on Simon's real body, through resrecipes.run.
+checkout's game (recomps/gamefiles): the same on Simon's real body, through resrecipes.run.
 """
 import base64
 import io
+import json
 import os
 import sys
 import tempfile
@@ -20,11 +21,12 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import moveart as MA  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from hodlib import sprites  # noqa: E402
 from hodlib.scratch import csrcol, opdfile  # noqa: E402
 
 FAILS = []
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.EXE
 
 
 def check(cond, what):
@@ -142,8 +144,11 @@ def test_merge():
     c0, c1 = body["c_test.col"], out["c_mv%s.col" % H]
     used = {p.pal for f in o1.frames[2:] for p in f.parts}
     changed = {r for r in range(256) if c0[0x20 + r * 64:0x20 + r * 64 + 64] != c1[0x20 + r * 64:0x20 + r * 64 + 64]}
-    check(changed and changed <= used and not changed & {0, 3, 10} and c0[:0x20] == c1[:0x20],
-          "only free rows written (%s), rows 0 / 3 / 10 kept" % sorted(changed))
+    def row(c, r):
+        return c[0x20 + r * 64:0x20 + r * 64 + 64]
+    check(changed and changed <= {u + c for u in used for c in range(8)} and not changed & (set(range(8)) | {10}) and c0[:0x20] == c1[:0x20], "only free rows written (%s), rows 0-7 and 10 kept" % sorted(changed))
+    check(all(row(c1, u + c) == row(c1, u) and any(row(c1, u)) for u in used for c in range(8)),
+          "each palette 8 times in a row: the same colours in every costume")
     sp, imgs = render_all(out, "p_test.opd")
     ok = True
     for k in range(3):
@@ -165,18 +170,48 @@ def test_merge():
     out3, _ = MA.merge(body, "p_test.opd", files, "cd" * 32)
     check(MA.stem_hash("cd" * 32, files) != H and "c_mv%s.col" % H not in out3, "another body: other stems")
     check(MA.merge(body, "p_test.opd", MA.spec_files([]), "ab" * 32)[0] == body, "no animations: the body as it was")
-    # few free rows: the art is cut to 15 colours (one row)
-    full = csrcol.write_col({r: [(0, 0, 0), (9, 9, 9)] for r in range(256) if r != 77})
+    # "down": the pivots that many px below the position (the feet, on a frame whose position is in the body)
+    low = MA.spec_files(art, 25)
+    o5 = opdfile.read(MA.merge(body, "p_test.opd", low, "ab" * 32)[0]["p_test.opd"])
+    check(b"down" not in files["move_art.json"] and MA.spec_files(art, 0) == files and
+          json.loads(low["move_art.json"]) == dict(json.loads(files["move_art.json"]), down=25), "the spec says how far down, and nothing at 0")
+    check([[(p.x, p.y - 25, p.w, p.h) for p in f.parts] for f in o5.frames[2:]] ==
+          [[(p.x, p.y, p.w, p.h) for p in f.parts] for f in o1.frames[2:]] and
+          [(f.ox, f.oy, f.hitboxes) for f in o5.frames[2:]] == [(f.ox, f.oy, f.hitboxes) for f in o1.frames[2:]] and
+          [f.pack() for f in o5.frames[:2]] == [f.pack() for f in o0.frames], "25 down: the pictures alone, not the hurt box or the donor's frames")
+    bad = dict(files, **{"move_art.json": json.dumps(dict(json.loads(files["move_art.json"]), down=-3)).encode()})
+    check(refused(lambda: MA.merge(body, "p_test.opd", bad, "ab" * 32), "down") is True, "refused: down below 0")
+    # names of the recipe's own (a body drawn from a ROM): the same merge under them, the palette in place
+    named, _ = MA.merge(body, "p_test.opd", files, "", (MA.page_names("f_r1234"), "c_test.col"))
+    o4 = opdfile.read(named["p_test.opd"])
+    check(set(named) - set(body) == {"f_r1234m00.csr"} and o4.col == "c_test.col" and
+          named["c_test.col"] == out["c_mv%s.col" % H] and named["f_r1234m00.csr"] == out["f_mv%s00.csr" % H] and
+          [f.pack() for f in o4.frames] == [f.pack() for f in o1.frames], "names given: the same art under them")
+    # a palette with no empty row: the rows past the ones the stock bodies draw with, from the end down
+    full = csrcol.write_col({r: [(0, 0, 0), (9, 9, 9)] for r in range(256)})
     many, _ = strip(3, colours=15, seed=3)
     many2, _ = strip(3, colours=15, seed=4)
     small = dict(body, **{"c_test.col": full})
-    art2 = MA.check([art_entry(png=many), art_entry(name="kick", png=many2)])
-    o2, notes2 = MA.merge(small, "p_test.opd", MA.spec_files(art2), "ab" * 32)
+    art2 = MA.spec_files(MA.check([art_entry(png=many), art_entry(name="kick", png=many2)]))
+    o2, _n = MA.merge(small, "p_test.opd", art2, "ab" * 32)
     rows2 = {p.pal for f in opdfile.read(o2["p_test.opd"]).frames[2:] for p in f.parts}
-    check(rows2 == {77} and any("cut to 15" in n for n in notes2), "one free row: the art cut to 15 colours in it")
-    check(refused(lambda: MA.merge(dict(body, **{"c_test.col": csrcol.write_col({r: [(200, 200, 200)] for r in
-                                                                                 range(256)})}),
-                                   "p_test.opd", files, "ab" * 32), "no free row") is True, "refused: no free row")
+    check(len(rows2) > 1 and max(rows2) == 248 and min(rows2) >= MA.SPARE_FROM and not _n, "no empty row: spare rows from the "
+          "end down (%s)" % sorted(rows2))
+    ramp = bytearray(full)
+    for r in range(100, 110):
+        ramp[0x20 + r * 64:0x20 + r * 64 + 64] = b"".join(bytes(((r >> 4) * 2, (r & 15) * 2, i * 2, 0)) for i in range(16))
+    check(MA.free_blocks(bytes(ramp), {0, 3, 10})[:2] == [100, 248] and 100 not in MA.free_blocks(bytes(ramp), {95})[:1],
+          "the ramp that fills a stock palette's end counts as empty; a row a part draws with keeps its 8")
+    spare, MA.SPARE_FROM = MA.SPARE_FROM, 249   # (only empty rows then)
+    try:
+        one = bytearray(full)
+        one[0x20 + 64 * 64:0x20 + 72 * 64] = bytes(8 * 64)
+        o3, notes3 = MA.merge(dict(body, **{"c_test.col": bytes(one)}), "p_test.opd", art2, "ab" * 32)
+        rows3 = {p.pal for f in opdfile.read(o3["p_test.opd"]).frames[2:] for p in f.parts}
+        check(rows3 == {64} and any("cut to 15" in n for n in notes3), "room for one palette: the art cut to 15 colours in it")
+        check(refused(lambda: MA.merge(small, "p_test.opd", files, "ab" * 32), "no free rows") is True, "refused: no free rows")
+    finally:
+        MA.SPARE_FROM = spare
     check(refused(lambda: MA.merge(body, "p_test.opd", {"x": b""}, "ab" * 32), "move_art.json") is True,
           "refused: the spec missing")
     from hodlib import hostparts as hp

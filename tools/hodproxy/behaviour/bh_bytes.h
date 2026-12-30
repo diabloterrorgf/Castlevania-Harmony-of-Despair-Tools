@@ -1,6 +1,6 @@
 // bh_bytes.h: binary data files (SHIELD_ROD_BEHAVIOUR_PLAN.md part B), included by bh_api.h inside namespace bh after
 // bh_draw_api.h. A `bin <name>` manifest line (bh_loader.h) loads <name>.bin, read-only, kept outside the Lua heap and
-// counted apart from the mod's 16 MB: at most 8 files and 32 MB in all per mod. The bytes outlive the scripts (freed
+// counted apart from the mod's 16 MB: 32 MB in all per mod (and at most 8 files in the older proxy). The bytes outlive the scripts (freed
 // after the runtimes, like hod.data's files). Lua:
 //   hod.bytes(name) -> view (a full userdata of the locked metatable "hod.bytes"; an unknown name raises)
 //   v:len() / #v -> the file's size in bytes
@@ -13,7 +13,11 @@
 #pragma once
 // (included by bh_api.h inside namespace bh)
 
+#ifdef HOD_FORK_HOST   // (OpenHoD: no count of its own)
+static const int kMaxBinFiles = INT32_MAX;
+#else
 static const int kMaxBinFiles = 8;
+#endif
 static const size_t kBinMaxBytes = 32u << 20;   // per mod, all files
 static const int kBinMaxValues = 32;
 
@@ -25,19 +29,23 @@ struct BinFile {
 struct BinSet {
   int nfiles;
   size_t total;
-  BinFile files[kMaxBinFiles];
+  Grow<BinFile, 8> files;   // (every file is read before a script runs: a view's BinFile stays where it is)
 };
 
 static BinSet* bins_new() { return (BinSet*)calloc(1, sizeof(BinSet)); }
 static void bins_free(BinSet* bs) {
   if (!bs) return;
   for (int i = 0; i < bs->nfiles; i++) free(bs->files[i].p);
+  bs->files.release();
   free(bs);
 }
 // Takes buf (malloc'd, n bytes) on success; false (buf not taken) when full or over 32 MB in all
 static bool bins_add(BinSet* bs, const char* name, uint8_t* buf, size_t n) {
   if (!bs || bs->nfiles >= kMaxBinFiles || n > kBinMaxBytes - bs->total) return false;
-  BinFile& f = bs->files[bs->nfiles++];
+  BinFile* e = bs->files.add();
+  if (!e) return false;
+  bs->nfiles++;
+  BinFile& f = *e;
   strncpy(f.name, name, sizeof f.name - 1);
   f.name[sizeof f.name - 1] = 0;
   f.p = buf;

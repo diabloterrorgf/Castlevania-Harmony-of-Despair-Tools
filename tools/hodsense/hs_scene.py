@@ -17,8 +17,11 @@ Facts:
 - stage manager *(0x8291D9C8): +0x04 state (0 about to start, 1 just started, 3 running, others between stages),
   +0x0C stage index, +0x4C result (-1 while the time-up HUD shows 0:00, before the result page: `wait result` does not count -1; the result page is kind result), +0x50 elapsed s, +0x60 penalty shown, +0x64 limit [game TIME_LIMIT §3]
 - book page 34/35 = the loading page; 37 = the page after a stage [code FAST_PLAY 2.4-2.5]
+- online, after a clear or Survival's end, the results pages 37 and then 38 come up on every PC while presence stays 4 (5 seen once),
+  the manager is at state 0 and the result is above 0: kind result [game: oh_online_20261220-045342,
+  fork_survival_arena_20261214-014057]. Offline (presence 3) page 37 is kind result, page 38 a menu
 - message box: *(0x8291D8EC)+40 == -2 [code+proxy]
-- online, a stage's end skips the result page: at time-up the game goes straight back to the host lobby (presence 7,
+- online, a time-up skips the result page: the game goes straight back to the host lobby (presence 7,
   page 12, manager state 0, stage index -1, clock left at the limit, result -1) [game 2026-12-12 19:49
   mi_widemap_dlc_official WD2, both instances]. `wait result-or-lobby` is `result`, or the lobby with a stage behind it:
   this wait saw the stage first, or (the wait began in the lobby) the manager is not running and still holds a clock
@@ -32,6 +35,7 @@ Facts:
 import time
 
 import hodsense as hs
+import hs_gone
 import hs_menu
 
 STAGE_MGR = 0x8291D9C8
@@ -42,6 +46,9 @@ SCENE_VT = {0x821E9EF4: "boot sequencer", 0x821E9E88: "logos", 0x821E9FE4: "titl
 
 
 def state(sn, grid=None):
+    if getattr(sn, "api", None) is not None:   # (OpenHoD with setup.api_access: hs_api.ApiSense, the game API's reads)
+        s, unreadable = sn.scene_parts(grid)
+        return _kind(s, unreadable)
     mem = sn.mem
     scr = hs_menu.screen(mem)
     s = dict(t=time.time(), presence=scr["presence"], where=scr["presence_name"], book=scr["book"], page=scr["type"],
@@ -58,18 +65,29 @@ def state(sn, grid=None):
     s["players"] = len(pl)
     if pl:
         e = pl[min(pl)][0]
-        x, y = mem.f32(e + 0x8D4), mem.f32(e + 0x8D8)
+        x, y = mem.f32(e + 0x8D4), hs.player_feet(mem, e)
         if hs.fin(x, y):
             s["px"], s["py"] = x, y
             if grid:
                 s["room"] = grid.room(hs.cell(x), hs.cell(y - 1))
+    return _kind(s, scr.get("unreadable"))
+
+
+def _kind(s, unreadable):
+    """state()'s kind rule, the same on both routes."""
     in_stage = s["presence"] in (4, 5) and s["players"] > 0
     page_up = s["book"] not in (None, "closed")       # (a closed book's slot can still hold the last page)
-    boot = s["presence"] == 0 and s["book"] is None and not scr.get("unreadable")   # (no UI object yet: boot, not the title)
-    loading = (page_up and s["page"] in (34, 35)) or (s["presence"] == 4 and not s["players"]) or \
+    boot = s["presence"] == 0 and s["book"] is None and not unreadable   # (no UI object yet: boot, not the title)
+    # (online the presence stays 4, or 5, after a cleared stage: no player left, the stage's result set. First the book
+    #  opens [loading], then the results pages come)
+    ended = s["presence"] in (4, 5) and not s["players"] and s["mgr_state"] != 3 and (s["result"] or 0) > 0
+    online_result = ended and page_up and s["page"] in (37, 38)
+    entering = not s["players"] and (s["presence"] == 4 or (ended and s["page"] is None))
+    loading = (page_up and s["page"] in (34, 35)) or (entering and not online_result) or \
         (in_stage and s["mgr_state"] not in (None, 3)) or boot
-    s["kind"] = ("unreadable" if scr.get("unreadable") else "loading" if loading else "stage" if in_stage else
-                 "title" if s["presence"] == 0 else "result" if page_up and s["page"] == 37 else "menu")
+    s["kind"] = ("unreadable" if unreadable else "loading" if loading else "stage" if in_stage else
+                 "title" if s["presence"] == 0 else "result" if online_result or
+                 (page_up and s["page"] == 37) else "menu")
     return s
 
 
@@ -114,7 +132,7 @@ LOBBY = 7   # (presence: the online host/guest lobby)
 
 
 def lobby_after_stage(s):
-    """In the online lobby with a stage behind it (the online stage end: no result page, see the module facts)."""
+    """In the online lobby with a stage behind it (an online time-up: no result page, see the module facts)."""
     if s["presence"] != LOBBY:
         return False
     if s.get("seen_stage"):
@@ -154,6 +172,7 @@ def wait_until(sn, cond, timeout=30.0, grid=None, hz=20, sleep=time.sleep, now=t
     w = Watcher(sn, grid, sleep, now)
     end, last = now() + timeout, None
     while True:
+        hs_gone.poll()   # (a kit run whose game crashed: the wait ends now, not at its timeout)
         s = w.sample()
         if on_change and (s["kind"], s["page"], s["presence"], s.get("frozen")) != last:
             last = (s["kind"], s["page"], s["presence"], s.get("frozen"))
@@ -163,6 +182,61 @@ def wait_until(sn, cond, timeout=30.0, grid=None, hz=20, sleep=time.sleep, now=t
         if now() >= end:
             return False, s
         sleep(1.0 / hz)
+
+
+def map_header(sn):
+    """Whether the running stage's map header can be read (what a step needs to read the map: `read cells`, shots, nav)."""
+    if getattr(sn, "api", None) is None:
+        st = sn.mem.u32(hs.STAGE)
+        hd = sn.mem.u32(st + 16) if hs.is_ptr(st) else 0
+        d = sn.mem.raw(hd + 4, 4) if hs.is_ptr(hd) else None
+        return bool(d) and any(d[:2]) and any(d[2:4])
+    from hs_api import ApiGap
+    try:
+        return bool((sn._need18("stage.cells", {"y": 0}) or {}).get("w"))
+    except ApiGap:   # (an older OpenHoD build has no such read: no step can use it either)
+        return True
+    except RuntimeError:   # (OpenHoD: "unavailable: map header" while the stage loads)
+        return False
+
+
+STAGE_LIMIT = 180.0   # (s without a running stage, the time it loads not counted: hs_menu.LoadClock)
+
+
+def wait_playable(sense, limit=STAGE_LIMIT, stall=hs_menu.LoadClock.STALL, sleep=time.sleep, now=time.monotonic):
+    """Until a stage really runs: players in it, its clock moving, its map header readable. -> (state, seconds waited).
+    sense(): the game's Sense, asked until it answers (the game may not serve its API yet). The limit counts only while
+    nothing loads, so a slow PC's load is no fault; a load with nothing new for `stall` s hangs. RuntimeError says what
+    was there instead; GameGone when the game crashed."""
+    clock, sn, w, why, t0 = hs_menu.LoadClock(now, limit, stall), None, None, "", now()
+    while True:
+        hs_gone.poll()
+        loading, sign = False, None
+        try:
+            if sn is None:
+                sn = sense()
+                w = Watcher(sn, None, sleep, now)
+            s = w.sample()
+            loading = s["kind"] == "loading"
+            sign = (s["presence"], s["page"], s["mgr_state"], s["players"])
+            if loading and getattr(sn, "api", None) is None:   # (the files still to load, a bit for each loaded one)
+                mg = sn.mem.u32(STAGE_MGR)
+                sign += (sn.mem.u32(mg + 0x30), sn.mem.u32(mg + 0x48)) if hs.is_ptr(mg) else ()
+            why = fmt(s)
+            if check("stage", s):
+                if map_header(sn):
+                    return s, now() - t0
+                why += ", map header not readable"
+        except hs_gone.GameGone:
+            raise
+        except (OSError, RuntimeError) as e:
+            why = "%s: %s" % (type(e).__name__, e)
+        if clock.over(loading, sign):
+            raise RuntimeError("no running stage after %s: %s" % (clock.text(), why))
+        g = hs_gone.ACTIVE[0]
+        if g is not None and g.ended():
+            raise RuntimeError("the game closed before its stage ran (last seen: %s)" % why)
+        sleep(0.05)
 
 
 def fmt(s):
@@ -204,7 +278,7 @@ def tree(mem, root=None, depth=0, out=None, limit=200):
 def cmd(args, sn):
     grid = None
     try:
-        grid = hs.get_grid(args, sn)
+        grid = True if hasattr(sn, "api") else hs.get_grid(args, sn)   # (OpenHoD: stage.room_at, no map needed)
     except Exception:  # noqa: BLE001  (no stage: no rooms)
         pass
     if args.cmd == "wait":

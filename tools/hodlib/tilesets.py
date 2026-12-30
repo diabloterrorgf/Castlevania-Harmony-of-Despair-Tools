@@ -12,6 +12,7 @@ A palette arrangement only says where each tile is shown in the editor's tile pa
 Project layers reference a custom tileset as "custom:<name>" in project.tilesets. Library tilesets keep
 separate fg/bg atlases (bit 0x800000 of a cell picks the bg atlas); a custom tileset has one atlas.
 """
+import base64
 import io
 import json
 import math
@@ -22,7 +23,7 @@ import threading
 import numpy as np
 from PIL import Image
 
-from . import library
+from . import library, saveio
 
 ROOT = os.path.join(library.ROOT, "tilesets")
 CELL = 16
@@ -169,6 +170,13 @@ def list_all():
 ROM_PLACEHOLDER = "placeholder"   # (a ROM tileset whose picture this PC couldn't make yet: tiles.png is see-through)
 
 
+def _save_atlas(name, atlas):
+    """A tileset's picture, whole or as it was (it may replace the one of a tileset that is there)."""
+    b = io.BytesIO()
+    atlas.save(b, "PNG")
+    saveio.write_whole(path(name, "tiles.png"), b.getvalue())
+
+
 def import_rom(name, recipe, physics="empty", kind="both"):
     """Create (or replace) a custom tileset from a ROM recipe (romtiles.py; its sha256 is filled in here). The
     tileset.json keeps the recipe; tiles.png is made from the player's ROM and never shared."""
@@ -180,7 +188,7 @@ def import_rom(name, recipe, physics="empty", kind="both"):
         raise ValueError("your ROM makes another picture than the one asked for")
     atlas, n, ids = slice_image(Image.fromarray(pic, "RGBA"))
     os.makedirs(path(name), exist_ok=True)
-    atlas.save(path(name, "tiles.png"))
+    _save_atlas(name, atlas)
     _remove(path(name, ROM_PLACEHOLDER))
     default = PHYSICS.get(physics, 0)
     meta = {"name": name, "tiles": n, "kind": kind if kind in KINDS else "both",
@@ -204,9 +212,78 @@ def rebuild_rom(name):
     atlas, n, _ = slice_image(Image.fromarray(pic, "RGBA"))
     if n != meta["tiles"]:
         raise ValueError("the ROM's picture cuts into %d tiles, the tileset has %d" % (n, meta["tiles"]))
-    atlas.save(path(name, "tiles.png"))
+    _save_atlas(name, atlas)
     _remove(path(name, ROM_PLACEHOLDER))
     return meta
+
+
+def rom_record(project):
+    """{"custom:<name>": recipe} of the level's ROM tilesets, saved in the level ("rom_tilesets"): a level names its tilesets only by
+    folder, and another picture under that name would give it other tiles. What it says already stays while the level uses it (rom_troubles)."""
+    from . import romtiles
+    had, out, used = project.get("rom_tilesets"), {}, set(k for k in _used(project) if isinstance(k, str))
+    for key in project.get("tilesets") or []:
+        if not (isinstance(key, str) and key.startswith("custom:")):
+            continue
+        try:
+            out[key] = romtiles.check_recipe((had if isinstance(had, dict) and key in used else {}).get(key))
+        except ValueError:
+            try:
+                rom = load_meta(key[7:]).get("rom")
+            except (OSError, ValueError):
+                rom = None
+            if rom:
+                out[key] = rom
+    return out
+
+
+def _used(project):
+    """The tilesets (their keys) that the level's tiles come from; all of them when its layers can't be read."""
+    keys, nums = project.get("tilesets") or [], set()
+    try:
+        for layer in ("fg", "bg"):
+            v = project.get(layer)
+            nums |= set(np.unique(np.frombuffer(base64.b64decode(v), "<u4") >> 24).tolist()) if v else set()
+    except (TypeError, ValueError):
+        return list(keys)
+    return [k for i, k in enumerate(keys) if i + 1 in nums]
+
+
+def rom_troubles(project, opened=False):
+    """Sentences for the author about each tileset the level uses that is gone here, or is another picture now (its folder
+    deleted and the room imported again, or a level file brought from another PC). The level is never changed, but opened (from its file)
+    notes in it which picture a level from before "rom_tilesets" needs: it can't have been painted with one that was mended since."""
+    from . import romtiles
+    rec, out = project.get("rom_tilesets"), []
+    rec = dict(rec) if isinstance(rec, dict) else {}
+    for key in dict.fromkeys(k for k in _used(project) if isinstance(k, str)):
+        if not (key.startswith("custom:") and NAME_RE.match(key[7:])):
+            continue
+        name = key[7:]
+        try:
+            here = load_meta(name)
+        except (OSError, ValueError):
+            here = None
+        try:
+            want = romtiles.check_recipe(rec.get(key))
+        except ValueError:
+            want = romtiles.recipe_before(here["rom"]) if opened and here and here.get("rom") else None
+            if want:
+                rec[key] = want
+        if (here and (not want or here.get("rom") == want)) or (not here and not want and os.path.isfile(path(name, "tiles.png"))):
+            continue
+        bring = "bring the folder tilesets/%s over from the PC or the backup where the level looks right" % name
+        if here:
+            out.append("The tileset %s is not the one this level was painted with, so its tiles are wrong here. The level itself is kept as it "
+                       "is: %s, or paint those tiles again with a tileset you import under another name" % (name, bring))
+        elif want and not os.path.exists(path(name, "tileset.json")) and romtiles.drawn_now(want):   # (a damaged one keeps its name taken)
+            out.append("The tileset %s is not on this PC. The level itself is kept as it is: import %s (scale %d) again under that name, or %s" % (
+                name, romtiles.label(want), want["scale"], bring))
+        else:
+            out.append("The tileset %s is not on this PC. The level itself is kept as it is: %s" % (name, bring))
+    if opened and rec:
+        project["rom_tilesets"] = rec
+    return out
 
 
 def placeholder_atlas(tiles):
@@ -254,7 +331,7 @@ def import_image(name, data, scale_to=None, physics="empty", kind="both"):
         raise ValueError("pictures up to 8192×8192 pixels")
     atlas, n, ids = slice_image(img, scale_to)
     os.makedirs(path(name), exist_ok=True)
-    atlas.save(path(name, "tiles.png"))
+    _save_atlas(name, atlas)
     default = PHYSICS.get(physics, 0)
     meta = {
         "name": name, "tiles": n, "kind": kind,

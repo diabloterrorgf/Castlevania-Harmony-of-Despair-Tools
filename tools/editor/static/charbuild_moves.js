@@ -3,13 +3,13 @@
 // §3). Scripted moves from the library, each with its trigger, settings and animations; the parts file's "moves" list.
 //   CharMoves.mount(el, {frame: () => frame key, anims: () => [body animation names], change: () => {}})
 //   CharMoves.value() -> the "moves" list; CharMoves.set(list) (a loaded parts file); CharMoves.refresh() (frame or body
-//   changed: the slot meter and the animation lists)
+//   changed: the slot meter and the animation lists); CharMoves.room() -> the script slots and borrowed moves still free
 // Native moves from another character (tools/charhost/nativemoves.py, spec v0.31 "borrow"): the "Native move from another
 // character" picker (donor, move, input) adds {"native": {"from", "state"}, "trigger"} entries; each takes one slot.
 window.CharMoves = (function () {
   const M = {el: null, opt: null, cat: [], triggers: {}, slots: {}, on: {}, order: [], cfg: {}, nat: [], natives: [],
              pick: {}};
-  const MAX_NATIVES = 4;   // (the proxy's borrows per character)
+  const MAX_NATIVES = 8;   // (the proxy's borrows per character)
   const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 
   // (the picks in the order they were picked or loaded: the runner declares their states in this order)
@@ -17,6 +17,9 @@ window.CharMoves = (function () {
   function usedSlots() {   // (with the moves of your own: opt.extra())
     return chosen().reduce((n, h) => n + h.states, 0) + M.natives.length + ((M.opt && M.opt.extra) ? M.opt.extra() : 0);
   }
+  // (opt.borrowed(): the states of other characters the Mechanics section takes, under the same limit)
+  function borrowCap() { return MAX_NATIVES - ((M.opt && M.opt.borrowed) ? M.opt.borrowed() : 0); }
+  function room() { return {slots: freeSlots() - usedSlots(), borrows: borrowCap() - M.natives.length}; }
   function freeSlots() { return M.slots[M.opt.frame()] || 0; }
   function trig(h) { return (M.cfg[h.id] && M.cfg[h.id].trigger) || h.trigger; }
   function natOf(n) { return M.nat.find(e => e.from === n.from && e.state === n.state); }
@@ -66,9 +69,19 @@ window.CharMoves = (function () {
       if (!m || !M.cat.some(h => h.id === m.id) || M.on[m.id]) return;
       M.on[m.id] = true;
       M.order.push(m.id);
-      M.cfg[m.id] = {params: Object.assign({}, m.params || {}), trigger: m.trigger, anims: Object.assign({}, m.anims || {})};
+      M.cfg[m.id] = {params: goodParams(M.cat.find(h => h.id === m.id), m.params), trigger: m.trigger, anims: Object.assign({}, m.anims || {})};
     });
     draw();
+  }
+
+  // The settings of a parts file (other people's files too) that a move has, each a value its control can hold.
+  function goodParams(h, params) {
+    const out = {};
+    Object.entries(h.params || {}).forEach(([k, d]) => {
+      const v = params && typeof params === 'object' && Object.hasOwn(params, k) ? params[k] : undefined;
+      if (d.kind === 'bool' ? typeof v === 'boolean' : typeof v === 'number' && v >= d.min && v <= d.max) out[k] = v;
+    });
+    return out;
   }
 
   function paramInput(h, k, d, v) {
@@ -78,8 +91,8 @@ window.CharMoves = (function () {
         '"' + (v ? ' checked' : '') + '> ' + esc(d.label) + '</label>';
     const step = d.whole ? 1 : (d.max - d.min) / 100;
     return '<label title="' + esc(d.label) + '">' + esc(d.label) + ' <input type="range" id="' + id + '" data-m="' + h.id +
-      '" data-p="' + k + '" min="' + d.min + '" max="' + d.max + '" step="' + step + '" value="' + v + '"><span class="small" id="' +
-      id + '-v">' + (d.whole ? v : (+v).toFixed(2)) + '</span></label>';
+      '" data-p="' + k + '" min="' + d.min + '" max="' + d.max + '" step="' + step + '" value="' + esc(v) + '"><span class="small" id="' +
+      id + '-v">' + (d.whole ? esc(v) : (+v).toFixed(2)) + '</span></label>';
   }
 
   function draw() {
@@ -124,7 +137,7 @@ window.CharMoves = (function () {
     const e = natOf(M.pick);
     const freeTrig = e.triggers.filter(t => !taken[t]);
     if (!freeTrig.includes(M.pick.trigger)) M.pick.trigger = freeTrig.includes(e.trigger) ? e.trigger : freeTrig[0];
-    const cap = Math.min(MAX_NATIVES, free);
+    const cap = Math.min(borrowCap(), free);
     const why = M.natives.some(n => natKey(n) === natKey(e)) ? 'already picked' :
       used + 1 > free ? 'no free slot left on this frame' : M.natives.length >= cap ? 'at most ' + cap + ' native moves' :
       !freeTrig.length ? 'its inputs are all taken by other moves' : '';
@@ -261,5 +274,5 @@ window.CharMoves = (function () {
     draw();
   }
 
-  return {mount, value, set, refresh, _M: M};
+  return {mount, value, set, refresh, room, _M: M};
 })();

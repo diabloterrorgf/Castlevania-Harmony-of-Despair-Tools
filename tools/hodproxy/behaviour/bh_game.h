@@ -17,9 +17,15 @@
 #include <cmath>
 #include <cstdint>
 #include "bh_thread.h"
+#include "bh_cellrow.h"
 #include "bh_fields.h"   // (the catalogued fields' read codes, spec v0.30 D)
 
 namespace bh {
+
+// How many frames of the game's 60 FPS a step of dt seconds is worth (OpenHoD: hod::framestep::Frames, exactly 1 at the 60
+// setting whatever the measured time, which jitters). Null (the older proxy): one frame a call
+typedef float (*FramesFn)(float dt);
+static std::atomic<FramesFn> g_frames_fn{nullptr};
 
 enum GameFn : uint8_t {
   GF_RECOVER = 0,    // 8244E268 (player object; f1 = HP): the game's recovery (green number, online sync)
@@ -225,7 +231,7 @@ struct EnemyBox {
   uint32_t enemy;            // the enemy's guest object
   float x0, y0, x1, y1;      // bounds (world)
   uint8_t kind, guard;       // 1 rect, 2 circle, 3 quad; 1 when the record guards
-  uint16_t part;             // the body part (registration call site + flags), 1-255 (0 past 255 known)
+  uint16_t part;             // the body part (registration call site + flags), from 1 (0: past 65,535 known)
 };
 struct StrikeReq;   // bh_strike.h
 struct GameBridge {
@@ -322,8 +328,13 @@ struct GameBridge {
   // -1 when there is no game object yet. A plain read, as saved_equip
   int64_t (*saved_mastery)(uint8_t* base, int character, int index);
   // hod.owns (v0.74, T-api-owner-not-host): who decides for the enemy (its stand-in): 1 this machine (offline; the
-  // session's host online), 0 another machine, -1 not an enemy now. Plain reads
+  // session's host on the proxy; the enemy's R1 owner on OpenHoD), 0 another machine, -1 not an enemy now. Plain reads
   int (*enemy_owned)(uint8_t* base, uint32_t standin);
+  // hod.sound_everywhere: sound_h without a place (the game's play by name 82591818): no distance, no side
+  int (*sound_all)(void* ctx, uint8_t* base, const char* cue, uint32_t* gh);
+  // `cell` for the n cells from (cx, cy) on in one row, SOLID_READ and SOLID_ROOM only (bh_cellrow.h): out[i] the answer
+  // of cell (cx + i, cy); 1, or -1 no stage map (out untouched). null: each cell by itself
+  int (*cell_row)(uint8_t* base, int op, int32_t cx, int32_t cy, int32_t n, uint8_t* out);
 };
 // SOLID_ROOM (the AI view overlay, AI_VIEW_OVERLAY_DESIGN.md): the grid word's room byte (its high byte, as the game's
 // room of a point sub_823C3150 reads it): 0 off the grid or no grid, -1 no stage map; no write
@@ -334,6 +345,9 @@ static std::atomic<uint8_t*> g_game_base{nullptr};
 // The stage generation: features.h's per-stage tables (handled launchers, draw bounds) and the deferred queues drop
 // entries of another one (bumped by bh_events.h at stage_start and stage_end)
 static std::atomic<uint32_t> g_stage_gen{1};
+// The stages entered so far: the number of the stage that runs, kept while its objects are taken away after stage_end
+// (g_stage_gen has moved on by then). Part of what a player object is told by: charhost.h PlayerIdent
+static std::atomic<uint32_t> g_stage_no{0};
 // A stage runs (true from stage_start to stage_end; bh_events.h): hod.menu_palette's rows are for the menus only
 static std::atomic<bool> g_stage_live{false};
 // The stage frame mark (bumped by bh_events.h ev_frame_mark; the draw lists tell frames apart by it)
@@ -361,6 +375,41 @@ struct GameScope {
   GameScope& operator=(const GameScope&) = delete;
 };
 
+// The sound scope of the hooks inside a hit (hurt, attack; B-bh-sound-in-attack-hurt): the game's cue calls only. The
+// other game calls stay closed there: a strike, a spawn event or a heal would run in the middle of the game's damage step
+// or hit test. A full scope on the worker goes first.
+struct SoundScope {
+  ThreadState* t;
+  void* prev_ctx;
+  uint8_t* prev_base;
+  SoundScope(void* ctx, uint8_t* base) : t(ts()), prev_ctx(t->sound_ctx), prev_base(t->game_base) {
+    if (t->broken) return;
+    t->sound_ctx = ctx;
+    t->game_base = base;
+  }
+  ~SoundScope() {
+    if (t->broken) return;
+    t->sound_ctx = prev_ctx;
+    t->game_base = prev_base;
+  }
+  SoundScope(const SoundScope&) = delete;
+  SoundScope& operator=(const SoundScope&) = delete;
+};
+// The context a cue call runs with, both scopes closed while the game runs (as game_call)
+struct SoundCtx {
+  ThreadState* t = ts();
+  void *game = t->game_ctx, *sound = t->sound_ctx;
+  void* ctx = t->broken || !t->game_base ? nullptr : game ? game : sound;
+  SoundCtx() {
+    if (ctx) t->game_ctx = t->sound_ctx = nullptr;
+  }
+  ~SoundCtx() {
+    if (ctx) t->game_ctx = game, t->sound_ctx = sound;
+  }
+  SoundCtx(const SoundCtx&) = delete;
+  SoundCtx& operator=(const SoundCtx&) = delete;
+};
+
 static bool game_call(GameFn fn, const uint64_t* args, int n, const double* f1_in = nullptr, uint64_t* r3 = nullptr,
                       double* f1_out = nullptr) {
   ThreadState* t = ts();
@@ -376,27 +425,27 @@ static bool game_call(GameFn fn, const uint64_t* args, int n, const double* f1_i
 // The game's sound cue at (x, y) (82239218): 1 played, 0 not loaded, -1 no call now (no scope, no bridge). gh: the
 // game's cue handle when it was played (0xFFFFFFFF none; a bridge without sound_h gives none)
 static int game_sound(const char* cue, double x, double y, uint32_t* gh = nullptr) {
-  ThreadState* t = ts();
   if (gh) *gh = 0xFFFFFFFFu;
-  if ((!g_game.sound && !g_game.sound_h) || !t->game_ctx || !t->game_base || t->broken) return -1;
-  void* ctx = t->game_ctx;
-  t->game_ctx = nullptr;   // (as game_call)
+  if (!g_game.sound && !g_game.sound_h) return -1;
+  SoundCtx s;
+  if (!s.ctx) return -1;
   uint32_t none = 0xFFFFFFFFu;
-  int r = g_game.sound_h ? g_game.sound_h(ctx, t->game_base, cue, x, y, gh ? gh : &none)
-                         : g_game.sound(ctx, t->game_base, cue, x, y);
-  t->game_ctx = ctx;
-  return r;
+  return g_game.sound_h ? g_game.sound_h(s.ctx, s.t->game_base, cue, x, y, gh ? gh : &none)
+                        : g_game.sound(s.ctx, s.t->game_base, cue, x, y);
+}
+// The cue with no place (hod.sound_everywhere): as game_sound; -1 also for a bridge without sound_all
+static int game_sound_all(const char* cue, uint32_t* gh) {
+  *gh = 0xFFFFFFFFu;
+  if (!g_game.sound_all) return -1;
+  SoundCtx s;
+  return s.ctx ? g_game.sound_all(s.ctx, s.t->game_base, cue, gh) : -1;
 }
 // The game's stop (82591AB8) and still-playing test (82591BF0) of a cue handle; as game_sound, a game call on this
 // worker's scope: -1 without one (or without the bridge's function)
 static int game_sound_op(int (*fn)(void*, uint8_t*, uint32_t), uint32_t gh) {
-  ThreadState* t = ts();
-  if (!fn || gh == 0xFFFFFFFFu || !t->game_ctx || !t->game_base || t->broken) return -1;
-  void* ctx = t->game_ctx;
-  t->game_ctx = nullptr;   // (as game_call)
-  int r = fn(ctx, t->game_base, gh);
-  t->game_ctx = ctx;
-  return r;
+  if (!fn || gh == 0xFFFFFFFFu) return -1;
+  SoundCtx s;
+  return s.ctx ? fn(s.ctx, s.t->game_base, gh) : -1;
 }
 static int game_stop_sound(uint32_t gh) { return game_sound_op(g_game.stop_sound, gh); }
 static int game_sound_alive(uint32_t gh) { return game_sound_op(g_game.sound_alive, gh); }

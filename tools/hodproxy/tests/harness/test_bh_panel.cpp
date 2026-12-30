@@ -327,6 +327,28 @@ static void test_keys_and_format() {
   g_panel_pad = panel_pad_now;
 }
 
+// A host's test keys (g_dv_test_key): the panel's combo needs both held, hod.key takes a tap too; no window in front
+static int g_tk_held[2], g_tk_tap;
+static bool test_key_source(int vk, bool tap) {
+  for (int v : g_tk_held)
+    if (v && v == vk) return true;
+  if (!tap || vk != g_tk_tap) return false;
+  g_tk_tap = 0;
+  return true;
+}
+static void test_test_keys() {
+  CHECK(!g_dv_test_key.load() && !dv_test_key(0x11, true), "test keys: none without a host");
+  g_dv_test_key.store(&test_key_source);
+  g_tk_held[0] = 0x11;
+  bool ctrl_only = panel_kb_now();
+  g_tk_held[1] = 0x2D;
+  CHECK(!ctrl_only && panel_kb_now(), "test keys: CTRL + INSERT, not CTRL alone");
+  g_tk_held[0] = g_tk_held[1] = 0;
+  g_tk_tap = 0x24;
+  CHECK(!panel_kb_now() && dv_key_down(0x24) && !dv_key_down(0x24), "test keys: a tap counts once");
+  g_dv_test_key.store(nullptr);
+}
+
 static void test_no_debug_mod() {
   mkmod("pb", kLua, false, false);
   CHECK(run("pb") == 1, "none: loads");
@@ -411,7 +433,7 @@ static void test_overlay_api() {
   CHECK(w1 == 14 && w2 == 24 && w3 == 0, "overlay: text_width by the style's font and the size");
   // publish: frame 700's list becomes the drawn one; nothing for 2 more frames: dropped
   ovl::publish(700);
-  ovl::List* snap = new ovl::List;
+  ovl::List* snap = new ovl::List();
   CHECK(ovl::g_list_have.load() && ovl::snapshot(snap) && snap->frame == 700 && snap->nq == ovl::g_cur.nq &&
             snap->nt == ovl::g_cur.nt,
         "overlay: publish: the frame's list is the drawn one");
@@ -447,6 +469,7 @@ int main() {
   test_watch_wasm();
   test_rings_and_cpu();
   test_keys_and_format();
+  test_test_keys();
   test_no_debug_mod();
   test_overlay_api();
   reset();

@@ -6,7 +6,8 @@ Offline: roles, the fallback chain, step sampling, the plan, and the rom-sprite 
 lists and page limit. With the player's own dumps in the checkout's root (or HOD_ROM_DIR), as test_ds_sprite.py
 finds them: Jonathan (Portrait of Ruin USA) on his own host is the ROM's animations step for step with the host's
 boxes, on the Simon host every animation is filled, and each build's .hodmod parses; Soma (Dawn of Sorrow) and Shanoa
-(Order of Ecclesia) build on their hosts. Skipped (said so) without them or without the game.
+(Order of Ecclesia) build on their hosts; Build a character's body from each of the eight (builder_body) draws what
+the game's own body does. Skipped (said so) without them or without the game.
 """
 import json
 import os
@@ -19,10 +20,11 @@ sys.path.insert(0, TOOLS)
 
 from charhost import romchar  # noqa: E402
 from hodlib import romart  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 ROMS = {"ACB": "Castlevania - Portrait of Ruin (USA).zip", "ACV": "Castlevania - Dawn of Sorrow (USA).zip",
         "YR9": "Castlevania - Order of Ecclesia (USA) (En,Fr).zip"}
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.EXE
 
 
 def check(cond, what):
@@ -146,6 +148,29 @@ def test_parse():
     refused(lambda: romart.parse(params({}, {"boxes": [[0, 0, 1, 1]] * 17})), "boxes is a list")
 
 
+    pal = [{"src": "rom", "index": 0, "set": {"10": "FF0000", "2": "00ff00"}}, {"template": 1}]
+    p = romart.parse(params({"palettes": pal, "rest": "template", "origin": "template"},
+                            {"part_palettes": {"2": 32, "1": 10}}))
+    s = p["sprites"][0]
+    check(romart.parse(p) == p and s["palettes"][0]["set"] == {"2": "00ff00", "10": "ff0000"} and s["palettes"][1] ==
+          {"template": 1} and s["rest"] == "template" and s["origin"] == "template" and
+          s["frames"][0]["part_palettes"] == {"1": 10, "2": 32}, "template rows, set colours, origin, part palettes")
+    check(not {"origin", "part_palettes"} & (set(outs) | set(romart.parse(params({}, {}))["sprites"][0])) and
+          "set" not in romart.parse(params({}, {}))["sprites"][0]["palettes"][0],
+          "older params normalise as before (their kept runs stay good)")
+    refused(lambda: romart.parse(params({"palettes": [{"template": 256}]}, {})), "template")
+    refused(lambda: romart.parse(params({"palettes": [{"template": 1, "index": 2}]}, {})), "palette 0")
+    refused(lambda: romart.parse(params({"palettes": [{"template": 1, "set": {"0": "ffffff"}}]}, {})), "set is")
+    refused(lambda: romart.parse(params({"rest": "rom"}, {})), "rest")
+    refused(lambda: romart.parse(params({"origin": [1, 2]}, {})), "origin")
+    refused(lambda: romart.parse(params({}, {"part_palettes": {"1": 256}})), "part_palettes")
+    refused(lambda: romart.parse(params({}, {"part_palettes": {"1": 2}, "trim": True})), "without trim")
+    pic = dict(params({}, {}), pictures=[{"name": "x.png", "to": "package:data/menu/", "w": 8, "h": 8, "scale": 1,
+                                          "palette": {"template": 1}, "poses": [{"src": "rom", "frame": 0, "x": 0,
+                                                                                 "y": 0}]}])
+    refused(lambda: romart.parse(pic), "palette")
+
+
 def _rom(code3):
     folder = os.environ.get("HOD_ROM_DIR") or REPO
     p = os.path.join(folder, ROMS[code3])
@@ -215,6 +240,108 @@ def test_real():
         print("  %s: %s" % (char, json.dumps(info)))
 
 
+def test_builder_body():
+    """Build a character's body from a ROM, against the game's own art: HoD's DS bodies are those sprites, so every
+    animation the two share must draw the same picture at the same place with the same boxes."""
+    print("-- the Builder's body, all eight, against the game's own")
+    if not os.path.isfile(EXE):
+        print("skip: the game is not here")
+        return
+    import shutil
+    import tempfile
+    from charhost import charbuild as CB
+    from hodlib import hostparts as hp
+    from hodlib.sprites import Sprite
+    import numpy as np
+    read = CB.game_reader(EXE)
+    tmp = tempfile.mkdtemp(prefix="hod-rombody-")
+
+    def sprite(files, opd, name):
+        d = os.path.join(tmp, name)
+        os.makedirs(d)
+        for n, b in files.items():
+            with open(os.path.join(d, n), "wb") as f:
+                f.write(b)
+        return Sprite(os.path.join(d, opd))
+
+    def drawn(sp, fr):
+        im, (x, y) = sp.render(fr)
+        at = np.argwhere(im[..., 3] > 0)
+        boxes = [(bx - fr.ox, by - fr.oy, w, h) for bx, by, w, h in fr.hitboxes]
+        if not len(at):
+            return None, boxes
+        (y0, x0), (y1, x1) = at.min(0), at.max(0) + 1
+        return (int(x + x0), int(y + y0), im[y0:y1, x0:x1].tobytes()), boxes
+    stems = set()
+    from hodlib import moveart, test_moveart as TM
+    _png, strip = TM.strip()   # (a made-up strip of 3 frames, 32x40, drawn at the feet)
+    art = moveart.spec_files(moveart.check([TM.art_entry("slash")]))
+    own = {n: ("files/me/" + n, b) for n, b in art.items()}
+    try:
+        for char, c in romchar.CHARACTERS.items():
+            path = _rom(c["game"])
+            if not path:
+                print("skip: %s" % ROMS[c["game"]])
+                continue
+            rom = romchar.open_rom(path, char)
+            params, _files, opd = romchar.builder_body(rom, char, read, "data/opd/player/chost/", "k",
+                                                       {"0": {"3": "ff0000"}, "4": {"15": "00ff00"}})
+            stems.add(opd)
+            check(romchar.builder_body(rom, char, read, "data/opd/player/chost/", "k2")[2] != opd, "a name of its own")
+            made = romart.run(romart.parse(params), rom.files, CB._under(read))
+            check(set(made) <= set(romart.outputs(romart.parse(params))), "only the files it says")
+            mine = hp.costume_rows(made, opd)
+            base = hp.body_files(c["twin"], CB._under(read))
+            bopd = hp.body_path(c["twin"]).rpartition("/")[2]
+            theirs = hp.costume_rows(base, bopd)
+            check(mine[1:4] == theirs[1:4] and mine[5:] == theirs[5:] and mine[0][3] == "ff0000" and
+                  mine[4][15] == "00ff00" and mine[4][:15] == theirs[4][:15], "%s: costume colours" % char)
+            oparams, _f, oopd = romchar.builder_body(rom, char, read, "data/opd/player/chost/", "k",
+                                                     {"0": {"3": "ff0000"}, "4": {"15": "00ff00"}}, own)
+            op, warn = romart.parse(oparams), []
+            omade = romart.run(op, rom.files, CB._under(read), {p: b for p, b in own.values()}, warn)
+            check(oopd != opd and set(omade) <= set(romart.outputs(op)) and len(omade) == len(made) + 1,
+                  "%s with an own animation: another name, one page more, only the files it says %s" % (char, warn))
+            a, o = sprite(made, opd, char), sprite(omade, oopd, char + "-own")
+            n, nf = len(a.opd.anims), len(a.opd.frames)
+            check(len(o.opd.anims) == n + 1 and all(drawn(o, o.opd.frames[i]) == drawn(a, a.opd.frames[i])
+                                                    for i in range(nf)), "... the ROM's %d frames as without it" % nf)
+            hurt = drawn(a, a.opd.frames[a.opd.anims[0].keys[0][0]])[1][:1]
+            good = [k[1] for k in o.opd.anims[n].keys] == [4, 5, 6]
+            for k in range(3):
+                fr = strip[:, k * 32:(k + 1) * 32]
+                at = np.argwhere(fr[..., 3] >= 128)
+                (y0, x0), (y1, x1) = at.min(0), at.max(0) + 1
+                pic, boxes = drawn(o, o.opd.frames[nf + k])
+                rgb = np.frombuffer(pic[2], np.uint8).reshape(y1 - y0, x1 - x0, 4)
+                want = fr[y0:y1, x0:x1]
+                solid = want[..., 3] >= 128
+                good &= pic[:2] == (x0 - 16, y0 - 39) and boxes == hurt and (solid == (rgb[..., 3] > 0)).all() and \
+                    np.abs(rgb[..., :3].astype(int) - want[..., :3].astype(int))[solid].max() < 8
+            check(bool(good), "... the own frames as the strip, at the feet, with the stand's hurt box")
+            check(hp.costume_rows(omade, oopd) == mine, "... the eight costumes as without it")
+            b = sprite(base, bopd, char + "-hod")
+            check(len(a.opd.anims) == len(b.opd.anims), "%s: the HoD body's animation numbers" % char)
+            check((a.col[8:] == b.col[8:]).all(), "%s: the effect rows" % char)
+            a.col = b.col   # (the same colours: the pictures alone are compared)
+            plan = {h: how for h, _r, how in romchar.body_params(rom, char, c["twin"], read)[2]}
+            same = steps = 0
+            for i, (x, y) in enumerate(zip(a.opd.anims, b.opd.anims)):
+                check([k[1] for k in x.keys] == [k[1] for k in y.keys], "%s animation %d: ticks" % (char, i))
+                for kx, ky in zip(x.keys, y.keys):
+                    (px, bx), (py, by) = drawn(a, a.opd.frames[kx[0]]), drawn(b, b.opd.frames[ky[0]])
+                    check(bx == by, "%s animation %d: the boxes" % (char, i))
+                    if plan[i] == "twin":
+                        steps += 1
+                        same += px == py
+            # (Julius: HoD redrew a few pixels of six of his animations)
+            check(steps > 100 and (same == steps or char == "julius-dos" and same > 0.7 * steps), "%s: %d of %d shared "
+                  "steps draw the game's own picture" % (char, same, steps))
+            print("  %s: %d of %d shared steps as the game's own" % (char, same, steps))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     test_roles()
     test_sample()
@@ -222,6 +349,7 @@ def main():
     test_rows_share()
     test_parse()
     test_real()
+    test_builder_body()
     print("\nall passed")
     return 0
 

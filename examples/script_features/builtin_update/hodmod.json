@@ -15,19 +15,19 @@
  ],
  "builds": [
   {
-   "name": "wrexxial-v0.6.0-2d977c2",
-   "family": "wrexxial",
+   "name": "harmonyrecomp-v0.6.0-2d977c2",
+   "family": "harmonyrecomp",
    "tested": false
   },
   {
-   "name": "wrexxial-v0.6.0",
-   "family": "wrexxial",
+   "name": "harmonyrecomp-v0.6.0",
+   "family": "harmonyrecomp",
    "tested": false
   }
  ],
  "survival_arena": {
   "families": [
-   "wrexxial"
+   "harmonyrecomp"
   ]
  },
  "uuid": "131f25c7-ad81-5d56-90fa-abfdab4e49ea"

@@ -10,8 +10,8 @@
     const bases = S.index.custom_enemy_bases.filter((b) => b.basegame), dlc = S.index.custom_enemy_bases.find((b) => !b.basegame);
     ok('bases to test with', bases.length && dlc);
     const level = (base, uuid) => ({ custom_enemies: [{ id: 'q1', name: 'Own Q', own: { name: 'DLL_Q', image_base: '0x82000000' }, library: { id: 'l1', uuid } }] });
-    const lib = (base, game) => ({ modules: { DLL_Q: ['wrexxial', 'dojutsu'] }, game_profile: 'wrexxial',
-      enemies: [{ id: 'l1', uuid, build: { modules: ['wrexxial', 'dojutsu'] }, own: { name: 'DLL_Q', from: { base, game_art: true }, frames: [game ? { game: 0 } : { file: 'a.png' }] } }] });
+    const lib = (base, game) => ({ modules: { DLL_Q: ['harmonyrecomp', 'dojutsu'] }, game_profile: 'harmonyrecomp',
+      enemies: [{ id: 'l1', uuid, build: { modules: ['harmonyrecomp', 'dojutsu'] }, own: { name: 'DLL_Q', from: { base, game_art: true }, frames: [game ? { game: 0 } : { file: 'a.png' }] } }] });
     const uuid = '11111111-2222-4333-8444-555555555555';
     window.ceCountPlaced = () => 1;
     CE.lib = lib(bases[0].name, true);

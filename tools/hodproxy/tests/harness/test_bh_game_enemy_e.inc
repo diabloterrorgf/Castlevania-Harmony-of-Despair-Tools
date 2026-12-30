@@ -131,7 +131,7 @@ static void test_enemies_e() {
   int ticks_c = -1, ticks_b = -1;
   {
     GameScope scope(&g_ctx_tag, g_fake_base);
-    ev_stage_start();
+    ev_stage_enter(); ev_stage_start();
     ev_enemy_think(g_e[0].guest, 0, 1.0 / 60);
     ev_shot_think(g_s[0].guest, 2, 1.0 / 60);
     ticks_c = ev_enemy_dying(g_e[0].guest, 0, &beside_c);

@@ -9,7 +9,7 @@ nothing at boot for them, and writes:
   2. tools/enemyhost/catalogue.json: names, types, counts, array sizes, kinds and recipes (no offsets), which the Mod
      Loader validates a mod's `fields` against.
 Each template's 8 code words at its think come from the JSON (`think_words`); when the template's module is in the
-development checkout (recomps/wrexxial/HarmonyRecomp/assets/dlc/<package>/<path>, its sha256 as the JSON says) they
+development checkout (recomps/gamefiles/user/.../00000002/<package>/<path>, its sha256 as the JSON says) they
 are read there and must match. The engine compares them with the clone's own words once, when its vtable copy is made,
 with every lis/addis (opcode 15) immediate masked on both sides, as code_sig does (a clone is rebased).
 usage: python -I tools/hodproxy/gen_enemy_templates.py [--check]   (--check: exit 1 when an output is out of date)
@@ -23,11 +23,13 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from hodlib import gamefiles  # noqa: E402
 TDIR = os.path.join(ROOT, "tools", "enemyhost", "templates")
 OUT_H = os.path.join(HERE, "behaviour", "bh_enemy_templates.h")
 OUT_J = os.path.join(ROOT, "tools", "enemyhost", "catalogue.json")
 API = os.path.join(HERE, "behaviour", "bh_game_api.h")
-DLC = os.path.join(ROOT, "recomps", "wrexxial", "HarmonyRecomp", "assets", "dlc")
+DLC = gamefiles.PACKAGES
 
 SCHEMA = "hod-enemy-template/1"
 MOMENTS = ["setup", "activate", "died", "death_start", "death_beside", "after_think"]

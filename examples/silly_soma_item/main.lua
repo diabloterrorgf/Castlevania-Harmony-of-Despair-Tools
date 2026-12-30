@@ -1,6 +1,7 @@
 -- Prismatic Plodders: a silly example item for mod makers (examples/silly_soma_item).
 -- While Soma wears the boots: his jumps reach half their height, every stat the engine can change drops by 1, and his
--- body pulses through the rainbow. Taken off: all of it goes back. Needs a HoD proxy newer than 0.6.1 (the body tint).
+-- body pulses through the rainbow. Taken off: all of it goes back. A format 2 mod: the script runs as api 2 on OpenHoD,
+-- so items and characters are values found by name (hod.item, hod.character), never numbers.
 --
 -- The pattern (spec "Equipment moves", and the overview "Equipment effects"): check what is worn in after_update, not
 -- only in an "equip" handler, because
@@ -11,10 +12,10 @@
 -- items' modifiers on the same stats keep working), and hod.body_override(p) with no options clears the tint.
 
 local S = hod.data("settings")
-local IT = hod.data("items")   -- this start's numbers for the mod's item_slots (the Mod Loader writes them)
-local PLODDERS = IT.plodders and IT.plodders.id
-assert(math.type(PLODDERS) == "integer", "items: plodders, the boots' item id")
-assert(math.type(S.character) == "integer", "settings: character, the id the boots are for (Soma 1)")
+local PLODDERS = hod.item("plodders")   -- the mod's item (its "id" in hodmod.json): a value, compared with ==
+assert(PLODDERS, "items: plodders, the boots")
+local WEARER = type(S.character) == "string" and hod.character(S.character)
+assert(WEARER, "settings: character, the name of who the boots are for (\"game:character/soma\")")
 assert(type(S.jump_height) == "number" and S.jump_height > 0 and S.jump_height <= 4, "settings: jump_height 0..4")
 assert(type(S.stat_change) == "number", "settings: stat_change")
 assert(type(S.rainbow_seconds) == "number" and S.rainbow_seconds >= 0.1 and S.rainbow_seconds <= 60,
@@ -44,7 +45,7 @@ hod.on("stage_start", function() made = {} end)   -- (the engine dropped last st
 
 hod.on("after_update", function(p, dt)
   local key = p.index
-  local on = p.character == S.character and wearing(p)
+  local on = p.character == WEARER and wearing(p)
   if on and not made[key] then
     local h = {hod.modifier{player = p, stat = "jump", scale = JUMP_SCALE}}
     for _, stat in ipairs(S.stats) do

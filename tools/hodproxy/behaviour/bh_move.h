@@ -18,8 +18,8 @@
 //     again: Simon's air jump does while jump is held (exe 835B970C), which left the double jump unscaled (runner 5).
 //   attack_speed (v0.26, ATTACK_SPEED_RE.md): k (percent / 100, clamped 0.5-2) while the player attacks (ctrl+608, the
 //     attack kind, 0-5, or the busy byte ctrl+597): the body sprite's rate (+32, written each draw by the exe's
-//     82449C30) times k, the weapon sprite's rate times k inside its advance (824699B8 -> 823D31C8), and time in state
-//     (ctrl+568) gets (k - 1) x dt more before each update. Hit boxes and motion ends follow the sprites.
+//     82449C30) times k, the weapon swing's rate (ctrl+496) and start delay times k during its update (8246FEB0), and
+//     time in state (ctrl+568) gets (k - 1) x dt more before each update. Hit boxes and motion ends follow the sprites.
 #pragma once
 #include <cmath>
 #include <cstdint>
@@ -196,7 +196,15 @@ struct RegenHold {
 struct RegenTable {
   RegenHold e[kRegenHolds];
   int n;
+  uint32_t stage;   // (the stage the records are from: regen_stage)
 };
+// Before the table is used: the records of another stage are dropped. Every player is built anew in each stage, at addresses
+// that come again, with the field written by its own init; nothing goes back, the old field is gone.
+static inline void regen_stage(RegenTable& t, uint32_t stage) {
+  if (t.stage == stage) return;
+  t = {};
+  t.stage = stage;
+}
 static inline RegenHold* regen_find(RegenTable& t, uint32_t stats) {
   for (auto& e : t.e)
     if (stats && e.stats == stats) return &e;

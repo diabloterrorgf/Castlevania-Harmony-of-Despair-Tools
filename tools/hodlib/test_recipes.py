@@ -12,6 +12,7 @@ import sys
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TOOLS)
 from hodlib import recipes, stage, txrc  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 FAILS = []
 
@@ -214,7 +215,9 @@ def nathan_kinds():
     check(recipes.sources("def-clone", dp) == [("dlc:15/data/player/player_simon.def", sha(simon))] and
           recipes.makes_new("def-clone", dp) and "def-clone" in recipes.MAKES_NEW, "def-clone reads its pinned source, makes a new file")
     raises(lambda: recipes.run("def-clone", dp, read), R, "def-clone with text ids needs the host package", "package")
-    raises(lambda: recipes.run("def-clone", dp, read, pkg=64), R, "a package past 63 is refused", "0 to 63")
+    raises(lambda: recipes.run("def-clone", dp, read, pkg=256), R, "a package past 255 is refused", "0 to 255")
+    check([recipes._package_byte(n, "x") for n in (0, 17, 63, 64, 77, 99, 100, 255)] == [0, 0x44, 0xFC, 0x01, 0x35, 0x8D, 0x91, 0xFF],
+          "a text id's top byte: the number x 4, above 63 the wide bank")
     raises(lambda: recipes.run("def-clone", dp, lambda rel: simon + b"\0", pkg=15), R, "a source of another length", "164")
     raises(lambda: recipes.run("def-clone", dp, lambda rel: None, pkg=15), R, "a missing source", "missing")
     other = bytearray(simon)
@@ -634,7 +637,7 @@ def nathan_package():
 
 
 def nathan_real():
-    """The Nathan kinds on the dev Wrexxial game's own files (read only), against Dana's tools' logic."""
+    """The Nathan kinds on the older PC build's own files (read only), against Dana's tools' logic."""
     from hodlib import hodmod
     try:
         from hodlib import library
@@ -870,9 +873,9 @@ def main():
     else:
         print("(no game data here: the game-file checks were skipped)")
 
-    # the dev Wrexxial game's official DLC (read only), when it is here: the Glyphs mod's recipes on the real files
+    # the older PC build's official DLC (read only), when it is here: the Glyphs mod's recipes on the real files
     from hodlib import hodmod
-    game = os.path.join(os.path.dirname(TOOLS), "recomps", "wrexxial", "game")
+    game = gamefiles.GAME
     dlc_root = os.path.join(game, "user", "0000000000000000", "58410A7A", "00000002")
     st = hodmod.Stack(os.path.join(game, "assets"), None, dlc_root)
     lum = st.get("dlc:07/data/item/glyphset_dlc07.dat") if os.path.isdir(dlc_root) else None
@@ -928,7 +931,7 @@ def main():
             check(all(x.params[16:] == struct.pack(">HHIHHI", 6, mk.FAM_INDEX["faerie"], 30, 9, 8, 30) for x in purple),
                   "Chapter 7 Hard purple chests: the familiar card, then Refectio (Dana's order)")
     else:
-        print("(no Wrexxial game with official packages 01 and 07 here: the DLC checks were skipped)")
+        print("(no older PC build with official packages 01 and 07 here: the DLC checks were skipped)")
     nathan_kinds()
     nathan_manifest()
     layering()

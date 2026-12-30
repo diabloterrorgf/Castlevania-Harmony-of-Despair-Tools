@@ -41,7 +41,64 @@ PRESENCE_NAMES = {0: "title", 2: "main menu", 3: "single player", 4: "stage", 5:
 # to it (it hangs in the task trees), so it is found by a heap scan for the vtable once, then the address is checked.
 SYSMENU_VT = 0x821F4470
 SYSMENU_ROWS = ["Resume Game", "Help & Options", "Achievements", "Leaderboards", "Download Content", "Exit Game"]
+# OpenHoD with Quit Stage (feature quit-stage): seven rows, the exit row renamed. Its name here has the old one in it, so
+# `select "Exit Game"` finds it on every build. An online guest's cursor jumps over Quit Stage (move_to: "skipped").
+SYSMENU_ROWS_QUIT = SYSMENU_ROWS[:-1] + ["Quit Stage", "Return to Titlescreen (Exit Game)"]
+# OpenHoD without Download Content (feature no-download-content): six rows in a stage, five in a replay (no Quit Stage).
+# Six are the game's own six too, so the count alone doesn't name them: the feature (api_screen) or the row actions
+# the window keeps after the game's 140 bytes (screen; fork src/hod/ports/sysmenu.h: +140 the room n, +144 n labels,
+# n red copies, n actions) do.
+SYSMENU_NO_DLC = "no-download-content"
+SYSMENU_ROWS_NO_DLC = [r for r in SYSMENU_ROWS_QUIT if r != "Download Content"]
+# OpenHoD without Leaderboards too (feature no-leaderboards): five rows in a stage, four in a replay.
+SYSMENU_NO_BOARDS = "no-leaderboards"
+SYSMENU_ROWS_NO_BOARDS = [r for r in SYSMENU_ROWS_NO_DLC if r != "Leaderboards"]
+SYSMENU_ACTIONS = SYSMENU_ROWS[:-1] + ["Return to Titlescreen (Exit Game)", "Quit Stage"]   # (sysmenu.h Action)
 HEAP = (0x40000000, 0xA0000000)
+
+
+def sysmenu_rows(n, no_dlc=False, no_boards=False):
+    """The START system menu's row names by its row count; no_dlc, no_boards: a build with the feature no-download-content,
+    no-leaderboards (which has the other one too)."""
+    if no_dlc or no_boards:
+        stage = SYSMENU_ROWS_NO_BOARDS if no_boards else SYSMENU_ROWS_NO_DLC
+        tables = (stage, [r for r in stage if r != "Quit Stage"])
+    else:
+        tables = (SYSMENU_ROWS, SYSMENU_ROWS_QUIT)
+    for names in tables:
+        if n == len(names):
+            return list(names)
+    return ["row %d" % i for i in range(max(0, min(n, 32)))]
+
+
+def sysmenu_rows_mem(mem, addr, n):
+    """The row names of the window at addr by the actions OpenHoD keeps after it; by the count on a build without."""
+    room = mem.u32(addr + 140)
+    if 0 < n <= room <= 32:
+        acts = [mem.u32(addr + 144 + 8 * room + 4 * i) for i in range(n)]
+        if acts[0] == 0 and len(set(acts)) == n and all(a < len(SYSMENU_ACTIONS) for a in acts):
+            return [SYSMENU_ACTIONS[a] for a in acts]
+    return sysmenu_rows(n)
+
+
+def _rows_gone(sense):
+    """(no_dlc, no_boards): whether the game behind this sense lists no-download-content and no-leaderboards (asked once
+    per API client)."""
+    client = getattr(sense, "api", None)
+    was = getattr(sense, "_rows_gone", None)
+    if was is None or was[0] is not client:
+        try:
+            got = sense.batch([("game.build", {})])[0]
+        except Exception:  # noqa: BLE001  (as in api_screen: a closed pipe; asked again at the next read)
+            return False, False
+        if not isinstance(got, dict):
+            return False, False
+        has = got.get("features") or []
+        was = (getattr(sense, "api", None), (SYSMENU_NO_DLC in has, SYSMENU_NO_BOARDS in has))
+        sense._rows_gone = was
+    return was[1]
+
+
 _SYSMENU = {}      # id(reader) -> (address or None, time of the last scan)
 # The game's window classes: every caller of the window base ctor 825A83C8 [code, 2026-12-06 scan of the recompiled
 # exe], by the vtable its own ctor stores at +0, with where the object is kept. Windows are registered with the window
@@ -67,7 +124,7 @@ CHARACTERS = ["Soma", "Alucard", "Jonathan", "Julius", "Richter", "Shanoa", "Cha
 
 # page types by number [code factory 82417E48 jump table + callers; names marked [guess] are inferred]
 PAGE_TYPES = {
-    2: ("three-option page", "[code]"), 12: ("host lobby", "[code]"), 13: ("joined lobby", "[code]"),
+    2: ("multiplayer", "[code]"), 12: ("host lobby", "[code]"), 13: ("joined lobby", "[code]"),
     15: ("chapter select", "[code] sets presence 6"), 20: ("martial arts", "[code]"),
     30: ("character select", "[code] SP row 0 + ctor 824115A8"), 34: ("loading (start)", "[code]"),
     35: ("loading (start, joined)", "[code]"), 37: ("after the stage", "[code] SP controller state 5"),
@@ -75,6 +132,7 @@ PAGE_TYPES = {
     61: ("shop", "[guess] ctor 82438580"),
     32: ("chapter select", "[live 12-06] SP row 1: 'Select a Chapter', rows = the stage list"),
     17: ("gear and status", "[live 12-06] SP row 2: 'Change your weapons and magic'"),
+    18: ("offensive gear", "[code] Gear row 0"), 19: ("defensive gear", "[code] Gear row 1"),
     59: ("shop entry", "[live 12-06] SP row 3: Buy / Sell / Exit Shop"),
     25: ("monster compendium", "[code+live 12-08] Gear row 3; hs_comp.py"), 26: ("monster entry", "[code+live 12-09] 823F7978; hs_comp.py"),
     28: ("page turn", "[code] 823FA5A8 animation list -> entry (hs_comp.py)"), 27: ("page turn", "[code] 823FA5A8 entry -> list"),
@@ -88,8 +146,12 @@ HANDLERS = {
     0x824071E0: (0x824077B8, 92, "host lobby", "[code] FAST_PLAY 2.4"),
     0x82405750: (0x82405AD0, 92, "joined lobby", "[code]"),
     0x82409FC8: (0x8240A1F0, 60, "chapter select", "[guess] ctor proximity; +64 also stepped"),
-    0x82409500: (0x824095F0, 56, "three-option page", "[guess] ctor proximity"),
+    0x82409500: (0x824095F0, 56, "multiplayer", "[code] rows: ROWS"),
     0x824384C0: (0x824392D8, None, "shop", "[guess] shop: cursor (90 + tab) * 4 [docs SHOP_RE]"),
+    # (the equipment pages' next-row steps 823F4BE0 and 823E6A78 count these words modulo 8 and 7 and step over a row whose
+    #  slot the character can't change; the item list's 823EBDE0 steps its slot, data+348, through 15: ITEM_LIST_TYPE)
+    0x823F3370: (0x823F3498, 200, "offensive gear", "[code] 823F4BE0 + [learned]"),
+    0x823E55C0: (0x823E56E8, 192, "defensive gear", "[code] 823E6A78 + [learned]"),
     0x823E6D08: (0x823E6EB0, 128, "", "[code] scan"), 0x823ED800: (0x823EDAA8, 280, "gear and status", "[code] scan + [live] learn 12-06"),
     0x823EF768: (0x823F0158, 252, "", "[code] scan; +256/+260 also stepped"),
     0x823F4F18: (0x823F5108, 444, "", "[code] scan"), 0x823F95A8: (0x823F9790, 92, "", "[code] scan"),
@@ -105,18 +167,44 @@ HANDLERS = {
 }
 # rows: page type -> [(name, page type the row opens or None)] [code: 8243DEE8 / 8243CE40 switch targets]
 ROWS = {
-    39: [("Single Player", 40), ("row 1", 2), ("row 2", 48), ("row 3", 45), ("row 4", None), ("row 5", 52),
-         ("row 6", None), ("row 7", None), ("row 8", None)],
+    # main menu [shot of 2026-12-20, texts of 8243EAD0]; OpenHoD with no-download-content has no rows 6 and 7, the rest
+    # keep their numbers: the cursor jumps from 5 to 8 (move_to: "skipped"). With no-leaderboards no row 2 either: 1 to 3
+    39: [("Single Player", 40), ("Multiplayer", 2), ("Leaderboards", 48), ("Replays", 45), ("Achievements", None),
+         ("Help & Options", 52), ("Storage Device", None), ("Download Content", None), ("Exit Game", None)],
+    # Multiplayer: OpenHoD with no-live-party. Before it (and in the original) a third row, "Xbox LIVE Party", which did
+    # nothing: the cursor on it reads as no row
+    2: [("Co-op Mode", 3), ("Survival Mode", 3)],                                              # [code 824095F0]
     40: [("Character", 30), ("Chapter", 32), ("Gear", 17), ("Shop", 59), ("Start the Game", 34)],   # [live 12-06]
     17: [(n, None) for n in ("Offensive Gear", "Defensive Gear", "Martial Arts", "Monster Compendium",
                              "Item Compendium", "Controller Settings", "Sound Settings", "Window Settings",
                              "Screen Settings", "Camera Settings")],                           # [live 12-06 shot]
     59: [("Buy", None), ("Sell", None), ("Exit Shop", 40)],                                    # [live 12-06 shot]
+    # Offensive Gear (page 18): slots 0, 1, 12, 13, 8-11 [code 823E49A8]
+    18: [(n, 24) for n in ("X", "Y", "RB", "Enchanted", "B", "Up + B", "Forward + B", "Down + B")],
     # Defensive Gear (page 19, handler 823E55C0, 7 rows learned): the slot icons top to bottom [live 12-07 shot icn_def,
     # Soma: hat, shirt, boot, cloak, ring 1, ring 2, flask]; A on a slot opens the item list (ITEM_LIST_TYPE 24)
     19: [(n, 24) for n in ("Head", "Body", "Legs", "Cloak", "Accessory 1", "Accessory 2", "Item")],
 }
-BACK = {40: 39, 32: 40, 17: 40, 59: 40}   # 40: [code 8243CE40]; 32/17/59: [live 12-06 B -> page 40]
+# 40: [code 8243CE40]; 32/17/59: [live 12-06 B -> page 40]; 2: through 16 (PASSING_PAGES); Help & Options 52: [code
+# 82427100; live 12-26], in a stage B there ends the menu instead; Settings 56: [settings_page_update.inc; live 12-26].
+# Pages 21 to 23, 25, 57 and 58 go back to the page that opened them, Gear (17, as menus.json has it) or Settings / Help
+# & Options [controls_page_update.inc]: goto looks where B led
+BACK = {40: 39, 32: 40, 17: 40, 59: 40, 2: 39, 52: 39, 56: 52}
+# Rows whose message box's Yes closes the game: never an edge. Main menu Exit Game (39 row 8): state 4's Yes calls
+# sub_82655A70("XLAUNCH_KEYWORD_DASH_ARCADE", 0) = XLaunchNewImage to the dashboard -> XamLoaderLaunchTitle(NULL)
+# -> TerminateTitle [code 8243E0B4, 82655A70; rexglue-sdk xam_info.cpp XamLoaderLaunchTitle_entry].
+QUIT_ROWS = {39: 8}
+# The main menu's own box: B on page 39 opens it (text 609, kind 2, next state 5), and Live-only rows and notices use it
+# too. It lives in the page's data, not in MSGBOX: +100 the page's state (3 = the box is up), +108 the box, +112 the
+# state after it; *(box): +0 text id, +24 kind (1: A only; 2: A yes, B no; 3: B only). A on the exit box leads to the
+# title, B closes it; it has no cursor and U / D do nothing meanwhile [code 8243DEE8, 8243EFC8, 823DDC70; the A seen
+# live 12-22 online_chars GP1].
+MAIN_PAGE, MAIN_BOX_STATE, MAIN_EXIT_NEXT = 39, 3, 5
+# Page 16: B on Multiplayer (2) opens it, and after about 0.6 s it goes on to 39 by itself (a wait page: at least
+# 0.56 s, longer while a save runs) [code 824095F0, 82410FD8, 82410F30; live learn_20261206-191429 LK1]
+PASSING_PAGES = (16,)
+NO_MENU_TITLE = ("no known way up to the main menu from here, whose exit box (B, then A) leads to the title; from a "
+                 "stage use its START menu's Exit Game + A")
 ALIASES = {"main": 39, "main-menu": 39, "menu": 39, "single": 40, "single-player": 40, "sp": 40,
            "character": 30, "character-select": 30, "chars": 30, "chapter": 32, "chapter-select": 32,
            "gear": 17, "equipment": 17, "offensive-gear": 18, "defensive-gear": 19, "shop": 59, "stage": "stage", "title": "title",
@@ -171,14 +259,17 @@ def _spans(m, lo, hi):
                         ("State", wt.DWORD), ("Protect", wt.DWORD), ("Type", wt.DWORD)]
         vq = m.k.VirtualQueryEx
         vq.argtypes = [wt.HANDLE, ctypes.c_uint64, ctypes.POINTER(MBI), ctypes.c_size_t]
-        spans, a = [], m.base + lo
-        while a < m.base + hi:
+        base = m.find()
+        if base is None:   # (the game is still loading, or has ended: nothing to search)
+            return []
+        spans, a = [], base + lo
+        while a < base + hi:
             mb = MBI()
             if not vq(m.h, a, ctypes.byref(mb), ctypes.sizeof(mb)):
                 break
-            end = min(mb.BaseAddress + mb.RegionSize, m.base + hi)
+            end = min(mb.BaseAddress + mb.RegionSize, base + hi)
             if mb.State == 0x1000 and mb.Protect in (0x02, 0x04, 0x08, 0x20, 0x40, 0x80) and end > a:
-                spans.append((a - m.base, end - a))
+                spans.append((a - base, end - a))
             a = mb.BaseAddress + mb.RegionSize
     else:
         spans = [(a, len(d)) for a, d in sorted(getattr(m, "blocks", {}).items()) if lo <= a < hi]
@@ -307,17 +398,28 @@ def sysmenu(mem, rescan=2.0):
     return addr, mem.u32(addr + 0x0C) == 3, mem.s32(addr + 0x70), mem.s32(addr + 0x7C)
 
 
+_LEARNED_AS_READ = {}   # (id of a dict load_learned gave -> (that dict, its text then): what save_learned changed)
+
+
 def load_learned():
     try:
-        return json.load(open(LEARNED))
+        with open(LEARNED) as f:
+            text = f.read()
+        d = json.loads(text)
     except (OSError, ValueError):
-        return {}
+        text, d = "{}", {}
+    _LEARNED_AS_READ[id(d)] = (d, text)
+    return d
 
 
 def save_learned(d):
+    """d's changes since load_learned gave it (all of it for another dict) go into the file: what another run learned
+    meanwhile stays."""
+    was = _LEARNED_AS_READ.get(id(d))
     os.makedirs(hs.NOTES, exist_ok=True)
-    with open(LEARNED, "w") as f:
-        json.dump(d, f, indent=1, sort_keys=True)
+    hs.hs_slots.save_changes(LEARNED, json.loads(was[1]) if was else {}, json.loads(json.dumps(d)), indent=1,
+                             sort_keys=True)
+    _LEARNED_AS_READ[id(d)] = (d, json.dumps(d))
 
 
 def char_rows(mem):
@@ -325,14 +427,11 @@ def char_rows(mem):
     o = mem.u32(CHAR_TABLE)
     if not hs.is_ptr(o):
         return []
-    b, e = mem.u32(o + 4), mem.u32(o + 8)
-    if not hs.is_ptr(b) or e < b or (e - b) % 808 or (e - b) // 808 > 32:
+    raw = hs.vector(mem, o + 4, 808) or b""   # (any count: OpenHoD lists every installed character)
+    ids = [struct.unpack_from(">I", raw, i)[0] for i in range(0, len(raw), 808)]
+    if 0 in ids or len(set(ids)) != len(ids):   # (not built yet)
         return []
-    out = []
-    for i in range((e - b) // 808):
-        cid = mem.u32(b + 808 * i)
-        out.append((CHARACTERS[cid - 1] if 1 <= cid <= len(CHARACTERS) else "id %d" % cid, cid))
-    return out
+    return [(CHARACTERS[cid - 1] if cid <= len(CHARACTERS) else "id %d" % cid, cid) for cid in ids]
 
 
 def stage_rows(mem):
@@ -340,12 +439,9 @@ def stage_rows(mem):
     mg = mem.u32(STAGE_MGR)
     if not hs.is_ptr(mg):
         return []
-    b, e = mem.u32(mg + 0xCC), mem.u32(mg + 0xD0)
-    if not hs.is_ptr(b) or e < b or (e - b) // 4 > 128:
-        return []
+    raw = hs.vector(mem, mg + 0xCC) or b""
     out = []
-    for i in range((e - b) // 4):
-        ent = mem.u32(b + 4 * i)
+    for (ent,) in struct.iter_unpack(">I", raw):
         out.append((mem.cstr(mem.u32(ent + 0x10), 32) if hs.is_ptr(ent) else "?", mem.u32(ent) if hs.is_ptr(ent)
                     else 0))
     return out
@@ -369,18 +465,25 @@ def item_icon(mem, item):
     if hs.is_ptr(blk) and idx < mem.u32(blk + 8):
         rec = blk + 0x14 + idx * 78
     else:
-        lo, hi = mem.u32(M + 0x10), mem.u32(M + 0x14)
-        if not (hs.is_ptr(lo) and lo <= hi and (hi - lo) // 0x3C <= 64):
-            return None
-        for E in range(lo, hi, 0x3C):
-            tab = mem.u32(E + 0x2C)
-            if hs.is_ptr(tab) and mem.u32(E + 0x20) <= idx <= mem.u32(E + 0x24):
+        packs = hs.vector(mem, M + 0x10, 0x3C) or b""
+        for at in range(0, len(packs), 0x3C):
+            first, last, _, tab = struct.unpack_from(">4I", packs, at + 0x20)
+            if hs.is_ptr(tab) and first <= idx <= last:
                 base = mem.u32(tab + 0x10)
                 if hs.is_ptr(base):
-                    rec = base + 0x14 + (idx - mem.u32(E + 0x20)) * 78
+                    rec = base + 0x14 + (idx - first) * 78
                 break
     raw = mem.raw(rec + 0x40, 2) if rec else None
     return struct.unpack(">H", raw)[0] if raw else None
+
+
+def main_box(mem, data):
+    """The main menu's own box (MAIN_BOX_STATE above): {text, kind, next}, or None while it is closed."""
+    if not hs.is_ptr(data) or mem.u32(data + 100) != MAIN_BOX_STATE or not hs.is_ptr(mem.u32(data + 108)):
+        return None
+    b = mem.u32(mem.u32(data + 108))
+    ok = hs.is_ptr(b)
+    return dict(text=mem.u32(b) if ok else None, kind=mem.u32(b + 24) if ok else None, next=mem.u32(data + 112))
 
 
 def screen(mem, learned=None):
@@ -408,7 +511,7 @@ def screen(mem, learned=None):
         sm = sysmenu(mem)
         if sm and sm[1]:
             addr, _, cur, n = sm
-            rows = SYSMENU_ROWS if n == len(SYSMENU_ROWS) else ["row %d" % i for i in range(max(0, min(n, 32)))]
+            rows = sysmenu_rows_mem(mem, addr, n)
             s.update(type="system", name="system menu (START)", handler=SYSMENU_VT, data=addr, cursor=cur,
                      cursor_off=0x70, cursor_src="[live] heap object vtable 821F4470", rows=rows, sysmenu=True)
             if 0 <= cur < len(rows):
@@ -432,6 +535,9 @@ def screen(mem, learned=None):
     s["handler"] = th
     data = mem.u32(page + 156)
     s["data"] = data
+    if s["type"] == MAIN_PAGE and hs.is_ptr(data):
+        s["page_state"], s["main_box"] = mem.u32(data + 100), main_box(mem, data)
+        s["msgbox"] = s["msgbox"] or s["main_box"] is not None
     info = HANDLERS.get(th)
     name = PAGE_TYPES.get(s["type"], ("", ""))[0] or (info[2] if info else "") or "page %s" % s["type"]
     s["name"] = name
@@ -446,11 +552,7 @@ def screen(mem, learned=None):
                 off = 360 + 4 * tab
                 s["cursor_src"] = "[docs] SHOP_RE (90 + tab) * 4"
                 lst = data + (500 if mem.u8(data + 448) else 400)
-                b, e = mem.u32(lst + 4), mem.u32(lst + 8)
-                ids = []
-                if hs.is_ptr(b) and b <= e and (e - b) // 4 <= 1024:
-                    raw = mem.raw(b, e - b) or b""
-                    ids = [struct.unpack_from(">I", raw, 4 * i)[0] for i in range(len(raw) // 4)]
+                ids = [i for (i,) in struct.iter_unpack(">I", hs.vector(mem, lst + 4) or b"")]
                 import hs_save
                 s["rows"] = [hs_save.item_name(i) for i in ids]
                 s["extra"] = dict(tab=tab, sell=bool(mem.u8(data + 448)), dialog=mem.u32(data + 528),
@@ -462,14 +564,21 @@ def screen(mem, learned=None):
         if 0 <= slot < 15:
             off = 0x160 + 4 * slot
             s["cursor_src"] = "[code] 823E8500 +0x160+4*slot"
-        b0, e0 = mem.u32(data + 0x1A8), mem.u32(data + 0x1AC)
-        if hs.is_ptr(b0) and b0 <= e0 and (e0 - b0) // 4 <= 512:
-            raw = mem.raw(b0, e0 - b0) or b""
-            ids = [struct.unpack_from(">I", raw, 4 * i)[0] for i in range(len(raw) // 4)]
+        raw = hs.vector(mem, data + 0x1A8)
+        if raw is not None:
+            ids = [i for (i,) in struct.iter_unpack(">I", raw)]
             import hs_save
             s["rows"] = [hs_save.item_name(i) for i in ids]
             s["extra"] = dict(slot=slot, ids=ids[:64], icons={i: item_icon(mem, i) for i in ids[:64]
                                                               if ARMOUR_IDS[0] <= i < ARMOUR_IDS[1]})
+    if s["type"] == 21 and hs.is_ptr(data):   # (Sound Settings: a cursor per part, hs_sound.sound_page)
+        import hs_sound
+        sp = hs_sound.sound_page(mem, data)
+        off = sp and sp["cursor_off"]
+        if sp:
+            s.update(name="sound settings", sub=sp["part"], rows=sp["rows"], cursor_src="[code] 823F0158")
+            if sp.get("order"):   # (the cursor's numbers from top to bottom, where that is not 0, 1, 2 ...)
+                s["order"] = sp["order"]
     if off is not None and hs.is_ptr(data):
         s["cursor"] = mem.s32(data + off)
         s["cursor_off"] = off
@@ -498,10 +607,85 @@ def screen(mem, learned=None):
     return s
 
 
+def api_screen(sense, learned=None):
+    """screen()'s dict through the OpenHoD game API (sense: hs_api.ApiSense; OpenHoD API 9 menu.screen and
+    menu.char_select; T-sense-fork-char-select-menu): never game memory. The page has no address on this route:
+    s["page"] is its type (Driver compares it only for "the page changed"). Row names come from this module's tables
+    (ROWS, sysmenu_rows, the learned names), the chapter list from stage.list and Character Select's rows from the
+    game (names; "uuid"/"loaded"/"run" per row in s["select"])."""
+    learned = load_learned() if learned is None else learned
+    s = dict(presence=0, book=None, page=0, type=None, name="", handler=0, cursor=None, rows=None, row=None,
+             msgbox=False, extra={}, sub=None, unreadable=False, api=True)
+    try:
+        got = sense.batch([("menu.screen", {}), ("menu.char_select", {})])
+    except Exception as e:  # noqa: BLE001  (a closed pipe or an older build: unreadable, as a closed game reads)
+        got, s["error"] = [None, None], "%s: %s" % (type(e).__name__, e)
+    r, cs = got
+    if not isinstance(r, dict):
+        s.update(unreadable=True, presence_name="UNREADABLE (game gone, or no menu.screen: API 9 needed)")
+        return s
+    s["presence"] = r.get("presence") if isinstance(r.get("presence"), int) else -1
+    s["presence_name"] = PRESENCE_NAMES.get(s["presence"], "?%s" % s["presence"])
+    s["msgbox"] = bool(r.get("msgbox"))
+    s["book"] = r.get("book")
+    s["lobby"] = r.get("lobby")   # (API 22: {mode, hard}, what page 2 and the Create Team form chose)
+    sm = r.get("sysmenu")
+    if s["presence"] in (4, 5) and s["book"] in (None, "closed"):
+        if isinstance(sm, dict) and sm.get("open"):
+            n = sm.get("rows") or 0
+            rows = sysmenu_rows(n, *_rows_gone(sense))
+            cur = sm.get("cursor")
+            s.update(type="system", name="system menu (START)", handler=SYSMENU_VT, cursor=cur, cursor_off=0x70,
+                     cursor_src="[api] menu.screen sysmenu", rows=rows, sysmenu=True, page="system")
+            if isinstance(cur, int) and 0 <= cur < len(rows):
+                s["row"] = rows[cur]
+        elif isinstance(r.get("wheel"), dict) and r["wheel"].get("open"):   # (API 22)
+            s.update(type="chat", name="chat wheel (BACK)", cursor=r["wheel"].get("selection"), cursor_off=0,
+                     cursor_src="[api] menu.screen wheel", chat=True, page="chat")
+        return s
+    pg = r.get("page")
+    if not isinstance(pg, dict) or pg.get("type") is None:
+        return s
+    t = pg["type"]
+    s.update(type=t, page=t, next=pg.get("next"), done=pg.get("done"), cursor=pg.get("cursor"), cursor_off=0,
+             cursor_src="[api] menu.screen", page_state=pg.get("state"), form=pg.get("form"))   # (form: page 7, API 22)
+    if isinstance(pg.get("column"), dict):   # (lobby pages 12/13: the right column, Preparations; OpenHoD lobby-column)
+        s["column"] = pg["column"]
+    s["name"] = PAGE_TYPES.get(t, ("", ""))[0] or "page %s" % t
+    if t == MAIN_PAGE and isinstance(pg.get("box"), dict):   # (API 32; before, its state is null: Driver._moves)
+        s["main_box"], s["msgbox"] = {k: pg["box"].get(k) for k in ("text", "kind", "next")}, True
+    if t == 30 and isinstance(cs, dict):
+        s["sub"] = cs.get("state_raw")
+        if s["sub"] == 1:
+            s["extra"]["colour_picker"] = "open"
+        rws = cs.get("rows")
+        if isinstance(rws, list):
+            s["rows"] = [x.get("name") or ("row %d" % i) for i, x in enumerate(rws)]
+            s["select"] = [dict(uuid=x.get("uuid"), loaded=x.get("loaded"), run=x.get("run"),
+                                         official=x.get("official")) for x in rws]
+        s["extra"].update(top=cs.get("top"), count=cs.get("count"), colour=cs.get("colour"),
+                          select_state=cs.get("state"), notice=cs.get("notice"))
+        if isinstance(cs.get("entries"), list):   # (API 29, the open picker: the 8 colours, then the character's looks)
+            s["picker"] = dict(entry=cs.get("entry"), entries=cs["entries"], look=cs.get("look"))
+    elif t in (15, 32):
+        try:
+            lst = sense.batch([("stage.list", {})])[0] or []
+        except Exception:  # noqa: BLE001
+            lst = []
+        s["rows"] = ["ch%d %s" % (e.get("chapter"), e.get("stage")) for e in sorted(lst, key=lambda e: e.get("chapter") or 0)]
+    elif t in ROWS:
+        s["rows"] = [x[0] for x in ROWS[t]]
+    if s["rows"] and isinstance(s["cursor"], int) and 0 <= s["cursor"] < len(s["rows"]):
+        s["row"] = s["rows"][s["cursor"]]
+    return s
+
+
 def fmt_screen(s):
     out = "screen: %s (presence %d)" % (s["presence_name"], s["presence"])
     if s["msgbox"]:
         out += " MESSAGE BOX OPEN"
+        if s.get("main_box"):
+            out += " (the main menu's own: text %(text)s kind %(kind)s next state %(next)s)" % s["main_box"]
     if s["book"] is None:
         return out + " book: none"
     out += " | book %s page %s \"%s\" handler %08X" % (s["book"], s["type"], s["name"], s["handler"])
@@ -513,22 +697,91 @@ def fmt_screen(s):
             out += " of %d" % len(s["rows"])
         out += " (data+%d %s)" % (s["cursor_off"], s["cursor_src"])
     else:
-        out += " | cursor unknown (run: hodsense.py ui learn)"
+        out += " | cursor unknown (%s)" % ("menu.screen has none for this page" if s.get("api") else "run: hodsense.py ui learn")
     if s["extra"]:
         out += " | " + " ".join("%s=%s" % kv for kv in sorted(s["extra"].items()))
     return out
 
 
+def no_cursor(s):
+    """Why a screen's cursor is unknown: nobody can tell then whether a row was reached or jumped over."""
+    if s.get("api"):
+        return ("cursor unknown on page %s (menu.screen has no cursor for this page: read it in a launch without "
+                "api_access)" % s["type"])
+    return "cursor unknown on page %s (run ui learn)" % s["type"]
+
+
+LOAD_PAGES = (34, 35)        # the loading pages; OpenHoD keeps them up for as long as the stage loads (loading_page.h)
+MGR_LOADING = (1, 2)         # the stage manager's state +4: 1 loads the files, 2 makes the enemies [code 82592B18]
+
+
+class LoadClock:
+    """The time a wait for a stage may take (T-recomp-fork-slow-load-waits): `limit` seconds without a load. While the
+    game shows that a stage loads, the limit starts again, so a slow load is never called a missing stage. `stall`: a
+    load that shows nothing new for so long hangs. over(loading, sign) is asked after each read; sign: whatever changes
+    while the load gets on."""
+    STALL = 600.0
+
+    def __init__(self, now, limit, stall=STALL):
+        self.now, self.limit, self.stall = now, limit, stall
+        self.began = self.since = self.moved = now()
+        self.sign, self.hangs = None, False
+
+    def over(self, loading, sign=None):
+        t = self.now()
+        if not loading:
+            self.sign = None
+            return t - self.since >= self.limit
+        self.since = t
+        if self.sign is None or sign != self.sign:
+            self.sign, self.moved = sign, t
+        self.hangs = t - self.moved >= self.stall
+        return self.hangs
+
+    def text(self):
+        """After over(): how long it was and why it ended."""
+        s = "%.0f s" % (self.now() - self.began)
+        return s + (" (the stage still loads, with nothing new for %.0f s)" % self.stall if self.hangs else "")
+
+
 class Driver:
     """goto/select with re-reads. press(btn) must space presses (hs.menu_press does: >= 1.0 s)."""
 
-    def __init__(self, mem, press, sleep=time.sleep, now=time.monotonic, log=print, learned=None):
+    def __init__(self, mem, press, sleep=time.sleep, now=time.monotonic, log=print, learned=None, sense=None):
         self.mem, self.press_fn, self.sleep, self.now, self.log = mem, press, sleep, now, log
         self.learned = load_learned() if learned is None else learned
         self.presses = 0
+        self.sense = sense   # (hs_api.ApiSense: an OpenHoD run reads the menus through the game API, api_screen)
 
     def read(self):
+        if self.sense is not None:
+            return api_screen(self.sense, self.learned)
         return screen(self.mem, self.learned)
+
+    def _load_sign(self, s):
+        """(a stage loads now, what changes while it does): the loading page, or the stage manager's own state."""
+        if s.get("unreadable"):
+            return False, None
+        if self.sense is not None:
+            try:
+                st = (self.sense.batch([("stage.manager", None)])[0] or {}).get("state")
+            except Exception:  # noqa: BLE001
+                st = None
+            sign = (s["type"], st)
+        else:
+            mg = self.mem.u32(STAGE_MGR)
+            st = self.mem.u32(mg + 4) if hs.is_ptr(mg) else None
+            # (+0x30 the files still to load, +0x48 a bit for each loaded one: sub_825935E8)
+            sign = (s["type"], st) + ((self.mem.u32(mg + 0x30), self.mem.u32(mg + 0x48)) if st is not None else ())
+        return s["type"] in LOAD_PAGES or st in MGR_LOADING, sign
+
+    def _players(self):
+        if self.sense is not None:
+            try:
+                return self.sense.batch([("players", {})])[0] or []
+            except Exception:  # noqa: BLE001
+                return []
+        return hs.cm.players(self.mem.m)
 
     def press(self, btn):
         self.presses += 1
@@ -546,18 +799,22 @@ class Driver:
 
     def move_to(self, row, tries=None):
         """(ok, why): the cursor onto `row` with U/D; why starts with "skipped" when the game jumps over it. tries
-        (presses) defaults to 40, or the distance + 20 on a longer list (Select a Chapter holds up to 99 rows with the
-        proxy's stage-list-99)."""
+        (presses) defaults to 40, or the distance + 20 on a longer list (Select a Chapter holds a row for
+        each chapter: up to 99 with the proxy's stage-list-99, any number on OpenHoD)."""
         s = self.read()
+
+        def place(cursor):   # (a cursor's number -> its place on the screen)
+            order = s.get("order")
+            return order.index(cursor) if order and cursor in order else cursor
         if tries is None:
             tries = max(40, abs(row - s["cursor"]) + 20) if isinstance(s.get("cursor"), int) else 40
         drops = 0
         for _ in range(tries):
             if s["cursor"] is None:
-                return False, "cursor unknown on page %s (run ui learn)" % s["type"]
+                return False, no_cursor(s)
             if s["cursor"] == row:
                 return True, "cursor on row %d" % row
-            btn = "D" if row > s["cursor"] else "U"
+            btn = "D" if place(row) > place(s["cursor"]) else "U"
             self.press(btn)
             n = self.wait_change(s, ("cursor", "type", "page"))
             if n is None:
@@ -567,7 +824,7 @@ class Driver:
                 continue
             if n["page"] != s["page"]:
                 return False, "page changed while moving the cursor (%s -> %s)" % (s["type"], n["type"])
-            if n["cursor"] is not None and (s["cursor"] - row) * (n["cursor"] - row) < 0:
+            if n["cursor"] is not None and (place(s["cursor"]) - place(row)) * (place(n["cursor"]) - place(row)) < 0:
                 # (one press jumped over the row: the game skips it, e.g. a Gear row the character has no use for
                 # [live 2026-12-06 learn run 3: Gear row 2 with Soma, 40 presses back and forth])
                 return False, SKIPPED % row
@@ -577,13 +834,18 @@ class Driver:
     def confirm(self, btn="A", timeout=4.0, retry=None):
         """Press btn; PASS when the page, book state, presence or done flag changes. A dropped press is retried once
         only for buttons that can't confirm twice (B, START) or when retry=True: a second A after a slow, unseen
-        effect would confirm something else."""
+        effect would confirm something else. B is never pressed on the main menu (it opens the exit box there) or on
+        the wait page before it."""
         retry = btn != "A" if retry is None else retry
         keys = ("type", "page", "book", "presence", "done", "msgbox", "sub")
         s = self.read()
         for attempt in (1, 2):
             if s["msgbox"]:
                 return False, s, "message box open"
+            if btn == "B" and s["type"] == MAIN_PAGE:
+                return False, s, "the main menu is the top page (B there opens its exit box: not pressed)"
+            if btn == "B" and s["type"] in PASSING_PAGES:
+                return False, s, "page %s goes on by itself (B not pressed: it would land on the next page)" % s["type"]
             self.press(btn)
             n = self.wait_change(s, keys, timeout)
             if n:
@@ -597,15 +859,71 @@ class Driver:
             s = self.read()
         return False, s, "%s pressed twice, nothing changed" % btn
 
+    def _moves(self):
+        """Does the main menu's cursor follow the pad? Not while its own box is up. Two presses of D, the first one that
+        moves it ends the test. For the game API before T-fork-api-main-menu-box, which doesn't show that box."""
+        for _ in range(2):
+            s = self.read()
+            self.press("D")
+            if self.wait_change(s, ("cursor", "type", "page", "book"), 1.5):
+                return True
+        return False
+
+    def main_box_up(self, s):
+        """Is the main menu's own box up on screen s (page 39)? Read, or tried with D where the read can't tell."""
+        return not self._moves() if s.get("api") and s.get("page_state") is None else bool(s.get("main_box"))
+
+    def close_main_box(self):
+        """(ok, screen): the main menu without its own box. Never says yes to it: B, or A on a box that only has A."""
+        s = self.read()
+        for _ in range(5):
+            if s["type"] != MAIN_PAGE or not self.main_box_up(s):
+                return s["type"] == MAIN_PAGE, self.read()
+            self.press("A" if (s.get("main_box") or {}).get("kind") == 1 else "B")
+            self.wait_change(s, ("main_box", "type", "book"), 2.0)
+            s = self.read()
+        return False, s
+
+    def exit_to_title(self, timeout=30.0):
+        """(ok, why): from the main menu to the title through its exit box: B, the box seen, A."""
+        ok, s = self.close_main_box()
+        for _ in range(5):
+            if not ok or s["type"] != MAIN_PAGE:
+                return False, "the main menu does not answer: " + fmt_screen(s)
+            self.press("B")
+            self.wait_change(s, ("main_box", "type", "book"), 2.0)
+            s = self.read()
+            if s["type"] == MAIN_PAGE and self.main_box_up(s):
+                break
+        else:
+            return False, "B on the main menu opened no exit box: " + fmt_screen(s)
+        nxt = (s.get("main_box") or {}).get("next")
+        if nxt not in (None, MAIN_EXIT_NEXT):
+            return False, "the main menu shows another box than the exit box, not answered: " + fmt_screen(s)
+        self.press("A")
+        end, again = self.now() + timeout, self.now() + 4.0
+        while self.now() < end:
+            s = self.read()
+            if self.where(s) in ("title", "unreadable"):
+                break
+            if self.now() >= again and s["type"] == MAIN_PAGE and not s.get("done"):
+                if self.main_box_up(s):   # (the A was dropped: the same box is still up)
+                    self.press("A")
+                again = self.now() + 4.0
+            self.sleep(0.1)
+        ok = self.where(s) == "title"
+        return ok, ("the main menu's exit box, A: " if ok else "no title after A on the exit box: ") + fmt_screen(s)
+
     def settle(self, timeout=6.0):
-        """Wait for the book to be open (or closed in a stage) and no page change for 0.3 s."""
+        """Wait for the book to be open (or closed in a stage) and no page change for 0.3 s; never ends early on a page
+        that goes on by itself (PASSING_PAGES)."""
         end, last, since = self.now() + timeout, None, self.now()
         while self.now() < end:
             s = self.read()
             key = (s["type"], s["book"], s["presence"], s["page"])
             if key != last:
                 last, since = key, self.now()
-            elif self.now() - since >= 0.3 and s["book"] in ("open", "closed", None):
+            elif self.now() - since >= 0.3 and s["book"] in ("open", "closed", None) and s["type"] not in PASSING_PAGES:
                 return s
             self.sleep(0.05)
         return self.read()
@@ -625,7 +943,7 @@ class Driver:
             except ValueError:
                 continue
             for k, to in d.items():
-                if not isinstance(to, int):
+                if not isinstance(to, int) or (k.isdigit() and QUIT_ROWS.get(t) == int(k)):
                     continue
                 if k == "B":
                     edges.setdefault(t, []).append((None, "B", to))
@@ -658,7 +976,7 @@ class Driver:
             return "stage"
         return s["type"]
 
-    def goto(self, target):
+    def goto(self, target, again=0):
         t = ALIASES.get(str(target).lower(), target)
         try:
             t = int(t)
@@ -669,8 +987,23 @@ class Driver:
         dst = ("stage" if here == "system" else 34) if t == "stage" else t
         if here == "unreadable":
             return False, "game memory unreadable (game closed or crashed?)"
-        if here == t:
+        if here == t and not s.get("main_box"):
             return True, "already on %s: %s" % (target, fmt_screen(s))
+        if here == t:
+            ok, s = self.close_main_box()
+            return ok, "already on %s, its own box %s: %s" % (target, "closed" if ok else "does not close", fmt_screen(s))
+        if t == "title" and here not in ("stage", "system") and s["presence"] not in (4, 5):
+            if here != MAIN_PAGE:
+                if self.path(here, MAIN_PAGE) is None:   # (no blind B: a lobby would be left)
+                    return False, "%s (%s)" % (NO_MENU_TITLE, fmt_screen(s))
+                ok, why = self.goto(MAIN_PAGE)
+                if not ok:
+                    return False, "to the main menu first: " + why
+            return self.exit_to_title()
+        if here == MAIN_PAGE:   # (its own box would take the A as a yes and go to the title)
+            ok, s = self.close_main_box()
+            if not ok:
+                return False, "the main menu's own box does not close: " + fmt_screen(s)
         steps = self.path(here, dst)
         backed = 0
         while steps is None and backed < 4 and here not in ("title", "stage", "system", "unreadable")                 and s["presence"] not in (4, 5):
@@ -708,23 +1041,78 @@ class Driver:
             if to == 34 and (got in (34, 35) or s["presence"] in (4, 5)):
                 if t == "stage":
                     s = self.wait_stage()
-                    ok = s["presence"] in (4, 5) and bool(hs.cm.players(self.mem.m))
-                    return ok, ("stage: " if ok else "no players after 30 s: ") + fmt_screen(s)
+                    ok = s["presence"] in (4, 5) and bool(self._players())
+                    return ok, ("stage: " if ok else "no players after %s: " % self.waited) + fmt_screen(s)
                 continue
             if got != to:
+                if got == t:   # (in a stage B on Help & Options ends the menu)
+                    return True, fmt_screen(s)
+                if btn == "B" and isinstance(got, int) and got != here and again < 4:   # (B went to the page that opened this one: BACK)
+                    return self.goto(target, again + 1)
                 return False, "expected page %s after %s, got %s: %s" % (to, btn, got, fmt_screen(s))
         return True, fmt_screen(self.read())
 
     def wait_stage(self, timeout=30.0):
-        end = self.now() + timeout
-        while self.now() < end:
+        """Until a stage with players runs; the last screen read. `timeout` counts only while no stage loads (LoadClock);
+        self.waited: how long it was, for the caller's words."""
+        clock = LoadClock(self.now, timeout)
+        while True:
             s = self.read()
-            if s["presence"] in (4, 5) and hs.cm.players(self.mem.m):
+            if (s["presence"] in (4, 5) and self._players()) or clock.over(*self._load_sign(s)):
+                self.waited = clock.text()
                 return s
             self.sleep(0.25)
-        return self.read()
 
-    def select(self, name=None, row=None, retry=False):
+    def _pick_colour(self, colour):
+        """Character Select's colour picker open: its cursor onto `colour` (0-7) with L / R (menu.char_select's colour).
+        (ok, why)."""
+        drops = 0
+        for _ in range(24):   # (a taken colour the picker skips must not make L and R alternate for ever)
+            if drops >= 3:
+                break
+            s = self.read()
+            cur = s["extra"].get("colour")
+            if s.get("sub") != 1 or not isinstance(cur, int):
+                return False, "no colour picker to read: %s" % fmt_screen(s)
+            if cur == colour:
+                return True, ""
+            self.press("R" if cur < colour else "L")
+            end = self.now() + 2.0
+            while self.read()["extra"].get("colour") == cur and self.now() < end:
+                self.sleep(0.2)
+            drops = drops + 1 if self.read()["extra"].get("colour") == cur else 0
+        return False, "colour %d not reached: %s" % (colour, fmt_screen(self.read()))
+
+    def _pick_entry(self, colour=None, look=None):
+        """The open colour picker's cursor onto a look (its UUID) or a colour 0-7, by menu.char_select's entries (API 29):
+        eight to a row, U / D to its row, then L / R. (ok, why)."""
+        want = "look %s" % look if look is not None else "colour %d" % colour
+        drops = 0
+        for _ in range(200):
+            if drops >= 3:
+                break
+            s = self.read()
+            p = s.get("picker")
+            if s.get("sub") != 1 or not p or not isinstance(p.get("entry"), int):
+                return False, "no picker entries to read: %s" % fmt_screen(s)
+            hit = [i for i, e in enumerate(p["entries"]) if (str(e.get("look") or "").lower() == look.lower()
+                                                             if look is not None else e.get("colour") == colour)]
+            if not hit:
+                return False, "%s is not in the picker (%d entries)" % (want, len(p["entries"]))
+            cur, to = p["entry"], hit[0]
+            if cur == to:
+                return True, ""
+            if cur // 8 != to // 8:
+                self.press("D" if cur < to else "U")
+            else:
+                self.press("R" if cur < to else "L")
+            end = self.now() + 2.0
+            while (self.read().get("picker") or {}).get("entry") == cur and self.now() < end:
+                self.sleep(0.2)
+            drops = drops + 1 if (self.read().get("picker") or {}).get("entry") == cur else 0
+        return False, "%s not reached: %s" % (want, fmt_screen(self.read()))
+
+    def select(self, name=None, row=None, retry=False, colour=None, look=None):
         s = self.settle()
         if row is None:
             rows = s["rows"] or []
@@ -740,6 +1128,13 @@ class Driver:
         ok, n, why = self.confirm("A", retry=retry)
         if ok and n["page"] == s["page"] and n.get("sub") == 1 and s.get("sub") != 1:
             # character select: A opens the colour picker; a second A takes the colour under its cursor
+            if look is not None or colour is not None:
+                if look is not None or self.read().get("picker"):
+                    ok, why = self._pick_entry(colour, look)
+                else:   # (a build before API 29)
+                    ok, why = self._pick_colour(colour)
+                if not ok:
+                    return False, "row %d: %s" % (row, why)
             for _ in range(3):      # (the picker still open on the same page = that A was dropped: safe to re-press)
                 ok, n2, why2 = self.confirm("A", retry=False)
                 if ok:
@@ -754,11 +1149,13 @@ class Driver:
                 else:
                     why2 = "A -> " + fmt_screen(self.settle())
             why = "colour picker opened; A again: " + why2
-        return ok, ("row %d %r selected: " % (row, (s["rows"] or [None] * (row + 1))[row])) + why
+        rows = s["rows"] or []   # (OpenHoD puts rows of its own under a page: past the counted or learned names)
+        return ok, "row %d %r selected: " % (row, rows[row] if 0 <= row < len(rows) else None) + why
 
     def back(self, times=1, to=None):
         """B up `times` levels (or until the page is `to`: a type number or an ALIASES name). (ok, why).
-        Each B must change the page (a dropped press is retried once by confirm); never leaves the menu for the stage."""
+        Each B must change the page (a dropped press is retried once by confirm); never leaves the menu for the stage,
+        never presses B on the main menu (its exit box; one that is up is closed first)."""
         want = None
         if to is not None:
             want = ALIASES.get(str(to).lower(), to)
@@ -767,6 +1164,10 @@ class Driver:
             except (TypeError, ValueError):
                 pass
         s = self.settle()
+        if s.get("main_box"):
+            ok, s = self.close_main_box()
+            if not ok:
+                return False, "the main menu's own box does not close: " + fmt_screen(s)
         for i in range(max(1, int(times)) if want is None else 8):
             if want is not None and self.where(s) == want:
                 return True, "on %s after %d B: %s" % (to, i, fmt_screen(s))
@@ -785,8 +1186,8 @@ class Driver:
     LOBBY_ROW = 1         # Finalize Team; the same row 1 should turn into Ready and then Start the Game [see lobby_start]
     LOBBY_TYPES = (14, 12)  # 12 = host lobby (824071E0, presence 7) [live 12-07 M1c: Finalize with a guest in -> 12]
     # Rows A may press per page. Page 12, left column [live 12-07 M1d shot covered_2, cursor data+92 = 2 on Start the
-    # Game]: 0 Preparations, 1 Ready, 2 Start the Game, 3 Disband This Team (never); D skips greyed rows (0 -> 2 in one
-    # D). Right column: Change Characters, Select a Chapter, Main Menu, Shop (its cursor index is not known).
+    # Game]: 0 Preparations, 1 Ready, 2 Start the Game, 3 Disband This Team (never). U / D skip row 2: only Ready puts
+    # the cursor there, and then U / D do nothing [code 824077B8; the guest's page 13 the same, 82405AD0].
     LOBBY_OK_ROWS = {14: (1,), 12: (1, 2)}
 
     # --- the online start: title -> Multiplayer (2) -> mode row -> Match Setup (3) -> Create a Team (7) -> lobby (14),
@@ -830,7 +1231,9 @@ class Driver:
     def online_start(self, role="create", mode="coop", timeout=60.0, chapter=None, difficulty=None):
         """One shot from the title (or any known page) to an online team: role "create" = Create a Team -> the team
         lobby (page 14; then `lobby start`); role "quick" = Quick Match (the guest: the page it lands on, 12/13/14/34/35
-        or a stage, is not learned yet: the report names it). (ok, why)."""
+        or a stage, is not learned yet: the report names it). (ok, why).
+        chapter: the form's Chapter row. In Survival the row is there only on an OpenHoD build with "survival-chapters" and at least one
+        installed level with a Survival layout (else the cursor steps over it, and Survival plays the game's own stage)."""
         if mode not in self.ONLINE_MODES:
             return False, "mode %r: coop or survival" % mode
         ok, why = self.goto(self.ONLINE_PAGE)
@@ -839,6 +1242,14 @@ class Driver:
         ok, s, why = self._online_row(self.ONLINE_PAGE, self.ONLINE_MODES[mode], (self.ONLINE_SETUP,), "Multiplayer row")
         if not ok:
             return False, why
+        if difficulty == "hard" and self.sense is not None:
+            # (OpenHoD: an online game takes no test call, so the unlock byte stays as the save has it)
+            if not self.sense.cleared(6, 0):
+                return False, ("Hard is locked in this game's save (chapter 6 not cleared on Normal, or no save.cleared "
+                               "read): the game API can't unlock it for an online start; use a save that has it")
+            if role == "quick":
+                return False, ("a Hard search needs the lobby's difficulty set before Quick Match, and the game API has "
+                               "no call for that")
         if role == "quick" and difficulty == "hard":
             # (the guest's game drops a Hard team from its search results unless it is set up for Hard itself: try its
             # own unlock byte and its lobby difficulty [guess; which one the filter reads is not traced])
@@ -874,7 +1285,7 @@ class Driver:
         # reaches the stage (Survival's lobby drops Hard back to Normal while it reads locked [code 0x8240B83C]);
         # self.hard_unlock_old tells the caller what it found, so only a byte this create set is locked again.)
         self.hard_unlock_old = None
-        if difficulty == "hard":
+        if difficulty == "hard" and self.sense is None:
             raw = self.mem.raw(self.HARD_UNLOCK, 1)
             if not raw:
                 return False, "could not read the Hard unlock byte"
@@ -916,6 +1327,8 @@ class Driver:
         return True, "team lobby up: " + fmt_screen(s) + (" | " + picked if picked else "")
 
     SEL_STAGE = hs.GAME_STATE + 0xFC3    # u8: the chosen stage list position (online: the synced chapter) [FAST_PLAY 3]
+    NO_SURVIVAL_ROW = (" (in Survival the row is there only on an OpenHoD build with survival-chapters, with a level installed that has a "
+                       "Survival layout)")
     FORM_CHAPTER_ROW = 4                 # Create Team form: Chapter, the row above Create Team (5) [GT-2b NAV_NOTES]
     FORM_CHAPTER_WORD, FORM_DIFFICULTY_WORD = 152, 148      # the form's own words [live 12-07 M3; code sub_82403560]
 
@@ -923,6 +1336,8 @@ class Driver:
         """(chapter, list position) of GameData+0xFC3 through the stage list; (None, pos) when unreadable."""
         pos = self.mem.u8(self.SEL_STAGE)
         rows = stage_rows(self.mem)
+        if pos == 0xFF and len(rows) > 256:   # (a position past the byte: which one can't be read here)
+            pos = None
         return (rows[pos][1] if pos is not None and 0 <= pos < len(rows) else None), pos
 
     def _form_words(self, s):
@@ -931,6 +1346,66 @@ class Driver:
             return {}
         return {o: self.mem.u32(d + o) for o in range(0, 512, 4)}
 
+    def _form(self):
+        """The Create Team form's values through the game API (menu.screen page.form), or None (off the form, or a
+        build before API 22)."""
+        s = self.settle()
+        return s.get("form") if s["type"] == self.ONLINE_CREATE and isinstance(s.get("form"), dict) else None
+
+    def _api_form_chapter(self, want, tap_wait, max_taps):
+        """form_set_chapter on OpenHoD: the Chapter row stepped until the form's own chapter reads `want`."""
+        try:
+            rows = [e.get("chapter") for e in self.sense.batch([("stage.list", {})])[0] or []]   # (in list order)
+        except Exception as e:  # noqa: BLE001
+            return False, "stage.list: %s" % e
+        if want not in rows:
+            return False, "chapter %s is not in the stage list %s" % (want, rows)
+        f = self._form()
+        if f and f.get("chapter") == want:   # (also Survival without a Chapter row: it plays chapter 1)
+            return True, "the form reads chapter %s already" % want
+        ok, why = self.move_to(self.FORM_CHAPTER_ROW)
+        if not ok:
+            return False, "form row %d (Chapter): %s%s" % (self.FORM_CHAPTER_ROW, why, self.NO_SURVIVAL_ROW if self.is_survival() else "")
+        goal, seen, stuck = rows.index(want), [], 0
+        tap = 0
+        while tap <= max_taps:
+            f = self._form()
+            pos = f.get("chapter_pos") if f else None
+            if tap == 0 and pos is not None:   # (a long list: as many taps as it is far, and some)
+                max_taps = max(max_taps, abs(goal - pos) + 20)
+            tap += 1
+            if pos is None:
+                return False, "the form's chapter is not readable (game API 22 menu.screen page.form): %s" % fmt_screen(self.read())
+            if f.get("chapter") == want:
+                return True, "the form reads chapter %s (list position %d): %s" % (want, pos, " ".join(seen[-12:]) or "no tap")
+            if pos == goal:
+                return False, "list position %d reads chapter %s, not %s" % (pos, f.get("chapter"), want)
+            btn = "R" if goal > pos else "L"
+            self.press(btn)
+            self.sleep(tap_wait)
+            now = (self._form() or {}).get("chapter_pos")
+            seen.append("%s:%s->%s" % (btn, pos, now))
+            stuck = stuck + 1 if now is None or abs(goal - now) >= abs(goal - pos) else 0
+            if stuck > 4:
+                break
+        return False, "the form did not reach chapter %s (list position %d; %s): %s" % (
+            want, goal, "has the level a Survival layout?" if self.is_survival() else "locked in this save?", " ".join(seen[-12:]))
+
+    def _api_form_hard(self, tap_wait):
+        """form_set_hard on OpenHoD."""
+        f = self._form()
+        if not f or f.get("hard") is None:
+            return False, "the form's difficulty is not readable (game API 22 menu.screen page.form)"
+        if f["hard"]:
+            return True, "Difficulty row: Hard already"
+        if not f.get("hard_offered"):
+            return False, "the form offers no Hard (chapter 6 not cleared on Normal in this save)"
+        self.press("R")
+        self.sleep(tap_wait)
+        f = self._form() or {}
+        return (True, "Difficulty row: Normal -> Hard") if f.get("hard") else (
+            False, "Right on the Difficulty row: the form still reads %s" % f)
+
     def form_set_chapter(self, want, tap_wait=1.0, max_taps=40):
         """On the Create Team form (page 7): on the Chapter row (4) find the one form word Right moves, then step it
         with Right/Left to the stage list position of chapter `want`, reading back after every tap. (ok, why); the
@@ -938,6 +1413,8 @@ class Driver:
         s = self.settle()
         if s["type"] != self.ONLINE_CREATE:
             return False, "not on the Create Team form (page %d): %s" % (self.ONLINE_CREATE, fmt_screen(s))
+        if self.sense is not None:
+            return self._api_form_chapter(want, tap_wait, max_taps)
         rows = [c for _, c in stage_rows(self.mem)]
         if want not in rows:
             return False, "chapter %s is not in the stage list %s" % (want, rows)
@@ -948,7 +1425,7 @@ class Driver:
         row, seen = self.FORM_CHAPTER_ROW, []
         ok, why = self.move_to(row)
         if not ok:
-            return False, "form row %d (Chapter): %s" % (row, why)
+            return False, "form row %d (Chapter): %s%s" % (row, why, self.NO_SURVIVAL_ROW if self.is_survival() else "")
         s = self.settle()
         w0 = self._form_words(s)
         self.press("R")
@@ -966,7 +1443,7 @@ class Driver:
         off, d = diff[0], s["data"]
         goal = rows.index(want)
         btn, flips = "R", 0
-        for _ in range(max_taps):
+        for _ in range(max(max_taps, abs(goal - self.mem.u32(d + off)) + 20)):   # (a long list: as many as it is far)
             v = self.mem.u32(d + off)
             if v == goal:
                 return True, "form +%d = %d (stage list pos of chapter %s) on row %d: %s" % (
@@ -996,6 +1473,8 @@ class Driver:
         ok, why = self.move_to(self.FORM_DIFFICULTY_ROW)
         if not ok:
             return False, "form row %d (Difficulty): %s" % (self.FORM_DIFFICULTY_ROW, why)
+        if self.sense is not None:
+            return self._api_form_hard(tap_wait)
         w0 = self._form_words(self.settle())
         self.press("R")
         self.sleep(tap_wait)
@@ -1012,6 +1491,8 @@ class Driver:
     ALONE_WAIT = 10.0                    # Finalize with a guest in leaves page 14 for 12 [live 12-07 M1c]
 
     def is_survival(self):
+        if self.sense is not None:
+            return (self.read().get("lobby") or {}).get("mode") == "survival"
         p = self.mem.u32(self.LOBBY_PTR)
         return bool(hs.is_ptr(p or 0)) and self.mem.u8(p + 4) == 0
 
@@ -1019,46 +1500,132 @@ class Driver:
     # column: state u32 data+100 = 1, cursor data+96, row 0 Change Characters -> page 30 [code 824077B8, 82405AD0;
     # the guest's left row is a guess]. 15 is the guest's waiting page before 13 [guess].
     PREP_PAGES, PREP_STATE, PREP_CURSOR = (12, 13), 100, 96
+    # While the column is open (state 1) U / D move its cursor and A takes its row; the left cursor stays on 0. Character
+    # Select leaves with the lobby's last page = 30 on a pick and on B alike (82411980), and the lobby page made next
+    # opens with the column open on row 0 (constructors 82407260, 824057E0): so after `lobby chars` it is open until a
+    # B. State 2 is a question (Disband / Leave, or the game's own). A B with the column closed does nothing, unless
+    # this player is Ready: then it takes Ready back. [code]
+    READY_ROW, READY_CURSOR = 1, 2
 
-    def lobby_chars(self, cid=None, pick=False, timeout=30.0):
-        """Open Character Select (page 30) from the online lobby; with cid put the cursor on that character's row, and
-        with pick take it (A, then the colour). (ok, why)."""
+    def _prep(self):
+        """The lobby's right column (state, cursor): game memory, or on an OpenHoD run menu.screen's page "column"
+        (lobby-column build). (None, None) when it can't be read."""
+        s = self.settle()
+        if self.sense is not None:
+            col = s.get("column")
+            if not isinstance(col, dict):
+                return None, None
+            return col.get("state"), col.get("cursor")
+        data = s.get("data")
+        if not hs.is_ptr(data or 0):
+            return None, None
+        return self.mem.u32(data + self.PREP_STATE), self.mem.u32(data + self.PREP_CURSOR)
+
+    def _close_column(self):
+        """Pages 12/13: B out of the right column, so U / D / A act on the left rows. Nothing is pressed when it is
+        closed, or can't be read (a build without the page's column). (ok, why)."""
+        for _ in range(3):
+            state = self._prep()[0]
+            if state == 2:
+                return False, "a question is open in the lobby: %s" % fmt_screen(self.read())
+            if state != 1:
+                return True, ""
+            self.press("B")
+            end = self.now() + 3.0
+            while self._prep()[0] == 1 and self.now() < end:
+                self.sleep(0.25)
+        return self._prep()[0] != 1, "the lobby's right column stays open after 3 B: %s" % fmt_screen(self.read())
+
+    def lobby_ready(self, timeout=30.0):
+        """This player's Ready in the online lobby (12 the host's page, 13 the guest's): left row 1, one A, never a
+        second one (it takes the guest's Ready back and starts the host's game). Ready shows as the left cursor on row
+        2, where only Ready puts it. Already Ready: nothing is pressed. (ok, why)."""
+        ok, s, why = self._await_type(self.PREP_PAGES, timeout, "lobby ready")
+        if not ok:
+            return False, why
+        if s["msgbox"]:
+            return False, "message box open in the lobby: %s" % fmt_screen(s)
+        ok, why = self._close_column()
+        if not ok:
+            return False, why
+        if self.read()["cursor"] == self.READY_CURSOR:
+            return True, "already Ready: %s" % fmt_screen(self.read())
+        ok, why = self.move_to(self.READY_ROW)
+        if not ok:
+            return False, "left row %d (Ready): %s" % (self.READY_ROW, why)
+        self.press("A")
+        end = self.now() + 6.0
+        s = self.read()
+        while s["cursor"] != self.READY_CURSOR and self.now() < end:
+            self.sleep(0.25)
+            s = self.read()
+        if s["type"] in self.PREP_PAGES and s["cursor"] == self.READY_CURSOR:
+            return True, "Ready: %s" % fmt_screen(s)
+        return False, "A on Ready did nothing in 6 s (not pressed again): %s" % fmt_screen(s)
+
+    def lobby_chars(self, cid=None, pick=False, timeout=30.0, uuid=None, colour=None, look=None):
+        """Open Character Select (page 30) from the online lobby; with cid (or, on an OpenHoD run, uuid: the row whose
+        character has that UUID, menu.char_select) put the cursor on that character's row, and with pick take it (A,
+        then the colour: `colour` 0-7, or `look`, a look's UUID (API 29), else the one its picker opens on). The game refuses a pick another member has in
+        the same colour (824022D0), so two players on one character need two colours. A guest's pick waits for the
+        host's answer: a character the host hasn't installed is refused (back to the list, a notice; builds before fork
+        eb403ee never answer, B-fork-guest-pick-no-answer).
+        (ok, why)."""
+        if colour is not None and (self.sense is None or not pick or not 0 <= colour <= 7):
+            return False, "lobby chars --colour 0-7 needs --pick and an OpenHoD run (menu.char_select's colour)"
+        if look is not None and (self.sense is None or not pick or colour is not None):
+            return False, "lobby chars --look needs --pick, no --colour and an OpenHoD run (menu.char_select's entries)"
+        if uuid is not None and self.sense is None:
+            return False, "lobby chars --uuid needs an OpenHoD run (menu.char_select's rows)"
         ok, s, why = self._await_type(self.PREP_PAGES, timeout, "lobby chars")
         if not ok:
             return False, why
         ok, why = self.move_to(0)
         if not ok:
             return False, "left row 0 (Preparations): %s" % why
-        data = self.settle().get("data")
-        if not hs.is_ptr(data or 0):
-            return False, "no page data on the lobby: %s" % fmt_screen(self.read())
-        if self.mem.u32(data + self.PREP_STATE) != 1:
+        state, _cur = self._prep()
+        if state is None:
+            return False, "the lobby's right column can't be read (%s): %s" % (
+                "no menu.screen page column: an OpenHoD build with lobby-column needed" if self.sense is not None
+                else "no page data", fmt_screen(self.read()))
+        if state != 1:
             self.press("A")
             self.sleep(1.5)
-            if self.mem.u32(data + self.PREP_STATE) != 1:
+            if self._prep()[0] != 1:
                 return False, "A on Preparations did not open the right column: %s" % fmt_screen(self.read())
         for _ in range(4):
-            if self.mem.u32(data + self.PREP_CURSOR) == 0:
+            if self._prep()[1] == 0:
                 break
             self.press("U")
             self.sleep(1.2)
-        if self.mem.u32(data + self.PREP_CURSOR) != 0:
-            return False, "right column cursor stays %s, not 0 (Change Characters)" % self.mem.u32(data + self.PREP_CURSOR)
+        cur = self._prep()[1]
+        if cur != 0:
+            return False, "right column cursor stays %s, not 0 (Change Characters)" % cur
         self.press("A")
         ok, s, why = self._await_type((30,), 8.0, "Change Characters")
         if not ok:
             return False, why
-        if cid is None:
+        if cid is None and uuid is None:
             return True, "character select: " + fmt_screen(s)
-        ids = [c for _, c in char_rows(self.mem)]
-        if cid not in ids:
-            return False, "character id %s is not in the table %s" % (cid, ids)
-        pos = ids.index(cid)
+        if self.sense is not None:
+            rows = s.get("select") or []
+            want = (lambda r: str(r.get("uuid") or "").lower() == uuid.lower()) if uuid is not None else \
+                (lambda r: r.get("run") == cid)
+            hit = [i for i, r in enumerate(rows) if want(r)]
+            what = uuid if uuid is not None else "id %d" % cid
+            if not hit:
+                return False, "%s is not a Character Select row (%d rows)" % (what, len(rows))
+            pos = hit[0]
+        else:
+            ids = [c for _, c in char_rows(self.mem)]
+            if cid not in ids:
+                return False, "character id %s is not in the table %s" % (cid, ids)
+            pos, what = ids.index(cid), "id %d" % cid
         if pick:
-            ok, why = self.select(row=pos)
-            return ok, "id %d: %s" % (cid, why)
+            ok, why = self.select(row=pos, colour=colour, look=look)
+            return ok, "%s: %s" % (what, why)
         ok, why = self.move_to(pos)
-        return ok, "cursor on id %d (row %d): %s" % (cid, pos, why)
+        return ok, "cursor on %s (row %d): %s" % (what, pos, why)
 
     def lobby_start(self, presses=6, timeout=30.0):
         """From the team lobby (page 14) to the stage: row 1 over and over, never any other row.
@@ -1070,6 +1637,7 @@ class Driver:
         is row 1 each time) [code/guess: not seen in a game; run LK13 to see the rows after each press]. Row 2 is
         Disband This Team and is never pressed: before each A the cursor is moved onto row 1 and a page with a
         different row count than the learned 3 stops the walk. Stops when the loading page (34/35) or a stage shows.
+        On the host's page 12 the right column is closed first: it is open after `lobby chars` (_close_column).
         (ok, why)."""
         s = self.settle()
         if s.get("unreadable"):
@@ -1088,6 +1656,10 @@ class Driver:
             if s["type"] == self.LOBBY_TYPE and s["rows"] is not None and len(s["rows"]) != 3:
                 return False, "the lobby has %d rows now (3 known: Disband must stay untouched): %s" % (
                     len(s["rows"]), fmt_screen(s))
+            if s["type"] in self.PREP_PAGES:
+                ok, why = self._close_column()
+                if not ok:
+                    return False, why
             # (one D or U per look, never a retry: a retried D that was only late would carry the cursor on to row 2)
             ok_rows = self.LOBBY_OK_ROWS.get(s["type"], (self.LOBBY_ROW,))
             for _ in range(2):
@@ -1117,10 +1689,10 @@ class Driver:
                     return False, ("Survival needs 2+ members: Finalize Team did nothing for %.0f s (the game refuses "
                                    "it with one member, sub_8240B700): %s" % (self.ALONE_WAIT, fmt_screen(s)))
         s = self.wait_stage(timeout)
-        if s["presence"] in (4, 5) and hs.cm.players(self.mem.m):
+        if s["presence"] in (4, 5) and self._players():
             return True, "stage after %d presses of row %d: %s" % (len(steps), self.LOBBY_ROW, fmt_screen(s))
-        return False, "no stage %.0f s after %d presses of row %d (last: %s)" % (
-            timeout, len(steps), self.LOBBY_ROW, fmt_screen(s))
+        return False, "no stage %s after %d presses of row %d (last: %s)" % (
+            self.waited, len(steps), self.LOBBY_ROW, fmt_screen(s))
 
     def learn_pair(self, data):
         a = self.mem.raw(data, 1024) or b""
@@ -1412,7 +1984,7 @@ def online_check(learned=None):
         nonlocal ok
         ok = ok and bool(good)
         out.append(("  ok  " if good else "  BAD ") + text)
-    for t, rows, label in ((D.ONLINE_PAGE, 3, "Multiplayer"), (D.ONLINE_SETUP, 3, "Match Setup"),
+    for t, rows, label in ((D.ONLINE_PAGE, 2, "Multiplayer"), (D.ONLINE_SETUP, 3, "Match Setup"),
                            (D.ONLINE_CREATE, 6, "Create a Team")):
         k, v = page(t)
         h = int(k, 16) if k else 0
@@ -1477,6 +2049,17 @@ class SimMenu:
         self.m.put(PRESENCE, ">B", {39: 2, 40: 3, 30: 3}[t])
         self.page_type = t
 
+    def main_box(self, text, kind, nxt):
+        """The main menu's own box (sub_8243EFC8), text None: closed."""
+        data = 0x51008000 + 39 * 0x10000
+        self.m.blocks[0x50400000], self.m.blocks[0x50400100] = bytes(16), bytes(64)
+        self.m.put(0x50400000, ">I", 0x50400100)
+        self.m.put(0x50400100, ">I", text or 0)
+        self.m.put(0x50400100 + 24, ">I", kind)
+        self.m.put(data + 100, ">I", 3 if text else 0)
+        self.m.put(data + 108, ">I", 0x50400000 if text else 0)
+        self.m.put(data + 112, ">I", nxt)
+
     def cur_off(self):
         return self.offs[self.page_type]
 
@@ -1491,6 +2074,15 @@ class SimMenu:
                 self.open(39)
             return
         data = 0x51008000 + self.page_type * 0x10000
+        if self.page_type == 39 and mem.u32(data + 100) == 3:
+            kind, nxt = mem.u32(0x50400100 + 24), mem.u32(data + 112)
+            if btn == "A" and kind != 3 or btn == "B" and kind != 1:
+                self.main_box(None, 0, 0)
+                if btn == "A" and nxt == 5:   # (the exit box's yes: the book closes, the title)
+                    self.m.put(self.ui + 916, ">B", 3)
+                    self.m.put(PRESENCE, ">B", 0)
+                    self.page_type = None
+            return
         c = mem.s32(data + self.cur_off())
         rows = len(ROWS.get(self.page_type, [])) or 3
         if self.n in (1, 2) and self.drop == 0:   # (learn decoy: a word that steps with the first pair only)
@@ -1521,6 +2113,8 @@ class SimMenu:
             self.m.put(data + 348, ">I", 0)
         elif btn == "B" and self.page_type in (40, 30):
             self.open(39 if self.page_type == 40 else 40)
+        elif btn == "B" and self.page_type == 39:
+            self.main_box(609, 2, 5)
 
     def sleep(self, s):
         self.t += s
@@ -1727,6 +2321,33 @@ class SimTree(SimMenu):
             self.open(self.UP[t])
 
 
+class SimGear:
+    """One equipment page as 823E6A78 / 823F4BE0 step it: modulo its rows, over row 4."""
+
+    def __init__(self, m, page, data, th, off, type_, rows):
+        self.m, self.at, self.rows, self.t = m, data + off, rows, 0.0
+        vt = 0x51FE0000
+        m.blocks[vt] = bytes(32)
+        m.put(vt + 12, ">I", th)
+        m.put(page, ">I", vt)
+        m.put(page + 128, ">I", type_)
+        m.put(self.at, ">i", 0)
+
+    def press(self, btn):
+        cur = struct.unpack(">i", self.m.read(self.at, 4))[0]
+        for _ in range(self.rows):
+            cur = (cur + (1 if btn == "D" else -1)) % self.rows
+            if cur != 4:
+                break
+        self.m.put(self.at, ">i", cur)
+
+    def sleep(self, s):
+        self.t += s
+
+    def now(self):
+        return self.t
+
+
 def selftest():
     m, _ = hs.synth()
     m.blocks[hs.GAME_STATE] = bytes(0x2000)
@@ -1761,6 +2382,23 @@ def selftest():
     finally:
         HANDLERS.update(hs_saved)
         LEARNED = keep
+    # the main menu's own box, from memory: its words, goto closes it, a notice with only A gets A, goto title says yes
+    c39, drop, n39, sim.drop = mem.s32(0x51008000 + 39 * 0x10000 + 96), sim.drop, sim.n, 0
+    sim.open(39)
+    sim.main_box(609, 2, 5)
+    s = screen(mem, {})
+    assert s["msgbox"] and s["main_box"] == dict(text=609, kind=2, next=5) and "text 609" in fmt_screen(s), s
+    ok, why = d.goto("single")
+    assert ok and sim.page_type == 40, why
+    sim.open(39)
+    sim.main_box(397, 1, 0)
+    ok, why = d.goto("main")
+    assert ok and "its own box closed" in why and sim.page_type == 39 and not screen(mem, {})["msgbox"], why
+    ok, why = d.goto("title")
+    assert ok and d.where(screen(mem, {})) == "title", why
+    sim.open(39)
+    sim.drop, sim.n = drop, n39      # (the drop pattern below is unchanged)
+    m.put(0x51008000 + 39 * 0x10000 + 96, ">i", c39)
     # explore: main menu row 1 -> unknown page 91 (2 rows: a message box, then unknown page 92 of 2 rows)
     c39 = mem.s32(0x51008000 + 39 * 0x10000 + 96)     # (put back after, so the drop pattern below is unchanged)
     tree = SimTree(m)
@@ -1815,6 +2453,18 @@ def selftest():
         ok, rep = dt.explore(rows=[0, 1, 2], depth=1)
         e = dt.learned["_edges"]["92"]
         assert ok and e.get("1") == "skipped" and e.get("2") == "nothing", (rep, e)
+        # the equipment pages: the cursor from the code's own words, with nothing learned; row 4 a slot that can't be changed
+        tree.open(39)
+        was = mem.u32(page), mem.u32(page + 128)
+        for th, off, t_, rows in ((0x823E55C0, 192, 19, 7), (0x823F3370, 200, 18, 8)):
+            g = SimGear(m, page, data, th, off, t_, rows)
+            dg = Driver(mem, g.press, sleep=g.sleep, now=g.now, log=log.append, learned={})
+            assert [dg.move_to(r)[0] for r in (3, 5)] == [True, True] and mem.s32(data + off) == 5
+            assert dg.move_to(4) == (False, SKIPPED % 4) and len(dg.read()["rows"]) == rows, dg.read()
+            assert dg.move_to(rows - 1)[0] and dg.read()["cursor"] == rows - 1
+        m.put(page, ">I", was[0])
+        m.put(page + 128, ">I", was[1])
+        tree.open(92)
     finally:
         SimTree.TREE[92] = [None, None]
         LEARNED = keep

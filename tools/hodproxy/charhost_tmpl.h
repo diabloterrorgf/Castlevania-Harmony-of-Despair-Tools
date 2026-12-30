@@ -34,7 +34,14 @@ struct NativeOffGroup {   // a native_off group
   uint32_t at;         // OK_CLEAR_BITS: the ctrl offset
   int from, to;        // OK_REDIRECT: a next state `from` becomes `to`
   int also_stops;      // OK_SUPPRESS: a state the buttons also start (a next state of it becomes the idle state)
-  int required;        // always off for this template (the loader adds it; Soma's guardian)
+  int required;        // always off for this template (the loader adds it): 1; 2 not in OpenHoD (Soma's guardian)
+  bool always_off() const {
+#ifdef HOD_FORK_HOST
+    return required == 1;
+#else
+    return required != 0;
+#endif
+  }
 };
 struct Template {
   const char* name;            // "simon"
@@ -129,6 +136,53 @@ static inline bool in_list(const int* l, int n, int v) {
     if (l[i] == v) return true;
   return false;
 }
+// Is st a state of the character's own (B-charmods-missing-state-freezes)? 1 up to count-1, but not a script slot (its
+// state is the engine's) and not one of the reactions 26-30 that `hurt` leaves out: five of the twelve have no 29, and
+// setState takes the number all the same, so the player would freeze in a state that isn't there. (death is one)
+static inline bool own_state(const Template& t, int st) {
+  return st >= 1 && st < t.count && slot_index(t, st) < 0 && (st < 26 || st > 30 || in_list(t.hurt, t.nhurt, st));
+}
+// On the ground (hod.grounded, a `grounded` field). The game writes air_mode in its own states only: a jump's or a fall's
+// update clears it as he lands. Nothing does in a script's state, so there the floor itself is asked, as the landing check
+// does (Soma's 830AC2A8, TU2; the same code in all twelve modules), without its writes. The ctrl's words, put there for every
+// player in every frame (824470B8, before the states' updates): +60 the floor under him (0 none; 2, 7, 8 one he can drop
+// through), +776 its number, +780 the number of the one he drops through (-1 none), +76 bit 2 he passes such floors.
+// The one difference: with that bit left on, over a solid floor, the game first clears it and lands a frame later.
+// (B-api-grounded-late-in-script-state)
+static const uint32_t kFloorAt = 60, kFloorFlagsAt = 76, kFloorIdAt = 776, kDropIdAt = 780;   // of the ctrl
+static const uint32_t kVelYAt = 340;                                                         // of the body; down is above 0
+static inline bool floor_under(int floor, uint32_t flags, int id, int drop, double vy) {
+  if (!floor || vy < 0) return false;
+  if (drop != -1) return floor != 2 || id != drop;
+  return !(flags & 2) || !(floor == 2 || floor == 7 || floor == 8);
+}
+// rd(object, offset, type, double*) -> bool: the caller's own read of a player. false: unreadable
+template <class Rd>
+static inline bool player_grounded(const Template& t, const Rd& rd, bool* out) {
+  const Field *mode = field_named(t, "air_mode", 8), *state = field_named(t, "state", 5);
+  double m = 0, s = 0;
+  if (!mode || !state || !rd(mode->obj, mode->off, mode->type, &m) || !rd(state->obj, state->off, state->type, &s)) return false;
+  *out = in_list(t.grounded, t.ngrounded, (int)m);
+  double floor = 0, flags = 0, id = 0, drop = 0, vy = 0;
+  if (slot_index(t, (int)s) >= 0 && rd(FO_CTRL, kFloorAt, FT_I32, &floor) && rd(FO_CTRL, kFloorFlagsAt, FT_U32, &flags) &&
+      rd(FO_CTRL, kFloorIdAt, FT_I32, &id) && rd(FO_CTRL, kDropIdAt, FT_I32, &drop) && rd(FO_BODY, kVelYAt, FT_F32, &vy))
+    *out = floor_under((int)floor, (uint32_t)flags, (int)id, (int)drop, vy);
+  return true;
+}
+// "1-28, 30-39, 53", for a refusal's line
+static inline const char* own_states(const Template& t, char* out, size_t n) {
+  size_t at = 0;
+  out[0] = 0;
+  for (int st = 1; st < t.count; st++) {
+    if (!own_state(t, st)) continue;
+    int to = st;
+    while (own_state(t, to + 1)) to++;
+    const int k = to > st ? snprintf(out + at, n - at, "%s%d-%d", at ? ", " : "", st, to) : snprintf(out + at, n - at, "%s%d", at ? ", " : "", st);
+    if (k < 0 || (at += (size_t)k) >= n) break;
+    st = to;
+  }
+  return out;
+}
 // The template's X / Y action state: native_off "action_53"'s redirect source (SIMON_TEMPLATE_RE.md: entered on pressed
 // X / Y while ctrl entry 42 agrees, the co-op skeleton form; its state object queues the throw by time in state
 // ctrl+568, ATTACK_SPEED_RE.md §3.2). 53 in every base template; -1: the template has no such group
@@ -139,4 +193,5 @@ static inline int action_state(const Template& t) {
 
 }  // namespace charhost
 
+#include "charhost_groups.h"   // (mechanic groups; generated)
 #include "charhost_borrow.h"   // (borrowed moves, spec v0.31: how each module builds each state object; generated)

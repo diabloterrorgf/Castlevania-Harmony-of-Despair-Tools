@@ -39,8 +39,8 @@ FORMER = {
         "kit-recipe:cotm-worm-art"]},
     "familiars": {"uuid": "8c2f6b14-9eed-5c18-b1d1-76cce0d910d0", "version": 8, "privileged": []},
     "glyphs": {"uuid": "9e10c84c-f890-58aa-b863-e1243c9c6b46", "version": 9, "privileged": [
-        "code-write:1188f33c05b53772", "code-write:32b1507c65cd6d67", "code-write:6cd24529ba2fccb6",
-        "code-write:6d3b5e634671805e", "code-write:e45a4b3fb7b9f507", "needs:code-patch"]},
+        "code-write:3804a66bb41671c0", "code-write:59d1418d1654c1b5", "code-write:a30cb3e5402cfabb",
+        "code-write:ae7897d2a197d52a", "code-write:e62a867c9557bf42", "needs:code-patch"]},
     "nathan": {"uuid": "bdfa65ec-5776-56e0-aff3-5faf57048e5b", "version": 9, "privileged": []},
     "shield-rod": {"uuid": "f1e44835-7d51-5ac2-8150-fc467dbe4b53", "version": 7, "privileged": []},
 }
@@ -70,7 +70,7 @@ def is_former(mod_id, uuid):
 def added_copies(added_dir=None):
     """The copies of Dana's mods (FORMER) players added in the Mod Loader, by their manifests' id and uuid -> [paths]
     (the editor's readers count them as the tools' own, as the Mod Loader does)."""
-    import zipfile
+    from . import ziputil
     if added_dir is None:
         from . import library
         added_dir = os.path.join(library.ROOT, "tools", "modloader", "loader_data", "hodmods")
@@ -78,7 +78,7 @@ def added_copies(added_dir=None):
     for mid in sorted(FORMER):
         path = os.path.join(added_dir, mid + ".hodmod")
         try:
-            with zipfile.ZipFile(path) as z, z.open("hodmod.json") as f:
+            with ziputil.SafeZip(path) as z, z.open("hodmod.json") as f:
                 m = json.loads(f.read(4 << 20).decode("utf-8"))
         except Exception:  # noqa: BLE001  (not there, or damaged: none)
             continue

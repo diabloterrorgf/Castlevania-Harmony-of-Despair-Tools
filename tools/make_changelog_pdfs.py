@@ -146,8 +146,8 @@ def main():
     intro = [ln for ln in head if not ln.startswith("# ")]
     release = next(i for i, (n, _) in enumerate(secs) if n != "Unreleased")   # the newest release
     jobs = [
-        ("HoD Editor Changelog", secs[:release + 1], OUT_CURRENT),
-        ("HoD Editor Changelog: All Versions", secs, OUT_ALL),
+        ("HoD Tools and OpenHoD: Changelog", secs[:release + 1], OUT_CURRENT),
+        ("HoD Tools and OpenHoD: Changelog, All Versions", secs, OUT_ALL),
     ]
     browser = next((b for b in BROWSERS if os.path.isfile(b)), None)
     if not browser:

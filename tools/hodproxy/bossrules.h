@@ -27,8 +27,11 @@
 //               record) (return 0x8224C74C): for a boss row's placement whose object has no boss byte yet, +236 = 1
 //               first, so the setter gives it the boss HP and attack scaling and the spawn (0x8224C870) makes it the
 //               boss slot if it is the first. Not for the stand-in (its module decides) or Bone Pillar (honeb: as a
-//               boss its update helper 82241300 would stop applying its pending damage +576). Its art stays enemy/
-//               (the constructor picked the folder before). R1: the other readers of +236 are boss achievements
+//               boss its update helper 82241300 would stop applying its pending damage +576). Its art stays enemy/:
+//               the class's first update (vt+8, e.g. dula00 823014C0 -> 82240B88) loads it through the art loader
+//               82242170, which builds data/opd/boss/<name>/ while +236 is set; art_folder below clears the byte for
+//               that one call on the objects given it here (stock dula00 and brau have art only in enemy/:
+//               B-proxy-stock-dula-boss-art; the exe bosses whose own code sets the byte keep boss/). R1: the other readers of +236 are boss achievements
 //               (82247990, 82248CA0, 8224DBE0), Dracula's minion sweep 8224C2B0 (bosses are kept) and the stand-in's
 //               damage path 82253B50. Only for a class on the allow-list bossbyte.h (Dullahan, game-tested, and the
 //               exe bosses, whose own code applies their pending damage) or a copy of one: the base update 82241300
@@ -109,6 +112,7 @@ static const char kBossMark[] = "hodboss 1";
 constexpr uint32_t kGameState = 0x82933588, kModeOff = 0xFB8;   // (+0xFB8: 1 co-op, 2 Survival)
 constexpr uint32_t kFnMusicSwitchBoss = 0x82599F08;
 constexpr uint32_t kFnHpSetter = 0x82240538, kHpSetterRet = 0x8224C74C;   // (the spawn's HP setter call returns there)
+constexpr uint32_t kFnArtLoader = 0x82242170;   // (r3 the enemy, r4 its name: "data/opd/" + boss/ or enemy/ by +236)
 constexpr uint32_t kStandinVt = 0x821E1960, kHonebVt = 0x821E4450;
 // the base update sub_82241300 (vt+20 of 54 of the 56 exe classes, Dullahan and 8 of the 9 boss classes too): with +236
 // set it jumps past the pending damage +576 -> HP +152 and the status effects (0x82241340 lbz +0xEC; bne 0x82241744).
@@ -619,6 +623,45 @@ static void hud(const hub::Next& next, void* ctx, uint8_t* b) {
   }
 }
 
+// P2's objects: the ones the HP setter's hook gave the boss byte (their class's own art is under enemy/), with the stage
+// generation and vtable they had then, so an object freed and its address reused (another stage, another class) is not
+// taken for one. Full: the oldest gives way.
+constexpr int kMaxGiven = 64;
+struct Given {
+  uint32_t obj, vt, gen;
+};
+static Given g_given[kMaxGiven];
+static int g_ngiven, g_given_next;
+static SRWLOCK g_given_lock = SRWLOCK_INIT;
+static volatile LONG g_logged_art;
+static void given_add(uint8_t* b, uint32_t o, uint32_t vt) {
+  // (the generation of the stage this spawn is in: spawn() bumps g_gen for a new stage only after the game's spawn,
+  // inside which this runs, returns; the art loads later, with the bumped one)
+  char st[32];
+  stage_name(b, st, sizeof st);
+  AcquireSRWLockShared(&g_lock);
+  uint32_t gen = g_gen + (st[0] && strcmp(st, g_stage) ? 1u : 0u);
+  ReleaseSRWLockShared(&g_lock);
+  AcquireSRWLockExclusive(&g_given_lock);
+  int k = -1;
+  for (int i = 0; i < g_ngiven && k < 0; i++)
+    if (g_given[i].obj == o) k = i;
+  if (k < 0) k = g_ngiven < kMaxGiven ? g_ngiven++ : (g_given_next++ % kMaxGiven);
+  g_given[k] = {o, vt, gen};
+  ReleaseSRWLockExclusive(&g_given_lock);
+}
+static bool given_is(uint32_t o, uint32_t vt) {
+  AcquireSRWLockShared(&g_lock);
+  uint32_t gen = g_gen;
+  ReleaseSRWLockShared(&g_lock);
+  bool hit = false;
+  AcquireSRWLockShared(&g_given_lock);
+  for (int i = 0; i < g_ngiven && !hit; i++)
+    hit = g_given[i].obj == o && g_given[i].vt == vt && g_given[i].gen == gen;
+  ReleaseSRWLockShared(&g_given_lock);
+  return hit;
+}
+
 // 0x82240538, the HP setter (r3 the object, r4 its record): P2, the boss byte for a boss row's placement (see the top)
 static void hp_setter(const hub::Next& next, void* ctx, uint8_t* b) {
   uint32_t o = (uint32_t)reg(ctx, 3);
@@ -637,11 +680,26 @@ static void hp_setter(const hub::Next& next, void* ctx, uint8_t* b) {
              (unsigned)hubcore::rd8(b, o + 236));
     } else if (!hubcore::rd8(b, o + 236)) {
       hubcore::wr8(b, o + 236, 1);
+      given_add(b, o, vt);
       if (InterlockedIncrement(&g_logged_p2) <= 4)
         logf("boss-rules: stage boss object %08X (vtable %08X): boss byte set before its HP", (unsigned)o, (unsigned)vt);
     }
   }
   next(ctx, b);
+}
+
+// 0x82242170, the art loader (r3 the enemy, r4 its name; from 82240B88, the class's first update): a P2 object loads its
+// class's own art, enemy/, not boss/ (see the top). The byte is cleared for this call only and set again after it.
+static void art_folder(const hub::Next& next, void* ctx, uint8_t* b) {
+  uint32_t o = (uint32_t)reg(ctx, 3);
+  if (o < 0x10000 || !(uint32_t)reg(ctx, 4) || !hubcore::block_ok(b, o, 240) || !hubcore::rd8(b, o + 236) ||
+      !given_is(o, gc::rd(b, o)))
+    return next(ctx, b);
+  hubcore::wr8(b, o + 236, 0);
+  next(ctx, b);
+  if (hubcore::block_ok(b, o, 240)) hubcore::wr8(b, o + 236, 1);
+  if (InterlockedIncrement(&g_logged_art) <= 4)
+    logf("boss-rules: stage boss object %08X: its art loads from enemy/ (its class's folder)", (unsigned)o);
 }
 
 // ---- enemy-switch groups (gate rows)

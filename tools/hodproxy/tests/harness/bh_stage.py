@@ -1,6 +1,6 @@
 """Behaviour-engine stage test (HOD_PROXY_START_HERE.md 8.5 + part 5). Run only with the user's OK and the test lock held.
 
-  python -I bh_stage.py run [seconds=30]   fresh copy recomps/wrexxial/game_bhstage of game (never game_fresh_v060),
+  python -I bh_stage.py run [seconds=30]   fresh copy work/game_bhstage of the older PC build (gamefiles.STOCK),
                                            the dev proxy in it (Play's fast start places enemyproxy.PROXY: pointed at
                                            the dev DLL for this run), the demo mod "evdemo" (logs its events), Play's
                                            fast start into Chapter 1; waits in the stage, then prints the log lines
@@ -19,8 +19,8 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-SRC = os.path.join(ROOT, "recomps", "wrexxial", "game")
-COPY = os.path.join(ROOT, "recomps", "wrexxial", "game_bhstage")
+SRC = os.path.join(ROOT, "recomps", "gamefiles", "stock_v060", "game")
+COPY = os.path.join(ROOT, "work", "game_bhstage")
 DLL = os.path.join(ROOT, "tools", "hodproxy", "tests", "harness", "out", "proxy", "dxgi.dll")
 EXE = os.path.join(COPY, "harmonyrecomp.exe")
 LOG = os.path.join(COPY, "hodmods", "hodproxy.log")

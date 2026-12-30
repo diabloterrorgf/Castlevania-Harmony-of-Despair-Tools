@@ -1,0 +1,8 @@
+# Tests of what only Linux has (tools/recompfork/run_tests_linux.py in the HoD Tools repo; the shared ones are in the
+# run_tests.cmd files). One a line, paths from this checkout's top folder:
+#   suite | program (a .so is only built) | sources and options | arguments ({out}: the folder the programs are in)
+hod | test_crash_log_linux | src/tests/test_crash_log_linux.cpp src/crash_log_linux.cpp src/crash_map.cpp src/crash_context.cpp -lrexkernel -lrexbase |
+online | test_lan_address_network | src/online/tests/test_lan_address.cpp src/online/game/upnp.cpp src/online/game/portmap.cpp src/online/game/gateway.cpp -DHOD_NEEDS_NETWORK |
+online | libfake_steam_api.so | src/online/tests/fake_steam_api.cpp -DSTEAMNETWORKINGSOCKETS_STATIC_LINK |
+online | test_link_steam_fake | src/online/tests/test_link_steam.cpp src/online/link/steam/link_steam.cpp -DSTEAMNETWORKINGSOCKETS_STATIC_LINK | {out}/libfake_steam_api.so
+online | test_steam_relay | src/online/tests/test_steam_relay.cpp src/online/link/steam/link_steam.cpp -DSTEAMNETWORKINGSOCKETS_STATIC_LINK | {out}/libfake_steam_api.so

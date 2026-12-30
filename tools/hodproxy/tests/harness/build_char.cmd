@@ -5,7 +5,7 @@ setlocal
 set ROOT=%~dp0..\..\..\..\
 call "%ROOT%tools\vsenv.cmd" || exit /b 1
 if not exist "%~dp0out" mkdir "%~dp0out"
-set LLVM=%ROOT%toolchain\clang+llvm-20.1.8-x86_64-pc-windows-msvc\bin
+if not defined LLVM set LLVM=%ROOT%toolchain\clang+llvm-20.1.8-x86_64-pc-windows-msvc\bin
 set /p W3FLAGS=<"%ROOT%tools\hodproxy\behaviour\vendor\flags.txt"
 "%LLVM%\clang.exe" --target=wasm32 -mcpu=mvp -O2 -nostdlib -Wl,--no-entry -Wl,--allow-undefined -DVARIANT=0 ^
   -Wl,--initial-memory=131072 -Wl,--max-memory=16777216 "%~dp0wasm_test\charmod.c" -o "%~dp0out\charmod.wasm" || exit /b 1

@@ -185,7 +185,7 @@ def _manifest(template):
     m = {"format": "hodmod", "format_version": 1, "id": "my-mod", "version": 1, "title": "My mod",
          "summary": "What this mod does, in a sentence or two.", "author": "", "online": "same-set",
          "needs": ["behaviour"], "uuid": identity.mint(),
-         "behaviour": {"api": 1, "families": ["wrexxial"], "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
+         "behaviour": {"api": 1, "families": ["harmonyrecomp"], "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
                        "data": {"settings": "files/behaviour/settings.json"}}}
     return m
 

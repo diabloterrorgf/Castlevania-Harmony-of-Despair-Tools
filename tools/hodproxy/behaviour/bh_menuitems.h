@@ -13,59 +13,168 @@
 //     A string row answers 823C8D50 with the text id kNameTextBase | its row, which the text lookup 825B3890 hook
 //     (features.h behaviour_text_lookup) fills from the row into the caller's own buffer.
 //   All three: item 0-8330; retained (callable at any time); this machine's menus only (nothing is sent); the latest
-//   mod in load order that is on wins; false: the table is full (256 rows over the mods that are on).
+//   mod in load order that is on wins; false: no memory (OpenHoD: rows and texts count in the mod's 16 MB), or 65536 strings of mods that are on (a text id's index).
 //   hod.menu_value(name, value [, character]) -> true / false (spec v0.38): a number the status summary 8245D9A0 hands
 //     the status pages (features.h behaviour_status_summary): name one of kMenuValueNames; value a whole number or
 //     {set = n} (show n), {add = n} (the game's number + n), nil (withdraw); n -99999..99999; character 1-16 or nil
-//     (every character). Retained, this machine only, false when the table is full; rows stack (menu_value_apply).
+//     (every character). Retained, this machine only, false when there is no memory; rows stack (menu_value_apply).
 // WASM: item_text(item, text_id) -> i32 (text_id -1: the game's own); menu_footer(item, lv, mp) -> i32 (-1 hides a
 // side; both -1: the game's own); item_name(item, text_id) -> i32 (-1: the game's own); item_name_text(item, name*,
 // name_len) -> i32 (name_len < 0: the game's own; a bad name traps); menu_value(name*, name_len, mode, value,
 // character) -> i32 (below).
+// OpenHoD, an api 2 mod: the item is a value or a name, extension items too (WASM: an item value). item_text and item_name
+// take a text of any length (UTF-8, a line end allowed, no other control character; the game's lookup cuts it to the
+// caller's buffer) or what hod.text("<key>") gives, never a text id number (WASM: item_text and item_name take the import
+// text's answer or -1; item_name_text the string).
 #pragma once
 // (included by bh_api.h inside namespace bh, after bh_menutext.h)
 
-static const int kMenuItemMax = 256;
 static const uint32_t kMenuItemLast = 0x208A, kFooterMax = 99999;
 // A name string's text id: category 0x3FF, table 0x3F (text file 63, past every TXRC the game loads), index = the row
 static const uint32_t kNameTextBase = 0xFFFF0000u;
 static const int kItemNameBytes = 63;
 enum MenuItemKind : uint8_t { MI_TEXT = 1, MI_FOOTER, MI_NAME, MI_VALUE };
+#ifdef HOD_FORK_HOST
+typedef uint32_t MenuItemKey;   // (OpenHoD: MI_VALUE's character may be a run id, 0x120 up)
+#else
+typedef uint16_t MenuItemKey;
+#endif
 struct MenuItemEntry {
   const Mod* mod;   // (null: free)
   uint8_t kind;
-  uint16_t item;
+  MenuItemKey item;
+  uint32_t next;    // (the next row of its chain, or of the free ones: its number + 1, 0 the end)
   int32_t a, b;     // MI_TEXT / MI_NAME: a = the text id (MI_NAME b = 1: the string in name); MI_FOOTER: a = lv, b = mp;
                     // MI_VALUE: item = character (0 every one, 1-16) << 8 | the name's index, a = the value, b = the mode
   char name[kItemNameBytes + 1];   // (MI_NAME with b = 1: NUL-terminated)
+#ifdef HOD_FORK_HOST
+  std::string own;   // (an api 2 mod's own text, "" none: then a = kNameTextBase | this row and b = 0)
+  size_t booked = 0;   // (bytes counted in mod->mem: the row and its text)
+#endif
 };
-static MenuItemEntry g_mitems[kMenuItemMax];
+// The rows: as many as the mods ask for. A row never moves and keeps its number (the number is part of a text id), a
+// freed one is used again. Only a row with a string of its own needs a text id, whose index has 16 bits (the game's
+// text id format): those rows are numbers 0-65535, the others any. g_mitems_head finds (kind, item) without a walk over
+// every row: each head starts a chain through next (a row's number + 1, 0 the end).
+static const size_t kMenuTextRows = 0x10000, kMenuHeads = 4096;
+static std::deque<MenuItemEntry> g_mitems;
+static uint32_t g_mitems_head[kMenuHeads], g_mitems_free;   // (a row's number + 1, 0 none)
 static SRWLOCK g_mitems_lk = SRWLOCK_INIT;
 static std::atomic<int> g_mitems_n{0};   // (rows in use: the menu hooks' quick out)
 
-static bool menu_item_set(const Mod* mod, uint8_t kind, uint16_t item, bool withdraw, int32_t a, int32_t b,
-                          const char* name = nullptr, size_t name_n = 0) {
-  bool ok = true;
-  AcquireSRWLockExclusive(&g_mitems_lk);
-  MenuItemEntry* e = nullptr;
-  for (MenuItemEntry& m : g_mitems)
-    if (m.mod == mod && m.kind == kind && m.item == item) e = &m;
-  if (withdraw) {
-    if (e) e->mod = nullptr, g_mitems_n.fetch_sub(1);
-  } else {
-    bool fresh = !e;
-    for (int i = 0; i < kMenuItemMax && !e; i++)
-      if (!g_mitems[i].mod) e = &g_mitems[i];
-    for (int i = 0; i < kMenuItemMax && !e; i++)   // (full: a row of a mod that is off is never shown again)
-      if (g_mitems[i].mod->off.load()) e = &g_mitems[i], fresh = false;
-    if (e) {
-      if (fresh) g_mitems_n.fetch_add(1);
-      e->mod = mod, e->kind = kind, e->item = item, e->a = a, e->b = b;
-      size_t n = name && name_n <= (size_t)kItemNameBytes ? name_n : 0;
-      if (n) memcpy(e->name, name, n);
-      e->name[n] = 0;
+static uint32_t& menu_head(uint8_t kind, uint32_t item) {
+  return g_mitems_head[(item * 4u + kind) * 0x9E3779B1u >> 20];
+}
+static_assert(kMenuHeads == 1u << (32 - 20), "menu_head's shift");
+// f(row number, row) for every row of (kind, item); under the lock
+template <class F>
+static void menu_rows_of(uint8_t kind, uint32_t item, F f) {
+  for (uint32_t i = menu_head(kind, item); i;) {
+    MenuItemEntry& m = g_mitems[i - 1];
+    const uint32_t next = m.next;   // (f may free the row)
+    if (m.kind == kind && m.item == item) f(i - 1, m);
+    i = next;
+  }
+}
+// The row of (kind, item) that counts: the latest mod in load order that is on; null: none. Under the lock
+static const MenuItemEntry* menu_row_best(uint8_t kind, uint32_t item, uint32_t* row = nullptr) {
+  const MenuItemEntry* best = nullptr;
+  menu_rows_of(kind, item, [&](uint32_t i, MenuItemEntry& m) {
+    if (m.mod->off.load() || (best && m.mod->index <= best->mod->index)) return;
+    best = &m;
+    if (row) *row = i;
+  });
+  return best;
+}
+static void menu_row_free(uint32_t row) {
+  MenuItemEntry& m = g_mitems[row];
+  uint32_t* at = &menu_head(m.kind, m.item);
+  while (*at != row + 1) at = &g_mitems[*at - 1].next;
+  *at = m.next;
+#ifdef HOD_FORK_HOST
+  if (m.mod) const_cast<Mod*>(m.mod)->mem.total.fetch_sub(m.booked);
+  m.booked = 0;
+#endif
+  m.mod = nullptr, m.next = g_mitems_free, g_mitems_free = row + 1;
+  g_mitems_n.fetch_sub(1);
+#ifdef HOD_FORK_HOST
+  std::string().swap(m.own);
+#endif
+}
+// A row for (kind, item), a freed one or a new one, in its chain; text: one whose number fits a text id. False: no
+// memory, or text and all 65536 are in use by mods that are on
+static bool menu_row_new(uint8_t kind, MenuItemKey item, bool text, uint32_t* row) {
+  for (int pass = 0; pass < 2; pass++) {
+    uint32_t* at = &g_mitems_free;
+    while (*at && text && *at > kMenuTextRows) at = &g_mitems[*at - 1].next;
+    if (*at) {
+      *row = *at - 1, *at = g_mitems[*row].next;
+    } else if (!text || g_mitems.size() < kMenuTextRows) {
+      try {
+        g_mitems.emplace_back();
+      } catch (...) {
+        return false;
+      }
+      *row = (uint32_t)g_mitems.size() - 1;
+    } else if (pass == 0) {   // (a row of a mod that is off is never shown again)
+      for (uint32_t i = 0; i < kMenuTextRows; i++)
+        if (g_mitems[i].mod && g_mitems[i].mod->off.load()) menu_row_free(i);
+      continue;
     } else {
-      ok = false;
+      return false;
+    }
+    MenuItemEntry& m = g_mitems[*row];
+    uint32_t& head = menu_head(kind, item);
+    m.kind = kind, m.item = item, m.next = head, head = *row + 1;
+    g_mitems_n.fetch_add(1);
+    return true;
+  }
+  return false;
+}
+
+static bool menu_item_set(const Mod* mod, uint8_t kind, MenuItemKey item, bool withdraw, int32_t a, int32_t b,
+                          const char* name = nullptr, size_t name_n = 0
+#ifdef HOD_FORK_HOST
+                          , std::string* own = nullptr   // (its text is taken over: no memory is asked for under the lock)
+#endif
+                          ) {
+  bool ok = true, text = kind == MI_NAME && b;
+#ifdef HOD_FORK_HOST
+  text = text || own;
+#endif
+  AcquireSRWLockExclusive(&g_mitems_lk);
+  uint32_t row = 0;
+  bool have = false;
+  menu_rows_of(kind, item, [&](uint32_t i, MenuItemEntry& m) {
+    if (m.mod == mod) row = i, have = true;
+  });
+#ifdef HOD_FORK_HOST
+  // (rows count in the mod's 16 MB, text and all: item numbers have no end here, so nothing else would stop them)
+  const size_t want = sizeof(MenuItemEntry) + (own ? own->size() : 0), had = have ? g_mitems[row].booked : 0;
+  if (!withdraw && want > had && mod->mem.total.load() + (want - had) > mod->mem.cap) {
+    ReleaseSRWLockExclusive(&g_mitems_lk);
+    return false;   // (what the item had stays)
+  }
+#endif
+  if (have && (withdraw || (text && row >= kMenuTextRows))) menu_row_free(row), have = false;
+  if (!withdraw) {
+    ok = have || menu_row_new(kind, item, text, &row);
+    if (ok) {
+      MenuItemEntry& e = g_mitems[row];
+#ifdef HOD_FORK_HOST
+      ModMem& mm = const_cast<Mod*>(mod)->mem;
+      mm.total.fetch_add(want);
+      mm.total.fetch_sub(e.booked);
+      e.booked = want;
+#endif
+      e.mod = mod, e.a = a, e.b = b;
+      size_t n = name && name_n <= (size_t)kItemNameBytes ? name_n : 0;
+      if (n) memcpy(e.name, name, n);
+      e.name[n] = 0;
+#ifdef HOD_FORK_HOST
+      if (own) e.own.swap(*own), e.a = (int32_t)(kNameTextBase | row);
+      else std::string().swap(e.own);
+#endif
     }
   }
   ReleaseSRWLockExclusive(&g_mitems_lk);
@@ -74,18 +183,23 @@ static bool menu_item_set(const Mod* mod, uint8_t kind, uint16_t item, bool with
 // A mod record going for good (bh_loader.h loaded_free)
 static void menu_items_drop(const Mod* mod) {
   AcquireSRWLockExclusive(&g_mitems_lk);
-  for (MenuItemEntry& m : g_mitems)
-    if (m.mod == mod) m.mod = nullptr, g_mitems_n.fetch_sub(1);
+  for (uint32_t i = 0; i < g_mitems.size(); i++)
+    if (g_mitems[i].mod == mod) menu_row_free(i);
   ReleaseSRWLockExclusive(&g_mitems_lk);
+}
+// Whether an item id can have a row (OpenHoD: a mod's extension item can, by an api 2 mod: no end)
+static inline bool menu_item_in_range(uint32_t item) {
+#ifdef HOD_FORK_HOST
+  return item != 0xFFFFFFFFu;   // (the game's "no item")
+#else
+  return item <= kMenuItemLast;
+#endif
 }
 // The row for (kind, item) of the latest mod in load order that is on; false: none
 static bool menu_item_get(uint8_t kind, uint32_t item, int32_t* a, int32_t* b) {
-  if (item > kMenuItemLast || !g_mitems_n.load(std::memory_order_relaxed)) return false;
-  const MenuItemEntry* best = nullptr;
+  if (!menu_item_in_range(item) || !g_mitems_n.load(std::memory_order_relaxed)) return false;
   AcquireSRWLockShared(&g_mitems_lk);
-  for (const MenuItemEntry& m : g_mitems)
-    if (m.mod && m.kind == kind && m.item == item && !m.mod->off.load() && (!best || m.mod->index > best->mod->index))
-      best = &m;
+  const MenuItemEntry* best = menu_row_best(kind, item);
   if (best) *a = best->a, *b = best->b;
   ReleaseSRWLockShared(&g_mitems_lk);
   return best != nullptr;
@@ -93,13 +207,11 @@ static bool menu_item_get(uint8_t kind, uint32_t item, int32_t* a, int32_t* b) {
 
 // The item name 823C8D50's answer for item: a row's text id, or a string row's kNameTextBase | row; false: none
 static bool menu_item_name(uint32_t item, uint32_t* id) {
-  if (item > kMenuItemLast || !g_mitems_n.load(std::memory_order_relaxed)) return false;
-  const MenuItemEntry* best = nullptr;
+  if (!menu_item_in_range(item) || !g_mitems_n.load(std::memory_order_relaxed)) return false;
+  uint32_t row = 0;
   AcquireSRWLockShared(&g_mitems_lk);
-  for (const MenuItemEntry& m : g_mitems)
-    if (m.mod && m.kind == MI_NAME && m.item == item && !m.mod->off.load() && (!best || m.mod->index > best->mod->index))
-      best = &m;
-  if (best) *id = best->b ? kNameTextBase | (uint32_t)(best - g_mitems) : (uint32_t)best->a;
+  const MenuItemEntry* best = menu_row_best(MI_NAME, item, &row);
+  if (best) *id = best->b ? kNameTextBase | row : (uint32_t)best->a;
   ReleaseSRWLockShared(&g_mitems_lk);
   return best != nullptr;
 }
@@ -109,7 +221,7 @@ static size_t menu_name_text(uint32_t row, char* out, size_t cap) {
   size_t n = 0;
   if (!cap) return 0;
   AcquireSRWLockShared(&g_mitems_lk);
-  if (row < (uint32_t)kMenuItemMax) {
+  if (row < g_mitems.size()) {
     const MenuItemEntry& m = g_mitems[row];
     if (m.mod && m.kind == MI_NAME && m.b && !m.mod->off.load()) {
       n = strnlen(m.name, kItemNameBytes);
@@ -121,6 +233,37 @@ static size_t menu_name_text(uint32_t row, char* out, size_t cap) {
   out[n] = 0;
   return n;
 }
+#ifdef HOD_FORK_HOST
+// An api 2 mod's own text of row `row` (hod.item_text, hod.item_name) into out, cut to room - 1 bytes at a whole
+// character; false: the row has none, or its mod is off
+static bool menu_own_text(uint32_t row, size_t room, std::string* out) {
+  bool ok = false;
+  AcquireSRWLockShared(&g_mitems_lk);
+  if (row < g_mitems.size() && room) {
+    const MenuItemEntry& m = g_mitems[row];
+    if (m.mod && !m.own.empty() && !m.mod->off.load()) {
+      size_t n = m.own.size();
+      if (n > room - 1)
+        for (n = room - 1; n && ((uint8_t)m.own[n] & 0xC0) == 0x80;) n--;
+      try {
+        out->assign(m.own, 0, n), ok = true;
+      } catch (...) {   // (no memory: as a row without a text)
+      }
+    }
+  }
+  ReleaseSRWLockShared(&g_mitems_lk);
+  return ok;
+}
+// Sets an api 2 mod's own text for an item. false: as menu_row_new's
+static bool menu_own_set(const Mod* mod, uint8_t kind, uint32_t item, const char* s, size_t n) {
+  try {
+    std::string own(s, n);
+    return menu_item_set(mod, kind, item, false, 0, 0, nullptr, 0, &own);
+  } catch (...) {
+    return false;
+  }
+}
+#endif
 // A free name: 1-63 bytes, each 0x20-0x7E
 static bool item_name_ok(const char* s, size_t n) {
   if (n < 1 || n > (size_t)kItemNameBytes) return false;
@@ -136,7 +279,56 @@ static uint16_t menu_item_arg(lua_State* L, const char* fn) {
     luaL_error(L, "%s: item must be a whole number 0-8330", fn);
   return (uint16_t)item;
 }
+#ifdef HOD_FORK_HOST
+// hod.item_text(item, text) and hod.item_name(item, text): a string, what hod.text gives, or nil (the game's own)
+static int api2_item_label(lua_State* L, uint8_t kind, const char* fn) {
+  const uint32_t item = lua_item_id(L, 1, fn);
+  const Mod* mod = lm_of(L)->mod;
+  if (lua_type(L, 2) == LUA_TSTRING) {
+    size_t n = 0;
+    const char* s = lua_tolstring(L, 2, &n);
+    if (!own_text_ok(s, n))
+      return luaL_error(L, "%s: a text is one character or more, UTF-8, with no control character but a line end", fn);
+    lm_charge(L, kGetCost + n / 16);
+    lua_pushboolean(L, menu_own_set(mod, kind, item, s, n));
+    return 1;
+  }
+  const bool withdraw = lua_isnoneornil(L, 2);
+  const uint64_t text = lm_to_handle(L, 2, K_TEXT);
+  if (!withdraw && !text)
+    return luaL_error(L, "%s: a text is a string or what hod.text(\"<key>\") gives, not %s", fn, lua_given(L, 2));
+  lm_charge(L, kGetCost);
+  lua_pushboolean(L, menu_item_set(mod, kind, item, withdraw, withdraw ? 0 : (int32_t)handle_gen(text), 0));
+  return 1;
+}
+// hod.menu_footer(item, lv, mp): as api 1's but for the item
+static int api2_menu_footer(lua_State* L) {
+  const char* fn = "hod.menu_footer";
+  const uint32_t item = lua_item_id(L, 1, fn);
+  int32_t v[2] = {-1, -1};
+  for (int k = 0; k < 2; k++) {
+    if (lua_isnoneornil(L, 2 + k)) continue;
+    int isint = 0;
+    const lua_Integer n = lua_tointegerx(L, 2 + k, &isint);
+    if (!isint || n < 0 || n > (lua_Integer)kFooterMax)
+      return luaL_error(L, "%s: lv and mp must be whole numbers 0-99999 or nil", fn);
+    v[k] = (int32_t)n;
+  }
+  lm_charge(L, kGetCost);
+  lua_pushboolean(L, menu_item_set(lm_of(L)->mod, MI_FOOTER, item, v[0] < 0 && v[1] < 0, v[0], v[1]));
+  return 1;
+}
+// (an item value's id without the type table: a row only compares it)
+#define BH_WITEM_ID(fn, w, out)                                                                           \
+  {                                                                                                       \
+    if (!bhfork::wasm_is_item(w)) m3ApiTrap(fn ": an item is a value of the import item, not a number");  \
+    (out) = bhfork::wasm_item_id(w);                                                                      \
+  }
+#endif
 static int api_item_text(lua_State* L) {
+#ifdef HOD_FORK_HOST
+  if (lua_api2(L)) return api2_item_label(L, MI_TEXT, "hod.item_text");
+#endif
   uint16_t item = menu_item_arg(L, "hod.item_text");
   bool withdraw = lua_isnoneornil(L, 2);
   int isint = 0;
@@ -148,6 +340,9 @@ static int api_item_text(lua_State* L) {
   return 1;
 }
 static int api_item_name(lua_State* L) {
+#ifdef HOD_FORK_HOST
+  if (lua_api2(L)) return api2_item_label(L, MI_NAME, "hod.item_name");
+#endif
   uint16_t item = menu_item_arg(L, "hod.item_name");
   if (lua_isnoneornil(L, 2)) {
     lm_charge(L, kGetCost);
@@ -172,6 +367,9 @@ static int api_item_name(lua_State* L) {
   return 1;
 }
 static int api_menu_footer(lua_State* L) {
+#ifdef HOD_FORK_HOST
+  if (lua_api2(L)) return api2_menu_footer(L);
+#endif
   uint16_t item = menu_item_arg(L, "hod.menu_footer");
   int32_t v[2] = {-1, -1};
   for (int k = 0; k < 2; k++) {
@@ -191,16 +389,57 @@ m3ApiRawFunction(wapi_item_text) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, item);
   m3ApiGetArg(int32_t, id);
+#ifdef HOD_FORK_HOST   // (api 2: an item value, and the import text's answer or -1)
+  if (wasm_api2(runtime)) {
+    uint32_t it;
+    BH_WITEM_ID("hod.item_text", item, it);
+    if (id != -1 && !wasm_text_ok(*((WasmMod*)m3_GetUserData(runtime))->mod, (uint32_t)id)) m3ApiTrap("hod.item_text: a text is what the import text gives, or -1, not a number");
+    if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
+    WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+    m3ApiReturn(wm_keep(wm, [&] { return menu_item_set(wm->mod, MI_TEXT, it, id == -1, id, 0); }) ? 1 : 0);
+  }
+#endif
   if (item < 0 || (uint32_t)item > kMenuItemLast) m3ApiTrap("hod.item_text: item must be 0-8330");
   if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   m3ApiReturn(menu_item_set(wm->mod, MI_TEXT, (uint16_t)item, id == -1, id, 0) ? 1 : 0);
 }
+#ifdef HOD_FORK_HOST
+m3ApiRawFunction(wapi_item_text_str) {   // (api 2: item_text with a string, as Lua's hod.item_text; a negative length: the game's own)
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, item);
+  m3ApiGetArgMem(const char*, s);
+  m3ApiGetArg(int32_t, sn);
+  if (!wasm_api2(runtime)) m3ApiTrap("hod.item_text_str: for api 2 mods");
+  uint32_t it;
+  BH_WITEM_ID("hod.item_text_str", item, it);
+  const size_t n = sn < 0 ? 0 : (size_t)sn;
+  if (sn >= 0) {
+    m3ApiCheckMem(s, n);
+    if (!own_text_ok(s, n))
+      m3ApiTrap("hod.item_text_str: a text is one character or more, UTF-8, with no control character but a line end");
+  }
+  if (!wm_pay(runtime, kGetCost + n / 16)) m3ApiTrap(wm_pay_trap(runtime));
+  WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+  m3ApiReturn(wm_keep(wm, [&] { return sn < 0 ? menu_item_set(wm->mod, MI_TEXT, it, true, 0, 0) : menu_own_set(wm->mod, MI_TEXT, it, s, n); }) ? 1 : 0);
+}
+#endif
 m3ApiRawFunction(wapi_menu_footer) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, item);
   m3ApiGetArg(int32_t, lv);
   m3ApiGetArg(int32_t, mp);
+#ifdef HOD_FORK_HOST   // (api 2: an item value)
+  if (wasm_api2(runtime)) {
+    uint32_t it;
+    BH_WITEM_ID("hod.menu_footer", item, it);
+    if (lv < -1 || lv > (int32_t)kFooterMax || mp < -1 || mp > (int32_t)kFooterMax)
+      m3ApiTrap("hod.menu_footer: lv and mp must be 0-99999 (-1 hidden)");
+    if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
+    WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+    m3ApiReturn(wm_keep(wm, [&] { return menu_item_set(wm->mod, MI_FOOTER, it, lv < 0 && mp < 0, lv, mp); }) ? 1 : 0);
+  }
+#endif
   if (item < 0 || (uint32_t)item > kMenuItemLast) m3ApiTrap("hod.menu_footer: item must be 0-8330");
   if (lv < -1 || lv > (int32_t)kFooterMax || mp < -1 || mp > (int32_t)kFooterMax)
     m3ApiTrap("hod.menu_footer: lv and mp must be 0-99999 (-1 hidden)");
@@ -212,6 +451,16 @@ m3ApiRawFunction(wapi_item_name) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, item);
   m3ApiGetArg(int32_t, id);
+#ifdef HOD_FORK_HOST   // (api 2: an item value, and the import text's answer or -1)
+  if (wasm_api2(runtime)) {
+    uint32_t it;
+    BH_WITEM_ID("hod.item_name", item, it);
+    if (id != -1 && !wasm_text_ok(*((WasmMod*)m3_GetUserData(runtime))->mod, (uint32_t)id)) m3ApiTrap("hod.item_name: a text is what the import text gives, or -1, not a number");
+    if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
+    WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+    m3ApiReturn(wm_keep(wm, [&] { return menu_item_set(wm->mod, MI_NAME, it, id == -1, id, 0); }) ? 1 : 0);
+  }
+#endif
   if (item < 0 || (uint32_t)item > kMenuItemLast) m3ApiTrap("hod.item_name: item must be 0-8330");
   if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
@@ -222,6 +471,21 @@ m3ApiRawFunction(wapi_item_name_text) {
   m3ApiGetArg(int32_t, item);
   m3ApiGetArgMem(const char*, s);
   m3ApiGetArg(int32_t, sn);
+#ifdef HOD_FORK_HOST   // (api 2: an item value; a string as Lua's hod.item_name)
+  if (wasm_api2(runtime)) {
+    uint32_t it;
+    BH_WITEM_ID("hod.item_name_text", item, it);
+    const size_t n = sn < 0 ? 0 : (size_t)sn;
+    if (sn >= 0) {
+      m3ApiCheckMem(s, n);
+      if (!own_text_ok(s, n))
+        m3ApiTrap("hod.item_name_text: a name is one character or more, UTF-8, with no control character but a line end");
+    }
+    if (!wm_pay(runtime, kGetCost + n / 16)) m3ApiTrap(wm_pay_trap(runtime));
+    WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+    m3ApiReturn(wm_keep(wm, [&] { return sn < 0 ? menu_item_set(wm->mod, MI_NAME, it, true, 0, 0) : menu_own_set(wm->mod, MI_NAME, it, s, n); }) ? 1 : 0);
+  }
+#endif
   if (item < 0 || (uint32_t)item > kMenuItemLast) m3ApiTrap("hod.item_name_text: item must be 0-8330");
   if (sn >= 0) {
     if (sn > kItemNameBytes) m3ApiTrap("hod.item_name_text: a name must be 1-63 characters 0x20-0x7E");
@@ -274,7 +538,7 @@ static int menu_value_name_of(const char* s, size_t n) {
   return -1;
 }
 static bool menu_value_set(const Mod* mod, uint32_t character, int name, bool withdraw, int32_t mode, int32_t value) {
-  return menu_item_set(mod, MI_VALUE, (uint16_t)(character << 8 | (uint32_t)name), withdraw, value, mode);
+  return menu_item_set(mod, MI_VALUE, (MenuItemKey)(character << 8 | (uint32_t)name), withdraw, value, mode);
 }
 // Applies the rows for character 1-16 to the block's words w (host floats), in load order (the lowest mod->index
 // first; inside a mod the any-character row, then this character's; inside those by name, so "atk" goes before
@@ -282,27 +546,27 @@ static bool menu_value_set(const Mod* mod, uint32_t character, int name, bool wi
 // gets a bit per word written (a word that is not finite is left alone). false: nothing written.
 static bool menu_value_apply(uint32_t character, float w[kMenuValueWords], uint32_t* touched) {
   *touched = 0;
-  if (character < 1 || character > kMenuValueChars || !g_mitems_n.load(std::memory_order_relaxed)) return false;
+  if (!char_num_ok(character, (int)kMenuValueChars) || !g_mitems_n.load(std::memory_order_relaxed)) return false;
   struct Row {
     uint32_t key;   // mod index << 16 | (own row) << 8 | name
     int32_t value, mode;
-  } r[kMenuItemMax];
-  int n = 0;
+  };
+  std::vector<Row> r;
+  bool room = true;
   AcquireSRWLockShared(&g_mitems_lk);
-  for (const MenuItemEntry& m : g_mitems) {
-    if (!m.mod || m.kind != MI_VALUE || m.mod->off.load()) continue;
-    uint32_t ch = (uint32_t)m.item >> 8, name = (uint32_t)m.item & 0xFF;
-    if ((ch == 0 || ch == character) && name < (uint32_t)kMenuValueNameN)
-      r[n++] = {(uint32_t)m.mod->index << 16 | (ch != 0 ? 1u : 0u) << 8 | name, m.a, m.b};
+  try {
+    for (uint32_t own = 0; own < 2; own++)
+      for (uint32_t name = 0; name < (uint32_t)kMenuValueNameN; name++)
+        menu_rows_of(MI_VALUE, (own ? character : 0) << 8 | name, [&](uint32_t, MenuItemEntry& m) {
+          if (!m.mod->off.load()) r.push_back({(uint32_t)m.mod->index << 16 | own << 8 | name, m.a, m.b});
+        });
+  } catch (...) {   // (no memory: the game's numbers)
+    room = false;
   }
   ReleaseSRWLockShared(&g_mitems_lk);
-  for (int i = 1; i < n; i++) {   // (insertion sort: at most 256 rows)
-    Row v = r[i];
-    int j = i - 1;
-    while (j >= 0 && r[j].key > v.key) r[j + 1] = r[j], j--;
-    r[j + 1] = v;
-  }
-  for (int i = 0; i < n; i++) {
+  if (!room) return false;
+  std::sort(r.begin(), r.end(), [](const Row& x, const Row& y) { return x.key < y.key; });
+  for (size_t i = 0; i < r.size(); i++) {
     const MenuValueName& nm = kMenuValueNames[r[i].key & 0xFF];
     for (uint8_t at : {nm.at, nm.at2}) {
       if (at >= kMenuValueWords || !std::isfinite(w[at])) continue;
@@ -322,6 +586,14 @@ static bool menu_value_int(lua_State* L, int idx, int32_t* v) {
   return true;
 }
 static int api_menu_value(lua_State* L) {
+#ifdef HOD_FORK_HOST
+  if (lua_api2(L) && !lua_isnoneornil(L, 3)) {   // (api 2: the third argument is who)
+    const int id = lua_who(L, 3, "hod.menu_value");
+    if (!id) return lm_charge(L, kGetCost), lua_pushboolean(L, 0), 1;   // (not there now: 0 would mean every character)
+    lua_pushinteger(L, id);
+    lua_replace(L, 3);
+  }
+#endif
   size_t sn = 0;
   const char* s = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &sn) : nullptr;
   int name = menu_value_name_of(s, sn);
@@ -332,8 +604,8 @@ static int api_menu_value(lua_State* L) {
   if (!lua_isnoneornil(L, 3)) {
     int isint = 0;
     lua_Integer ch = lua_type(L, 3) == LUA_TNUMBER ? lua_tointegerx(L, 3, &isint) : 0;
-    if (!isint || ch < 1 || ch > (lua_Integer)kMenuValueChars)
-      return luaL_error(L, "hod.menu_value: character must be a whole number 1-16 or nil");
+    if (!isint || !char_num_ok(ch, (int)kMenuValueChars))
+      return luaL_error(L, "hod.menu_value: character must be a whole number 1-16" BH_OR_MOD_CHAR " or nil");
     character = (uint32_t)ch;
   }
   bool withdraw = lua_isnoneornil(L, 2), ok = withdraw;
@@ -354,7 +626,7 @@ static int api_menu_value(lua_State* L) {
   return 1;
 }
 // WASM menu_value(name*, name_len, mode, value, character) -> i32: mode 0 set, 1 add, -1 withdraw (value ignored);
-// character 0 every one, 1-16 one; 1 written, 0 the table is full. A bad name, mode, value or character traps.
+// character 0 every one, 1-16 one; 1 written, 0 no memory. A bad name, mode, value or character traps.
 m3ApiRawFunction(wapi_menu_value) {
   m3ApiReturnType(int32_t);
   m3ApiGetArgMem(const char*, s);
@@ -369,7 +641,18 @@ m3ApiRawFunction(wapi_menu_value) {
   if (mode < -1 || mode > 1) m3ApiTrap("hod.menu_value: mode must be 0 (set), 1 (add) or -1 (withdraw)");
   if (mode >= 0 && (value < -kMenuValueMax || value > kMenuValueMax))
     m3ApiTrap("hod.menu_value: value must be -99999..99999");
-  if (ch < 0 || (uint32_t)ch > kMenuValueChars) m3ApiTrap("hod.menu_value: character must be 0 (every one) or 1-16");
+#ifdef HOD_FORK_HOST
+  if (wasm_api2(runtime) && ch) {   // (api 2: ch is a character value; 0 every one)
+    int place = 0;
+    BH_WCHAR("hod.menu_value", ch, place);
+    if (!(ch = bhfork::char_id_of_place(place))) {
+      if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
+      m3ApiReturn(0);
+    }
+  }
+#endif
+  if (ch && !char_num_ok(ch, (int)kMenuValueChars))
+    m3ApiTrap("hod.menu_value: character must be 0 (every one) or 1-16" BH_OR_MOD_CHAR);
   if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   m3ApiReturn(menu_value_set(wm->mod, (uint32_t)ch, name, mode < 0, mode < 0 ? MV_SET : mode, mode < 0 ? 0 : value)

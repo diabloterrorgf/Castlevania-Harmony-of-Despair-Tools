@@ -2,7 +2,8 @@
 
 Fake tools (small Python scripts standing in for hodwasmprep and wamrc) cover the cache: the index key changes on every
 input, a second start reuses the .aot, a tampered .aot is compiled again or (when the compile fails) dropped so the
-script runs on wasm3 with a log line, pruning, the installer's native-code refusal and the Mod Loader's Start hook.
+script runs on wasm3 with a log line, pruning, the targets (x86_64 and
+aarch64 never share an entry), the installer's native-code refusal and the Mod Loader's Start hook.
 With the dev tools built (tools/hodproxy/tests/harness/out/hodwasmprep.exe, work/wamr_build_2.4.6/wamrc.exe) one real module is
 also compiled end to end. The proxy's own check of a tampered .aot (wasm3 + one log line) is test_bh_aottest's.
 usage: py -3 -I test_aotcache.py
@@ -12,6 +13,8 @@ import io
 import json
 import os
 import shutil
+import struct
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -57,6 +60,9 @@ open(out, "wb").write(b"AOT1" + open(sys.argv[-1], "rb").read())
 '''
 
 
+X64_FLAGS = ["--target=x86_64", "--bounds-checks=1", "--stack-bounds-checks=1", "--disable-simd", "--opt-level=3"]
+
+
 def fake_tools(d, wamrc_extra=""):
     p, w = os.path.join(d, "fake_prep.py"), os.path.join(d, "fake_wamrc.py")
     open(p, "w").write(FAKE_PREP)
@@ -81,15 +87,22 @@ def test_keys(tmp):
     open(w, "wb").write(b"\0asm one")
     check(aotcache.index_key(w, "p2", "w1") != base, "key: changes with hodwasmprep (the injector)")
     check(aotcache.index_key(w, "p1", "w2") != base, "key: changes with wamrc")
-    rt, fl = aotcache.RUNTIME, list(aotcache.FLAGS)
+    rt, fl = aotcache.RUNTIME, list(aotcache.COMMON_FLAGS)
     aotcache.RUNTIME = rt + " next"
     check(aotcache.index_key(w, "p1", "w1") != base, "key: changes with the AOT runtime")
     aotcache.RUNTIME = rt
-    aotcache.FLAGS = fl + ["--size-level=1"]
+    aotcache.COMMON_FLAGS = fl + ["--size-level=1"]
     check(aotcache.index_key(w, "p1", "w1") != base, "key: changes with the wamrc flags")
-    aotcache.FLAGS = fl
+    aotcache.COMMON_FLAGS = fl
     check(aotcache.index_key(w, "p1", "w1") == base, "key: back to the first with the first inputs")
     check(aotcache.index_key(w, "p1", "w1", True) != base, "key: the pure copy has its own key")
+    keys = {aotcache.index_key(w, "p1", "w1", p, t) for t in aotcache.TARGETS for p in (False, True)}
+    check(len(keys) == 2 * len(aotcache.TARGETS) and aotcache.index_key(w, "p1", "w1", False, "x86_64") == base,
+          "key: every target has its own keys, x86_64 is the default")
+    old = hashlib.sha256()   # (as index_key made it before targets: a player's cache stays valid)
+    for part in (hashlib.sha256(b"\0asm one").hexdigest(), "p1", "w1", "wamr-2.4.6 aot", " ".join(X64_FLAGS)):
+        old.update(part.encode() + b"\0")
+    check(base == old.hexdigest(), "key: x86_64's is the one from before targets (no recompile after an update)")
 
 
 def test_cache(tmp):
@@ -212,6 +225,47 @@ def test_cache(tmp):
           "prune: 30-day-old entries, their files and old strays go; this start's and recent files stay")
 
 
+def files_of(d):
+    return {n: open(os.path.join(d, n), "rb").read() for n in os.listdir(d) if os.path.isfile(os.path.join(d, n))}
+
+
+def test_targets(tmp):
+    tools = fake_tools(tmp, "open(out, 'ab').write(' '.join(sys.argv[1:-3]).encode())\n")   # (the flags, in the .aot)
+    cache = os.path.join(tmp, "aotcache")
+    w = os.path.join(tmp, "m.wasm")
+    open(w, "wb").write(b"\0asm target")
+    logs, day = [], 86400
+    x = aotcache.prepare(cache, [("m", "main", w)], logs.append, tools, now=1000.0)
+    before = files_of(cache)
+    a = aotcache.prepare(cache, [("m", "main", w)], logs.append, tools, now=1000.0, target="aarch64")
+    arm = aotcache.target_dir(cache, "aarch64")
+    key = x[0].split()[2]
+    check(len(x) == len(a) == 1 and a[0].split()[2] == key and a[0].split()[3] != x[0].split()[3] and not logs,
+          "targets: the same script has the same key on both, and its own .aot")
+    check(files_of(cache) == before and arm != cache and set(files_of(arm)) == set(before),
+          "targets: aarch64's files are in its own folder, x86_64's untouched")
+    check(files_of(arm)[key + ".aot"].endswith(" ".join(aotcache.target_flags("aarch64")).encode()) and
+          before[key + ".aot"].endswith(b"|gas" + " ".join(X64_FLAGS).encode()),
+          "targets: wamrc gets each target's flags, x86_64's as before")
+    check({"--target-abi=gnu", "--cpu-features=+reserve-x18"} <= set(aotcache.target_flags("aarch64")) and
+          "--target-abi=gnu" in aotcache.target_flags("x86_64-linux"),
+          "targets: Linux and Android code is ELF, and arm64 code leaves x18 to the system")
+    n = runs(tmp)
+    again = [aotcache.prepare(cache, [("m", "main", w)], logs.append, tools, now=2000.0, target=t)
+             for t in ("x86_64", "aarch64")]
+    check(again == [x, a] and runs(tmp) == n and not logs, "targets: both reused at the next start")
+    aotcache.prepare(cache, [], logs.append, tools, now=2000.0 + 31 * day)
+    check(key + ".aot" not in files_of(cache) and key + ".aot" in files_of(arm),
+          "targets: pruning one target's files leaves the other's")
+    for bad in ("../x", "arm", ""):
+        try:
+            aotcache.prepare(cache, [("m", "main", w)], logs.append, tools, target=bad)
+            err = False
+        except ValueError:
+            err = True
+        check(err, "targets: %r is no target" % bad)
+
+
 def test_install_refusal():
     check(aotcache.native_entry(["files/main.wasm", "hodmod.json"]) is None, "install: .wasm only is fine")
     for n in ("files/x.aot", "files/behaviour/y.DLL", "files/z.o", "files/run.Exe", "files/packages/c/a.exe",
@@ -233,7 +287,7 @@ def test_install_refusal():
                    "data/player/run.exe", "data/x.o", "data/x.aot", "data/player/p_char00.dat"):
         m = {"format": "hodmod", "format_version": 1, "id": "probe", "version": 1, "title": "Probe",
              "uuid": "3f2b8c1e-1d2a-4b5c-9d8e-7f6a5b4c3d2e", "needs": ["file-overlay"], "online": "safe",
-             "builds": [{"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": True}],
+             "builds": [{"name": "harmonyrecomp-v0.6.0", "family": "harmonyrecomp", "tested": True}],
              "overlays": [{"id": "x", "file": "files/payload.bin", "target": target, "expect_sha256": "0" * 64,
                            "sha256": hashlib.sha256(payload).hexdigest()}]}
         buf = io.BytesIO()
@@ -281,7 +335,8 @@ def test_start_hook(tmp):
     cache = os.path.join(tmp, "loader_aot")
     notes = []
     got = ml.start_aot(root, ["m1", "m2"], notes, cache=cache, tools=tools)
-    check(got == os.path.abspath(cache) and not notes and os.path.exists(os.path.join(cache, "aotcache.txt")),
+    kept = aotcache.target_dir(cache, aotcache.host_target())   # (off Windows a folder of its own in the cache)
+    check(got == os.path.abspath(kept) and not notes and os.path.exists(os.path.join(kept, "aotcache.txt")),
           "start: start_aot compiles into the cache and names it for HOD_WASM_AOT_DIR")
     check(ml.start_aot(root, ["m2"], [], cache=cache, tools=tools) == "", "start: no WASM script -> no HOD_WASM_AOT_DIR")
     check(ml.AOT_CACHE.startswith(os.path.join(TOOLS, "modloader")) and "LOCALAPPDATA" not in ml.AOT_CACHE.upper(),
@@ -308,10 +363,20 @@ def test_start_hook(tmp):
     open(os.path.join(root, "behaviour", "m1", "behaviour.txt"), "w").write("api 1\nwasm main\nnocompile main\n")
     os.remove(os.path.join(root, "behaviour", "m1", "fast.wasm"))
     check(ml.start_aot(root, ["m1"], [], cache=cache, tools=tools) == "" and
-          open(os.path.join(cache, "aotcache.txt")).read() == "",
+          open(os.path.join(kept, "aotcache.txt")).read() == "",
           "start: only never scripts -> nothing compiled, no HOD_WASM_AOT_DIR, an empty aotcache.txt")
     env = ml.start_env({"X": "1"}, base={aotcache.AOT_VAR: "old", "PATH": "p"})
     check(aotcache.AOT_VAR not in env and env["PATH"] == "p", "start: an earlier start's HOD_WASM_AOT_DIR is not passed on")
+
+
+ELF64, COFF64 = 2, 6   # (WAMR's bin types: aot_runtime.h)
+
+
+def aot_header(b):
+    """(bin type, machine, arch name) of a .aot: its target info section, the first one (aot_loader.c)."""
+    magic, _version, section, _size, bin_type, _abi, _type, machine = struct.unpack_from("<4sIIIHHHH", b)
+    assert magic == b"\0aot" and section == 0
+    return bin_type, machine, b[48:64].split(b"\0")[0].decode("ascii")
 
 
 def test_real_tools(tmp):
@@ -331,6 +396,21 @@ def test_real_tools(tmp):
         ok = (os.path.getsize(aot) > 100 and open(aot + ".fnv").read().strip() == fnv and
               "%016x" % aotcache.fnv64(open(aot, "rb").read()) == fnv)
     check(ok, "real tools: rulemod.wasm prepped and compiled, its .aot.fnv right (%s)" % ("; ".join(logs) or "no log"))
+    if ok:
+        x64 = open(aot, "rb").read()
+        direct = os.path.join(tmp, "direct.aot")
+        gas = os.path.join(tmp, "gas")
+        os.makedirs(gas)
+        subprocess.run(t[0] + [mod, gas], check=True, capture_output=True)
+        subprocess.run(t[1] + X64_FLAGS + ["-o", direct, os.path.join(gas, key + ".wasm")], check=True, capture_output=True)
+        check(open(direct, "rb").read() == x64, "real tools: the x86_64 .aot is byte for byte the one from before targets")
+        check(aot_header(x64) == (COFF64, 0x8664, "x86_64"), "real tools: its header: Windows code, x86_64")
+        for target, want in (("aarch64", (ELF64, 0xB7, "aarch64v8")), ("x86_64-linux", (ELF64, 0x3E, "x86_64"))):
+            lines = aotcache.prepare(cache, [("rules", "rulemod", mod)], logs.append, t, target=target)
+            p = os.path.join(aotcache.target_dir(cache, target), key + ".aot")
+            got = aot_header(open(p, "rb").read()) if lines and os.path.isfile(p) else None
+            check(got == want, "real tools: the %s .aot's header: ELF, %s (%r)" % (target, want[2], got))
+        check(open(aot, "rb").read() == x64, "real tools: the x86_64 .aot is untouched by the others")
     pm = os.path.join(root, "tools", "hodproxy", "tests", "harness", "out", "puremod.wasm")   # (build_pure.cmd)
     dev_prep = os.path.join(root, "tools", "hodproxy", "tests", "harness", "out", "hodwasmprep.exe")   # (build_prep.cmd: --pure; a
     if os.path.isfile(pm) and os.path.isfile(dev_prep):                               #  release's tools\bin one
@@ -345,7 +425,7 @@ def test_real_tools(tmp):
 def main():
     tmp = tempfile.mkdtemp(prefix="aotcache_")
     try:
-        for name, fn in (("keys", test_keys), ("cache", test_cache), ("start", test_start_hook), ("real", test_real_tools)):
+        for name, fn in (("keys", test_keys), ("cache", test_cache), ("targets", test_targets), ("start", test_start_hook), ("real", test_real_tools)):
             d = os.path.join(tmp, name)
             os.makedirs(d)
             print("-- " + name)

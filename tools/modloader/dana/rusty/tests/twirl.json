@@ -1,0 +1,50 @@
+{
+ "name": "twirl",
+ "fields": {
+  "hp": 100,
+  "is_local": true,
+  "alive": true,
+  "x": 500,
+  "y": 300,
+  "facing": 1,
+  "state": 1,
+  "skill_power": 20,
+  "handle": 7,
+  "motion": 0,
+  "body.frame": 0,
+  "air_mode": 0
+ },
+ "steps": [
+  {
+   "event": "input",
+   "held": 4,
+   "pressed": 4
+  },
+  {
+   "event": "update",
+   "repeat": 299,
+   "expect": {
+    "no_log": [
+     "warn",
+     "ERROR"
+    ],
+    "no_calls": [
+     "RUSTY_YATTA"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "repeat": 90,
+   "expect": {
+    "no_log": [
+     "warn",
+     "ERROR"
+    ],
+    "calls": [
+     "sound RUSTY_YATTA"
+    ]
+   }
+  }
+ ]
+}

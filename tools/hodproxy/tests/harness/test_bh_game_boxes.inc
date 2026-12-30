@@ -47,9 +47,32 @@ static void test_box_table() {
   CHECK(n == 4 && out[0].part == out[2].part && out[0].part != out[3].part && out[1].part != out[0].part &&
             out[0].part >= 1 && out[3].part >= 1 && out[1].part >= 1,
         "boxes: part is the same for one call site and flags, another for others");
+  {   // no count of parts (T-recomp-fork-nolimit-box-parts; before: the 256th pair got 0): each its own number, kept
+    bool ok = true;
+    std::vector<uint16_t> nr;
+    for (int round = 0; round < 2; round++)
+      for (uint32_t i = 0; i < 1000; i++) {
+        record(0x70, 0x82100000 + 4 * (i / 2), i & 1 ? 0x18 : 0x8, rect(500, 50, 510, 60), t0 + 10);
+        uint16_t p = part_locked(0x82100000 + 4 * (i / 2), i & 1 ? 0x18 : 0x8);
+        if (!round) nr.push_back(p);
+        ok = ok && p == nr[i] && p >= 1 && (!i || p == nr[i - 1] + 1);
+      }
+    std::vector<Box> many(1200);
+    int m = query(505, 55, 5, 5, 0x70, t0 + 10, many.data(), 1200, all);
+    std::vector<uint8_t> seen(65536);
+    for (int i = 0; i < m; i++) ok = ok && many[i].part && !seen[many[i].part]++;
+    CHECK(ok && m == 1000, "boxes: 1,000 parts of one enemy keep their own numbers");
+  }
   CHECK(n == 4 && out[1].guard && !out[0].guard && out[1].handle == 0x10, "boxes: guard from flag 0x10; the handle");
   CHECK(query(120, 70, 5, 5, 0, t0 + 20, out, 64, all) == 1 && out[0].bd.x0 == 104, "boxes: only boxes meeting the area");
   CHECK(query(250, 70, 200, 100, 0, t0 + 20, out, 2, all) == 2, "boxes: at most max");
+  {   // (room for more than 64: the same boxes in the same order)
+    std::vector<Box> more(1000);
+    const int k = query(250, 70, 200, 100, 0, t0 + 20, out, 64, all), j = query(250, 70, 200, 100, 0, t0 + 20, more.data(), 1000, all);
+    bool same = k == j && k > 0;
+    for (int i = 0; same && i < k; i++) same = out[i].handle == more[i].handle && out[i].part == more[i].part && out[i].bd.x0 == more[i].bd.x0;
+    CHECK(same, "boxes: a call with room for more than 64 gives the same ones");
+  }
   CHECK(query(0, 0, 0, 0, 0x10, t0 + 20, out, 64, [](uint32_t) { return false; }) == 0, "boxes: dead enemies left out");
   CHECK(query(0, 0, 0, 0, 0x10, t0 + 107, out, 64, all) == 3, "boxes: a box not seen for over 100 ms is gone");
   CHECK(query(0, 0, 0, 0, 0x99, t0 + 20, out, 64, all) == 0, "boxes: another enemy's filter finds none");
@@ -76,6 +99,130 @@ static void test_box_table() {
   CHECK(aim(0x30, 45, 70, 5, 15, -INFINITY, t0 + 20, &ax, &ay) && ax == 50 && ay == 50, "aim: a circle: its centre");
   CHECK(aim(0x30, 45, 70, 5, 15, 55, t0 + 20, &ax, &ay) && ax == 50 && ay == 55, "aim: a circle: y clamped below min_y");
 }
+
+// T-recomp-fork-nolimit-script-tables (boxes): n enemies with two body parts each, registered every frame (before: 512
+// records, each registration a walk of all of them, the oldest overwritten). Every enemy keeps both boxes, found by
+// enemy, by area and by aim; then the enemies are replaced by new ones again and again: the array follows the fresh ones
+static double bench_us(std::vector<double>& us) {
+  std::sort(us.begin(), us.end());
+  return us[us.size() / 2];
+}
+static void test_box_table_many(int n) {
+  using namespace bhbox;
+  const uint64_t t0 = 5000000;
+  const uint32_t A = 0x82002000, B = 0x82002004, kH = 0x00100000;
+  auto rect = [](float x0, float y0, float x1, float y1) {
+    Bounds b;
+    b.kind = 1, b.x0 = x0, b.y0 = y0, b.x1 = x1, b.y1 = y1, b.cx = (x0 + x1) / 2, b.cy = (y0 + y1) / 2;
+    return b;
+  };
+  auto all = [](uint32_t) { return true; };
+  auto frame_at = [&](uint64_t now, uint32_t round, float dx) {
+    for (int i = 0; i < n; i++) {
+      float x = (float)i * 100 + dx;
+      record(kH * round + (uint32_t)i + 1, A, 0x8, rect(x, 0, x + 20, 20), now);
+      record(kH * round + (uint32_t)i + 1, B, 0x8, rect(x + 50, 0, x + 60, 30), now);
+    }
+  };
+  std::vector<double> us;
+  LARGE_INTEGER f, a, b;
+  QueryPerformanceFrequency(&f);
+  for (int k = 0; k < 21; k++) {
+    QueryPerformanceCounter(&a);
+    frame_at(t0 + 16 * (uint64_t)k, 1, (float)(k % 4));   // (moves under 8 px: the same records)
+    QueryPerformanceCounter(&b);
+    us.push_back((double)(b.QuadPart - a.QuadPart) * 1e6 / (double)f.QuadPart);
+  }
+  const uint64_t now = t0 + 16 * 20;
+  printf("box table: %d enemies x 2 parts registered, one frame: %.0f us (median of 21)\n", n, bench_us(us));
+  Box out[64];
+  int by_enemy = 0, by_area = 0, by_aim = 0;
+  for (int i = 0; i < n; i++) {
+    uint32_t h = kH + (uint32_t)i + 1;
+    by_enemy += query(0, 0, 0, 0, h, now, out, 64, all) == 2 && out[0].handle == h && out[1].handle == h;
+    float x = (float)i * 100 + 20 % 4;   // (frame 20's offset: 0)
+    by_area += query(x + 55, 15, 1, 1, 0, now, out, 64, all) == 1 && out[0].handle == h && out[0].bd.x0 == x + 50;
+    float ax = 0, ay = 0;
+    by_aim += aim(h, x + 10, 10, 2, 2, -INFINITY, now, &ax, &ay) && ax == x + 10;
+  }
+  char what[160];
+  snprintf(what, sizeof what, "boxes: %d enemies x 2 parts, each enemy's two boxes kept and found (%d)", n, by_enemy);
+  CHECK(by_enemy == n, what);
+  snprintf(what, sizeof what, "boxes: %d enemies, each one's box found by its area (%d)", n, by_area);
+  CHECK(by_area == n, what);
+  snprintf(what, sizeof what, "boxes: %d enemies, each one aimed at (%d)", n, by_aim);
+  CHECK(by_aim == n, what);
+  us.clear();
+  for (int k = 0; k < 21; k++) {
+    QueryPerformanceCounter(&a);
+    int got = query((float)(k * 977 % n) * 100, 10, 30, 30, 0, now, out, 64, all);
+    QueryPerformanceCounter(&b);
+    us.push_back((double)(b.QuadPart - a.QuadPart) * 1e6 / (double)f.QuadPart);
+    (void)got;
+  }
+  printf("box table: hod.enemy_boxes over %d boxes, one call: %.1f us (median of 21)\n", 2 * n, bench_us(us));
+  // the stage goes on: every enemy is replaced by a new one (new handles) 8 times; the stale records make room
+  for (uint32_t round = 2; round <= 9; round++) frame_at(now + 200 * round, round, 0);
+  const uint64_t last = now + 200 * 9;
+  int newest = 0;
+  for (int i = 0; i < n; i++) newest += query(0, 0, 0, 0, kH * 9 + (uint32_t)i + 1, last, out, 64, all) == 2;
+  AcquireSRWLockShared(&g_lk);
+  uint32_t cap = g_caprow, rows = g_nrow;
+  ReleaseSRWLockShared(&g_lk);
+  snprintf(what, sizeof what, "boxes: %d enemies replaced 8 times: the newest keep their boxes (%d), the array %u places (%u used)", n,
+           newest, (unsigned)cap, (unsigned)rows);
+  CHECK(newest == n && cap <= 8u * 2u * (uint32_t)n, what);
+}
+
+#ifdef HOD_FORK_HOST
+// (sizes, OpenHoD) n enemies' sizes kept at once (before: 512 rows, the 513th pushed out the one seen longest ago);
+// when the map grows, the rows of enemies whose object is gone are dropped
+static void test_size_table_many(int n) {
+  using namespace bhbox;
+  sizes_clear();
+  auto shape = [](uint32_t h, float w, bool (*alive)(uint32_t)) {
+    Bounds b;
+    b.kind = 1, b.x0 = 100, b.y0 = 60, b.x1 = 100 + w, b.y1 = 100, b.cx = 100 + w / 2, b.cy = 80;
+    frame_seen(), record_size(h, 0x8, b, 100, 100, alive);
+  };
+  static uint32_t s_live_from;   // (handles below it are gone)
+  s_live_from = 0;
+  auto alive = [](uint32_t h) { return h >= s_live_from; };
+  std::vector<double> us;
+  LARGE_INTEGER f, a, b;
+  QueryPerformanceFrequency(&f);
+  for (int k = 0; k < 21; k++) {
+    frame_mark();
+    QueryPerformanceCounter(&a);
+    for (int i = 0; i < n; i++) shape(0x1000 + (uint32_t)i, (float)(10 + i % 50), alive);
+    QueryPerformanceCounter(&b);
+    us.push_back((double)(b.QuadPart - a.QuadPart) * 1e6 / (double)f.QuadPart);
+  }
+  printf("size table: %d enemies registered, one frame: %.0f us (median of 21)\n", n, bench_us(us));
+  int kept = 0;
+  for (int i = 0; i < n; i++) {
+    Size s = size_of(0x1000 + (uint32_t)i);
+    kept += s.has_size && s.has_box && s.w == (float)(10 + i % 50) && s.h == 40;
+  }
+  char what[160];
+  snprintf(what, sizeof what, "sizes: %d enemies at once, each keeps its size (%d)", n, kept);
+  CHECK(kept == n, what);
+  // 8 more waves of n new enemies, each wave's objects gone when the next comes: the map follows the live ones
+  for (uint32_t w = 1; w <= 8; w++) {
+    s_live_from = 0x1000 + w * 0x10000;
+    frame_mark();
+    for (int i = 0; i < n; i++) shape(s_live_from + (uint32_t)i, 20, alive);
+  }
+  int newest = 0;
+  for (int i = 0; i < n; i++) newest += size_of(s_live_from + (uint32_t)i).has_size;
+  AcquireSRWLockShared(&g_lk);
+  uint32_t cap = g_size.cap;
+  ReleaseSRWLockShared(&g_lk);
+  snprintf(what, sizeof what, "sizes: %d enemies replaced 8 times: the newest keep theirs (%d), the map %u places", n, newest, (unsigned)cap);
+  CHECK(newest == n && cap <= 8u * 4096u * 2u, what);
+  sizes_clear();
+}
+#endif
 
 static const char kBoxesLua[] = R"(
 local function err(f) local ok, e = pcall(f) return ok and "ok" or tostring(e):gsub("^.-hod%.", "hod.") end
@@ -143,7 +290,7 @@ static void test_boxes_lua() {
     return v;
   };
   auto has_s = [&](const char* n, const char* part) { return gstr(m, n).find(part) != std::string::npos; };
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   g_strikes_made.clear();
   g_strike_made = 1;
@@ -157,6 +304,15 @@ static void test_boxes_lua() {
         "enemy_boxes: kind, guard, part, bounds");
   CHECK(gstr(m, "k2") == "circle" && boolean("g2") == 1, "enemy_boxes: a circle, guarding");
   CHECK(num("nO") == 1 && boolean("sameO") == 1 && g_boxes_only == 0x5200, "enemy_boxes: enemy = e: that enemy's boxes");
+#ifdef HOD_FORK_HOST   // (OpenHoD: every box, 64 a call before)
+  {
+    const std::vector<EnemyBox> two = g_boxes_answer;
+    while (g_boxes_answer.size() < 1000) g_boxes_answer.push_back({0x5100, (float)g_boxes_answer.size(), 0, 1, 1, 1, 0, 3});
+    luaL_dostring(L, "local b = hod.enemy_boxes{x = 0, y = 0, hw = 1, hh = 1} many, lastx = #b, b[#b].x0");
+    CHECK(num("many") == 1000 && num("lastx") == 999, "enemy_boxes: 1,000 boxes of one call");
+    g_boxes_answer = two;
+  }
+#endif
   CHECK(has_s("e_u", "unknown field 'r'") && has_s("e_hw", "hw must be") && has_s("e_hh", "hh must be") &&
             has_s("e_x", "x must be") && has_s("e_en", "enemy must be an enemy") && !has_s("e_t", "ok"),
         "enemy_boxes: bad arguments raise");
@@ -191,7 +347,7 @@ static void test_boxes_wasm() {
   LoadedMod* m = find("gboxesw");
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
   CHECK(g_wants_boxes.load() && g_wants_strikes.load(), "boxes wasm: importing enemy_boxes / strike_target wants the hooks");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   g_strikes_made.clear();
   g_strike_made = 1;
   frame();
@@ -206,6 +362,10 @@ static void test_boxes_wasm() {
         "boxes wasm: repeat keys 127 (strike_target) and 4 (strike) are taken (0-127)");
   frame();
   frame();
+#ifdef HOD_FORK_HOST
+  CHECK(!m->mod.off.load(), "boxes wasm: more than 64 may be asked for");
+#else
   CHECK(m->mod.off.load(), "boxes wasm: max 65 traps");
+#endif
   ev_stage_end();
 }

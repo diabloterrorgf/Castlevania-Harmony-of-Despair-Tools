@@ -39,10 +39,14 @@
     // the boss byte only for the boss-byte list (tools/hodproxy/bossbyte.h, served as boss_byte_classes)
     ok('the server lists the boss-byte classes', Array.isArray(S.index.boss_byte_classes) &&
        S.index.boss_byte_classes.includes('dula00') && !S.index.boss_byte_classes.includes('ya_skl'), S.index.boss_byte_classes);
-    ok('a Skeleton Stage boss: the note says the boss byte does not apply', !$('br-boss-note').classList.contains('hidden') &&
+    ok('on OpenHoD a Skeleton Stage boss gets the boss HP, no note', !onOpenHoD() || $('br-boss-note').classList.contains('hidden'));
+    const target = S.index.target;
+    S.index.target = Object.assign({}, target, { openhod: false }); showProps();
+    ok('another game, a Skeleton Stage boss: the note says the boss byte does not apply', !$('br-boss-note').classList.contains('hidden') &&
        /boss byte doesn't apply/.test($('br-boss-note').textContent), $('br-boss-note').textContent);
     e.name = 'dula00'; showProps();
     ok('... a Dullahan: no note', $('br-boss-note').classList.contains('hidden'));
+    S.index.target = target;
     e.name = 'death'; showProps();
     ok('... an exe boss: no note', $('br-boss-note').classList.contains('hidden'));
     // DLL_FCbat vanishes for good out of its home room (KNOWN_BUGS B-boss-selfvanish-handle-alive): a note and a level warning,
@@ -56,7 +60,7 @@
     S.project.hit = hit0;
     e.name = 'ya_skl'; showProps();
     let lc = checks();
-    ok('level check: the mod note names Stage bosses', lc.some((m) => /Stage bosses.*Enhanced Level Editor Features/.test(m)), lc);
+    ok('level check: the mod note names Stage bosses, but where it is part of the game', elefBuiltIn() !== lc.some((m) => /Stage bosses.*Enhanced Level Editor Features/.test(m)), lc);
     const bgm = S.project.bgm_boss;
     S.project.bgm_boss = '';
     ok('level check: no boss music of its own', checks().some((m) => /Stage boss but no boss music/.test(m)));

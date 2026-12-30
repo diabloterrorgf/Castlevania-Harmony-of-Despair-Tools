@@ -1,6 +1,11 @@
-// gcfacts.h: the game facts the behaviour engine reads. One row per fact, named <object>_<name>, so a fact is defined
-// once: the proxy (Wrexxial v0.6.0) reads the offsets below (gamecore.h's gc::global / get / getf / setf).
-// Pure data: no guest memory here.
+// gcfacts.h: the game facts the behaviour engine shares with OpenHoD's game API model (T-recomp-fork-api-behaviour,
+// docs/research/OPENHOD_GAME_API.md §3.1). One row per fact, named as the fork's src/hod/api/model/fields.toml names it
+// (<object>_<name>), so a fact is defined once:
+//   - the proxy (HarmonyRecomp v0.6.0) reads the offsets below (gamecore.h's gc::global / get / getf / setf);
+//   - OpenHoD (-DHOD_FORK_HOST) reads no offset from here: gc::global / get / getf / setf call the fork's bridge
+//     (src/hod/behaviour/bh_model.cpp) onto hod::api::model, and that bridge static_asserts every row below against
+//     the model's generated tables (same name, kind, address, type and offset), so the two cannot drift apart.
+// Pure data: no guest memory here. Add a row only for a fact fields.toml has (or gains in the same change).
 #pragma once
 
 #include <cstdint>

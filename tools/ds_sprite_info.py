@@ -160,7 +160,7 @@ def write_recipe(path, rom, src, files, frames, palette, name):
                          "accept": [{"id": rom.code.lower(), "label": romart.ROMS[rom.code]["name"],
                                      "game_code": rom.code, "files": {first["get"]["path"]: first["sha256"]}}]}],
             "files": files, "make": []},
-        "make": {"data/%s/p_%s.opd" % (name, name): {"kind": "rom-sprite", "params": {
+        "make": {"data/%s/" % name: {"kind": "rom-sprite", "params": {
             "rom": rom.code, "sources": {"src": src},
             "template": {"opd": "opd/skill/rbc/p_rbc08.opd", "csr": "opd/skill/rbc/f_rbc08.csr",
                          "col": "opd/skill/rbc/c_rbc08.col"},
@@ -168,7 +168,7 @@ def write_recipe(path, rom, src, files, frames, palette, name):
                          "to": "package:data/%s/" % name, "pack": "rows",
                          "palettes": [{"src": "src", "index": palette}],
                          "frames": [{"src": "src", "frame": n, "trim": True} for n in frames]}]}}}}
-    romart.parse(frag["make"]["data/%s/p_%s.opd" % (name, name)]["params"])   # (it parses, or this stops here)
+    romart.parse(frag["make"]["data/%s/" % name]["params"])   # (it parses, or this stops here)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(frag, f, indent=1)
         f.write("\n")

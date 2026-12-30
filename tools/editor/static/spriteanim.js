@@ -11,7 +11,7 @@ function animFrameAt(durations, at, loop, n) {
   return f;
 }
 
-// The game at `fps` shown frames a second: its clock (the game measures time itself, Wrexxial's README) moves 60/fps
+// The game at `fps` shown frames a second: its clock (the game measures time itself, HarmonyRecomp's README) moves 60/fps
 // ticks per shown frame, and each shown frame draws the key the clock is in (docs/research/CHARACTER_VIEWER_DESIGN.md
 // section 4, inferred). rate: the motion's own speed (a host motion's "speed", default 1).
 // -> {shown: displayed frame number, tick: the clock in ticks at that frame, key}.

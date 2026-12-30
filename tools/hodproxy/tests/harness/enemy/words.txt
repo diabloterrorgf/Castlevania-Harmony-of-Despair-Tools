@@ -1,0 +1,50 @@
+# Every rule of time and chance of the old AI language in one script: test_bh_enemyscript.cpp runs it beside words.lua.
+state calm:
+    n = n + 1
+    every 0.75:
+        turn
+        k = k + 1
+    every 0.2:
+        if chance(40):
+            shoot "axe" speed 3 angle 20
+    if chance(3):
+        sound 74
+    if n > 90:
+        n = 0
+        goto volley
+    if on_ground and chance(2):
+        jump random(20, 80)
+state volley:
+    velocity 1.5, -0.5
+    shoot "bone" speed 2 angle 0
+    shoot "bone" speed 2 angle 10
+    shoot "bone" speed 2 angle 20
+    shoot "bone" speed 2 angle 30
+    effect 2 at 4, -8
+    wait 0.1
+    if time_in_state > 1.2:
+        goto drift
+    wait 0
+    opacity 50
+state drift:
+    gravity off
+    walls off
+    move fly toward player 1.25
+    offset 0, sin(time_in_state * 180) * 4
+    rotate time_in_state * 90
+    scale 1.5
+    leash 200
+    if hp_percent < 50 or time_in_state > 1:
+        gravity on
+        walls on
+        rotate 0
+        scale 1
+        goto again
+state again:
+    move away player 2
+    if k > 3:
+        k = 0
+        goto calm
+    k = k + 1
+    wait random(0.05, 0.3)
+    goto again

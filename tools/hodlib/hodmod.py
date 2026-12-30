@@ -31,7 +31,14 @@ Manifest, format 1:
                without depends / conflicts_with)
    "uuid": "...",     (the mod's identity, what code keys it by; each item_slots and packages entry has one too. A mod
                without it was made before UUIDs and is refused since 2026-12-06. See "identity" below parse_manifest)
-   "depends": [{"uuid", "name", "min_version"}], "conflicts_with": [{"uuid", "name"}],     (other mods, by UUID)
+   "depends": [{"uuid", "name", "min_version", "max_version", "optional"}], "conflicts_with": [{"uuid", "name"}],
+               (other mods, by UUID; max_version: the newest version of that mod it works with; optional: true = only
+               the version range is checked when that mod is on, it needn't be)
+   "load_after": [{"uuid", "name"}], "load_before": [{"uuid", "name"}],     (where it stands in the Mod Loader's order
+               among the mods that are on: after / before those mods, the player's order is the tie-break; a circle
+               of them is refused at Install and Start with the mods named)
+   "needs_features": ["feature", ...],     (OpenHoD build features, the names in its stamp (src/hod/host.h kFeatures);
+               the mod can't be on in a game whose build lacks one, or in any game that isn't an OpenHoD build)
    "loader":{"max_stages": 46, "max_packages": 63, "shared_chapters": true},     (parsed and kept, but the Mod Loader
                uses none of them; it never gives two chapters one number, whatever shared_chapters says)
    "resources": {"sources": [...], "files": [...]},     (needs "resources": files taken from the player's own copy of
@@ -39,7 +46,10 @@ Manifest, format 1:
    "packages": [{"id": "...", ...}],     (needs "packages": standalone DLC packages, hodlib/modpackage.py; see below)
    "enemy_kit": {"package": "...", "recipes": [{"kind", "params"}], "enemies": {"DLL_xxxxx": {...}}, "shots": {...},
                  "items": [...], "templates": [2, 4]}     (needs "packages": the mod's enemies a level can place and
-               their host libraries built on this PC, hodlib/cotmkit.py; docs/HODMOD_REFERENCE_FOR_AI.md 9.0)
+               their host libraries built on this PC, hodlib/cotmkit.py; docs/HODMOD_REFERENCE_FOR_AI.md 9.0).
+               OpenHoD only, without any "slot" ("needs_features": ["enemy-by-module"], and "shots-by-name" with
+               behaviour.shots): the names are the mod's own (1-40 letters, digits, - or _), "shots" is a list of them,
+               and "{name}" in strings and in the "files" paths is the module's name on the player's PC
    "items": [{"type": 6, "index": 117, "name": {...}}],     (the souls, spells... its packages add, by name, for the
                editor's chest pickers: read by hodlib/items.py, not checked here)
    "options": [{"id": "frames", "label": "...", "choices": [{"value": "new", "label": "..."}], "default": "new"}],
@@ -57,7 +67,7 @@ Manifest, format 1:
                 every output of one run must be named by an overlay or a feature's data; a kind's output may be a
                 new file inside an official DLC package, dlc:NN/...: sotn-rod-sprite's sprite in the package that holds
                 the rod's row)
-   "features": [{"id": "nathan-dss", "families": ["wrexxial"], "settings": {...},
+   "features": [{"id": "nathan-dss", "families": ["harmonyrecomp"], "settings": {...},
                  "data": [{"file": "nathan-dss.dat", "build": {resource recipe}, "sha256": "..."}]}]
                (HoD proxy features; data: files the feature reads beside its settings, FEATURE_DATA)
    "item_slots": [{"id": "refectio", "kind": "glyph", "tested_index": 8, "from": "...", "from_sha256": "...", "row": 0,
@@ -92,7 +102,7 @@ Manifest, format 1:
                 {"from": {"host": <the same template>}}, and a mod that doesn't come with the tools may then have the
                 character (hodmods.Mods.char_seats: a character neither on a host nor with a built-in module is the
                 tools' own mods' only))
-   "groups": [{"id": "...", "when": "early" | "module:dllCharlotte.dll", "families": ["dojutsu", "wrexxial"],
+   "groups": [{"id": "...", "when": "early" | "module:dllCharlotte.dll", "families": ["dojutsu", "harmonyrecomp"],
                "enabled_if": "...", "all_or_nothing": true,
                "writes": [{"id": "...", "target": {...}, "expect": "hex", "write": "hex", "what": "..."}]}]}
                (all_or_nothing, default true: when one write's guard fails none of the group's go in; false lets
@@ -159,16 +169,20 @@ import ctypes.wintypes as wt
 import hashlib
 import io
 import json
+import lzma
 import os
 import re
 import shutil
 import struct
+import sys
 import threading
 import time
 import uuid
 import zipfile
+import zlib
 
-from . import aotcache, behaviourmod, charseats, gamepaths, identity, item_icons, itemslots, kinds, modpackage, nathan_dss_data, \
+from . import safejson, ziputil  # (files from other people: bounded reads, depth-checked JSON)
+from . import aotcache, behaviourmod, charlayout, charmodules, charseats, gamepaths, identity, item_icons, itemslots, kinds, modpackage, nathan_dss_data, officialdlc, pkgnum, \
     opd, recipes, resources, resrecipes, texture_art, version
 
 FORMAT, FORMAT_VERSION = "hodmod", 1
@@ -188,9 +202,9 @@ FUNC_SPAN = MAX_WRITE               # bytes a host write found by its function m
 # Builds the tools know. A patch may name more in its own "builds" (with their sha256).
 KNOWN_BUILDS = {
     "893f48735316ab97e9baa812819a83f67604029da9ca4050c0bf0b73b1afdaca": ("dojutsu-release-v2026.10.18", "dojutsu"),
-    "e76bcc931161b1a2c751bb3dbb414f2a06ca1294498ef8f1f025ac4afb6ffd4e": ("wrexxial-v0.3.1-9255d5a", "wrexxial"),
-    "40b8b57890e9373a2a24be0860d3f6d0cd783885641f1b9677ae21293e836b6a": ("wrexxial-v0.5.1-f966936", "wrexxial"),
-    "e0a7cbaecf0be595fea79a11615dd3c4b35d3e2e166cb1edc8e63c7664cf38da": ("wrexxial-v0.6.0-2d977c2", "wrexxial"),
+    "e76bcc931161b1a2c751bb3dbb414f2a06ca1294498ef8f1f025ac4afb6ffd4e": ("harmonyrecomp-v0.3.1-9255d5a", "harmonyrecomp"),
+    "40b8b57890e9373a2a24be0860d3f6d0cd783885641f1b9677ae21293e836b6a": ("harmonyrecomp-v0.5.1-f966936", "harmonyrecomp"),
+    "e0a7cbaecf0be595fea79a11615dd3c4b35d3e2e166cb1edc8e63c7664cf38da": ("harmonyrecomp-v0.6.0-2d977c2", "harmonyrecomp"),
 }
 # A known build named "<family>-v<X.Y.Z>-<commit>" was compiled from that release tag's own commit (checked
 # 2026-12-12 in HarmonyRecomp: v0.3.1 = 9255d5a, v0.5.1 = f966936, v0.6.0 = 2d977c2), so it is the same game as the
@@ -199,8 +213,29 @@ KNOWN_BUILDS = {
 KNOWN_RELEASE_RE = re.compile(r"^([a-z]+-v\d{1,3}\.\d{1,3}\.\d{1,3})-[0-9a-f]{7}\Z")
 
 
+# Mods from before December 2026 name the older PC build by another word (family, families, the names of its builds). It is
+# read here, once, and never written: everything behind parse_manifest knows FAMILIES only.
+OLD_WORD = "wrexxial"
+
+
+def neutral(v, key=""):
+    """A format 1 manifest's part with OLD_WORD's families and build names as they are called now. Only under the keys that
+    hold them (family, families, builds' name, a target's rva): a title or a text is the author's."""
+    if isinstance(v, dict):
+        return {(neutral_build(k) if key == "rva" else k): neutral(x, k if k != "name" or key == "builds" else "") for k, x in v.items()}
+    if isinstance(v, list):
+        return [neutral(x, key) for x in v]
+    if isinstance(v, str) and key in ("family", "families", "name"):
+        return "harmonyrecomp" if v == OLD_WORD else neutral_build(v)
+    return v
+
+
+def neutral_build(name):
+    return "harmonyrecomp" + name[len(OLD_WORD):] if isinstance(name, str) and name.startswith(OLD_WORD + "-v") else name
+
+
 def release_alias(name):
-    """The other name of the same release build: "wrexxial-v0.6.0-2d977c2" <-> "wrexxial-v0.6.0" for a KNOWN_BUILDS
+    """The other name of the same release build: "harmonyrecomp-v0.6.0-2d977c2" <-> "harmonyrecomp-v0.6.0" for a KNOWN_BUILDS
     entry compiled from its release tag; None for any other build."""
     for known, _fam in KNOWN_BUILDS.values():
         m = KNOWN_RELEASE_RE.match(known)
@@ -218,9 +253,188 @@ def named_build(named, build):
     return named.get(build) or named.get(release_alias(build))
 
 
+SOUND_HEAP_UUID = "75731f05-3129-53d0-b26a-d0a4a71f6d92"   # (tools/make_hodmods.py UUIDS)
+PAD_MESSAGE_BOX_UUID = "0c537d3d-ab34-4451-a16c-3d8ecad5ed33"
+# Game mods an OpenHoD build (mod_host_api 2 or later) does in its own source: their uuid -> what the status says. Every
+# other mod that writes the game's code is refused there (check). The heap sizes go to copy.txt (enemyproxy.sync_fork_heap).
+FORK_BUILT_IN = {
+    SOUND_HEAP_UUID: "built into this build: the game sizes its sound and object memory itself from hodmods/copy.txt (no "
+                     "code is changed)",
+    PAD_MESSAGE_BOX_UUID: "built into this build: the gamepad answers the game's message boxes with no mod",
+}
+
+
+# No memory patching on OpenHoD (user 2026-12-13; OPENHOD_LAUNCHER_SPEC.md §1): a mod whose work the Mod Loader would
+# write into an OpenHoD game's memory is refused there, naming the fork row that moves the work into the fork's source.
+FORK_ROW_BY_UUID = {
+    # (yoko-dive-kick: version 3 is a behaviour mod on both routes and is never refused here (T-recomp-fork-yoko-dive-kick,
+    # 2026-12-14); an older copy, version 2's dllYoko code writes, is: it names the version that runs)
+    "2d43171f-69b5-4474-abc6-61bbc1a28d85": "T-recomp-fork-yoko-dive-kick, done: version 3 of this mod is a behaviour "
+                                            "script and runs on OpenHoD; this copy is older",
+}
+FORK_ROW_BY_KIND = {"host-module-func": "T-recomp-fork-f5-late-hooks"}   # (writes into a game module's own functions)
+FORK_ROW_STAGE = "T-recomp-fork-f5-stage-time"   # (stage_time and survival_arena: the Mod Loader's watcher threads)
+FORK_ROW_NONE = "none yet: T-recomp-fork-no-memory-patching lists them"
+
+
+def _fork_route(exe_path):
+    """Whether the game is an OpenHoD build on its own route (enemyproxy.fork_without_proxy: a stamp beside the exe and no
+    proxy-on-fork.keep), whatever its mod host API: the Mod Loader writes nothing into its memory."""
+    try:
+        from . import enemyproxy
+        return enemyproxy.fork_without_proxy(game_exe(exe_path) or exe_path)
+    except (OSError, ImportError, ValueError):
+        return False
+
+
+def fork_row(patch):
+    """The fork row that moves a code-writing mod's work into OpenHoD's source (FORK_ROW_NONE when there is none yet)."""
+    if patch.uuid in FORK_ROW_BY_UUID:
+        return FORK_ROW_BY_UUID[patch.uuid]
+    kinds = {(w.get("target") or {}).get("kind") for g in patch.m["groups"] for w in (g.get("writes") or [])
+             if isinstance(w, dict) and isinstance(w.get("target"), dict)}
+    rows = sorted({FORK_ROW_BY_KIND[k] for k in kinds if k in FORK_ROW_BY_KIND})
+    return ", ".join(rows) if rows and len(rows) == len(kinds) else FORK_ROW_NONE
+
+
+NO_WRITES = "OpenHoD takes no memory patching"
+
+
+def _fork_host(exe_path):
+    """Whether the game is an OpenHoD build whose mod host takes the work of mods that patched the exe (enemyproxy.fork_host)."""
+    try:
+        from . import enemyproxy
+        return enemyproxy.fork_host(game_exe(exe_path) or exe_path)
+    except (OSError, ImportError, ValueError):
+        return False
+
+
+FORK_HEAP_GROW_WHY = "built into this build: the game's sound and object memory grow by themselves (no size to choose)"
+
+
+def heap_grows_for(exe_path):
+    """Whether the game is an OpenHoD build with "heap-grow" (enemyproxy.heap_grows): the sound-heap mod reads as built in."""
+    try:
+        from . import enemyproxy
+        return bool(exe_path) and enemyproxy.heap_grows(game_exe(exe_path) or exe_path)
+    except (OSError, ImportError, ValueError):
+        return False
+
+
+# The sound-heap mod's third part, the file table (2048 -> 8192 records, tools/make_hodmods.py file_table_parts), is two
+# older code writes: never on OpenHoD, whose table is its own source's (T-recomp-fork-limit-file-table). A build
+# whose openhod.json lists this feature makes its table 16384 records at boot (filetable.h); before that it kept 2048. With
+# FORK_FILE_TABLE_ANY it also grows while the game runs.
+FORK_FILE_TABLE = "file-table-grow"
+FORK_FILE_TABLE_ANY = "file-table-any"   # (T-recomp-fork-nolimit-file-table)
+FORK_FILE_TABLE_ROW = "T-recomp-fork-limit-file-table"
+SOUND_HEAP_FILES_OPTION = "files"
+
+
+def fork_file_table_grows(exe_path, feature=FORK_FILE_TABLE):
+    """Whether the game is an OpenHoD build with the bigger file table ("file-table-grow" in its stamp), or with
+    another `feature`."""
+    try:
+        from . import enemyproxy
+        return bool(exe_path) and enemyproxy.fork_has_feature(game_exe(exe_path) or exe_path, feature)
+    except (OSError, ImportError, ValueError):
+        return False
+
+
+def fork_file_table_note(exe_path):
+    """What the sound-heap mod's status adds on an OpenHoD build about the file table."""
+    if fork_file_table_grows(exe_path, FORK_FILE_TABLE_ANY):
+        return "; its file table grows by itself too"
+    if fork_file_table_grows(exe_path):
+        return "; its file table holds 16384 files by itself too"
+    return ("; its file table stays the game's 2048 files until OpenHoD's source grows it (fork row %s)"
+            % FORK_FILE_TABLE_ROW)
+
+
+def shown_options(patch, exe_path):
+    """The options the Mod Loader shows for a mod: the sound-heap mod on OpenHoD has none on a heap-grow build (built
+    in) and no File table choice on any OpenHoD build (two older code writes, never made there)."""
+    opts = patch.m["options"]
+    if patch.uuid != SOUND_HEAP_UUID or not exe_path or not _fork_host(exe_path):
+        return opts
+    if heap_grows_for(exe_path):
+        return []
+    return [o for o in opts if o.get("id") != SOUND_HEAP_FILES_OPTION]
+
+
+FORK_BEHAVIOUR = "behaviour"   # (openhod.json "features": the fork's src/hod/host.h kFeatures; phase F5)
+
+
+def _fork_engine(exe_path):
+    """For an OpenHoD build that runs the behaviour engine in its own source (a fork host whose stamp lists "behaviour"):
+    the set of features its stamp lists (the hub feature ids and engine marks it serves, as hodmods.Mods.hub_ready
+    names them). None for any other game: the older PC build, Dojutsu, or an older fork build."""
+    try:
+        from . import enemyproxy
+        exe = game_exe(exe_path) or exe_path
+        if not enemyproxy.fork_has_feature(exe, FORK_BEHAVIOUR):
+            return None
+        return enemyproxy.fork_features(exe)
+    except (OSError, ImportError, ValueError):
+        return None
+
+
+FORK_STAGE_TIME = "stage-time"   # (openhod.json "features": the fork sets a chapter's time limit in its stage start)
+
+
+def _fork_stage_time(exe_path):
+    """Whether the game is an OpenHoD build whose stamp lists "stage-time" (the fork's src/hod/stagetime.h): its stage
+    start in source takes each stage's limit from HOD_FEATURE_DATA\\kinds\\stage_time.txt, which the Mod Loader writes
+    at the start (stagetime.fork_text), so a stage_time block needs no watcher there."""
+    try:
+        from . import enemyproxy
+        return enemyproxy.fork_has_feature(game_exe(exe_path) or exe_path, FORK_STAGE_TIME)
+    except (OSError, ImportError, ValueError):
+        return False
+
+
+FORK_SURVIVAL_ARENA = "survival-arena"   # (openhod.json "features": the fork's stage start plays the Survival arena)
+
+
+def _fork_text_keys(exe_path):
+    """Whether the game is an OpenHoD build whose stamp lists "text-keys" (the fork's src/hod/textkeys.h): its text
+    lookup answers the rows of HOD_FEATURE_DATA\\kinds\\text_keys.txt, which the Mod Loader writes at the start
+    (textkeys.fork_text)."""
+    try:
+        from . import enemyproxy, textkeys
+        return enemyproxy.fork_has_feature(game_exe(exe_path) or exe_path, textkeys.FORK_FEATURE)
+    except (OSError, ImportError, ValueError):
+        return False
+
+
+def _fork_survival_arena(exe_path):
+    """Whether the game is an OpenHoD build whose stamp lists "survival-arena" (the fork's src/hod/survivalarena.h):
+    its stage start in source plays the arena named in HOD_FEATURE_DATA\\kinds\\survival_arena.txt, which the Mod
+    Loader writes at the start (survivalarena.fork_text), so a survival_arena block needs no watcher there."""
+    try:
+        from . import enemyproxy
+        return enemyproxy.fork_has_feature(game_exe(exe_path) or exe_path, FORK_SURVIVAL_ARENA)
+    except (OSError, ImportError, ValueError):
+        return False
+
+
+FORK_SURVIVAL_CHAPTERS = "survival-chapters"   # (openhod.json "features": Survival's chapter is chosen in the game's own menus)
+SURVIVAL_CHAPTERS_WHY = "its Survival arena part does nothing any more: choose the chapter in the game, in Survival (Host Lobby, or Preparations)"
+
+
+def fork_survival_chapters(exe_path):
+    """Whether the game is an OpenHoD build whose stamp lists "survival-chapters" (docs/research/SURVIVAL_CHAPTERS.md): Survival lists
+    every installed level with a Survival layout in its own menus, so a survival_arena block does nothing there."""
+    try:
+        from . import enemyproxy
+        return bool(exe_path) and enemyproxy.fork_has_feature(game_exe(exe_path) or exe_path, FORK_SURVIVAL_CHAPTERS)
+    except (OSError, ImportError, ValueError):
+        return False
+
+
 FAMILY_MARKERS = gamepaths.FAMILY_MARKERS   # (the strings that tell the two builds apart)
-# Wrexxial's setup compiles the game on each player's PC (its exe holds that PC's build folder, so no two players' exes
-# have the same hash), and such a build carries its release tag as a plain string: "wrexxial-v0.5.1" names it on every
+# HarmonyRecomp's setup compiles the game on each player's PC (its exe holds that PC's build folder, so no two players' exes
+# have the same hash), and such a build carries its release tag as a plain string: "harmonyrecomp-v0.5.1" names it on every
 # PC. A source build says "dev" and has no tag; it is known by its hash only.
 RELEASE_TAG_RE = re.compile(rb"\x00(v\d{1,3}\.\d{1,3}\.\d{1,3})\x00")
 FAMILIES = tuple(f for f, _ in FAMILY_MARKERS)
@@ -252,6 +466,7 @@ CAPABILITIES = {
                   "Mod Loader stays open; built-in mods only)",
     "survival-arena": "makes Survival play an installed chapter that is a Survival arena, while the game runs (the "
                       "Mod Loader stays open; built-in mods only)",
+    "text-keys": "gives the mod's own text by name (its text_keys block) on OpenHoD builds that serve text keys",
     "collision-shapes": "half and quarter collision blocks in the levels that use them, run by the HoD proxy next to the "
                         "game (built-in mods only)",
     "sotn-convert": "makes the mod's sprites, sounds and data from files taken from your own Symphony of the Night "
@@ -316,6 +531,8 @@ CAPABILITIES = {
                  "only its API (needs a HoD proxy with the behaviour engine)",
     "item-slots": "adds items (glyphs, spells, souls, weapons, armour and more) by name: the Mod Loader gives each one a "
                   "free number at every start and makes their tables and text (hodlib/itemslots.py)",
+    charlayout.CAPABILITY: "gives characters more skill sets, slot groups or weapon category pages "
+                           "(\"character_layout\"; OpenHoD only, hodlib/charlayout.py)",
 }
 # Features: things the HoD proxy does for a mod while the game runs, switched on for one start by the Mod Loader
 # (the environment variable, set when it starts the game) instead of bytes the mod writes. Capability -> variable.
@@ -323,8 +540,8 @@ CAPABILITIES = {
 FEATURES = {"collision-shapes": "HOD_COLLSHAPES", "nathan-dss": "HOD_FEATURES",
             "card-icon": "HOD_FEATURES", "hidden-warp": "HOD_FEATURES", "behaviour": "HOD_BEHAVIOUR",
             "kinds": "HOD_KINDS", "gimmick-tags": "HOD_FEATURES", "menu-icons": "HOD_FEATURES",
-            "boss-rules": "HOD_FEATURES", "enemy-paths": "HOD_FEATURES", "pad-message-box": "HOD_FEATURES",
-            "wide-maps": "HOD_FEATURES"}
+            "boss-rules": "HOD_FEATURES", "enemy-grab": "HOD_FEATURES", "enemy-paths": "HOD_FEATURES", "pad-message-box": "HOD_FEATURES",
+            "wide-maps": "HOD_FEATURES", "boss-rooms": "HOD_FEATURES"}
 # (wide-maps: online positions past 6553.6 px on levels over 409 cells, B-online-wide-map-host-points: named by the
 # loader for every start Enhanced Level Editor Features is on in, modloader._kinds_tables; it does nothing on a stage up
 # to 409 cells, so it needs no rows)
@@ -336,8 +553,8 @@ FEATURES = {"collision-shapes": "HOD_COLLSHAPES", "nathan-dss": "HOD_FEATURES",
 # HOD_FEATURE_DATA\kinds\ whatever the variable); the hub rows gimmick-tags / menu-icons are named by the loader when
 # the start's merged table has rows. No .hodmod names any of them. collision-shapes / hidden-warp stay for the legacy
 # path only: a manifest naming them runs as kinds on a proxy with kinds.PROXY_MARK, for one release.)
-ENGINE_FEATURES = frozenset({"behaviour", "kinds", "gimmick-tags", "menu-icons", "boss-rules", "enemy-paths",
-                             "wide-maps"})
+ENGINE_FEATURES = frozenset({"behaviour", "kinds", "gimmick-tags", "menu-icons", "boss-rules", "enemy-grab", "enemy-paths",
+                             "wide-maps", "boss-rooms"})
 KINDS_VAR = "HOD_KINDS"
 # Features a mod still runs without (a HoD proxy that lacks one, e.g. a proxy older than the mod): the mod's other
 # features run; a chapter that needs the missing one names it (needs_hodmods) and its start is refused as before.
@@ -385,20 +602,34 @@ SHARED_FEATURES = ("card-icon",)
 
 # Behaviour data files the Mod Loader works out at each start without any feature ({"computed": id} in behaviour.data):
 # "package-text" -> {"package": n, "text_bank": the text-id bank byte of package n, << 24} for the mod's one package
-# (chapterpack.text_bank: its text banks' ids are text_bank | group << 16 | index).
+# (chapterpack.wide_bank: its text banks' ids are text_bank | group << 16 | index).
 # "music-zones" -> {"stages": {stage name: [zone, ...]}}: the installed chapters' music zones (hodlib/musiczones.py),
 # for Enhanced Level Editor Features' music-zones script (until 2026-12-06 the Music zones game mod).
 # "options" -> {option id: chosen value}: the mod's own options as the player chose them (any behaviour mod; the
 # per-mod Debug switch left out), e.g. the Hitbox overlay's keys.
-BEHAVIOUR_COMPUTED = ("package-text", "music-zones", "options")
+# "mod-voices" -> {"tags": [tag, ...]}: the voice-name tags (hod.voice_language's) of the sound banks the mods of this
+# start with characters bring ("VX_K1A2B3C4D.xsb" -> "K1A2B3C4D"), for the Voice language mod.
+BEHAVIOUR_COMPUTED = ("package-text", "music-zones", "options", "mod-voices")
+# Beside the choices "options" has one entry of the loader's own (no option id starts with "_"): where the game runs,
+# "windows" | "android" | "linux" | "macos". Off Windows each number the script engine reads from the game costs a question to
+# the system (some 14 a map cell): the Hitbox overlay reads in pieces there. For how a mod reads and draws only, never
+# for what happens in the game: it differs between the PCs of a room.
+OPTIONS_SYSTEM = "_system"
+
+
+def system_name(platform=None):
+    """OPTIONS_SYSTEM's value (platform: sys.platform; the app's Python says android)."""
+    p = platform or sys.platform
+    return {"win32": "windows", "darwin": "macos"}.get(p, p)
 
 
 def package_text_computed(package):
-    """"package-text"'s data for a mod whose one package is installed as number `package` (0-63: above 63 a text id
-    names another package's bank)."""
-    if isinstance(package, bool) or not isinstance(package, int) or not 0 <= package <= 63:
-        raise PatchError("package-text: package must be a whole number in 0..63, not %r" % (package,))
-    return {"package": package, "text_bank": (package * 4) << 24}
+    """"package-text"'s data for a mod whose one package is installed as number `package` (above 63 only on
+    a game with "wide-text-banks": chapterpack.top_package)."""
+    from . import chapterpack
+    if isinstance(package, bool) or not isinstance(package, int) or not 0 <= package <= chapterpack.TEXT_PACKAGES:
+        raise PatchError("package-text: package must be a whole number in 0..%d, not %r" % (chapterpack.TEXT_PACKAGES, package))
+    return {"package": package, "text_bank": chapterpack.wide_bank(package)}
 
 
 def nathan_dss_computed(package):
@@ -619,8 +850,8 @@ DLC_COND_RE = re.compile(r"^dlc\.(\d\d)=(installed|absent)\Z")   # (an official 
 CHARACTER_PACKAGES = "player_module"
 
 
-def _wrexxial_game_data(exe):
-    """The game data folder a Wrexxial build reads (as its FindGameDataRoot: game_data_root in the harmonyrecomp.toml
+def exe_game_data(exe):
+    """The game data folder an older build reads (as its FindGameDataRoot: game_data_root in the harmonyrecomp.toml
     next to it, else assets next to the exe, else three folders up), whichever holds default.xex; None if none does."""
     if not exe:
         return None
@@ -629,13 +860,17 @@ def _wrexxial_game_data(exe):
     try:
         import tomllib
         with open(os.path.join(here, "harmonyrecomp.toml"), "rb") as f:
-            v = tomllib.load(f).get("game_data_root")
+            v = gamepaths.config_lookup(tomllib.load(f), "game_data_root")   # (v0.14: [title] game_root)
         if isinstance(v, str) and v:
             tries.append(v if os.path.isabs(v) else os.path.join(here, v))
     except (OSError, ValueError, ImportError):
         pass
     tries += [os.path.join(here, "assets"), os.path.normpath(os.path.join(here, "..", "..", "..", "assets"))]
     return next((d for d in tries if os.path.isfile(os.path.join(d, "default.xex"))), None)
+
+
+def _family_names(families):
+    return " and ".join(sorted({"harmonyrecomp": "the older PC build", "dojutsu": "Dojutsu's build"}.get(f, f) for f in set(families)))
 
 
 class PatchError(ValueError):
@@ -655,6 +890,8 @@ def _num(v, what, lo=0, hi=0xFFFFFFFF):
 def _str(v, what, most):
     if not isinstance(v, str) or len(v) > most or any(ord(c) < 32 for c in v):
         raise PatchError("%s: text of at most %d characters" % (what, most))
+    if any(0xD800 <= ord(c) < 0xE000 for c in v):   # (half an emoji: no file could be written with it)
+        raise PatchError("%s: it has half of a character (an emoji cut in two)" % what)
     return v
 
 
@@ -725,7 +962,9 @@ def package_dlc(patch):
                     d = split_dlc(src)
                     if d:
                         out.add(d[0])
-    return out
+            for n in resrecipes.host_parts_of(r["kind"], r["params"]):   # (a body or voices copied from a DLC's character)
+                out.add(behaviourmod.host_template(n)["module"]["package"])
+    return out - {0, None}
 
 
 def _write_conds(v, what, block):
@@ -853,7 +1092,7 @@ def _data_path(v, what, ext=None, dlc=False):
     game files in any case), no empty, "." or ".." parts. dlc: also dlc:NN/data/... (a file of official DLC NN)."""
     d = split_dlc(v) if dlc and isinstance(v, str) else None
     rel = d[1] if d else v
-    if not isinstance(rel, str) or not TARGET_RE.match(rel) or any(p in ("", ".", "..") for p in rel.split("/")) or \
+    if not isinstance(rel, str) or not TARGET_RE.match(rel) or any(p in ("", ".", "..") or ziputil.odd_part(p) for p in rel.split("/")) or \
             (ext and not rel.lower().endswith(ext)) or (d and d[0] not in gamepaths.OFFICIAL_NAMES):
         raise PatchError("%s: a path under the game's data/ folder%s" % (what, " (a %s file)" % ext if ext else ""))
     return ("dlc:%02d/%s" % (d[0], rel.lower())) if d else rel.lower()
@@ -1135,23 +1374,31 @@ def _entry_uuid(e, path, has_uuid, compute, frozen, what):
 
 def _links(v, key, own, what):
     """depends / conflicts_with: [{"uuid", "name", "min_version"}] (min_version 0: any)."""
+    names = ["uuid", "name", "min_version", "max_version", "optional"]
+    allowed = set(names) if key == "depends" else {"uuid", "name"}
     if not isinstance(v, list) or len(v) > MAX_LINKS:
-        raise PatchError("%s: a list of up to %d {uuid, name%s}" % (key, MAX_LINKS,
-                                                                    ", min_version" if key == "depends" else ""))
+        raise PatchError("%s: a list of up to %d {%s}" % (key, MAX_LINKS, ", ".join(sorted(allowed, key=names.index))))
     out, seen = [], set()
-    allowed = {"uuid", "name", "min_version"} if key == "depends" else {"uuid", "name"}
     for n, d in enumerate(v):
         w = "%s[%d]" % (key, n)
         if not isinstance(d, dict) or "uuid" not in d or set(d) - allowed:
-            raise PatchError("%s: {%s}" % (w, ", ".join(sorted(allowed, key=["uuid", "name", "min_version"].index))))
+            raise PatchError("%s: {%s}" % (w, ", ".join(sorted(allowed, key=names.index))))
         u = _idn(identity.parse, d["uuid"], w + " uuid")
         if u == own:
             raise PatchError("%s: the mod's own uuid" % w)
         if u in seen:
             raise PatchError("%s: %s is named twice" % (w, identity.short(u)))
         seen.add(u)
-        out.append({"uuid": u, "name": _str(d.get("name", ""), w + " name", 80),
-                    "min_version": _num(d["min_version"], w + " min_version", 1, 10 ** 6) if "min_version" in d else 0})
+        e = {"uuid": u, "name": _str(d.get("name", ""), w + " name", 80)}
+        if key == "depends":
+            e["min_version"] = _num(d["min_version"], w + " min_version", 1, 10 ** 6) if "min_version" in d else 0
+            e["max_version"] = _num(d["max_version"], w + " max_version", 1, 10 ** 6) if "max_version" in d else 0
+            if e["max_version"] and e["max_version"] < e["min_version"]:
+                raise PatchError("%s: max_version %d is below min_version %d" % (w, e["max_version"], e["min_version"]))
+            if "optional" in d and not isinstance(d["optional"], bool):
+                raise PatchError("%s optional: true or false" % w)
+            e["optional"] = bool(d.get("optional"))
+        out.append(e)
     return out
 
 
@@ -1362,6 +1609,9 @@ def host_characters(m):
     """A parsed manifest's host characters (spec v0.23 B), in its behaviour block's order: [{"name" (the local name),
     "uuid" (the character's), "character" (its display name), "host" (the template), "package", "def"}]; [] with
     none. (For the host build, hodlib/playerhost.py, and the Mod Loader's details.)"""
+    if m.get("mod2"):
+        from . import mod2check
+        return mod2check.host_characters(m)
     bh = m.get("behaviour") or {}
     own = {c["uuid"]: c for c in m.get("characters") or []}
     out = []
@@ -1468,9 +1718,54 @@ def _desc(v, what):
     return v
 
 
+ENEMY_BY_MODULE = True   # (whether a mod may bring enemies and shots without a slot, T-recomp-fork-enemy-slots step 6: such
+#                          a mod runs in an OpenHoD build with behaviourmod.MODULE_FEATURE, which the Mod Loader asks. Off:
+#                          it is checked as any other, then refused)
+KIT_FILE_ANY_RE = re.compile(r"^(?P<e>[A-Za-z0-9_-]{1,40})/(portrait\.png|sprites/\{name\}/[A-Za-z0-9_][A-Za-z0-9_.\-]{0,59}|"
+                             r"sound/VXJ?_ENEMY_[A-Z0-9_]{1,24}\.(?:xsb|xwb))\Z")   # (KIT_FILE_RE's, for a kit without slots)
+
+
+def _kit_form(kit):
+    """Whether an enemy_kit block (as written) is one without slots. Raises PatchError when one part has a slot and another
+    has none, naming both."""
+    at = []
+    for i, r in enumerate(kit["recipes"] if isinstance(kit.get("recipes"), list) else ()):
+        if isinstance(r, dict) and r.get("kind") == "module-clone" and isinstance(r.get("params"), dict):
+            at.append(("enemy_kit.recipes[%d]" % i, "slot" in r["params"]))
+    en, shots = kit.get("enemies"), kit.get("shots")
+    at += [("enemy_kit.enemies.%s" % n, "slot" in e) for n, e in (en.items() if isinstance(en, dict) else ())
+           if isinstance(e, dict)]
+    if shots:   # ({name: slot}, or a list of names)
+        at.append(("enemy_kit.shots", not isinstance(shots, list)))
+    return not _one_form(at)
+
+
+def _one_form(at):
+    """[(a place in the manifest, whether it has a slot)] -> whether they have; PatchError when some have and some haven't."""
+    old, new = next((w for w, slot in at if slot), None), next((w for w, slot in at if not slot), None)
+    if old and new:
+        raise PatchError("%s has a slot and %s has none: every enemy and shot of a mod has a slot, or none has" % (old, new))
+    return new is None
+
+
+def _any_kit_names(en, shots):
+    """The names of a kit without slots checked: the mod's own, each once (the same folder on disk in any letter case)."""
+    from . import moduleclone
+    seen = set()
+    for what, names in (("enemies", en), ("shots", shots)):
+        for n in names:
+            if not isinstance(n, str) or not moduleclone.OWN_NAME_RE.match(n):
+                raise PatchError("enemy_kit.%s: %r: a name of the mod's own, %s" % (what, n, moduleclone.OWN_NAME_TEXT))
+            if n.lower() in seen:
+                raise PatchError("enemy_kit.%s: %s is listed twice (an enemy and a shot can't share a name, and letter "
+                                 "case does not count)" % (what, n))
+            seen.add(n.lower())
+
+
 def _enemy_kit(kit, p, names=()):
     """A manifest's "enemy_kit" block checked (audit A1; hodlib/cotmkit.py reads it): the enemies a level can place from
-    the mod's own clone modules, and the shot modules of one of its packages. -> the block normalised (slots as ints)."""
+    the mod's own clone modules, and the shot modules of one of its packages. -> the block normalised (slots as ints). One
+    without slots (_kit_form): "any_address": True, each slot None, "shots" {name: None}."""
     from . import moduleclone
     if "packages" not in p["needs"] or not p["packages"]:
         raise PatchError("enemy_kit: needs a package of the mod (packages in needs)")
@@ -1478,9 +1773,13 @@ def _enemy_kit(kit, p, names=()):
         raise PatchError("enemy_kit: {%s}" % ", ".join(sorted(ENEMY_KIT_KEYS)))
     if not isinstance(kit.get("package"), str) or kit["package"] not in {s["id"] for s in p["packages"]}:
         raise PatchError("enemy_kit: package is the id of one of the mod's packages")
+    anywhere = _kit_form(kit)
+    _one_form([("enemy_kit", not anywhere)] + [   # (the package's shot clones too)
+        ("package %s make %s" % (s["id"], rel), "slot" in r["params"]) for s in p["packages"]
+        for rel, r in s["make"].items() if r["kind"] == "module-clone"])
     rec = kit.get("recipes", [])
-    if not isinstance(rec, list) or len(rec) > 16:
-        raise PatchError("enemy_kit.recipes: a list of up to 16 {kind, params}")
+    if not isinstance(rec, list):
+        raise PatchError("enemy_kit.recipes: a list of {kind, params}")
     recipes = []
     for i, r in enumerate(rec):
         w = "enemy_kit.recipes[%d]" % i
@@ -1499,13 +1798,19 @@ def _enemy_kit(kit, p, names=()):
         recipes.append({"kind": r["kind"], "params": params})
     used = {}
     en = kit.get("enemies")
-    if not isinstance(en, dict) or not en or len(en) > 16:
-        raise PatchError("enemy_kit.enemies: {module name: {...}} of 1 to 16 enemies")
+    if not isinstance(en, dict) or not en:
+        raise PatchError("enemy_kit.enemies: {module name: {...}}, one or more")
     shots = kit.get("shots", {})
-    if not isinstance(shots, dict) or len(shots) > 16:
-        raise PatchError("enemy_kit.shots: {module name: slot} of up to 16 modules")
+    if anywhere:
+        shots = list(shots or ())
+        _any_kit_names(en, shots)
+        shots = dict.fromkeys(shots)
+    if not isinstance(shots, dict):
+        raise PatchError("enemy_kit.shots: {module name: slot}")
 
     def slot(v, w):
+        if anywhere:
+            return None
         try:
             s = behaviourmod._slot(v, w)
         except behaviourmod.BehaviourError as e:
@@ -1517,7 +1822,8 @@ def _enemy_kit(kit, p, names=()):
     enemies, shot_slots = {}, {}
     for name, e in en.items():
         w = "enemy_kit.enemies.%s" % name
-        if not isinstance(name, str) or not moduleclone.NAME_RE.match(name) or not name.startswith("DLL_"):
+        if not anywhere and (not isinstance(name, str) or not moduleclone.NAME_RE.match(name) or
+                             not name.startswith("DLL_")):
             raise PatchError("%s: an enemy module's name, DLL_ and five letters or digits" % w)
         if not isinstance(e, dict) or set(e) - ENEMY_KIT_ENEMY_KEYS:
             raise PatchError("%s: {%s}" % (w, ", ".join(sorted(ENEMY_KIT_ENEMY_KEYS))))
@@ -1536,6 +1842,9 @@ def _enemy_kit(kit, p, names=()):
                          "boss": bool(e.get("boss", False)), "template": e["template"], "slot": slot(e.get("slot"), w),
                          "stats": json.loads(json.dumps(stats)), "voice": voice, "kit_shots": list(e.get("kit_shots") or [])}
     for name, v in shots.items():
+        if anywhere:
+            shot_slots[name] = None
+            continue
         if not isinstance(name, str) or not re.match(r"^dllshot[A-Za-z0-9]{1,13}\Z", name):
             raise PatchError("enemy_kit.shots: %r is not a shot module's name (dllshot and letters or digits)" % (name,))
         if name.lower() in {x.lower() for x in shot_slots}:
@@ -1553,29 +1862,60 @@ def _enemy_kit(kit, p, names=()):
         q = r["params"]
         mine = enemies.get(q["name"]) or ({"slot": shot_slots[q["name"]], "template": q["template"]}
                                           if q["name"] in shot_slots else None)
-        if mine is None or mine["slot"] != q["slot"] or mine["template"] != q["template"]:
+        if mine is None or mine["slot"] != q.get("slot") or mine["template"] != q["template"]:
             raise PatchError("enemy_kit.recipes: module-clone %s is not one of the kit's modules at that slot and "
                              "template" % q["name"])
     items = kit.get("items", [])
-    if not isinstance(items, list) or len(items) > 64 or not all(
+    if not isinstance(items, list) or not all(
             isinstance(x, dict) and isinstance(x.get("type"), int) and isinstance(x.get("index"), int) and
             isinstance(x.get("name"), dict) for x in items):
-        raise PatchError("enemy_kit.items: a list of up to 64 {type, index, name: {lang: text}}")
+        raise PatchError("enemy_kit.items: a list of {type, index, name: {lang: text}}")
     tpl = kit.get("templates", [])
     if not isinstance(tpl, list) or any(isinstance(x, bool) or not isinstance(x, int) or not 1 <= x <= 99 for x in tpl):
         raise PatchError("enemy_kit.templates: the official DLC numbers the modules are cloned from")
     files = kit.get("files", {})   # (the kit's art and sounds the mod carries: {path in the kit: file in the mod})
-    if not isinstance(files, dict) or len(files) > 400:
-        raise PatchError("enemy_kit.files: {path in the kit: the mod's file}, up to 400")
+    if not isinstance(files, dict):
+        raise PatchError("enemy_kit.files: {path in the kit: the mod's file}")
     for path, src in files.items():
-        m = KIT_FILE_RE.match(path) if isinstance(path, str) else None
+        m = (KIT_FILE_ANY_RE if anywhere else KIT_FILE_RE).match(path) if isinstance(path, str) else None
         if not m or m.group("e") not in enemies:
             raise PatchError("enemy_kit.files: %r is not a portrait, sprite or sound file of one of the kit's enemies" %
                              (str(path)[:60],))
         if not isinstance(src, str) or not src.startswith("files/") or src not in names:
             raise PatchError("enemy_kit.files: %s is the mod's file %r, which the mod does not carry" % (path, str(src)[:60]))
     return {"package": kit["package"], "recipes": recipes, "enemies": enemies, "shots": shot_slots,
-            "items": json.loads(json.dumps(items)), "templates": sorted(set(tpl)), "files": dict(files)}
+            "items": json.loads(json.dumps(items)), "templates": sorted(set(tpl)), "files": dict(files),
+            **({"any_address": True} if anywhere else {})}
+
+
+KIT_COUNTS = (("enemies", 16), ("shots", 16), ("recipes", 16), ("items", 64), ("files", 400))   # (of a kit with slots, on a game
+#                                                                             without behaviourmod.GROWN_FEATURE)
+
+
+def kit_grown_needs(kit):
+    """behaviourmod.grown_needs for a parsed enemy_kit block (None: none) with slots; one without needs the feature anyway."""
+    if not kit or kit.get("any_address"):
+        return []
+    return ["%d enemy kit %s (%d)" % (len(kit[k]), k, most) for k, most in KIT_COUNTS if len(kit[k]) > most]
+
+
+def _module_features(p):
+    """A mod whose enemies and shots have no slot: the OpenHoD features its needs_features must list (an engine without them
+    refuses the whole mod for the unknown lines, or never finds its shots), and api 2's added. Raises PatchError."""
+    kit, bh = p["enemy_kit"] or {}, p["behaviour"] or {}
+    if not kit.get("any_address"):   # (a behaviour entry without a slot names the kit's module: there is a kit)
+        return
+    want = behaviourmod.module_features(bh.get("enemies") or []) or [behaviourmod.MODULE_FEATURE]
+    for f in want:
+        if f not in p["needs_features"]:
+            raise PatchError('needs_features must list "%s": %s without a slot run in OpenHoD builds with it only' % (
+                f, "shots" if f == behaviourmod.SHOTS_FEATURE else "enemies and shots"))
+    if bh and bh["api"] >= behaviourmod.VALUES_API:   # (as a format 2 mod's: mod2check)
+        bh["mod_uuid"] = p["uuid"].replace("-", "").lower()
+        p["needs_features"] = sorted(set(p["needs_features"]) | {behaviourmod.VALUES_FEATURE})
+    if not ENEMY_BY_MODULE:
+        raise PatchError("its enemies have no slot, which these tools can't install yet: update the tools when a version "
+                         "that can is out, or give every enemy and shot a slot")
 
 
 def kit_builds(m):
@@ -1609,12 +1949,20 @@ def parse_manifest(m, names=(), frozen=None):
     without a top-level "uuid" is refused: "item/<kind>/<id>", "package/<id>" are no longer reached)."""
     if not isinstance(m, dict) or m.get("format") != FORMAT:
         raise PatchError("not a .hodmod manifest")
+    if type(m.get("format_version")) is int and m["format_version"] == 2:   # (the format with no slot numbers: read and
+        from . import hodmod2, mod2check   # checked by its own module, so an author sees what is wrong)
+        try:
+            mod = hodmod2.parse(m, names)
+        except hodmod2.Mod2Error as e:
+            raise PatchError("hodmod.json %s" % e) from None
+        return mod2check.shim(mod)   # (every key below, empty, and "mod2": the Mod)
     if m.get("format_version") != FORMAT_VERSION:
         made = version.describe(version.read_made_with(m.get("made_with")))
         fv = m.get("format_version")
         if isinstance(fv, int) and not isinstance(fv, bool) and fv > FORMAT_VERSION:
             raise PatchError("made for a newer Mod Loader (format %r%s): update the tools" % (fv, ", made with " + made if made else ""))
         raise PatchError("not a supported .hodmod (format %r)" % (fv,))
+    m = neutral(m)
     p = {"id": m.get("id"), "version": _num(m.get("version", 1), "version", 1, 10 ** 6)}
     if not isinstance(p["id"], str) or not ID_RE.match(p["id"]):
         raise PatchError("id: lower-case letters, digits and -")
@@ -1659,6 +2007,50 @@ def parse_manifest(m, names=(), frozen=None):
     both = {d["uuid"] for d in p["depends"] or []} & {d["uuid"] for d in p["conflicts_with"] or []}
     if both:
         raise PatchError("depends and conflicts_with both name %s" % identity.short(min(both)))
+    p["load_after"] = _links(m["load_after"], "load_after", p["uuid"], "load_after") if m.get("load_after") is not None else []
+    p["load_before"] = _links(m["load_before"], "load_before", p["uuid"], "load_before") \
+        if m.get("load_before") is not None else []
+    both = {d["uuid"] for d in p["load_after"]} & {d["uuid"] for d in p["load_before"]}
+    if both:
+        raise PatchError("load_after and load_before both name %s" % identity.short(min(both)))
+    both = {d["uuid"] for d in p["load_after"] + p["load_before"]} & {d["uuid"] for d in p["conflicts_with"] or []}
+    if both:
+        raise PatchError("load_after / load_before and conflicts_with both name %s" % identity.short(min(both)))
+    nf = m.get("needs_features", [])
+    if not isinstance(nf, list) or len(nf) > 32 or any(
+            not isinstance(x, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", x) for x in nf):
+        raise PatchError("needs_features: a list of up to 32 OpenHoD feature names (lower case, digits, '-')")
+    p["needs_features"] = sorted(set(nf))
+    bb = m.get("behaviour")
+    if isinstance(bb, dict) and bb.get("spawn") and behaviourmod.SPAWN_FEATURE not in nf:
+        # (its behaviour.txt gets "spawn" lines, which only an OpenHoD build with the feature reads: any other engine
+        #  refuses the whole mod for an unknown line)
+        raise PatchError('behaviour.spawn: needs_features must list "%s" (only OpenHoD builds with run-time spawns read '
+                         'the spawn lines)' % behaviourmod.SPAWN_FEATURE)
+    if isinstance(bb, dict) and behaviourmod.MECHANICS_FEATURE not in nf and any(
+            isinstance(c, dict) and c.get("mechanics") for c in (bb["characters"].values() if isinstance(
+                bb.get("characters"), dict) else ())):
+        # (an older build ignores the key: the character would lose the mechanic without a word)
+        raise PatchError('behaviour.characters: a character with "mechanics" needs "%s" in needs_features (an OpenHoD '
+                         'build without it does nothing with them)' % behaviourmod.MECHANICS_FEATURE)
+    if isinstance(bb, dict) and behaviourmod.CASTS_FEATURE not in nf and any(
+            isinstance(c, dict) and isinstance(c.get("mechanics"), list) and behaviourmod.casts_used(c["mechanics"])
+            for c in (bb["characters"].values() if isinstance(bb.get("characters"), dict) else ())):
+        # (a build without the cast router runs none of those groups: the character would cast nothing)
+        raise PatchError('behaviour.characters: a character with a group that casts (souls, glyphs, spells ... of another '
+                         'character) needs "%s" in needs_features (an OpenHoD build without it casts nothing for them)'
+                         % behaviourmod.CASTS_FEATURE)
+    if isinstance(bb, dict) and behaviourmod.ARTS_FEATURE not in nf and any(
+            isinstance(c, dict) and isinstance(c.get("mechanics"), list) and behaviourmod.arts_used(c["mechanics"])
+            for c in (bb["characters"].values() if isinstance(bb.get("characters"), dict) else ())):
+        raise PatchError('behaviour.characters: a character with weapon skills or martial arts of another character needs '
+                         '"%s" in needs_features (an OpenHoD build without it never starts them)' % behaviourmod.ARTS_FEATURE)
+    if isinstance(bb, dict) and behaviourmod.MECHANICS_FEATURE not in nf and any(
+            isinstance(c, dict) and isinstance(c.get("borrow"), list) and len(c["borrow"]) > 4
+            for c in (bb["characters"].values() if isinstance(bb.get("characters"), dict) else ())):
+        # (the limit was 4 before that feature: an older build refuses the whole mod)
+        raise PatchError('behaviour.characters: a character with more than 4 "borrow" moves needs "%s" in needs_features '
+                         '(an OpenHoD build without it takes 4)' % behaviourmod.MECHANICS_FEATURE)
     lim = m.get("loader", {})
     if not isinstance(lim, dict):
         raise PatchError("loader: an object")
@@ -1686,6 +2078,8 @@ def parse_manifest(m, names=(), frozen=None):
         values = [c["value"] for c in choices]
         if len(choices) != len(ch) or not all(COND_RE.match("x=" + v) for v in values) or o.get("default") not in values:
             raise PatchError("option %s: choices {value, label} and a default among them" % o["id"])
+        if any(q["id"] == o["id"] for q in p["options"]):
+            raise PatchError("option %s: two options have this id" % o["id"])
         p["options"].append({"id": o["id"], "label": _str(o.get("label", o["id"]), "label", 80), "choices": choices,
                              "default": o["default"]})
     bl = m.get("builds", [])
@@ -1735,6 +2129,15 @@ def parse_manifest(m, names=(), frozen=None):
     m = _translate_refs(m, {it["id"]: it["uuid"] for it in p["item_slots"] or []}, has_uuid, p["id"])
     ch = m.get("characters")   # (hodlib/charseats.py: characters seated at ids 12-15 at each start)
     p["characters"] = _characters(ch, p, has_uuid) if ch is not None else None
+    cl = m.get("character_layout")   # (hodlib/charlayout.py: skill sets and slot groups an OpenHoD build reads)
+    if (cl is not None) != (charlayout.CAPABILITY in p["needs"]):
+        raise PatchError("character_layout: a mod with one names %s in needs, and only such a mod" %
+                         charlayout.CAPABILITY)
+    try:
+        p["character_layout"] = charlayout.parse(cl, [c["uuid"] for c in p["characters"] or []]) \
+            if cl is not None else None
+    except charlayout.LayoutError as e:
+        raise PatchError(str(e)) from None
     for item in p["item_slots"] or []:   # (an item's "characters": checked as the seat registry checks references,
         if item.get("characters"):       # resolved per start by itemslots.seat_bits: HOST_CARDS_RE P1)
             try:
@@ -1761,6 +2164,8 @@ def parse_manifest(m, names=(), frozen=None):
         if not isinstance(o, dict):
             raise PatchError("overlays: objects")
         oid = _str(o.get("id", ""), "overlay id", 40)
+        if any(q["id"] == oid for q in p["overlays"]):
+            raise PatchError("overlay %s: two overlays have this id" % oid)
         tgt = _data_path(o.get("target"), "overlay %s target" % oid, dlc=True)
         if tgt.endswith(aotcache.NATIVE_EXTS):   # (a .hodmod never hands the game native code, carried or built)
             raise PatchError("overlay %s: its target %s is native code (.dll, .exe, .o and .aot files never come from "
@@ -1928,8 +2333,11 @@ def parse_manifest(m, names=(), frozen=None):
                 bh["rows"] = _item_rows(raw_rows, lambda v, w: probe(v, w), p["id"], p["item_slots"])
         try:
             kit = p.get("enemy_kit")
+            anywhere = bool(kit and kit.get("any_address"))
             p["behaviour"] = behaviourmod.parse_block(bh, names, FAMILIES, dict(kit["shots"], **{
-                n: e["slot"] for n, e in kit["enemies"].items()}) if kit else None)
+                n: e["slot"] for n, e in kit["enemies"].items()}) if kit and not anywhere else None,
+                {"enemies": list(kit["enemies"]), "shots": list(kit["shots"])} if anywhere else None)
+            behaviourmod.builder_off(p["behaviour"].get("characters"), m.get("charparts"))
             _behaviour_builds(p["behaviour"], p["needs"])   # (data and bins a resource recipe makes: audit C3)
             _behaviour_computed(p["behaviour"], {f["id"] for f in p["features"]}, p.get("packages") or ())
             if bh_items is not None:
@@ -2005,6 +2413,20 @@ def parse_manifest(m, names=(), frozen=None):
         p["survival_arena"] = {"families": sorted(set(fams))}
     elif "survival-arena" in p["needs"]:
         raise PatchError("needs survival-arena, but has no survival_arena block")
+    tkb = m.get("text_keys")
+    p["text_keys"] = None
+    if tkb is not None:   # (hodlib/textkeys.py: text by name, served by an OpenHoD build's text lookup)
+        from . import textkeys
+        if "text-keys" not in p["needs"]:
+            raise PatchError("text_keys: uses text-keys without naming it in needs")
+        if not p.get("uuid"):
+            raise PatchError("text_keys: the mod needs a uuid (its keys are kept by it)")
+        try:
+            p["text_keys"] = textkeys.parse_block(tkb)
+        except ValueError as e:
+            raise PatchError(str(e)) from None
+    elif "text-keys" in p["needs"]:
+        raise PatchError("needs text-keys, but has no text_keys block")
     for o in p["overlays"]:   # (res.<source> conditions name real sources)
         for k, _v in o["if"]:
             if k.startswith("res.") and not (p["resources"] and _optional_source(p["resources"], k[4:])):
@@ -2057,7 +2479,8 @@ def parse_manifest(m, names=(), frozen=None):
     gs = m.get("groups", [])
     _menu_icon_refs(p)
     if not isinstance(gs, list) or not (0 if p["overlays"] or p["features"] or p["resources"] or p["packages"] or
-                                        p["stage_time"] or p["survival_arena"] or p["item_slots"] else 1) <= len(gs) <= 64:
+                                        p["stage_time"] or p["survival_arena"] or p["item_slots"] or p["text_keys"] or
+                                        p["character_layout"] else 1) <= len(gs) <= 64:
         raise PatchError("groups: a list of 1 to 64 (none for a mod that only changes game files, names features, "
                          "takes resources, brings packages, sets stage time limits or picks the Survival arena)")
     p["groups"] = []
@@ -2153,7 +2576,17 @@ def parse_manifest(m, names=(), frozen=None):
          [(s["uuid"], "package %s" % s["id"]) for s in p["packages"]] +
          [(c["uuid"], "character %s" % (c["name"] or identity.short(c["uuid"]))) for c in p["characters"] or []],
          "the mod")
+    _module_features(p)   # (last: a mod these tools can't install yet is told what else is wrong with it first)
     return p
+
+
+def _zip_read(z, name):
+    """A file of the zip; a damaged one (its checksum, its packed data, its header) is a PatchError."""
+    try:
+        return z.read(name)
+    except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, RuntimeError, OSError, ValueError, struct.error) as e:
+        # (RuntimeError: marked as encrypted, and NotImplementedError: a packing method there is none of)
+        raise PatchError("the file is damaged: %s can't be read (%s). Get the mod again" % (name, e)) from None
 
 
 class Patch:
@@ -2167,7 +2600,7 @@ class Patch:
         if len(data) > MAX_ZIP:
             raise PatchError("patch file too large (%d MB max)" % (MAX_ZIP >> 20))
         try:
-            z = zipfile.ZipFile(io.BytesIO(data))
+            z = ziputil.SafeZip(io.BytesIO(data), max_read=MAX_UNPACKED)
         except zipfile.BadZipFile:
             raise PatchError("not a .hodmod (it is a zip holding hodmod.json)") from None
         infos = z.infolist()
@@ -2182,15 +2615,23 @@ class Patch:
                 raise PatchError("patch holds a file outside files/: %s" % n)
         native = aotcache.native_entry(names)   # (WASM_LOADTIME_COMPILE.md §3.1: compiled code is made on the
         if native:                               #  player's PC by the Mod Loader, never installed from a package)
-            raise PatchError("patch holds native code: %s (a .hodmod carries WebAssembly as .wasm; .aot, .o, .dll and "
-                             ".exe files are never installed: game modules are made on the player's PC)" % native)
+            raise PatchError("patch holds native code: %s (a .hodmod carries WebAssembly as .wasm; .aot, .o, .dll, "
+                             ".exe and .xex files are never installed: game modules are made on the player's PC)" % native)
+        raw = _zip_read(z, "hodmod.json")
         try:
-            manifest = json.loads(z.read("hodmod.json").decode("utf-8"))
+            manifest = safejson.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as e:
             raise PatchError("hodmod.json is damaged (%s)" % e) from None
         self.sha256 = hashlib.sha256(data).hexdigest()
         self.m = parse_manifest(manifest, names, (frozen or {}).get(self.sha256))
-        self.files = {n: z.read(n) for n in names if n.startswith("files/")}
+        self.files = {n: _zip_read(z, n) for n in names if n.startswith("files/")}
+        from . import levelmodules   # (Xbox code under another name: the game takes a shot module by its name alone)
+        native = next((n for n, b in sorted(self.files.items()) if levelmodules.is_xex(b[:4])), None)
+        if native:
+            raise PatchError("patch holds native code: %s (Xbox code is never installed from a .hodmod)" % native)
+        if self.m.get("mod2"):
+            from . import mod2check
+            self.files.update(mod2check.lowered_files(self.m["mod2"], self.files))
         if self.m.get("behaviour"):
             try:
                 behaviourmod.check_files(self.m["behaviour"], self.files)
@@ -2219,6 +2660,9 @@ class Patch:
         the catalog (hodlib/identity.py Catalog.see / freeze). path: the frozen entry path ("" the mod); from: "stored",
         "frozen" or "migrated"; legacy_id: the old name other files may still use for it (D5)."""
         m = self.m
+        if m.get("mod2"):
+            from . import mod2check
+            return mod2check.identities(m)
         out = [{"path": "", "uuid": m["uuid"], "from": m["uuid_from"], "kind": "mod", "name": m["title"],
                 "owner": None, "legacy_id": m["id"]}]
         for it in m.get("item_slots") or []:
@@ -2241,7 +2685,7 @@ class Patch:
         """{option: value}: the defaults, overridden by `chosen` where it names a real choice."""
         out = {o["id"]: o["default"] for o in self.m["options"]}
         for o in self.m["options"]:
-            v = (chosen or {}).get(o["id"])
+            v = chosen.get(o["id"]) if isinstance(chosen, dict) else None
             if v in [c["value"] for c in o["choices"]]:
                 out[o["id"]] = v
         return out
@@ -2276,17 +2720,23 @@ class Exe:
             self = super().__new__(cls)
             self._load(path)
             # (one exe at a time, it is ~50 MB, and one module library beside it: a library never pushes the exe out)
-            lib = os.path.basename(key[0]).startswith("harmonyrecomp_")
-            for k in [k for k in cls._cache if os.path.basename(k[0]).startswith("harmonyrecomp_") == lib]:
+            names = ("harmonyrecomp_", "libharmonyrecomp_")
+            lib = os.path.basename(key[0]).startswith(names)
+            for k in [k for k in cls._cache if os.path.basename(k[0]).startswith(names) == lib]:
                 del cls._cache[k]
             cls._cache[key] = self
         return cls._cache[key]
 
     def _load(self, path):
-        import pefile
         self.path = path
         self.data = open(path, "rb").read()
         self.sha256 = hashlib.sha256(self.data).hexdigest()
+        if self.data[:4] == b"\x7fELF":   # (OpenHoD on Linux: no mod writes into it, so nothing in it is looked up. Its
+            # family and build are None, as those of OpenHoD's Windows program)
+            self.image_base, self.sections, self._pdata_dir, self._pdata, self._funcs = 0, [], (0, 0), None, None
+            self.family = self.build = None
+            return
+        import pefile
         pe = pefile.PE(data=self.data, fast_load=True)
         if pe.FILE_HEADER.Machine != 0x8664:
             raise PatchError("not a 64-bit Windows exe")
@@ -2302,14 +2752,14 @@ class Exe:
         self.build = known[0] if known else None
         if known and not self.family:
             self.family = known[1]
-        if not self.build and self.family == "wrexxial":   # (a release built by Wrexxial's setup)
+        if not self.build and self.family == "harmonyrecomp":   # (a release built by HarmonyRecomp's setup)
             tags = {m.group(1).decode() for m in RELEASE_TAG_RE.finditer(self.data)}
             if len(tags) == 1:
-                self.build = "wrexxial-" + tags.pop()
-                # (Wrexxial's setup builds without title update 2 when the player has none: other code, same tag. The
+                self.build = "harmonyrecomp-" + tags.pop()
+                # (HarmonyRecomp's setup builds without title update 2 when the player has none: other code, same tag. The
                 # update leaves default.xexp in the game data next to the exe; without it the build is named apart, so
                 # mods tested on the updated build show "may not work" there.)
-                data = _wrexxial_game_data(self.path)
+                data = exe_game_data(self.path)
                 if data and not os.path.isfile(os.path.join(data, "default.xexp")):
                     self.build += "-no-title-update"
 
@@ -2521,6 +2971,17 @@ def _sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
+def _as_pinned(target, data, pin):
+    """Whether a made file is the one a mod's sha256 names. A sound bank also when it is but for the distance block
+    our recipes add since 2026-12-27 (romsound.without_distance)."""
+    if _sha(data) == pin:
+        return True
+    if not target.lower().endswith(".xsb"):
+        return False
+    from . import romsound
+    return any(_sha(b) == pin for b in romsound.without_distance(data))
+
+
 def _sha_file(p):
     h = hashlib.sha256()
     with open(p, "rb") as f:
@@ -2596,7 +3057,7 @@ class Files:
             os.remove(old)
 
     def path(self, target):
-        return os.path.join(self.game_data, *target.split("/"))
+        return gamepaths.spelled(self.game_data, target)
 
     def backup(self, target):
         return os.path.join(self.root, "original", *target.split("/"))
@@ -2652,8 +3113,8 @@ class Files:
     def lost_text(self, target):
         """What the loader says about a lost file: how to get the game's own back."""
         want = sorted(self.originals.get(target) or ())
-        return ("the Mod Loader's copy of the game's own %s is missing: restore that file (re-run Wrexxial's setup "
-                "for this game folder, or reinstall the game), then start again%s"
+        return ("the Mod Loader's copy of the game's own %s is missing: restore that file (from your own game files, or "
+                "install OpenHoD again), then start again%s"
                 % (target, " (the game's own has SHA-256 %s)" % " or ".join(want) if want else ""))
 
     def _recover(self, target):
@@ -2820,21 +3281,22 @@ class Stack:
         """The folder name of installed official DLC package n in dlc_root (the content packages folder), or None."""
         if self._dlc is None:
             self._dlc, self._claims = {}, {}
+            spare = officialdlc.spares(self.dlc_root) if self.dlc_root else ()   # (the same DLC twice: the folder the game uses)
             for d in sorted(os.listdir(self.dlc_root)) if self.dlc_root and os.path.isdir(self.dlc_root) else []:
-                if not gamepaths.is_official(d) or d.lower().startswith(tuple(x.lower() for x in gamepaths.CUSTOM_PREFIXES)):
+                if not gamepaths.is_official(d) or d in spare or \
+                        d.lower().startswith(tuple(x.lower() for x in gamepaths.CUSTOM_PREFIXES)):
                     continue
-                for k in range(1, 100):
-                    if os.path.isfile(os.path.join(self.dlc_root, d, "000info", "package%02d.dat" % k)):
-                        self._dlc[k] = None if k in self._dlc else d   # (two claim it: which one the game reads is unknown)
-                        self._claims[k] = self._claims.get(k, 0) + 1
-                        break
+                k = pkgnum.of_folder(os.path.join(self.dlc_root, d))
+                if k:
+                    self._dlc[k] = None if k in self._dlc else d   # (two claim it: which one the game reads is unknown)
+                    self._claims[k] = self._claims.get(k, 0) + 1
         return self._dlc.get(n)
 
     def original(self, target):
         if target not in self._orig and (split_dlc(target) or split_dlc_module(target)):
             n, rel = split_dlc(target) or split_dlc_module(target)
             folder = self.dlc_folder(n)
-            p = os.path.join(self.dlc_root, folder, *rel.split("/")) if folder else None
+            p = gamepaths.spelled(os.path.join(self.dlc_root, folder), rel) if folder else None
             if p and os.path.isfile(p):
                 with open(p, "rb") as f:
                     self._orig[target] = f.read()
@@ -2844,7 +3306,7 @@ class Stack:
             if self.files:
                 self._orig[target] = self.files.original(target)
             else:
-                p = os.path.join(self.game_data, *target.split("/"))
+                p = gamepaths.spelled(self.game_data, target)
                 self._orig[target] = open(p, "rb").read() if os.path.isfile(p) else None
         return self._orig[target]
 
@@ -2861,7 +3323,7 @@ class Stack:
             rel = d[1]
         else:
             base, rel = self.game_data, target
-        return bool(base) and os.path.isdir(os.path.join(base, *rel.split("/")[:-1]))
+        return bool(base) and os.path.isdir(os.path.dirname(gamepaths.spelled(base, rel)))
 
     def commit(self, mod_id, res, title=None):
         """A mod that is on: its files become the start for the mods after it."""
@@ -2885,8 +3347,7 @@ def shadowing_packages(packages_root, o):
     may read that copy instead of the game-data file the overlay changes."""
     if not packages_root or not os.path.isdir(packages_root):
         return []
-    rel = o["target"].split("/")
-    return sorted(d for d in os.listdir(packages_root) if os.path.isfile(os.path.join(packages_root, d, *rel)))
+    return sorted(d for d in os.listdir(packages_root) if os.path.isfile(gamepaths.spelled(os.path.join(packages_root, d), o["target"])))
 
 
 def _texture_files(patch, plan, stack, notes):
@@ -2960,7 +3421,8 @@ def _resource_run(patch, build, stack, res, runs, values=None, base=None):
         claimed |= {b["output"] for _w, b in behaviour_builds(patch.m) if   # (behaviour data and bins: audit C3)
                     json.dumps([b["kind"], b["params"]], sort_keys=True) == key}
         made_by_package = any(json.dumps([r["kind"], r["params"]], sort_keys=True) == key
-                              for s in patch.m.get("packages") or [] for r in s.get("make", {}).values())
+                              for s in patch.m.get("packages") or [] for r in s.get("make", {}).values()) or \
+            _art_run(patch, key)
         named = {f["id"] for f in patch.m.get("features") or []} | menu_icon_value_ids(patch.m)   # (a menu_icons
         # frame names a values output too: audit A9)
         for name in outputs:   # (a package's files are its make's: hodlib/modpackage.py; computed settings are
@@ -2979,6 +3441,21 @@ def _resource_run(patch, build, stack, res, runs, values=None, base=None):
                 build["kind"], ", ".join(extra[:4]) + (" ..." if len(extra) > 4 else "")))
         runs[rkey] = {"outputs": outputs, "inputs": inputs, "kind": build["kind"], "params": build["params"]}
     return runs[rkey]
+
+
+def _art_run(patch, key):
+    """Whether one of a format 2 mod's "art" recipes is this run ([kind, params] as JSON): its files are the shared package's."""
+    mod = patch.m.get("mod2")
+    if mod is None:
+        return False
+    from . import sharedpack
+    for a in mod.art:
+        try:
+            if json.dumps([a.kind, sharedpack.recipe_params(a)], sort_keys=True) == key:
+                return True
+        except sharedpack.PackError:   # (mod2check.readiness says so)
+            continue
+    return False
 
 
 def _icon_ids(v):
@@ -3002,7 +3479,7 @@ def _probe_tested(patch, v, what):
 
 
 def _overlays(patch, values, game_data, stack, packages_root, notes, res=None, runs=None, names=None, fdata=None,
-              feature_ids=(), fvalues=None, resolve=None, bdata=None, record=None, icells=None):
+              feature_ids=(), fvalues=None, resolve=None, bdata=None, record=None, icells=None, skip=()):
     """The patch's files, made on what the mods before it left: ({target: bytes}, {overlay id: recipe info}).
     Several overlays of one mod may build one file in turn: each one's expect_sha256 is the file as the one before left
     it, so the chain is as tested while every step is. res: the mod's resources (resources.Reader) for its resource
@@ -3046,7 +3523,7 @@ def _overlays(patch, values, game_data, stack, packages_root, notes, res=None, r
     other = set()   # (targets this mod's other overlays make: a resource recipe must not read them)
     chains = set()   # (targets only CHAINING_KINDS recipes of this mod made so far: the next such one runs on out[t])
     for o in patch.m["overlays"]:
-        if not _holds(o["if"], values):
+        if not _holds(o["if"], values) or o["id"] in skip:
             continue
         t = o["target"]
         if o["build"] and o["build"]["kind"] in RESOURCE_RECIPES:
@@ -3107,12 +3584,13 @@ def _overlays(patch, values, game_data, stack, packages_root, notes, res=None, r
                 if not stock and not composed[t]:
                     notes.append("%s is made on %s, not on the file it was tested with" % (
                         t, "%s's version" % " and ".join(before) if before else "another version of the game's"))
-            if stock and _sha(data) != o["sha256"]:
+            same = _as_pinned(t, data, o["sha256"])
+            if stock and not same:
                 notes.append("%s comes out different from the file tested (another version of a game file it reads)" % t)
             if record is not None:
                 record[("overlay", o["id"])] = {"expect_sha256": None if o["new"] else _sha(src), "sha256": _sha(data)}
             out[t] = data
-            tested[t] = stock and _sha(data) == o["sha256"]
+            tested[t] = stock and same
             if o["build"]["kind"] in CHAINING_KINDS and not o["new"] and (t in chains or not chained):
                 chains.add(t)
             continue
@@ -3174,15 +3652,18 @@ def _overlays(patch, values, game_data, stack, packages_root, notes, res=None, r
         noted = t in out and not tested[t] and not composed.get(t)   # (an earlier overlay of this mod on it said so
         stock = not before and (t not in out or tested[t]) and _sha(tsrc) == o["expect_sha256"]   # already)
         composed[t] = not stock and _composes(stack, o, before, (tested[t] or composed.get(t, False)) if t in out else None)
-        tried = None   # (the file made with the tested numbers, when they differ from this start's)
         if o["file"]:
             if before:
                 raise PatchError("%s changes %s before it, and this mod replaces the whole file: put it above %s in the "
                                  "list" % (before[-1], t, before[-1]))
-            data = patch.files[o["file"]]
+            data = tried = patch.files[o["file"]]   # (tried: the mod's own file, what its sha256 names)
+            if t.lower().endswith(".xsb"):   # (a finished bank of the mod's: its stage sounds fade with the distance)
+                from . import hostparts
+                data = hostparts.near_bank(data)[0]
             if not stock:
                 notes.append("the game's %s is not the version this mod was made for (its own file replaces it)" % t)
         else:
+            tried = None   # (the file made with the tested numbers, when they differ from this start's)
             try:
                 if o["build"]["kind"] == "opd-append":
                     data, infos[o["id"]] = opd.build(src, o["build"], read)
@@ -3272,6 +3753,12 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
     references resolve to them first, then its item references to slots (plan["seats"]: {character uuid: seat} of its
     own characters); None: to the seats it was made with (charseats.probe).
     record: {} that gets what each overlay's and data file's file comes out as (_overlays: hodlib/modcheck.py)."""
+    if patch.m.get("mod2"):   # (hodtools check; the Mod Loader's scan asks mod2check itself, with its start)
+        from . import mod2check
+        stack = stack or Stack(game_data, None, packages_root)
+        env = mod2check.env_of(exe_path, stack)
+        return mod2check.check(patch, mod2check.Start(env, [(patch, False)]), slots, seats, stack=stack, chosen=chosen,
+                               packages=packages_root, reader=resources, record=record)
     values = patch.option_values(chosen)
     try:   # (an optional source's state, for res.<source> conditions)
         values.update(source_values(patch, resources))
@@ -3301,32 +3788,104 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
     feats = patch.m.get("features") or []
     stt = patch.m.get("stage_time")
     sva = patch.m.get("survival_arena")
+    fork_why = None   # (an OpenHoD build with its own mod host, API 2 or later: its source does what these mods did)
+    fork_heap = None
+    heap_grow = False   # (the sound-heap mod on a heap-grow OpenHoD build: plan["heap_grow"], Game-sense's check)
+    fork_route =_fork_route(exe_path)
+    fork_stt = False   # (an OpenHoD build that sets a chapter's time limit in its own stage start: no watcher)
+    if fork_route and stt and _fork_stage_time(exe_path):
+        fork_stt = True   # (the limits go in kinds\stage_time.txt: plan["fork_stage_time"], stagetime.fork_text)
+    sva_off = bool(fork_route and sva and fork_survival_chapters(exe_path))   # (the chapter is chosen in the game: the block does nothing)
+    if sva_off:
+        sva = None
+    fork_sva = False   # (an OpenHoD build that plays the Survival arena in its own stage start: no watcher)
+    if fork_route and sva and _fork_survival_arena(exe_path):
+        fork_sva = True   # (the pick goes in kinds\survival_arena.txt: plan["fork_survival_arena"], survivalarena.fork_text)
+    if patch.m.get("text_keys") and not (fork_route and _fork_text_keys(exe_path)):   # (only OpenHoD's text lookup
+        # answers text keys: elsewhere the mod's text would show as nothing)
+        res["reason"] = ("it has text by name (text_keys), which only an OpenHoD build with %s shows (fork row "
+                         "T-recomp-fork-text-keys)" % "text-keys")
+        return res
+    if fork_route and ((stt and not fork_stt) or (sva and not fork_sva)):   # (the Mod Loader's watcher would write
+        # the game's memory: never on OpenHoD)
+        res["reason"] = ("it uses a %s block, which the Mod Loader sets in the game's memory; %s, and this build doesn't do "
+                         "it in source yet (fork row %s)" % ("stage_time" if stt and not fork_stt else "survival_arena",
+                                                             NO_WRITES, FORK_ROW_STAGE))
+        return res
+    if fork_route and (exe_bound or patch.uuid in FORK_BUILT_IN) and not _fork_host(exe_path):
+        res["reason"] = ("this OpenHoD build is older than its mod host (mod host API 2, or its openhod.json can't be read): "
+                         "%s and this build doesn't do the mod's work itself; update it from the Mod Loader's OpenHoD page" % NO_WRITES)
+        return res
+    if fork_route and (exe_bound or patch.uuid in FORK_BUILT_IN):
+        if patch.uuid not in FORK_BUILT_IN:
+            res["reason"] = ("changes the game's code by address; this game is the OpenHoD build, which doesn't take code "
+                             "patches (%s; fork row: %s)" % (NO_WRITES, fork_row(patch)))
+            return res
+        fork_why = FORK_BUILT_IN[patch.uuid]
+        build, fam = "hodfork", fam or "harmonyrecomp"
+        res["build"], res["family"] = build, fam
+        if patch.uuid == SOUND_HEAP_UUID and heap_grows_for(exe_path):
+            fork_why = FORK_HEAP_GROW_WHY   # (the heaps grow by themselves: no size to pass on)
+            heap_grow = True
+        elif patch.uuid == SOUND_HEAP_UUID:   # (the sizes go into the copy's hodmods/copy.txt: enemyproxy.sync_fork_heap)
+            def mib(v):   # (an option's MiB; anything else: no choice)
+                return int(v) if isinstance(v, str) and v.isdigit() else None
+            fork_heap = {"sound": mib(values.get("size")) or None, "objects": mib(values.get("objects")) or None}
+        if patch.uuid == SOUND_HEAP_UUID:   # (its file table part: the fork's own, T-recomp-fork-limit-file-table)
+            fork_why += fork_file_table_note(exe_path)
+        exe_bound, feats = False, []   # (nothing is written to the exe, and no HoD proxy feature is asked for)
+    fork_engine = None   # (an OpenHoD build that runs the behaviour engine and hub features in source: phase F5)
+    if not exe_bound and (feats or stt or sva) and not fork_why:
+        fork_engine = _fork_engine(exe_path)
+    if fork_engine is not None:   # (stage_time and survival_arena are refused above on an OpenHoD build without
+        # "stage-time" / "survival-arena" in its stamp)
+        build, fam = "hodfork", fam or "harmonyrecomp"   # (as FORK_BUILT_IN: the fork is HarmonyRecomp v0.6.0 source)
+        res["build"], res["family"] = build, fam
+        unserved = [f["id"] for f in feats if fam in f["families"] and f["id"] not in fork_engine and
+                    f["id"] not in OPTIONAL_FEATURES]   # (an optional one runs the mod without it, as on the proxy)
+        if unserved:   # (never half on: e.g. engine kinds, card-icon, wide-maps are not in OpenHoD yet)
+            res["reason"] = "it needs %s, which this OpenHoD build doesn't run" % ", ".join(unserved)
+            return res
     if (exe_bound or feats or stt or sva) and not fam:
-        res["reason"] = "not a HarmonyRecomp build these patches know (Dojutsu's or Wrexxial's)"
+        res["reason"] = "not a game build these patches know"
         return res
     for blk in (stt, sva):
         if blk and fam not in blk["families"]:
-            res["reason"] = "made for %s's build only" % " and ".join(x.capitalize() for x in blk["families"])
+            res["reason"] = "made for %s only" % _family_names(blk["families"])
             return res
     if feats and not any(fam in f["families"] for f in feats):
-        res["reason"] = "made for %s's build only" % " and ".join(sorted({x.capitalize() for f in feats for x in f["families"]}))
+        res["reason"] = "made for %s only" % _family_names(x for f in feats for x in f["families"])
         return res
-    if feats and not exe_bound and \
+    if feats and not exe_bound and fork_engine is None and \
             not named_build({b["name"]: b for b in patch.m["builds"]}, build):   # (the HoD proxy runs a feature on
-        # the builds it knows only: on any other its feature stays off, so the mod can't be on there)
+        # the builds it knows only: on any other its feature stays off, so the mod can't be on there; an OpenHoD build
+        # runs the ones its stamp lists in its own source, checked above)
         res["reason"] = "made for %s only (the HoD proxy runs it on that build)" % " and ".join(dict.fromkeys(
-            (lambda m: "%s v%s" % (m.group(1).capitalize(), m.group(2)) if m else b["name"])(re.match(r"([a-z]+)-v(\d[\d.]*)", b["name"]))
-            for b in patch.m["builds"]))
+            (lambda m: "%s v%s" % ({"harmonyrecomp": "the older PC build"}.get(m.group(1), m.group(1).capitalize()), m.group(2)) if m else b["name"])(re.match(r"([a-z]+)-v(\d[\d.]*)", b["name"]))
+            for b in patch.m["builds"])) if patch.m["builds"] else \
+            "it names no build in \"builds\", and the HoD proxy runs a feature only on the builds a mod names"
         return res
-    groups = [g for g in patch.m["groups"] if fam in g["families"] and _holds(g["if"], values)]
+    groups = [] if fork_why else [g for g in patch.m["groups"] if fam in g["families"] and _holds(g["if"], values)]
     if exe_bound and not groups:
-        res["reason"] = "made for %s's build only" % " and ".join(sorted({f for g in patch.m["groups"] for f in g["families"]}))
+        res["reason"] = "made for %s only" % _family_names(x for g in patch.m["groups"] for x in g["families"])
         return res
     e = Exe(ident["path"]) if exe_bound else None
     notes = []
     plan = {"early": [], "early_lib": [], "modules": {}, "overlays": [o for o in patch.m["overlays"] if _holds(o["if"], values)],
-            "features": [f["id"] for f in feats if fam in f["families"]], "stage_time": bool(stt),
-            "survival_arena": bool(sva)}
+            "features": [f["id"] for f in feats if fam in f["families"]], "stage_time": bool(stt) and not fork_stt,
+            "survival_arena": bool(sva) and not fork_sva}
+    if fork_stt:   # (no watcher: the stage start in source reads the limits the start writes, stagetime.fork_text)
+        plan["fork_stage_time"] = True
+    if fork_sva:   # (no watcher: the stage start in source plays the arena the start writes, survivalarena.fork_text)
+        plan["fork_survival_arena"] = True
+    if sva_off:
+        plan["survival_chapters"] = True
+    if patch.m.get("text_keys"):   # (the start writes kinds\text_keys.txt: textkeys.fork_text)
+        plan["fork_text_keys"] = True
+    if fork_heap is not None:
+        plan["fork_heap"] = fork_heap
+    if heap_grow:
+        plan["heap_grow"] = True
     libraries = {}   # (module -> its library, read once per check)
     plan["names"], plan["feature_data"], plan["feature_values"], plan["behaviour_data"] = {}, {}, {}, {}
     items = patch.m.get("item_slots")
@@ -3343,7 +3902,18 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
                 itemslots.probe(v, patch.id, items, what)
         except itemslots.ItemError as e:
             raise PatchError(str(e)) from None
-    if chars and seats is not None:   # (its own characters' ids on this start; benched ones wait on the roster's
+    if chars and getattr(seats, "seatless", False):   # (OpenHoD "char-modules": no seats; plan["seatless"]
+        missing = [c for c in chars if c["uuid"] not in seats.owner]   # {uuid: template}, charmodules)
+        if missing:
+            res["reason"] = "its character %s is not on this start" % (
+                missing[0]["name"] or identity.short(missing[0]["uuid"]))
+            return res
+        plan["seatless"] = {c["uuid"]: seats.templates.get(c["uuid"]) for c in chars}
+        plan["seatless_bases"] = {c["uuid"]: seats.base_of(c["uuid"]) for c in chars}   # (its image's player slot:
+        # the template image is built there, OPENHOD_CHAR_MODULES.md T-3)
+        plan["seatless_items"] = {c["uuid"]: list(getattr(seats, "equip_items", {}).get(c["uuid"]) or [])
+                                  for c in chars}   # (items whose "characters" name it: its equips.items, T-8)
+    elif chars and seats is not None:   # (its own characters' ids on this start; benched ones wait on the roster's
         bench = getattr(seats, "bench", None) or {}   # bench: plan["bench"] {uuid: parking id}, CHARACTER_ROSTER §7)
         missing = [c for c in chars if c["uuid"] not in seats.at and c["uuid"] not in bench]
         if missing:
@@ -3355,6 +3925,21 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
             plan["bench"] = {c["uuid"]: bench[c["uuid"]] for c in chars if c["uuid"] in bench}
             plan["bench_seats"] = {u: seats.bench_seats(u) for u in plan["bench"]}
     try:
+        seat_edits = set()   # (seatless: table-bits that write a seat's bit; no seat, so left out, "equips" instead)
+        if getattr(seats, "seatless", False):
+            lost = []
+            for o in plan["overlays"]:
+                refs = charmodules.seat_edit_refs(o)
+                if refs:
+                    for r in refs:   # (another mod's character not on this start: refused as any reference to it)
+                        resolve(dict(r, **{"as": "bit"}), "overlay %s" % o["id"])
+                    seat_edits.add(o["id"])
+                    if not charmodules.seat_edit_covered(o, chars, dlc_stack.original):
+                        lost.append(o["id"])
+            plan["overlays"] = [o for o in plan["overlays"] if o["id"] not in seat_edits]
+            if lost:
+                notes.append("its character-permission edit(s) %s are not made: characters have no seat number here; "
+                             "what one may equip comes from its \"equips\"" % ", ".join(lost))
         for it in items or []:   # (its items' characters each need a seat on this start: itemslots.seat_bits ORs the
             if it.get("characters") and seats is not None:   # bits; checked here too, so the reason survives the
                 resolve([dict(r, **{"as": "bit"}) for r in it["characters"]],   # scan's later passes, P1)
@@ -3394,16 +3979,19 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
                     (key, kind), = itemslots.ref_kinds(ref, patch.id, items, "behaviour.items.%s" % name)
                     k = itemslots.KINDS[kind]
                     i = resolve(dict(ref, **{"as": "index"}), "behaviour.items.%s" % name)
-                    data[name] = {"kind": kind, "type": k.type, "index": i, "id": k.base + i, "cast": k.cast,
+                    data[name] = {"kind": kind, "type": k.type, "index": i, "id": itemslots.value(kind, i, "id"),
+                                  "cast": k.cast,   # (an extension id past the stock range: itemslots.value)
                                   "uuid": slots.uuid_of(key) if slots is not None else
                                   key if identity.is_uuid(key) else None}   # (the item's identity, C1)
             bh_chars = None   # (not "chars": resolve() reads the mod's own characters under that name)
             if bh.get("characters") is not None:
                 bh_chars = {}
                 for name, ref in bh["characters"].items():
-                    bh_chars[name] = dict({"uuid": identity.parse(ref["character"]), "name": ref.get("name")},
-                                       **{a: resolve(_ref_only(ref, a), "behaviour.characters.%s" % name)
-                                          for a in charseats.AS})   # (a benched character's too: its parking id)
+                    sl = getattr(seats, "seatless", False)   # (seatless: no id, bit or index, T-8; the line names
+                    bh_chars[name] = dict({"uuid": identity.parse(ref["character"]), "name": ref.get("name")},   # its
+                                       **{a: resolve(_ref_only(ref, a), "behaviour.characters.%s" % name)   # uuid)
+                                          for a in ((() if getattr(seats, "anywhere", False) else ("base",)) if sl else charseats.AS)})   # (a benched character's
+                    #                                                                    too: its parking id)
                     if "host" in ref:   # (a host character: its keys for the engine, spec v0.23 B)
                         bh_chars[name].update(behaviourmod.host_keys(ref))
             item_rows = []   # (its consumable item_slots rows this start: behaviour.txt "item" lines, spec v0.27)
@@ -3412,18 +4000,21 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
                     i = resolve({"item": it.get("uuid") or it["id"], "as": "index"}, "item_slots %s" % it["id"])
                     item_rows.append((itemslots.KINDS["consumable"].type, i))
             plan["behaviour"] = {"rows": rows, "items": data, "characters": bh_chars, "item_rows": item_rows}
+            if bh.get("mod_uuid"):   # (api 2: _module_features)
+                plan["behaviour"]["mod_uuid"] = bh["mod_uuid"]
             for key in ("menu_icons", "menu_labels"):
                 icons = (bh.get("kinds") or {}).get(key)
-                if icons and any(isinstance(c, dict) for ic in icons for c in ic["characters"]):   # (character
-                    try:                                                                  # references: this start's ids)
-                        plan["behaviour"][key] = kinds.resolve_characters(icons, resolve, "behaviour." + key)
+                own = {c["uuid"] for c in chars or []} if getattr(seats, "seatless", False) else None   # (no seats: by UUID)
+                if icons and (own is not None or any(isinstance(c, dict) for ic in icons for c in ic["characters"])):
+                    try:   # (character references: this start's ids)
+                        plan["behaviour"][key] = kinds.resolve_characters(icons, resolve, "behaviour." + key, own)
                     except kinds.KindsError as e:
                         raise PatchError(str(e)) from None
         plan["icon_cells"] = {}   # ({icon id: cell} this start: the loader's item step puts them in item rows)
         plan["files"], infos = _overlays(patch, values, game_data, stack or Stack(game_data), packages_root, notes,
                                          resources, {}, plan["names"], plan["feature_data"], plan["features"],
                                          plan["feature_values"], resolve, plan["behaviour_data"], record,
-                                         plan["icon_cells"])
+                                         plan["icon_cells"], seat_edits)
         if plan.get("behaviour") is not None:   # (assets.textures, spec v0.52: the mod's own pictures as one
             plan["behaviour"]["textures"] = _texture_files(patch, plan, stack or Stack(game_data), notes)   # new sprite)
         for it in patch.m.get("item_slots") or []:   # (its items' {"icon": id}: placed with these options)
@@ -3490,6 +4081,14 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
         res["status"] = "compatible"
         res["tested"] = bool(mine and mine["tested"])
         res["reason"] = "made for %s's builds" % fam.capitalize() + ("" if res["tested"] else " (not yet tested in the game)")
+    elif fork_why and not notes:
+        res["status"] = "compatible"
+        res["tested"] = False
+        res["reason"] = fork_why
+    elif fork_engine is not None and feats and not notes:   # (its features run in the OpenHoD build's own source)
+        res["status"] = "compatible"
+        res["tested"] = False
+        res["reason"] = "runs in this OpenHoD build's own behaviour engine (not yet tested in the game)"
     elif not exe_bound and not feats and not notes:
         res["status"] = "compatible"
         res["reason"] = "made for the game's own files"
@@ -3512,6 +4111,8 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
                              "enough; if this mod misbehaves, try it without the other mod")
         else:
             res["reason"] = "; ".join(why) + ": it may still not work"
+    if sva_off:
+        res["reason"] = "%s; %s" % (res["reason"], SURVIVAL_CHAPTERS_WHY)
     res["plan"] = plan
     return res
 
@@ -3523,10 +4124,11 @@ def link_name(d, on=None):
     return q.m["title"] if q is not None else d.get("name") or identity.short(d["uuid"])
 
 
-def conflicts(patches):
+def conflicts(patches, met=()):
     """Problems between enabled patches ([(patch id, text)]): shared 'touches', depends and conflicts_with (by UUID),
     or for a mod without them its requires and conflicts (mod ids, legacy names: identity.LEGACY_NAMES). (Two mods
-    changing one game file is not one: the file is made in mod order.)"""
+    changing one game file is not one: the file is made in mod order.) met: uuids and ids of mods that are part of the
+    game (builtinmods.met): needed, they are there without being on."""
     out, by_touch, ids = [], {}, {p.id for p in patches}
     on = {p.uuid: p for p in patches}
     for p in patches:
@@ -3537,14 +4139,19 @@ def conflicts(patches):
         if p.m.get("depends") is not None:
             for d in p.m["depends"]:
                 q = on.get(d["uuid"])
+                if q is None and (d.get("optional") or d["uuid"] in met):
+                    continue   # (optional: only its version range is checked, when that mod is on)
                 if q is None:
                     out.append((p.id, "needs the mod %s on too" % link_name(d)))
                 elif q.m["version"] < d["min_version"]:
                     out.append((p.id, "needs version %d or later of %s (version %d is here)" % (
                         d["min_version"], q.m["title"], q.m["version"])))
+                elif d.get("max_version") and q.m["version"] > d["max_version"]:
+                    out.append((p.id, "works with %s only up to version %d (version %d is here)" % (
+                        q.m["title"], d["max_version"], q.m["version"])))
         elif identity.legacy_allowed():
             for r in p.m["requires"]:
-                if r not in ids:
+                if r not in ids and r not in met:
                     out.append((p.id, "needs the patch %s on too" % r))
         if p.m.get("conflicts_with") is not None:
             for c in p.m["conflicts_with"]:
@@ -3554,13 +4161,99 @@ def conflicts(patches):
             for c in p.m["conflicts"]:
                 if c in ids:
                     out.append((p.id, "can't be on together with %s" % c))
+    for circle in load_cycles(patches):
+        out.append((circle[0].id, "load_after / load_before go in a circle: %s (remove one of them)" % " -> ".join(
+            q.m["title"] for q in circle + [circle[0]])))
     return out
+
+
+def _order_edges(patches):
+    """{uuid: [uuids that must stand above it]} from the load_after / load_before of these patches (a mod that isn't
+    among them is ignored)."""
+    here = {p.uuid for p in patches}
+    above = {p.uuid: [] for p in patches}
+    for p in patches:
+        for d in p.m.get("load_after") or []:
+            if d["uuid"] in here:
+                above[p.uuid].append(d["uuid"])
+        for d in p.m.get("load_before") or []:
+            if d["uuid"] in here:
+                above[d["uuid"]].append(p.uuid)
+    return above
+
+
+def load_order(patches):
+    """The patches (in the player's order, top first) in the order their load_after / load_before ask: each mod comes
+    after the mods it must follow, and anything else keeps the player's order (a mod is pulled up only as far as it
+    has to be). Mods in a circle end up in some order that breaks one of their rules (load_cycles names them; conflicts() refuses it)."""
+    above = _order_edges(patches)
+    by = {p.uuid: p for p in patches}
+    done, busy, out = set(), set(), []
+
+    def visit(u):
+        if u in done or u in busy:
+            return
+        busy.add(u)
+        for a in sorted(above[u], key=lambda x: order_index[x]):
+            visit(a)
+        busy.discard(u)
+        done.add(u)
+        out.append(by[u])
+    order_index = {p.uuid: i for i, p in enumerate(patches)}
+    for p in patches:
+        visit(p.uuid)
+    return out
+
+
+def load_cycles(patches):
+    """The circles in the load_after / load_before of these patches: [[patch, ...]] (each circle's mods in the
+    player's order, one list per group of mods that can't all be in place), empty when there is none."""
+    above = _order_edges(patches)
+    by = {p.uuid: p for p in patches}
+    idx = {p.uuid: i for i, p in enumerate(patches)}
+    # Tarjan's strongly connected groups (iterative: no depth limit)
+    num, low, stack, on, groups, counter = {}, {}, [], set(), [], [0]
+    for root in idx:
+        if root in num:
+            continue
+        work = [(root, iter(above[root]))]
+        num[root] = low[root] = counter[0]
+        counter[0] += 1
+        stack.append(root)
+        on.add(root)
+        while work:
+            u, it = work[-1]
+            for w in it:
+                if w not in num:
+                    num[w] = low[w] = counter[0]
+                    counter[0] += 1
+                    stack.append(w)
+                    on.add(w)
+                    work.append((w, iter(above[w])))
+                    break
+                if w in on:
+                    low[u] = min(low[u], num[w])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[u])
+                if low[u] == num[u]:
+                    g = []
+                    while True:
+                        w = stack.pop()
+                        on.discard(w)
+                        g.append(w)
+                        if w == u:
+                            break
+                    if len(g) > 1:
+                        groups.append(sorted(g, key=idx.get))
+    return sorted(([by[u] for u in g] for g in groups), key=lambda g: idx[g[0].uuid])
 
 
 # ================================================================ the running game
 
 PROCESS_ALL = 0x0010 | 0x0020 | 0x0008 | 0x0400 | 0x1000 | 0x00100000   # VM read/write/operation, query, sync
-PROCESS_READ = 0x0010 | 0x0400 | 0x1000 | 0x00100000   # VM read, query, sync (no memory writes)
+PROCESS_READ = 0x0010 | 0x0400 | 0x1000 | 0x00100000   # VM read, query, sync: an OpenHoD game (no memory writes)
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
 if _k32:
     _k32.OpenProcess.restype = wt.HANDLE
@@ -3577,8 +4270,8 @@ if _k32:
 
 
 class Proc:
-    """The game process, opened for reading and writing its memory (write=False: for reading only: write() then
-    refuses)."""
+    """The game process, opened for reading and writing its memory (write=False: for reading only, as for an OpenHoD
+    game, which takes no memory patching: write() then refuses)."""
 
     def __init__(self, pid, write=True):
         self.pid, self.writable = pid, write
@@ -3638,7 +4331,7 @@ class Proc:
     def write(self, addr, data, code=False):
         """Write and read back (page protection opened for the write and put back)."""
         if not self.writable:
-            raise OSError("the game was opened for reading only")
+            raise OSError("the game was opened for reading only: %s" % NO_WRITES)
         old = wt.DWORD()
         prot = 0x40 if code else 0x04   # PAGE_EXECUTE_READWRITE / PAGE_READWRITE
         if not _k32.VirtualProtectEx(self.h, ctypes.c_void_p(addr), len(data), prot, ctypes.byref(old)):

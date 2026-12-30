@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HoD Map Editor</title>
 <link rel="stylesheet" href="/static/editor.css">
+<link rel="stylesheet" href="/static/luaedit.css">
 </head>
 <body>
 <!-- Icons: 16 px, single colour, drawn for this editor. -->
@@ -65,7 +66,7 @@
   <button id="btn-redo" class="icon" title="Redo (Ctrl+Y)"><svg class="ic"><use href="#i-redo"/></svg></button>
   <span class="sep"></span>
   <div class="seg" role="group" title="Which difficulty's placements you are editing">
-    <select id="sel-mode"><option value="normal">Normal</option><option value="hard">Hard</option><option value="survival" title="The level's Survival layer: the battle mode's placements (a Survival arena)">Survival</option><option value="survival_hard" title="The Survival layer on Hard">Survival (Hard)</option></select>
+    <select id="sel-mode"><option value="normal">Normal</option><option value="hard">Hard</option><option value="survival" title="The level's Survival layer: the battle mode's placements">Survival</option><option value="survival_hard" title="The Survival layer on Hard">Survival (Hard)</option></select>
   </div>
   <button id="btn-copy-mode" class="icon" title="Copy these placements to the other difficulty"><svg class="ic"><use href="#i-copy"/></svg></button>
   <button id="btn-compare" class="icon" title="Compare with the other difficulty"><svg class="ic"><use href="#i-compare"/></svg></button>
@@ -83,10 +84,10 @@
   <button id="btn-reach" class="ghost" title="Show where players can reach from the starts (approximate)">Reach</button>
   <button id="btn-help" class="icon" title="Shortcuts and guide (H)"><svg class="ic"><use href="#i-help"/></svg></button>
   <span class="sep"></span>
-  <button id="btn-save" class="ghost" title="Save (Ctrl+S)">Save<i id="dirty-dot"></i></button>
+  <span class="top-actions"><button id="btn-save" class="ghost" title="Save (Ctrl+S)">Save<i id="dirty-dot"></i></button>
   <button id="btn-export" class="ghost" title="Write the level as a DLC chapter into the game's content folder"><svg class="ic"><use href="#i-export"/></svg>Install</button>
   <button id="btn-test" class="ghost" title="Test from a spot: click the map where the players should start (installs a separate test copy)"><svg class="ic"><use href="#i-target"/></svg>Test here</button>
-  <span class="play-group"><button id="btn-play" class="primary" title="Start the game straight into this level (installed as chapter 32, the editor's test chapter)"><svg class="ic"><use href="#i-play"/></svg>Play</button><button id="btn-play-opts" class="primary" title="Character and difficulty for Play and Test here">▾</button></span>
+  <span class="play-group"><button id="btn-play" class="primary" title="Start the game straight into this level (installed as chapter 32, the editor's test chapter)"><svg class="ic"><use href="#i-play"/></svg>Play</button><button id="btn-play-opts" class="primary" title="Character and difficulty for Play and Test here">▾</button></span></span>
   <div id="play-opts" class="popover hidden">
     <label class="fl">Character</label><select id="po-character"></select>
     <label class="fl">Difficulty</label><select id="po-difficulty"><option value="normal">Normal</option><option value="hard">Hard</option></select>
@@ -120,7 +121,7 @@
         <span class="cnt" id="cnt-enemies"></span>
         <label class="tog" title="Lock"><input type="checkbox" class="lock" data-lock="enemies"><svg class="ic"><use href="#i-lock"/></svg></label>
         <label class="tog" title="Show"><input type="checkbox" id="show-enemies" checked><svg class="ic"><use href="#i-eye"/></svg></label></li>
-      <li data-layer="enemies" class="sub" title="Boss AI areas: for Menace, Gergoth, Brauner and Dracula (stock ones and Enemy Maker copies), the spots and areas their AI decides with (ledge, floor, walk clamp, aim points, attack window, intro area...), where the HoD proxy puts them in the room the boss is placed in; drawn as the Hitbox overlay's AI view shows them in game"><span class="nm">Boss AI areas</span>
+      <li data-layer="enemies" class="sub" data-hostwords title="Boss AI areas: for Menace, Gergoth, Brauner and Dracula (stock ones and Enemy Maker copies), the spots and areas their AI decides with (ledge, floor, walk clamp, aim points, attack window, intro area...), where the HoD proxy puts them in the room the boss is placed in; drawn as the Hitbox overlay's AI view shows them in game"><span class="nm">Boss AI areas</span>
         <label class="tog" title="Show the bosses' AI areas"><input type="checkbox" id="show-bossai" checked><svg class="ic"><use href="#i-eye"/></svg></label></li>
       <li data-layer="gimmicks"><svg class="ic" style="color:var(--l-gimmick)"><use href="#i-gimmick"/></svg><span class="nm">Gimmicks</span>
         <span class="cnt" id="cnt-gimmicks"></span>
@@ -227,8 +228,8 @@
         <div class="slope-opts">
           <label class="chk" title="Solid below the line: ground to walk on"><input type="radio" name="sl-kind" id="sl-floor" value="floor" checked> Floor</label>
           <label class="chk" title="Solid above the line: a sloping ceiling"><input type="radio" name="sl-kind" id="sl-ceil" value="ceil"> Ceiling</label>
-          <label class="chk hidden" id="sl-oneway-row" title="Enhanced Level Editor Features (Level settings: Extended collision on; the level then needs that game mod). Stairs as in classic Castlevania: a floor slope with nothing solid under it. You walk up and down it, jump up through it from below and walk under it; down + jump drops through it like a platform. The cells under it stay as they are (fill is ignored). Where its lowest cell sits on a floor, walking into that cell from its back is still a 16 px step (blocked): end stairs at a wall or leave the floor there free"><input type="radio" name="sl-kind" id="sl-oneway" value="oneway"> Stairs (one-way, enemies use)</label>
-          <label class="chk hidden" id="sl-player-row" title="Enhanced Level Editor Features (Extended collision on; needs its version with player-only stairs). The same stairs, but only the player uses them: enemies treat them as air (they neither climb nor walk down them, and fall through them). Each piece takes one of the room's 16 custom shape codes, as a shape does; the cells are drawn with a pink corner"><input type="radio" name="sl-kind" id="sl-player" value="player"> Stairs (one-way, player only)</label>
+          <label class="chk hidden" id="sl-oneway-row" title="With Extended collision on (Level settings). Stairs as in classic Castlevania: a floor slope with nothing solid under it. You walk up and down it, jump up through it from below and walk under it; down + jump drops through it like a platform. The cells under it stay as they are (fill is ignored). Where its lowest cell sits on a floor, walking into that cell from its back is still a 16 px step (blocked): end stairs at a wall or leave the floor there free"><input type="radio" name="sl-kind" id="sl-oneway" value="oneway"> Stairs (one-way, enemies use)</label>
+          <label class="chk hidden" id="sl-player-row" title="With Extended collision on (Level settings). The same stairs, but only the player uses them: enemies treat them as air (they neither climb nor walk down them, and fall through them). Each piece takes one of the room's 16 custom shape codes, as a shape does; the cells are drawn with a pink corner"><input type="radio" name="sl-kind" id="sl-player" value="player"> Stairs (one-way, player only)</label>
           <label class="chk" title="The open side of the slope is water. A water floor uses pieces over 1, 2 or 4 cells, like a dry one; a water ceiling only pieces over 1 or 2 cells (the 4-cell water ceilings are untried in game), so gentler ceiling lines get flat parts"><input type="checkbox" id="sl-water"> in water</label>
           <label class="chk" title="Also make the cells under a floor slope (over a ceiling slope) solid, down to its low end (up to its high end), so the slope is a solid wedge"><input type="checkbox" id="sl-fill"> fill the solid side</label>
         </div>
@@ -303,7 +304,7 @@
         <p class="muted small">Drag on the map to draw a zone. When any part of a player goes into it (a jump counts), the music changes to its track; if
           that track is already playing, nothing happens. Walking out keeps the music. Where zones overlap, the lower one in
           this list counts. A boss's music still starts as usual. Online, each player hears the zone they walked into.
-          Needs the game mod Music zones (Play turns it on for its run).</p>
+          <span data-other-game>Needs the game mod Enhanced Level Editor Features (Play turns it on for its run).</span></p>
       </section>
 
       <!-- Patrol paths -->
@@ -324,7 +325,7 @@
           stock walker (Skeleton, Axe Knight, Yorick, Minotaur), flyer (Ghost, Peeping Eye, Harpy, Ectoplasm, Imp, Witch,
           and the DLC bats, Crow, Gaibon, Ketsugan) or an Enemy Maker copy of one (walkers follow the path's
           x only). Each
-          difficulty has its own paths. Needs the game mod Enhanced Level Editor Features.</p>
+          difficulty has its own paths. <span data-other-game>They need the game mod Enhanced Level Editor Features.</span></p>
       </section>
 
       <!-- Parallax -->
@@ -358,7 +359,7 @@
   </section>
 
   <aside id="inspector">
-    <form id="props" onsubmit="return false">
+    <form id="props">
       <div class="insp-head">
         <span id="props-icon"></span>
         <span id="props-kind" class="kind"></span>
@@ -383,15 +384,20 @@
         <div id="p-snap" class="hidden"><button id="p-snap-ceil" type="button" class="ghost" title="Move it to the underside of the first ceiling above it (for enemies that hang from the ceiling); the same enemy on the other difficulty moves along">To the ceiling above</button></div>
       </div>
       <div id="p-room" class="muted small"></div>
-      <div id="p-bossrules" class="fields hidden" title="Boss rules (need Enhanced Level Editor Features): the stage-start camera visits every enemy with a Target tag, in list order; the stage clears only once every enemy marked Must be beaten is beaten, in any order. A tag without Must be beaten is a decoy.">
-        <label class="fl" title="The stage's boss, whatever enemy it is (Enhanced Level Editor Features): a Target tag at the stage start, it must be beaten to clear the stage, it gets the boss HP and attack scaling (only Dullahan, the base-game bosses and copies of them: other enemies keep normal HP), and the stage's boss music starts when a player reaches its room and fades when every stage boss is beaten. An enemy with boss music of its own keeps its own">Stage boss</label><label class="chk"><input type="checkbox" id="br-boss"> tag, must be beaten, boss music</label>
+      <div id="p-bossrules" class="fields hidden" title="Boss rules: the stage-start camera visits every enemy with a Target tag, in list order; the stage clears only once every enemy marked Must be beaten is beaten, in any order. A tag without Must be beaten is a decoy.">
+        <label class="fl" data-openhod-title="The stage's boss, whatever enemy it is: a Target tag at the stage start (Camera intro, below), it must be beaten to clear the stage, it gets the boss HP and attack scaling (not a DLC enemy that is no boss: it keeps its HP), and the stage's boss music starts when a player reaches its room and fades when every stage boss is beaten. An enemy with boss music of its own keeps its own" title="The stage's boss, whatever enemy it is: a Target tag at the stage start (Camera intro, below), it must be beaten to clear the stage, it gets the boss HP and attack scaling (only Dullahan, the base-game bosses and copies of them: other enemies keep normal HP), and the stage's boss music starts when a player reaches its room and fades when every stage boss is beaten. An enemy with boss music of its own keeps its own">Stage boss</label><label class="chk"><input type="checkbox" id="br-boss"> must be beaten, boss music</label>
+        <label class="fl br-intro-row" title="At the stage start the camera visits the Stage boss with a Target tag, before the stage clock starts. Untick it and the camera leaves him out; he stays the stage's boss in every other way. With no boss left to visit, the stage starts at once. Needs OpenHoD: any other game still shows him">Camera intro</label><label class="chk br-intro-row"><input type="checkbox" id="br-intro"> the camera visits him at the stage start</label>
         <p id="br-boss-note" class="muted small hidden" style="grid-column:1/-1;margin:0"></p>
         <label class="fl">Target tag</label><label class="chk"><input type="checkbox" id="br-tag"> shown at the stage start</label>
         <label class="fl">Must be beaten</label><label class="chk"><input type="checkbox" id="br-need"> to clear the stage</label>
-        <label class="fl" title="Enemy switch groups (Enhanced Level Editor Features): an enemySwitch whose Waits for is group N fires once every enemy in group N is beaten, in any order; link a door or a switched mirror under that switch. One or more numbers, 1-255, e.g. 1, 3">Opens switch groups</label><input type="text" id="br-gates" placeholder="e.g. 1" title="Group numbers 1-255, separated by commas">
+        <label class="fl" title="Enemy switch groups: an enemySwitch whose Waits for is group N fires once every enemy in group N is beaten, in any order; link a door or a switched mirror under that switch. One or more numbers from 1, e.g. 1, 3">Opens switch groups</label><input type="text" id="br-gates" placeholder="e.g. 1" title="Group numbers from 1, separated by commas">
       </div>
 
-      <div id="p-patrol" class="fields hidden" title="Patrol path (Enhanced Level Editor Features): until it notices a player, the enemy walks or flies this path. An Enemy Maker copy whose AI says &quot;move path&quot; follows it from its AI, a game mod&#39;s enemy from its script (hod.enemy_path). Draw paths on the Paths layer (key 0).">
+      <div id="p-grab" class="fields hidden" title="Enemy grab (OpenHoD): whether a player can grab this placed enemy. Default follows the enemy's own setting in the Enemy Maker, then the game's rule.">
+        <label class="fl">Can be grabbed</label><select id="pg-grab"><option value="">Default</option><option value="yes">Yes</option><option value="no">No</option></select>
+      </div>
+
+      <div id="p-patrol" class="fields hidden" title="Patrol path: until it notices a player, the enemy walks or flies this path. An Enemy Maker copy whose AI says &quot;move path&quot; follows it from its AI, a game mod&#39;s enemy from its script (hod.enemy_path). Draw paths on the Paths layer (key 0).">
         <label class="fl">Patrol path</label><select id="pt-link"></select>
         <p id="pt-note" class="muted small hidden" style="grid-column:1/-1;margin:0"></p>
       </div>
@@ -421,6 +427,12 @@
         <div class="label">Settings</div>
         <div id="p-gnote" class="small"></div>
         <div id="p-gfields" class="fields"></div>
+      </div>
+
+      <div id="p-script-name" class="hidden">
+        <div class="label">Level script</div>
+        <div class="fields"><label class="fl" for="sn-name">Name for the script</label><input id="sn-name" type="text" maxlength="40" placeholder="e.g. cellar door" title="What the level's script calls it: hod.switch(&quot;cellar door&quot;, true). Objects with one name are worked together."></div>
+        <div id="sn-note" class="muted small"></div>
       </div>
 
       <div id="p-links" class="hidden">
@@ -478,12 +490,12 @@
   <span class="grow"></span>
   <span id="sel-info"></span>
   <span id="brush-info">No brush</span>
-  <span class="credit">Thanks to Rocher (Discord: rocher_) from the CV:HoD and HarmonyRecomp Discord servers for being our first tester</span>
+  <span class="credit">Thanks to Rocher from the CV:HoD and HarmonyRecomp Discord servers for being our first tester</span>
 </footer>
 
 <!-- Level settings drawer -->
 <dialog id="dlg-level" class="drawer">
-  <form method="dialog" onsubmit="return true">
+  <form method="dialog">
     <div class="dlg-head"><h3>Level settings</h3><span class="grow"></span><button type="button" data-close class="icon" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div>
     <div class="fields wide">
       <label class="fl">Project</label><input id="l-name">
@@ -509,25 +521,30 @@
         </table>
         <div class="pair"><select id="l-str-from"><option value="">Set both from a chapter…</option></select><button id="l-str-default" type="button" class="ghost" title="Normal ×1, Hard like Chapter 1's Hard">Defaults</button></div>
       </div>
-      <label class="fl">Collision</label><label class="chk" title="Half blocks (left, right) and quarter blocks (8×8) in the Collision list. They need the Enhanced Level Editor Features game mod (built in, Wrexxial v0.6.0): turn it on in the Mod Loader's Game mods (the game starts only with it on), and everyone playing it online needs it."><input type="checkbox" id="l-collext"> Extended collision: half and quarter blocks (needs the game mod)</label>
-      <label class="fl">Time limit</label><div class="pair" title="The stage's countdown, instead of the game's 30:00 (3 to 99 minutes, whole minutes). It needs the Custom time limit game mod (built in, Wrexxial): turn it on in the Mod Loader's Game mods (the game starts only with it on) and keep the Mod Loader open while you play. Online, a player without the mod sees 30:00."><label class="chk"><input type="checkbox" id="l-timelimit"> Custom time limit (needs the game mod)</label><input id="l-timelimit-min" type="number" min="3" max="99" step="1" value="30" aria-label="Time limit in minutes"><span class="unit">min</span></div>
+      <label class="fl">Collision</label><label class="chk" data-openhod-title="Half blocks (left, right) and quarter blocks (8×8) in the Collision list." title="Half blocks (left, right) and quarter blocks (8×8) in the Collision list. OpenHoD runs them by itself. In another game they need the game mod Enhanced Level Editor Features (Mod Loader, Game mods), and so does everyone who plays the level online."><input type="checkbox" id="l-collext"> Extended collision: half and quarter blocks</label>
+      <label class="fl">Time limit</label><div class="pair" data-openhod-title="The stage's countdown, instead of the game's 30:00 (3 to 99 minutes, whole minutes)." title="The stage's countdown, instead of the game's 30:00 (3 to 99 minutes, whole minutes). It needs the game mod Enhanced Level Editor Features: turn it on in the Mod Loader's Game mods (the game starts only with it on) and keep the Mod Loader open while you play. Online, a player without the mod sees 30:00."><label class="chk"><input type="checkbox" id="l-timelimit"> Custom time limit <span data-other-game>(needs the game mod)</span></label><input id="l-timelimit-min" type="number" min="3" max="99" step="1" value="30" aria-label="Time limit in minutes"><span class="unit">min</span></div>
+      <label class="fl">Things</label><label class="chk" title="Beside a thing, RT picks it up and RT throws it; down + RT puts it down. The things are objects you make in the Enemy Maker (New: Object to throw or break) and place like enemies. Off, they can still be hit and broken. Needs an OpenHoD with this feature: an older one doesn't start with the level installed."><input type="checkbox" id="l-things"> Players can pick up things</label>
+      <label class="fl">Skeletons</label><label class="chk" title="The stage doesn't end when every player is a skeleton: they fight on. A beaten skeleton costs no time, and a lone player comes back as a skeleton too. When the stage is cleared, skeletons become themselves again, so that they can open the boss chest. The stage still ends by its clear, its time limit and Quit Stage. Not in Survival. Needs an OpenHoD with this feature: an older one doesn't start with the level installed."><input type="checkbox" id="l-skeletons"> Skeletons fight on (OpenHoD)</label>
+      <label class="fl">Next chapter</label><select id="l-next" title="The chapter that starts when this level is cleared. The game is saved and the results are shown first, then it starts with the same character and difficulty. If a player doesn't have it, the menus open instead. Online everybody goes on together. Needs an OpenHoD build that can do it."></select>
+      <label class="fl">Level script</label><div class="pair" style="flex-wrap: wrap" data-openhod-title="A Lua script that belongs to this level. It runs only while a stage of this level's chapter is played, and every stage starts it fresh (it can use the same game functions as a game mod's script). It travels with the exported chapter and shared level. Up to 1 MB." title="A Lua script that belongs to this level. OpenHoD runs it only while a stage of this level's chapter is played, and every stage starts it fresh (it can use the same game functions as a game mod's script). It travels with the exported chapter and shared level. Up to 1 MB. Only OpenHoD runs it; the stock game and the HoD proxy ignore it."><span id="l-script-info" class="muted">none</span><button id="l-script-edit" type="button" class="ghost">Edit…</button><button id="l-script-load" type="button" class="ghost" title="Replace the script with the text of a .lua file">Load .lua…</button><button id="l-script-clear" type="button" class="ghost">Clear</button><input id="l-script-file" type="file" accept=".lua,text/plain" class="hidden"></div>
+      <label class="fl">Boss rooms</label><div class="pair" title="Rooms that shut their doors when a player walks in and open them when the room's enemies are beaten. Only an OpenHoD build with boss rooms runs them: on any other game the doors stay shut as placed."><span id="l-brooms-info" class="muted">none</span><button id="l-brooms-edit" type="button" class="ghost">Edit…</button></div>
       <label class="fl">Hard layer</label><div class="pair"><button id="btn-make-hard" type="button" class="ghost" title="Replace the Hard layer with a copy of the Normal layer (enemies, spawners, gimmicks, player starts). Hard keeps its own enemy strength.">Make Hard from Normal…</button></div>
-      <label class="fl">Survival layer</label><div><div class="pair" style="flex-wrap: wrap" title="Survival is the game's battle mode (up to 6 players, until the timer runs out or one is left). A level with a Survival layer is also a Survival arena once installed: the Survival arena game mod in the Mod Loader plays it in place of the game's own Survival stage. Edit the layer by picking Survival or Survival (Hard) next to Normal/Hard: 6 player starts, survivalItem pickups, and its own doors, lifts and enemies."><button id="l-surv-layout" type="button" class="ghost">From the level's layout…</button><button id="l-surv-official" type="button" class="ghost" title="The game's own Survival placements (made for Chapter 1's map)">From the game's own…</button><button id="l-surv-remove" type="button" class="ghost">Remove…</button></div>
+      <label class="fl">Survival layer</label><div><div class="pair" style="flex-wrap: wrap" title="Survival is the game's battle mode (up to 6 players, until the timer runs out or one is left). Once a level with a Survival layer is installed, you can choose it in the game's Survival mode: in Host Lobby, or in Preparations. (On an older OpenHoD, the game mod Survival arena plays it in place of the game's own stage.) Edit the layer by picking Survival or Survival (Hard) next to Normal/Hard: 6 player starts, survivalItem pickups, and its own doors, lifts and enemies."><button id="l-surv-layout" type="button" class="ghost">From the level's layout…</button><button id="l-surv-official" type="button" class="ghost" title="The game's own Survival placements (made for Chapter 1's map)">From the game's own…</button><button id="l-surv-remove" type="button" class="ghost">Remove…</button></div>
         <div id="l-surv-note" class="muted small"></div></div>
       <label class="fl">Parallax</label><select id="l-far"></select>
       <label class="fl">…or picture</label><select id="l-far-image"><option value="">(none)</option></select>
-      <label class="fl">Picture fit</label><select id="l-far-fit" title="How an uploaded background picture fills the screen"><option value="tile">Tile (repeat)</option><option value="cover">Cover (fill, crop the edges)</option></select>
+      <label class="fl">Picture fit</label><select id="l-far-fit" title="How your background picture fills the screen. It stands still behind the level; in the game the whole picture fills the screen, best at 16:9 (1920 x 1080)"><option value="tile">Tile (repeat)</option><option value="cover">Cover (fill, crop the edges)</option></select>
       <label class="fl">Upload</label><input id="l-far-upload" type="file" accept="image/png,image/jpeg">
       <label class="fl">…or ROM layer</label><span><span id="l-far-rom">(none)</span> <button id="l-far-rom-clear" type="button" class="ghost tiny" title="Stop using the ROM layer as the parallax background">Clear</button></span>
       <label class="fl">Area style</label><input id="l-area" type="number" min="0" max="4">
       <label class="fl">Boss room</label><input id="l-boss" type="number" min="0" max="65535" title="Room number marked on the pause-menu map">
           <label class="fl">More boss rooms</label><input id="l-boss-more" type="text" placeholder="e.g. 3, 5" title="More room numbers painted red on the pause-menu map (decoys, or several bosses); the marker stays on Boss room">
-      <label class="fl">Share</label><div class="pair"><button id="btn-pack-export" type="button" class="ghost" title="One zip with the level, its custom tilesets, picture and music">Export share pack</button>
+      <label class="fl">Share</label><div class="pair"><button id="btn-pack-export" type="button" class="ghost" title="One zip with the level, its custom tilesets, picture and music. Not for a level with an enemy made from scratch: its code never leaves your PC">Export share pack</button>
         <button id="btn-image" type="button" class="ghost" title="Save the whole level as a PNG picture">Save level image</button></div>
       <label class="fl">Pause map</label><div><canvas id="l-minimap" width="511" height="399" title="The map players see when pausing. Click a room to make it the boss room."></canvas>
         <div class="muted small">Click a room to mark it as the boss room.</div></div>
       <label class="fl">Mod loader</label><div class="pair"><button id="btn-chapter-export" type="button" class="ghost" title="Save this level as a .hodchapter file to share (the mod loader installs it; nothing is installed here)">Export chapter package</button></div>
-      <label class="fl">Size (cells)</label><div class="pair"><input id="l-w" type="number" min="120" max="512"><input id="l-h" type="number" min="68" max="512"><button id="l-resize" type="button" class="ghost">Resize</button></div>
+      <label class="fl">Size (cells)</label><div class="pair"><input id="l-w" type="number" min="120" max="512"><input id="l-h" type="number" min="68" max="512"><button id="l-resize" type="button" class="ghost">Resize</button><span id="l-size" class="muted small"></span></div>
       <label class="fl">Resize keeps</label><div class="anchor-row"><div id="l-anchor" class="anchor-grid"><button type="button" data-a="0" title="the level in the top left">↖</button><button type="button" data-a="1" title="the level at the top">↑</button><button type="button" data-a="2" title="the level in the top right">↗</button><button type="button" data-a="3" title="the level on the left">←</button><button type="button" data-a="4" title="the level in the middle">●</button><button type="button" data-a="5" title="the level on the right">→</button><button type="button" data-a="6" title="the level in the bottom left">↙</button><button type="button" data-a="7" title="the level at the bottom">↓</button><button type="button" data-a="8" title="the level in the bottom right">↘</button></div><span class="muted small">where the level goes in the new size: new space (or the cut) is on the other sides</span></div>
     </div>
     <div id="l-info" class="muted small"></div>
@@ -551,6 +568,31 @@
     </div>
     <canvas id="src-view"></canvas>
     <p class="muted small">Drag a rectangle to take it as your brush, then paint with the brush tool. Wheel zooms, right-drag pans.</p>
+  </form>
+</dialog>
+
+<!-- Level script (OpenHoD) -->
+<dialog id="dlg-script" style="width:min(900px,94vw)">
+  <form method="dialog">
+    <div class="dlg-head"><h3>Level script (Lua)</h3><span id="l-script-size" class="muted small"></span><span class="grow"></span><button type="button" data-close class="icon" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <p class="muted small" style="margin:4px 0 8px">What happens in this level by itself: a gift, a wave of enemies, the end of the stage. OpenHoD runs it while a stage of this level plays.
+      <select id="l-script-example" title="A small finished script to start from and change"><option value="">Start from an example…</option></select></p>
+    <div class="muted small" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px" title="Enemies that the script may make while the stage runs. One that also stands in the level needs no entry here.">Enemies it calls in: <span id="l-script-spawn" style="display:contents"></span>
+      <select id="l-script-spawn-add" aria-label="Add an enemy the script calls in"><option value="">Add an enemy…</option></select></div>
+    <div class="muted small" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px" title="Doors, switches, lifts and the like that this level names. A click writes the line that works one, or the lines that wait for one. Give an object its name in its settings: Name for the script.">Objects it can work: <span id="l-script-objects" style="display:contents"></span></div>
+    <textarea id="l-script-text" aria-label="Level script"></textarea>
+    <ul id="l-script-list" class="le-list"></ul>
+    <menu><button id="l-script-apply" type="button" class="primary">Apply</button></menu>
+  </form>
+</dialog>
+
+<!-- Boss rooms (OpenHoD) -->
+<dialog id="dlg-brooms">
+  <form method="dialog">
+    <div class="dlg-head"><h3>Boss rooms</h3><span class="grow"></span><button type="button" data-close class="icon" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <p class="muted small" style="max-width:620px">A boss room shuts its doors when a player walks in and opens them once the room's enemies are beaten. Place each door shut, with its move set to opening. Boss and Must be beaten enemies in the room count by themselves. Only an OpenHoD build with boss rooms runs them: on any other game the doors stay shut.</p>
+    <div id="br-list" style="min-width:560px;max-height:55vh;overflow:auto"></div>
+    <menu><button id="br-add" type="button" class="primary">Add a boss room (click a cell)…</button></menu>
   </form>
 </dialog>
 
@@ -690,6 +732,7 @@
               <label class="fl">Description</label><textarea id="ce-desc" rows="2" maxlength="120" placeholder="Bestiary text (optional)"></textarea>
               <label class="fl">Moves like</label><select id="ce-base-now" title="Its code: movement, attacks, size and sounds come from this DLC enemy"></select>
               <label class="fl">Bestiary</label><label class="chk"><input type="checkbox" id="ce-bestiary"> show it in the bestiary</label>
+              <label class="fl">Counts as</label><div><select id="ce-same" title="Whether the game takes it for an enemy of its own, or for the same enemy as one in another level of yours. The same enemy has one kill count and one Monster Compendium entry for both levels (OpenHoD)."></select><div id="ce-same-note" class="muted small hidden"></div></div>
               <label class="fl">Picture</label><div class="ce-pic"><select id="ce-portrait"><option value="">the original's (in your colours)</option></select><input id="ce-portrait-file" type="file" accept="image/png,image/jpeg" title="Your own bestiary picture (fitted into 384×272)"></div>
             </div>
           </div>
@@ -700,7 +743,7 @@
                 <label class="fl">HP</label><input id="ce-hp" type="number" min="1" max="999999" data-k="hp">
                 <label class="fl">Attack</label><input id="ce-attack" type="number" min="0" max="9999" data-k="attack">
                 <label class="fl">Defence</label><input id="ce-defense" type="number" min="0" max="999" data-k="defense" title="Record +0x10 (the DLC's bosses set it like the next one)">
-                <label class="fl">Defence 2</label><input id="ce-defense2" type="number" min="0" max="999" data-k="defense2" title="Record +0x14: probably magic defence (not checked in the game)">
+                <label class="fl">Defence 2</label><input id="ce-defense2" type="number" min="0" max="999" data-k="defense2" title="Record +0x14: magic defence. The game stores it and does nothing with it">
                 <label class="fl">Points</label><input id="ce-points" type="number" min="0" max="999999" data-k="points" title="Added to the score per kill">
               </div>
               <h4>Drops</h4>
@@ -716,7 +759,8 @@
               <h4>Resistances</h4>
               <div id="ce-resist" class="ce-resist"></div>
               <p class="muted small">-100 to 100, as in the game's own enemies. Negative: weak to it (takes more). Positive: resists it;
-                100 = immune. For poison, curse and stone the meaning of the sign is not checked in the game.</p>
+                at 100 a blow takes only 1 HP.
+                Poison, curse and stone are chances: -100 = always takes hold, -50 = one time in two, 0 or more = never.</p>
             </section>
             <section id="ce-art-sec">
               <h4>Colours <button id="ce-art-reset" type="button" class="ghost tiny">original colours</button></h4>
@@ -736,7 +780,7 @@
 </dialog>
 
 <dialog id="dlg-idcopy">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <div class="dlg-head"><h3>Is this a copy?</h3></div>
     <p id="idcopy-text"></p>
     <p class="muted small">A copy gets its own identity: installs, kill counts and mods then tell the two levels apart. The same level (moved, or a second file of it) keeps one identity.</p>
@@ -745,7 +789,7 @@
 </dialog>
 
 <dialog id="dlg-keepuuid">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <div class="dlg-head"><h3>Keep this level's UUID?</h3></div>
     <p id="keepuuid-text"></p>
     <p class="muted small">The UUID is what tells levels apart: installs, kill counts and mods follow it. A new UUID makes this a different level; the old one is remembered as the level it was made from.</p>
@@ -754,7 +798,7 @@
 </dialog>
 
 <dialog id="dlg-name">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <div class="dlg-head"><h3 id="dlg-name-title">Name</h3></div>
     <div class="fields wide"><label class="fl" id="dlg-name-label">Name</label><input id="dlg-name-input" maxlength="48"></div>
     <menu><button type="submit" id="dlg-name-ok" class="primary">Save</button><button type="button" id="dlg-name-cancel" class="ghost">Cancel</button></menu>
@@ -768,7 +812,7 @@
       <label class="fl">Start from</label><select id="n-from" title="An empty level, or a copy of one of the game's stages to change"><option value="">An empty level</option></select>
       <label class="fl">Name</label><input id="n-name" value="my_level" required>
       <label class="fl">Title</label><input id="n-title" value="My Level">
-      <label class="fl">Width × height</label><div class="pair"><input id="n-w" type="number" value="160" min="120" max="512"><input id="n-h" type="number" value="96" min="68" max="512"></div>
+      <label class="fl">Width × height</label><div class="pair"><input id="n-w" type="number" value="160" min="120" max="512"><input id="n-h" type="number" value="96" min="68" max="512"><span id="n-size" class="muted small"></span></div>
     </div>
     <p id="n-note" class="muted small">Sizes are in 16 px cells; one screen is 16×12 cells. The game's camera shows 120×68 cells:
       a level is at least that big (a smaller one makes the picture jump), even if part of it stays empty.</p>
@@ -803,6 +847,9 @@
 </dialog>
 
 <script src="/static/shapes.js"></script>
+<script src="/static/msruntime.js"></script>
+<script src="/static/hostwords.js"></script>
+<script src="/static/luaedit.js"></script>
 <script src="/static/editor.js"></script>
 <script src="/static/bossareas.js"></script>
 </body>

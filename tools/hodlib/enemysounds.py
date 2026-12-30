@@ -21,7 +21,8 @@ Public:
   MAX_SOUNDS, MAX_SECONDS, MAX_BANK_BYTES, RATE, NAME_RE
   import_sound(src, assets_dir, stem)      -> (file name in assets_dir, seconds)
   read_wav(path)                           -> (little-endian PCM16 mono bytes, frames)
-  clean_sounds(label, sounds)              -> the checked list [{"name", "file"}] (raises SoundError)
+  clean_sounds(label, sounds)              -> the checked list [{"name", "file"}] (raises SoundError); a sound may say
+                                              "heard": "everywhere" (else it fades with the distance)
   clone_tag(clone_name), copy_tag(game_name), bank_name(tag, jp=False), cue_name(tag, i, jp=False)
   build_bank(tag, clips)                   -> {file name: bytes} (both languages)
   bank_bytes(clips)                        -> the size of one language's pair (for the limits and the estimate)
@@ -73,7 +74,7 @@ def clone_tag(clone_name):
 
 def copy_tag(game_name):
     """zombi.190 -> B_zombi_190 (a base-game copy's game name: customenemies.BASE_GAME_NAME_RE)."""
-    m = re.match(r"^([A-Za-z0-9_]{1,6})\.(\d{3})\Z", str(game_name))
+    m = re.match(r"^([A-Za-z0-9_]{1,6})\.([0-9]{3,9}|[0-9]{3,9}x[0-9]{1,9})\Z", str(game_name))
     _need(m, "bad game name %r" % str(game_name)[:20])
     return "B_%s_%s" % (m.group(1), m.group(2))
 
@@ -109,6 +110,9 @@ def clean_sounds(label, sounds, rom=False):
               "%s: bad sound name %r (1 to 24 letters, digits, spaces, _ or -)" % (label, str(name)[:30]))
         _need(name.lower() not in seen, "%s: two sounds are named %r" % (label, name))
         seen.add(name.lower())
+        heard = s.get("heard", "near")
+        _need(heard in ("near", "everywhere"), "%s: sound %r: heard is \"near\" or \"everywhere\"" % (label, name))
+        far = {"heard": heard} if heard == "everywhere" else {}   # (the default is left out: old lists stay as they are)
         if s.get("rom") is not None:
             _need(rom, "%s: sound %r comes from a ROM: only an enemy made from scratch with a ROM block has those"
                   % (label, name))
@@ -119,11 +123,16 @@ def clean_sounds(label, sounds, rom=False):
             except (TypeError, ValueError, RecursionError):
                 ok = False
             _need(ok and f is None, "%s: sound %r's ROM source is damaged" % (label, name))
-            out.append({"name": name, "rom": json.loads(json.dumps(r))})
+            out.append(dict({"name": name, "rom": json.loads(json.dumps(r))}, **far))
             continue
         _need(isinstance(f, str) and FILE_RE.match(f), "%s: sound %r has a bad file name" % (label, name))
-        out.append({"name": name, "file": f})
+        out.append(dict({"name": name, "file": f}, **far))
     return out
+
+
+def nears(sounds):
+    """[bool] a sound of a checked list: it fades with the distance (all but "heard": "everywhere")."""
+    return [s.get("heard") != "everywhere" for s in sounds]
 
 
 def names(sounds):
@@ -159,12 +168,13 @@ def import_sound(src, assets_dir, stem):
     _need(isinstance(stem, str) and FILE_RE.match(stem + ".wav"), "bad sound file name %r" % str(stem)[:40])
     _need(os.path.isfile(src), "the file %s is not there" % os.path.basename(str(src)))
     ff = _ffmpeg()
+    from . import ffmpegtools
     _need(ff, "importing sounds needs ffmpeg: get it from the Music page (it downloads it once)")
     os.makedirs(assets_dir, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="hodesnd_")
     try:
         part = os.path.join(tmp, "out.wav")
-        args = [ff, "-v", "error", "-y", "-protocol_whitelist", "file", "-i", src, "-vn", "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le",
+        args = [ff, "-v", "error", "-y", *ffmpegtools.input_args(src), "-vn", "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le",
                 "-t", "%g" % MAX_SECONDS, "-f", "wav", part]
         try:
             r = subprocess.run(args, capture_output=True, timeout=120,
@@ -208,12 +218,13 @@ def _big_endian(le):
 def bank_bytes(clips):
     """One language's .xwb + .xsb size for clips [(little-endian PCM16, frames)]."""
     xwb = cna.wavebank("X", [(_big_endian(d), n) for d, n in clips], RATE, CHANNELS)
-    return len(xwb) + len(cea.soundbank("X", ["X%d" % i for i in range(len(clips))]))
+    return len(xwb) + len(cea.soundbank("X", ["X%d" % i for i in range(len(clips))], near=True))
 
 
-def build_bank(tag, clips):
+def build_bank(tag, clips, near=True):
     """The enemy's voice bank in both languages -> {"VX_ENEMY_<tag>.xsb": bytes, ".xwb", "VXJ_ENEMY_<tag>.xsb",
-    ".xwb"}. clips: [(little-endian PCM16 mono 22050 Hz, frames)], in the Sounds list's order (cue i = sound i)."""
+    ".xwb"}. clips: [(little-endian PCM16 mono 22050 Hz, frames)], in the Sounds list's order (cue i = sound i).
+    near: the sound fades with the distance as the game's own do; one for all or one a sound (nears())."""
     _need(0 < len(clips) <= MAX_SOUNDS, "an enemy has 1 to %d sounds of its own" % MAX_SOUNDS)
     be = [(_big_endian(d), n) for d, n in clips]
     files = {}
@@ -221,8 +232,8 @@ def build_bank(tag, clips):
         b = bank_name(tag, jp)
         cues = [cue_name(tag, i, jp) for i in range(len(clips))]
         xwb = cna.wavebank(b, be, RATE, CHANNELS)
-        xsb = cea.soundbank(b, cues, CATEGORY, VOLUME)
-        cea.verify(xsb, xwb, cues, CATEGORY, VOLUME, CHANNELS)
+        xsb = cea.soundbank(b, cues, CATEGORY, VOLUME, near)
+        cea.verify(xsb, xwb, cues, CATEGORY, VOLUME, CHANNELS, near)
         files[b + ".xsb"], files[b + ".xwb"] = xsb, xwb
     _need(len(files[bank_name(tag) + ".xsb"]) + len(files[bank_name(tag) + ".xwb"]) <= MAX_BANK_BYTES,
           "its sounds are too long together (at most %d KB; about %d s)" % (MAX_BANK_BYTES // 1024,
@@ -235,4 +246,4 @@ def bank_from_assets(tag, sounds, assets_dir):
     clips = []
     for s in sounds:
         clips.append(read_wav(os.path.join(assets_dir, s["file"])))
-    return build_bank(tag, clips)
+    return build_bank(tag, clips, nears(sounds))

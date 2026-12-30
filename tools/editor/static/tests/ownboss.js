@@ -42,6 +42,28 @@
       /boss chest/.test($('f-boss-note').textContent), $('f-boss-note').textContent);
     $('f-boss').checked = false; fire($('f-boss'), 'change');
     ok('off: not written', !('boss' in PS.cur.own));
+    // what it shows when it dies has no control here: it stays through the page and its save, also as a boss, and follows its animation
+    const A = (name) => ({ name, keys: [[0, 5]], loop: name !== 'die' });
+    w.edit((x) => { x.own.anims = [A('idle'), A('walk'), A('die')]; x.own.death_anim = 2; });
+    O.anim = 1; w.eval('oaRender()'); $('oa-del').click();
+    ok('the death animation keeps its picture when one before it goes', PS.cur.own.death_anim === 1 && PS.cur.own.anims[1].name === 'die', PS.cur.own);
+    $('em-save').click();
+    ok('saved with it', await until(() => !PS.dirty), $('status').textContent);
+    const kept = (await api('/api/enemylib')).enemies.find((e) => e.id === made[0]);
+    ok('the library keeps it', kept && kept.own.death_anim === 1 && kept.own.anims[1].loop === false, kept && kept.own);
+    $('f-boss').checked = true; fire($('f-boss'), 'change');
+    ok('made a boss: the page says that it is not shown', PS.cur.own.boss === true && PS.cur.own.death_anim === 1 && /doesn't show its death animation/.test($('status').textContent), $('status').textContent);
+    $('em-save').click();
+    ok('a boss with one can be saved', await until(() => !PS.dirty), $('status').textContent);
+    $('f-boss').checked = false; fire($('f-boss'), 'change');
+    ok('no boss any more, after a save too: it is still there', !('boss' in PS.cur.own) && PS.cur.own.death_anim === 1, PS.cur.own);
+    for (const [at, b] of [[1, 'oa-up'], [0, 'oa-down']]) {
+      O.anim = at; w.eval('oaRender()'); $(b).click();
+      ok(`${b}: it can't become the first one`, PS.cur.own.death_anim === 1 && PS.cur.own.anims[1].name === 'die' && /Not moved/.test($('status').textContent), $('status').textContent);
+    }
+    ok('a new patrol never walks with it', [[2, 1], [2], [3, 1], [3], [1], [0]].map(([n, k]) => w.eval('obWalkOf')({ anims: Array(n).fill(A('x')), death_anim: k })).join() === '0,1,2,1,0,0');
+    O.anim = 1; w.eval('oaRender()'); $('oa-del').click();
+    ok('its animation deleted: gone', !('death_anim' in PS.cur.own) && PS.cur.own.anims.length === 1);
     $('f-boss').checked = true; fire($('f-boss'), 'change');
     $('em-save').click();
     ok('saved', await until(() => !PS.dirty), $('status').textContent);

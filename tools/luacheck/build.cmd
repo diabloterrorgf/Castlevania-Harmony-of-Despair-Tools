@@ -11,9 +11,10 @@ set LUA=%ROOT%tools\hodproxy\behaviour\lua
 set LLVM=%ROOT%toolchain\clang+llvm-20.1.8-x86_64-pc-windows-msvc\bin
 set D=%~1
 if "%D%"=="" set D=%ROOT%tools\bin\luacheck
+call "%~dp0..\ownbin.cmd" "%D%" || exit /b 1
 if not exist "%LLVM%\clang.exe" (echo luacheck build: no LLVM at "%LLVM%" & exit /b 1)
 call "%ROOT%tools\vsenv.cmd" >nul || exit /b 1
-set O=%TEMP%\hodluac_build
+set O=%TEMP%\hodluac_build_%RANDOM%%RANDOM%
 if exist "%O%" rmdir /s /q "%O%"
 mkdir "%O%" || exit /b 1
 if not exist "%D%" mkdir "%D%" || exit /b 1

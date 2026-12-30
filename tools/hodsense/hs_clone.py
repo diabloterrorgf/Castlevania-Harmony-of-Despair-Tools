@@ -127,9 +127,44 @@ def find(sn, st):
     return es[0] if es else None
 
 
-def dlc(sn, st):
+def dlc_api(sn, st, kept=None):
+    """dlc() on OpenHoD (hs_api.ApiSense, game API 24), any enemy: {tag, name, x, y, face, vx, stand_ok, parts, nparts} as
+    there (stand_ok: it has a DLC module; a part's `done`, no u104) + sprites: [{anim, flip, vis, playing}] (a base-game
+    enemy's) + words (its state words by name, or None). No raw offsets: `fields` and `side` are an ApiGap. `kept` (a
+    dict) holds the enemy between a series' samples, so each takes one drain point."""
+    from hs_api import ApiGap, handle_text
+    if st.get("fields") or st.get("side"):
+        raise ApiGap("read dlc with fields / side: raw offsets; an OpenHoD run takes words, sprites and parts by name")
+    sn.need(24, "read dlc")
+    kept = {} if kept is None else kept
+    row = an = None
+    if kept.get("h"):
+        row, an, kept["page"] = sn.enemy_shown(kept["h"], kept.get("page"))
+    if not row:
+        e = find(sn, st)
+        if not e or e["handle"] is None:
+            return None
+        kept.update(h=handle_text(e["handle"]), tag=e["tag"], page=None)
+        row, an, kept["page"] = sn.enemy_shown(kept["h"])
+        if not row:
+            return None
+    f = row.get("facing")
+    num = {k: float("nan") if row.get(k) is None else float(row[k]) for k in ("x", "y", "vx")}
+    parts = an.get("parts")
+    return {"tag": kept["tag"], "name": row.get("kind_name") or "?", "x": num["x"], "y": num["y"],
+            "face": 1 if f is not None and f > 0 else -1, "vx": num["vx"], "stand_ok": parts is not None,
+            "nparts": len(parts or []), "words": row.get("words"),
+            "parts": [{"anim": p.get("anim"), "flip": p.get("flip"), "vis": p.get("visible"), "done": p.get("done")}
+                      for p in (parts or [])[:int(st.get("parts", 3))]],
+            "sprites": [{"anim": p.get("anim"), "flip": p.get("flip"), "vis": p.get("visible"), "playing": p.get("playing")}
+                        for p in an.get("sprites") or []]}
+
+
+def dlc(sn, st, kept=None):
     """One sample of a clone's parts: {tag, name, x, y, face, stand_ok, d, side17608, side17612, nparts,
-    parts: [{anim, flip, vis, done, u104}]} (None when no such enemy)."""
+    parts: [{anim, flip, vis, done, u104}]} (None when no such enemy). OpenHoD: dlc_api."""
+    if hasattr(sn, "api"):
+        return dlc_api(sn, st, kept)
     e = find(sn, st)
     if not e:
         return None
@@ -172,12 +207,12 @@ def dlc(sn, st):
 def dlc_series(sn, st):
     """`read dlc` with `seconds`: samples every `every_ms` (default 16): a list of (t, sample) pairs reduced to what a
     kit judges: {samples, turns: [t of each part-0 flip change], flips: sorted set of part-0 flips, u104_min,
-    side_values, first, last}."""
+    side_values, first, last}."""   # (OpenHoD: each row of `series` also has sprites: [anim of each sprite], words)
     secs, every = float(st.get("seconds", 0)), st.get("every_ms", 16) / 1000.0
     t0 = time.time()
-    rows = []
+    rows, kept = [], {}
     while True:
-        s = dlc(sn, st)
+        s = dlc(sn, st, kept)
         if s:
             rows.append((time.time() - t0, s))
         if time.time() - t0 >= secs:
@@ -189,11 +224,13 @@ def dlc_series(sn, st):
         p = s["parts"][0] if s["parts"] else None
         if p:
             flips.add(p["flip"])
-            if p["u104"] is not None:
+            if p.get("u104") is not None:
                 u104s.append(p["u104"])
             if last is not None and p["flip"] != last:
                 turns.append(round(t, 3))
             last = p["flip"]
+        if hasattr(sn, "api"):   # (no side floats there)
+            continue
         sides.add(s.get("side17612") if st.get("side") == 17612 else s.get("side17608"))
     return {"samples": len(rows), "t0": t0, "turns": turns, "flips": sorted(flips),   # (t0: the system clock at t 0,
             "u104_min": min(u104s) if u104s else None,                             # hs_clips' video times)
@@ -205,7 +242,8 @@ def dlc_series(sn, st):
                              "flips": [p["flip"] for p in s["parts"]],
                              "anims": [p["anim"] for p in s["parts"]]},   # (each part's animation: clip triggers)
                             # (the step's `fields`, each sample's: e.g. room bytes and speed over a read)
-                            **({"mem": s["mem"]} if "mem" in s else {}))
+                            **({"mem": s["mem"]} if "mem" in s else {}),
+                            **({"sprites": [p["anim"] for p in s["sprites"]], "words": s["words"]} if "sprites" in s else {}))
                        for t, s in rows[:: max(1, len(rows) // 400)]]}
 
 
@@ -299,6 +337,76 @@ def shots(sn, st):
             "tracks": [n for n in (track_numbers(v) for v in paths.values()) if n]}
 
 
+def shots_api(sn, st):
+    """shots() on OpenHoD (hs_api.ApiSense, game API 31's stage.objects): the same keys, from the shot wrappers (type
+    word 0x30000) the clone owns, polled every `every_ms` ms (each poll is one pipe round trip, so polls are slower
+    than the memory route's: `polls` / `seconds` says how fast). The owner's place is its enemy x, y (entity +0x58 /
+    +0x5C, as the memory route reads)."""
+    secs, every = float(st.get("seconds", 5)), st.get("every_ms", 4) / 1000.0
+    sn.need(31, "read shots")
+    e = find(sn, st)
+    if not e:
+        return None
+    owner = e["handle"]
+    seen, births, new_per_poll, polls, offsets = set(), [], [], 0, []
+    paths, vts, lives, mods, kinds = {}, {}, {}, {}, []
+    unplaced, mod_of, by_mod = set(), {}, {}
+    t0 = time.time()
+    while True:
+        now = time.time() - t0
+        cur, n_new, ox = set(), 0, None
+        for o in sn.objects(0x30000):
+            if o.get("owner") != owner or o.get("h") is None:
+                continue
+            key = o["h"]
+            cur.add(key)
+            if key not in seen and polls:   # (the first poll only notes the shots already flying)
+                births.append(now)
+                lives[key] = [round(now, 3), None]
+                vt = "%08X" % (o.get("vtable") or 0)
+                vts[vt] = vts.get(vt, 0) + 1
+                mvt = "%08X" % (o.get("module_vtable") or 0)
+                mods[mvt] = mods.get(mvt, 0) + 1
+                mod_of[key] = mvt
+                if len(kinds) < 64:
+                    kinds.append((round(now, 3), mvt))
+                n_new += 1
+                if len(paths) < 40:
+                    paths[key] = []
+                    unplaced.add(key)
+            if key in paths:
+                x, y = o.get("x"), o.get("y")
+                if x is not None and y is not None and x == x and y == y and (x or y):
+                    paths[key].append((now, x, y))
+                    if key in unplaced:   # (where it appeared, from the owner's feet then; y up is negative)
+                        unplaced.discard(key)
+                        if ox is None:
+                            ow = next((w for w in sn.entities() if w["handle"] == owner), None)
+                            ox = (ow["x"], ow["y"]) if ow else (math.nan, math.nan)
+                        if ox[0] == ox[0] and ox[1] == ox[1]:
+                            offsets.append((round(x - ox[0], 1), round(y - ox[1], 1)))
+                            by_mod.setdefault(mod_of.get(key, "00000000"), []).append(offsets[-1])
+        for key in seen - cur:
+            if key in lives and lives[key][1] is None:
+                lives[key][1] = round(now, 3)
+        seen = cur
+        new_per_poll.append(n_new)
+        polls += 1
+        if now >= secs:
+            break
+        time.sleep(every)
+    win = 0
+    for i, t in enumerate(births):
+        win = max(win, sum(1 for u in births[i:] if u - t < 0.97))
+    return {"owner": e["tag"], "t0": t0, "total": len(births), "max_new_per_poll": max(new_per_poll or [0]), "max_per_60": win,
+            "polls": polls, "seconds": round(time.time() - t0, 2), "offsets": offsets,
+            "births": [round(t, 3) for t in births[:64]], "vtables": vts, "lives": list(lives.values())[:40],
+            "modules": mods, "offsets_by_module": by_mod, "kinds": kinds,
+            "tracks": [n for n in (track_numbers(v) for v in paths.values()) if n]}
+
+
 def read(sn, st):
+    if st["read"] == "shots" and hasattr(sn, "api"):   # (OpenHoD: stage.objects, never memory)
+        return shots_api(sn, st)
     return dlc_series(sn, st) if st["read"] == "dlc" and st.get("seconds") else dlc(sn, st) if st["read"] == "dlc" \
         else shots(sn, st)

@@ -9,12 +9,13 @@ IMP("get_num") double hod_get_num(int p, const char* name, int len);
 IMP("hurtbox") int hod_hurtbox(int p, int mode, double l, double t, double r, double b, double cl, double ct, double cr,
                                double cb);
 IMP("withdraw") int hod_withdraw(int h);
-static int g_n, g_grow;
+static int g_n, g_grow, g_old;
 static void on_update(int p, double dt) {
   (void)dt;
   if (hod_get_num(p, "index", 5) != 0) return;
   g_n++;
   if (g_n == 1) {
+    g_old = p;
     double nan = __builtin_nan("");
     int a = hod_hurtbox(p, 0, -12, -60, 12, -1, -4, -16, 4, -1);
     g_grow = hod_hurtbox(p, 1, -3, 0, 3, 0, nan, nan, nan, nan);
@@ -27,7 +28,11 @@ static void on_update(int p, double dt) {
     m[10] = (char)('0' + hod_withdraw(g_grow));
     m[12] = (char)('0' + hod_withdraw(g_grow));
     hod_log(1, m, 13);
-  } else if (g_n == 3) {
+  } else if (g_n == 3) {   // (another stage: the player of the last one)
+    char m[16] = "gone: x";
+    m[6] = (char)('0' + (hod_hurtbox(g_old, 0, -12, -60, 12, -1, -4, -16, 4, -1) != 0));
+    hod_log(1, m, 7);
+  } else if (g_n == 4) {
     hod_hurtbox(p, 0, 12, -60, -12, -1, 0, 0, 0, 0);
   }
 }

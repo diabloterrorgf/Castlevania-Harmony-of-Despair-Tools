@@ -1,14 +1,15 @@
 -- HoD Tools move library: the runner (tools/charhost/moves/runner.lua; plan CHARACTER_PARTS_LATER_STEPS.md §3).
 -- The character builder (charbuild.py through movelib.py) writes one script from this file: the chosen moves'
--- move.lua bodies go where the MOVES line is, and the data file "moves" holds the settings:
---   {"character": local name, "idle": n, "fall": n,
+-- move.lua bodies go where the MOVES line is, the character's local name in CHAR (written out, so that a check can read
+-- whom the handlers are for: hodlib/apiboth.py), and the data file "moves" holds the settings:
+--   {"idle": n, "fall": n,
 --    "moves": [{"id", "params": {...}, "trigger": name, "motions": {move's name: motion name in the motions data}}]}
 -- The runner declares each move's script states in order (so every machine maps them to the same slots), runs one
 -- input dispatcher for all triggers (one move per read, the trigger's buttons consumed so the native code never sees
 -- that press), and chains the moves' hurt answers and spawn / after_update hooks. Host characters only.
 local CFG = hod.data("moves")
 assert(CFG ~= nil and CFG.moves ~= nil, "moves: the data file \"moves\" is missing")
-local CHAR = CFG.character
+local CHAR = "@@CHARACTER@@"
 local BY = {filter = {character = CHAR}}
 local IDLE, FALL = CFG.idle or 1, CFG.fall or 15
 

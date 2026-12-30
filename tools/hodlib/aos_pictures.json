@@ -1,0 +1,3375 @@
+{
+ "bat": {
+  "sources": {
+   "body": {
+    "sprite": "0x24B2C4",
+    "gfx": "0x1F422C",
+    "palettes": "0x20BD4C"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24B2A0",
+    true
+   ],
+   [
+    "body",
+    "0x24B2A8",
+    true
+   ],
+   [
+    "body",
+    "0x24B2B4",
+    true
+   ]
+  ]
+ },
+ "zombie": {
+  "sources": {
+   "body": {
+    "sprite": "0x2178B8",
+    "gfx": "0x1CBF8C",
+    "palettes": "0x20A62C"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x217850",
+    false
+   ],
+   [
+    "body",
+    "0x21786C",
+    true
+   ],
+   [
+    "body",
+    "0x21789C",
+    false
+   ],
+   [
+    "body",
+    "0x2178A4",
+    true
+   ]
+  ]
+ },
+ "skeleton": {
+  "sources": {
+   "body": {
+    "sprite": "0x24C910",
+    "gfx": "0x1F424C",
+    "palettes": "0x20BE3C"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24C814",
+    true
+   ],
+   [
+    "body",
+    "0x24C824",
+    true
+   ],
+   [
+    "body",
+    "0x24C860",
+    false
+   ],
+   [
+    "body",
+    "0x24C874",
+    false
+   ],
+   [
+    "body",
+    "0x24C898",
+    false
+   ]
+  ]
+ },
+ "merman": {
+  "sources": {
+   "body": {
+    "sprite": "0x2133F4",
+    "gfx": "0x1CBF44",
+    "palettes": "0x20A488"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x213370",
+    true
+   ],
+   [
+    "body",
+    "0x213394",
+    true
+   ],
+   [
+    "body",
+    "0x2133A8",
+    false
+   ],
+   [
+    "body",
+    "0x2133E0",
+    true
+   ]
+  ]
+ },
+ "axe_armor": {
+  "sources": {
+   "body": {
+    "sprite": "0x23C290",
+    "gfx": "0x1E41AC",
+    "palettes": "0x20B7F4"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x23C18C",
+    true
+   ],
+   [
+    "body",
+    "0x23C1D8",
+    false
+   ],
+   [
+    "body",
+    "0x23C218",
+    false
+   ],
+   [
+    "body",
+    "0x23C260",
+    false
+   ],
+   [
+    "body",
+    "0x23C258",
+    false
+   ]
+  ]
+ },
+ "skull_archer": {
+  "sources": {
+   "body": {
+    "sprite": "0x23A52C",
+    "gfx": "0x1E419C",
+    "palettes": "0x20B78C"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x23A418",
+    true
+   ],
+   [
+    "body",
+    "0x23A42C",
+    true
+   ],
+   [
+    "body",
+    "0x23A440",
+    false
+   ],
+   [
+    "body",
+    "0x23A478",
+    false
+   ],
+   [
+    "body",
+    "0x23A4B0",
+    false
+   ]
+  ]
+ },
+ "peeping_eye": {
+  "sources": {
+   "body": {
+    "sprite": "0x21D7B4",
+    "gfx": "0x1CBFEC",
+    "palettes": "0x20A86C"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x21D744",
+    true
+   ]
+  ]
+ },
+ "killer_fish": {
+  "sources": {
+   "body": {
+    "sprite": "0x212FB4",
+    "gfx": "0x1CBF3C",
+    "palettes": "0x20A464"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x212F8C",
+    true
+   ]
+  ]
+ },
+ "bone_pillar": {
+  "sources": {
+   "body": {
+    "sprite": "0x242F8C",
+    "gfx": "0x1E41D4",
+    "palettes": "0x20B8E8"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x242EE4",
+    true
+   ],
+   [
+    "body",
+    "0x242EEC",
+    false
+   ],
+   [
+    "body",
+    "0x242F2C",
+    false
+   ],
+   [
+    "body",
+    "0x242F40",
+    false
+   ],
+   [
+    "body",
+    "0x242F58",
+    false
+   ],
+   [
+    "body",
+    "0x242F7C",
+    true
+   ]
+  ]
+ },
+ "blue_crow": {
+  "sources": {
+   "body": {
+    "sprite": "0x24EC04",
+    "gfx": "0x1F4274",
+    "palettes": "0x20BF10"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24EB94",
+    true
+   ],
+   [
+    "body",
+    "0x24EBD8",
+    true
+   ],
+   [
+    "body",
+    "0x24EBE8",
+    false
+   ]
+  ]
+ },
+ "buer": {
+  "sources": {
+   "body": {
+    "sprite": "0x24FDB0",
+    "gfx": "0x1F428C",
+    "palettes": "0x20BF9C"
+   }
+  },
+  "palette": 0,
+  "anims": []
+ },
+ "white_dragon": {
+  "sources": {
+   "body": {
+    "sprite": "0x21631C",
+    "gfx": "0x1CBF74",
+    "palettes": "0x20A580"
+   }
+  },
+  "palette": 0,
+  "anims": []
+ },
+ "zombie_soldier": {
+  "sources": {
+   "body": {
+    "sprite": "0x2215C4",
+    "gfx": "0x1CC024",
+    "palettes": "0x20AA48"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x221538",
+    true
+   ],
+   [
+    "body",
+    "0x22155C",
+    false
+   ],
+   [
+    "body",
+    "0x221578",
+    false
+   ],
+   [
+    "body",
+    "0x2215B0",
+    false
+   ]
+  ]
+ },
+ "skeleton_knight": {
+  "sources": {
+   "body": {
+    "sprite": "0x21FA5C",
+    "gfx": "0x1CC00C",
+    "palettes": "0x20A95C"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x21F9D0",
+    true
+   ],
+   [
+    "body",
+    "0x21F9E0",
+    true
+   ],
+   [
+    "body",
+    "0x21F9F4",
+    false
+   ],
+   [
+    "body",
+    "0x21FA08",
+    false
+   ],
+   [
+    "body",
+    "0x21FA1C",
+    false
+   ]
+  ]
+ },
+ "ghost": {
+  "sources": {
+   "body": {
+    "sprite": "0x21EE0C",
+    "gfx": "0x1CBFFC",
+    "palettes": "0x20A8D4"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x21EDE4",
+    false
+   ],
+   [
+    "body",
+    "0x21EE00",
+    true
+   ]
+  ]
+ },
+ "siren": {
+  "sources": {
+   "body": {
+    "sprite": "0x216060",
+    "gfx": "0x1CBF6C",
+    "palettes": "0x20A53C"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x216014",
+    true
+   ],
+   [
+    "body",
+    "0x21602C",
+    true
+   ],
+   [
+    "body",
+    "0x216058",
+    true
+   ]
+  ]
+ },
+ "tiny_devil": {
+  "sources": {
+   "body": {
+    "sprite": "0x24CF0C",
+    "gfx": "0x1F4254",
+    "palettes": "0x20BE60"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x24CEA8",
+    true
+   ],
+   [
+    "body",
+    "0x24CEB8",
+    true
+   ],
+   [
+    "body",
+    "0x24CED4",
+    false
+   ],
+   [
+    "body",
+    "0x24CEE4",
+    false
+   ],
+   [
+    "body",
+    "0x24CF04",
+    false
+   ]
+  ]
+ },
+ "durga": {
+  "sources": {
+   "body": {
+    "sprite": "0x22184C",
+    "gfx": "0x1CC02C",
+    "palettes": "0x20AA6C"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x2217C0",
+    true
+   ],
+   [
+    "body",
+    "0x2217EC",
+    false
+   ],
+   [
+    "body",
+    "0x22183C",
+    false
+   ]
+  ]
+ },
+ "rock_armor": {
+  "sources": {
+   "body": {
+    "sprite": "0x23FFD8",
+    "gfx": "0x1E41BC",
+    "palettes": "0x20B83C"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x23FECC",
+    true
+   ],
+   [
+    "body",
+    "0x23FEF8",
+    false
+   ],
+   [
+    "body",
+    "0x23FF80",
+    false
+   ],
+   [
+    "body",
+    "0x23FFB0",
+    true
+   ]
+  ]
+ },
+ "giant_ghost": {
+  "sources": {
+   "body": {
+    "sprite": "0x219140",
+    "gfx": "0x1CBFA4",
+    "palettes": "0x20A698"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x2190D4",
+    true
+   ],
+   [
+    "body",
+    "0x2190F0",
+    true
+   ],
+   [
+    "body",
+    "0x2190FC",
+    false
+   ],
+   [
+    "body",
+    "0x219104",
+    true
+   ],
+   [
+    "body",
+    "0x219110",
+    false
+   ]
+  ]
+ },
+ "winged_skeleton": {
+  "sources": {
+   "body": {
+    "sprite": "0x215CBC",
+    "gfx": "0x1CBF64",
+    "palettes": "0x20A518"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x215C00",
+    false
+   ],
+   [
+    "body",
+    "0x215C10",
+    true
+   ],
+   [
+    "body",
+    "0x215C20",
+    true
+   ],
+   [
+    "body",
+    "0x215C30",
+    false
+   ],
+   [
+    "body",
+    "0x215C40",
+    true
+   ],
+   [
+    "body",
+    "0x215C50",
+    false
+   ],
+   [
+    "body",
+    "0x215C84",
+    false
+   ],
+   [
+    "body",
+    "0x215CB4",
+    true
+   ]
+  ]
+ },
+ "minotaur": {
+  "sources": {
+   "body": {
+    "sprite": "0x23AE10",
+    "gfx": "0x1E41A4",
+    "palettes": "0x20B7B0"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x23AD64",
+    true
+   ],
+   [
+    "body",
+    "0x23AD78",
+    false
+   ],
+   [
+    "body",
+    "0x23AD94",
+    true
+   ],
+   [
+    "body",
+    "0x23ADB8",
+    false
+   ],
+   [
+    "body",
+    "0x23ADEC",
+    false
+   ]
+  ]
+ },
+ "student_witch": {
+  "sources": {
+   "body": {
+    "sprite": "0x241790",
+    "gfx": "0x1E41C4",
+    "palettes": "0x20B880"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x241670",
+    true
+   ],
+   [
+    "body",
+    "0x241684",
+    true
+   ],
+   [
+    "body",
+    "0x241690",
+    false
+   ],
+   [
+    "body",
+    "0x2416CC",
+    false
+   ],
+   [
+    "body",
+    "0x241744",
+    true
+   ]
+  ]
+ },
+ "arachne": {
+  "sources": {
+   "body": {
+    "sprite": "0x217464",
+    "gfx": "0x1CBF84",
+    "palettes": "0x20A608"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x2173C0",
+    true
+   ],
+   [
+    "body",
+    "0x2173D4",
+    false
+   ],
+   [
+    "body",
+    "0x2173E0",
+    false
+   ],
+   [
+    "body",
+    "0x2173F4",
+    false
+   ]
+  ]
+ },
+ "fleaman": {
+  "sources": {
+   "body": {
+    "sprite": "0x24B92C",
+    "gfx": "0x1F423C",
+    "palettes": "0x20BD94"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24B8E8",
+    true
+   ],
+   [
+    "body",
+    "0x24B910",
+    true
+   ],
+   [
+    "body",
+    "0x24B918",
+    true
+   ]
+  ]
+ },
+ "evil_butcher": {
+  "sources": {
+   "body": {
+    "sprite": "0x256720",
+    "gfx": "0x2052D0",
+    "palettes": "0x20C27C"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x2566F0",
+    true
+   ],
+   [
+    "body",
+    "0x256704",
+    false
+   ]
+  ]
+ },
+ "quezlcoatl": {
+  "sources": {
+   "body": {
+    "sprite": "0x21631C",
+    "gfx": "0x1CBF74",
+    "palettes": "0x20A580"
+   }
+  },
+  "palette": 1,
+  "anims": []
+ },
+ "ectoplasm": {
+  "sources": {
+   "body": {
+    "sprite": "0x22388C",
+    "gfx": "0x1CC054",
+    "palettes": "0x20ABE0"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x223820",
+    true
+   ],
+   [
+    "body",
+    "0x223854",
+    true
+   ]
+  ]
+ },
+ "catoblepas": {
+  "sources": {
+   "body": {
+    "sprite": "0x21ECE8",
+    "gfx": "0x1CBFF4",
+    "palettes": "0x20A890"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x21EC7C",
+    true
+   ],
+   [
+    "body",
+    "0x21ECB0",
+    false
+   ]
+  ]
+ },
+ "ghost_dancer": {
+  "sources": {
+   "body": {
+    "sprite": "0x24BC84",
+    "gfx": "0x1F4244",
+    "palettes": "0x20BDD8"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x24BC28",
+    true
+   ],
+   [
+    "body",
+    "0x24BC4C",
+    true
+   ],
+   [
+    "body",
+    "0x24BC70",
+    false
+   ]
+  ]
+ },
+ "waiter_skeleton": {
+  "sources": {
+   "body": {
+    "sprite": "0x2393E0",
+    "gfx": "0x1E4194",
+    "palettes": "0x20BE3C"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x2392D4",
+    true
+   ],
+   [
+    "body",
+    "0x2392E4",
+    true
+   ],
+   [
+    "body",
+    "0x239308",
+    true
+   ],
+   [
+    "body",
+    "0x23931C",
+    true
+   ],
+   [
+    "body",
+    "0x239330",
+    false
+   ],
+   [
+    "body",
+    "0x239368",
+    false
+   ],
+   [
+    "body",
+    "0x239388",
+    true
+   ]
+  ]
+ },
+ "killer_doll": {
+  "sources": {
+   "body": {
+    "sprite": "0x24DB0C",
+    "gfx": "0x1F426C",
+    "palettes": "0x20BEEC"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24DAA0",
+    true
+   ],
+   [
+    "body",
+    "0x24DAA8",
+    false
+   ],
+   [
+    "body",
+    "0x24DABC",
+    false
+   ],
+   [
+    "body",
+    "0x24DAC4",
+    false
+   ],
+   [
+    "body",
+    "0x24DAD4",
+    true
+   ]
+  ]
+ },
+ "zombie_officer": {
+  "sources": {
+   "body": {
+    "sprite": "0x220F84",
+    "gfx": "0x1CC01C",
+    "palettes": "0x20AA24"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x220F28",
+    true
+   ],
+   [
+    "body",
+    "0x220F4C",
+    false
+   ],
+   [
+    "body",
+    "0x220F78",
+    false
+   ]
+  ]
+ },
+ "tsuchinoko": {
+  "sources": {
+   "body": {
+    "sprite": "0x22952C",
+    "gfx": "0x1CC0B4",
+    "palettes": "0x20AFDC"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x2294E0",
+    false
+   ]
+  ]
+ },
+ "persephone": {
+  "sources": {
+   "body": {
+    "sprite": "0x217D48",
+    "gfx": "0x1CBF94",
+    "palettes": "0x20A650"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x217CCC",
+    true
+   ],
+   [
+    "body",
+    "0x217CD4",
+    false
+   ],
+   [
+    "body",
+    "0x217CE4",
+    true
+   ],
+   [
+    "body",
+    "0x217CF8",
+    false
+   ],
+   [
+    "body",
+    "0x217D04",
+    false
+   ],
+   [
+    "body",
+    "0x217D24",
+    true
+   ],
+   [
+    "body",
+    "0x217D3C",
+    false
+   ]
+  ]
+ },
+ "lilith": {
+  "sources": {
+   "body": {
+    "sprite": "0x222EFC",
+    "gfx": "0x1CC03C",
+    "palettes": "0x20AAF4"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x222DEC",
+    true
+   ],
+   [
+    "body",
+    "0x222E28",
+    true
+   ],
+   [
+    "body",
+    "0x222E54",
+    false
+   ],
+   [
+    "body",
+    "0x222E7C",
+    false
+   ],
+   [
+    "body",
+    "0x222EE4",
+    false
+   ]
+  ]
+ },
+ "nemesis": {
+  "sources": {
+   "body": {
+    "sprite": "0x24D2D8",
+    "gfx": "0x1F4264",
+    "palettes": "0x20BEC8"
+   }
+  },
+  "palette": 0,
+  "anims": []
+ },
+ "kyoma_demon": {
+  "sources": {
+   "body": {
+    "sprite": "0x226EAC",
+    "gfx": "0x1CC0A4",
+    "palettes": "0x20AF74"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x226E58",
+    true
+   ],
+   [
+    "body",
+    "0x226E64",
+    true
+   ]
+  ]
+ },
+ "chronomage": {
+  "sources": {
+   "body": {
+    "sprite": "0x245CA8",
+    "gfx": "0x1EC1EC",
+    "palettes": "0x20BBB0"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x245BDC",
+    true
+   ],
+   [
+    "body",
+    "0x245C00",
+    false
+   ],
+   [
+    "body",
+    "0x245C58",
+    false
+   ]
+  ]
+ },
+ "valkyrie": {
+  "sources": {
+   "body": {
+    "sprite": "0x21285C",
+    "gfx": "0x1CBF2C",
+    "palettes": "0x20A3FC"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x2127F8",
+    true
+   ],
+   [
+    "body",
+    "0x21281C",
+    false
+   ],
+   [
+    "body",
+    "0x212848",
+    false
+   ]
+  ]
+ },
+ "witch": {
+  "sources": {
+   "body": {
+    "sprite": "0x241790",
+    "gfx": "0x1E41C4",
+    "palettes": "0x20B880"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x2415E4",
+    true
+   ],
+   [
+    "body",
+    "0x241600",
+    false
+   ],
+   [
+    "body",
+    "0x24161C",
+    false
+   ],
+   [
+    "body",
+    "0x241624",
+    true
+   ],
+   [
+    "body",
+    "0x241764",
+    true
+   ],
+   [
+    "body",
+    "0x241650",
+    true
+   ],
+   [
+    "body",
+    "0x241630",
+    true
+   ]
+  ]
+ },
+ "curly": {
+  "sources": {
+   "body": {
+    "sprite": "0x22184C",
+    "gfx": "0x1CC02C",
+    "palettes": "0x20AA6C"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x2217C0",
+    true
+   ],
+   [
+    "body",
+    "0x2217EC",
+    false
+   ],
+   [
+    "body",
+    "0x22183C",
+    false
+   ]
+  ]
+ },
+ "altair": {
+  "sources": {
+   "body": {
+    "sprite": "0x24B660",
+    "gfx": "0x1F4234",
+    "palettes": "0x20BD70"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24B638",
+    true
+   ],
+   [
+    "body",
+    "0x24B658",
+    true
+   ]
+  ]
+ },
+ "red_crow": {
+  "sources": {
+   "body": {
+    "sprite": "0x24EC04",
+    "gfx": "0x1F4274",
+    "palettes": "0x20BF10"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x24EB94",
+    true
+   ],
+   [
+    "body",
+    "0x24EBC4",
+    true
+   ],
+   [
+    "body",
+    "0x24EBD8",
+    true
+   ],
+   [
+    "body",
+    "0x24EBE8",
+    false
+   ],
+   [
+    "body",
+    "0x24EBF8",
+    false
+   ]
+  ]
+ },
+ "cockatrice": {
+  "sources": {
+   "body": {
+    "sprite": "0x242994",
+    "gfx": "0x1E41CC",
+    "palettes": "0x20B8A4"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x242900",
+    true
+   ],
+   [
+    "body",
+    "0x242944",
+    false
+   ],
+   [
+    "body",
+    "0x242988",
+    true
+   ]
+  ]
+ },
+ "dead_warrior": {
+  "sources": {
+   "body": {
+    "sprite": "0x246F00",
+    "gfx": "0x1EC1F4",
+    "palettes": "0x20BBD4"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x246D90",
+    true
+   ],
+   [
+    "body",
+    "0x246DA4",
+    true
+   ],
+   [
+    "body",
+    "0x246DD8",
+    false
+   ],
+   [
+    "body",
+    "0x246DE4",
+    false
+   ]
+  ]
+ },
+ "devil": {
+  "sources": {
+   "body": {
+    "sprite": "0x220A38",
+    "gfx": "0x1CC014",
+    "palettes": "0x20A9A0"
+   }
+  },
+  "palette": 2,
+  "anims": [
+   [
+    "body",
+    "0x2209FC",
+    true
+   ],
+   [
+    "body",
+    "0x220A04",
+    true
+   ]
+  ]
+ },
+ "imp": {
+  "sources": {
+   "body": {
+    "sprite": "0x24CF0C",
+    "gfx": "0x1F4254",
+    "palettes": "0x20BE60"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24CE7C",
+    true
+   ]
+  ]
+ },
+ "werewolf": {
+  "sources": {
+   "body": {
+    "sprite": "0x212C64",
+    "gfx": "0x1CBF34",
+    "palettes": "0x20A440"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x212C08",
+    true
+   ],
+   [
+    "body",
+    "0x212C14",
+    true
+   ],
+   [
+    "body",
+    "0x212C2C",
+    false
+   ],
+   [
+    "body",
+    "0x212C44",
+    false
+   ],
+   [
+    "body",
+    "0x212C5C",
+    false
+   ]
+  ]
+ },
+ "gorgon": {
+  "sources": {
+   "body": {
+    "sprite": "0x21ECE8",
+    "gfx": "0x1CBFF4",
+    "palettes": "0x20A890"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x21EC7C",
+    true
+   ],
+   [
+    "body",
+    "0x21ECB0",
+    false
+   ]
+  ]
+ },
+ "disc_armor": {
+  "sources": {
+   "body": {
+    "sprite": "0x23D78C",
+    "gfx": "0x1E41B4",
+    "palettes": "0x20B818"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x23D644",
+    true
+   ],
+   [
+    "body",
+    "0x23D6A4",
+    false
+   ],
+   [
+    "body",
+    "0x23D6E4",
+    false
+   ],
+   [
+    "body",
+    "0x23D75C",
+    false
+   ],
+   [
+    "body",
+    "0x23D74C",
+    false
+   ]
+  ]
+ },
+ "manticore": {
+  "sources": {
+   "body": {
+    "sprite": "0x2145BC",
+    "gfx": "0x1CBF54",
+    "palettes": "0x20A4D0"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x214498",
+    true
+   ],
+   [
+    "body",
+    "0x2144F0",
+    false
+   ],
+   [
+    "body",
+    "0x214500",
+    false
+   ],
+   [
+    "body",
+    "0x21450C",
+    false
+   ],
+   [
+    "body",
+    "0x21459C",
+    false
+   ],
+   [
+    "body",
+    "0x2145A8",
+    false
+   ],
+   [
+    "body",
+    "0x526D2C",
+    true
+   ],
+   [
+    "body",
+    "0x214590",
+    false
+   ]
+  ]
+ },
+ "gremlin": {
+  "sources": {
+   "body": {
+    "sprite": "0x21C688",
+    "gfx": "0x1CBFDC",
+    "palettes": "0x20A804"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x21C640",
+    true
+   ],
+   [
+    "body",
+    "0x21C660",
+    false
+   ],
+   [
+    "body",
+    "0x21C668",
+    false
+   ],
+   [
+    "body",
+    "0x21C674",
+    false
+   ]
+  ]
+ },
+ "harpy": {
+  "sources": {
+   "body": {
+    "sprite": "0x216060",
+    "gfx": "0x1CBF6C",
+    "palettes": "0x20A53C"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x216014",
+    true
+   ],
+   [
+    "body",
+    "0x21602C",
+    true
+   ],
+   [
+    "body",
+    "0x216058",
+    true
+   ]
+  ]
+ },
+ "medusa_head": {
+  "sources": {
+   "body": {
+    "sprite": "0x221978",
+    "gfx": "0x1CC034",
+    "palettes": "0x20AAB0"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x221948",
+    true
+   ],
+   [
+    "body",
+    "0x221954",
+    true
+   ],
+   [
+    "body",
+    "0x221964",
+    true
+   ],
+   [
+    "body",
+    "0x221970",
+    false
+   ]
+  ]
+ },
+ "bomber_armor": {
+  "sources": {
+   "body": {
+    "sprite": "0x23EC00",
+    "gfx": "0x1E41BC",
+    "palettes": "0x20B83C"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x23EAF0",
+    true
+   ],
+   [
+    "body",
+    "0x23EB1C",
+    false
+   ],
+   [
+    "body",
+    "0x23EBA8",
+    false
+   ],
+   [
+    "body",
+    "0x23EBD8",
+    true
+   ]
+  ]
+ },
+ "lightning_doll": {
+  "sources": {
+   "body": {
+    "sprite": "0x24E7F4",
+    "gfx": "0x1F426C",
+    "palettes": "0x20BEEC"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24E764",
+    true
+   ],
+   [
+    "body",
+    "0x24E76C",
+    false
+   ],
+   [
+    "body",
+    "0x24E798",
+    true
+   ],
+   [
+    "body",
+    "0x24E7C0",
+    false
+   ],
+   [
+    "body",
+    "0x24E7D0",
+    true
+   ]
+  ]
+ },
+ "une": {
+  "sources": {
+   "body": {
+    "sprite": "0x214C38",
+    "gfx": "0x1CBF5C",
+    "palettes": "0x20A4F4"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x214BDC",
+    true
+   ],
+   [
+    "body",
+    "0x214BE4",
+    false
+   ],
+   [
+    "body",
+    "0x214BF0",
+    false
+   ],
+   [
+    "body",
+    "0x214C08",
+    true
+   ]
+  ]
+ },
+ "giant_worm": {
+  "sources": {
+   "body": {
+    "sprite": "0x237C44",
+    "gfx": "0x1E4184",
+    "palettes": "0x20B724"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x237C38",
+    true
+   ]
+  ]
+ },
+ "needles": {
+  "sources": {
+   "body": {
+    "sprite": "0x24FB10",
+    "gfx": "0x1F4284",
+    "palettes": "0x20BF78"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24FAEC",
+    true
+   ]
+  ]
+ },
+ "man_eater": {
+  "sources": {
+   "body": {
+    "sprite": "0x24B178",
+    "gfx": "0x1F4224",
+    "palettes": "0x20BD28"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24B124",
+    true
+   ],
+   [
+    "body",
+    "0x24B148",
+    true
+   ]
+  ]
+ },
+ "fish_head": {
+  "sources": {
+   "body": {
+    "sprite": "0x243830",
+    "gfx": "0x1E41D4",
+    "palettes": "0x20B8E8"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x243748",
+    true
+   ],
+   [
+    "body",
+    "0x243754",
+    false
+   ],
+   [
+    "body",
+    "0x2437AC",
+    false
+   ],
+   [
+    "body",
+    "0x2437D0",
+    false
+   ],
+   [
+    "body",
+    "0x2437E8",
+    false
+   ],
+   [
+    "body",
+    "0x24380C",
+    true
+   ]
+  ]
+ },
+ "nightmare": {
+  "sources": {
+   "body": {
+    "sprite": "0x247488",
+    "gfx": "0x1EC1FC",
+    "palettes": "0x20BBF8"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x247440",
+    true
+   ],
+   [
+    "body",
+    "0x247454",
+    true
+   ],
+   [
+    "body",
+    "0x247468",
+    false
+   ],
+   [
+    "body",
+    "0x247478",
+    false
+   ]
+  ]
+ },
+ "triton": {
+  "sources": {
+   "body": {
+    "sprite": "0x21D4E8",
+    "gfx": "0x1CBFE4",
+    "palettes": "0x20A848"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x21D404",
+    false
+   ],
+   [
+    "body",
+    "0x21D428",
+    true
+   ],
+   [
+    "body",
+    "0x21D478",
+    false
+   ],
+   [
+    "body",
+    "0x21D4E0",
+    false
+   ]
+  ]
+ },
+ "slime": {
+  "sources": {
+   "body": {
+    "sprite": "0x26798C",
+    "gfx": "0x260320",
+    "palettes": "0x2664DC"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x2678FC",
+    true
+   ],
+   [
+    "body",
+    "0x267924",
+    false
+   ],
+   [
+    "body",
+    "0x267940",
+    true
+   ],
+   [
+    "body",
+    "0x267948",
+    false
+   ],
+   [
+    "body",
+    "0x26797C",
+    false
+   ]
+  ]
+ },
+ "dryad": {
+  "sources": {
+   "body": {
+    "sprite": "0x2388AC",
+    "gfx": "0x1E418C",
+    "palettes": "0x20B768"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x2387EC",
+    true
+   ],
+   [
+    "body",
+    "0x2387F8",
+    false
+   ],
+   [
+    "body",
+    "0x23882C",
+    true
+   ],
+   [
+    "body",
+    "0x238838",
+    false
+   ],
+   [
+    "body",
+    "0x238860",
+    false
+   ],
+   [
+    "body",
+    "0x23886C",
+    false
+   ],
+   [
+    "body",
+    "0x23887C",
+    false
+   ],
+   [
+    "body",
+    "0x238898",
+    false
+   ],
+   [
+    "body",
+    "0x2388A4",
+    true
+   ]
+  ]
+ },
+ "poison_worm": {
+  "sources": {
+   "body": {
+    "sprite": "0x237C44",
+    "gfx": "0x1E4184",
+    "palettes": "0x20B724"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x237C0C",
+    true
+   ]
+  ]
+ },
+ "arc_demon": {
+  "sources": {
+   "body": {
+    "sprite": "0x220A38",
+    "gfx": "0x1CC014",
+    "palettes": "0x20A9A0"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x220984",
+    true
+   ],
+   [
+    "body",
+    "0x22098C",
+    true
+   ],
+   [
+    "body",
+    "0x2209A0",
+    false
+   ],
+   [
+    "body",
+    "0x2209B8",
+    true
+   ],
+   [
+    "body",
+    "0x22095C",
+    true
+   ],
+   [
+    "body",
+    "0x220970",
+    true
+   ]
+  ]
+ },
+ "cagnazzo": {
+  "sources": {
+   "body": {
+    "sprite": "0x24A334",
+    "gfx": "0x1F4214",
+    "palettes": "0x20BCA0"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24A2E4",
+    true
+   ],
+   [
+    "body",
+    "0x24A2F8",
+    false
+   ],
+   [
+    "body",
+    "0x24A318",
+    false
+   ],
+   [
+    "body",
+    "0x24A320",
+    true
+   ]
+  ]
+ },
+ "ripper": {
+  "sources": {
+   "body": {
+    "sprite": "0x24B92C",
+    "gfx": "0x1F423C",
+    "palettes": "0x20BD94"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x24B8E8",
+    true
+   ],
+   [
+    "body",
+    "0x24B8FC",
+    false
+   ],
+   [
+    "body",
+    "0x24B910",
+    true
+   ],
+   [
+    "body",
+    "0x24B918",
+    true
+   ]
+  ]
+ },
+ "werejaguar": {
+  "sources": {
+   "body": {
+    "sprite": "0x216A40",
+    "gfx": "0x1CBF7C",
+    "palettes": "0x20A5C4"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x2169A4",
+    true
+   ],
+   [
+    "body",
+    "0x2169BC",
+    false
+   ],
+   [
+    "body",
+    "0x2169D8",
+    true
+   ],
+   [
+    "body",
+    "0x2169F4",
+    false
+   ],
+   [
+    "body",
+    "0x216A20",
+    false
+   ],
+   [
+    "body",
+    "0x216A28",
+    true
+   ]
+  ]
+ },
+ "ukoback": {
+  "sources": {
+   "body": {
+    "sprite": "0x24D198",
+    "gfx": "0x1F425C",
+    "palettes": "0x20BEA4"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24D16C",
+    true
+   ],
+   [
+    "body",
+    "0x24D180",
+    true
+   ]
+  ]
+ },
+ "alura_une": {
+  "sources": {
+   "body": {
+    "sprite": "0x218D3C",
+    "gfx": "0x1CBF9C",
+    "palettes": "0x20A674"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x218BDC",
+    true
+   ],
+   [
+    "body",
+    "0x218BE8",
+    false
+   ],
+   [
+    "body",
+    "0x218C08",
+    true
+   ],
+   [
+    "body",
+    "0x218C14",
+    false
+   ],
+   [
+    "body",
+    "0x218C20",
+    true
+   ],
+   [
+    "body",
+    "0x218C2C",
+    false
+   ],
+   [
+    "body",
+    "0x218C4C",
+    true
+   ],
+   [
+    "body",
+    "0x218CC4",
+    false
+   ],
+   [
+    "body",
+    "0x218CE4",
+    false
+   ],
+   [
+    "body",
+    "0x218C58",
+    false
+   ],
+   [
+    "body",
+    "0x218C78",
+    true
+   ],
+   [
+    "body",
+    "0x218CEC",
+    false
+   ],
+   [
+    "body",
+    "0x218D1C",
+    false
+   ],
+   [
+    "body",
+    "0x218C8C",
+    false
+   ]
+  ]
+ },
+ "biphron": {
+  "sources": {
+   "body": {
+    "sprite": "0x223FF8",
+    "gfx": "0x1CC05C",
+    "palettes": "0x20AC04"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x223F78",
+    true
+   ],
+   [
+    "body",
+    "0x223F8C",
+    false
+   ],
+   [
+    "body",
+    "0x223FC4",
+    false
+   ]
+  ]
+ },
+ "mandragora": {
+  "sources": {
+   "body": {
+    "sprite": "0x250E94",
+    "gfx": "0x1F429C",
+    "palettes": "0x20C004"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x250D7C",
+    true
+   ],
+   [
+    "body",
+    "0x250D8C",
+    false
+   ],
+   [
+    "body",
+    "0x250DC4",
+    false
+   ],
+   [
+    "body",
+    "0x250DD0",
+    true
+   ],
+   [
+    "body",
+    "0x250E4C",
+    true
+   ],
+   [
+    "body",
+    "0x250E7C",
+    true
+   ]
+  ]
+ },
+ "sky_fish": {
+  "sources": {
+   "body": {
+    "sprite": "0x22976C",
+    "gfx": "0x1CC0BC",
+    "palettes": "0x20B000"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x528404",
+    false
+   ]
+  ]
+ },
+ "dead_crusader": {
+  "sources": {
+   "body": {
+    "sprite": "0x21FA5C",
+    "gfx": "0x1CC00C",
+    "palettes": "0x20A95C"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x21F9D0",
+    true
+   ],
+   [
+    "body",
+    "0x21F9E0",
+    true
+   ],
+   [
+    "body",
+    "0x21F9F4",
+    false
+   ],
+   [
+    "body",
+    "0x21FA08",
+    false
+   ],
+   [
+    "body",
+    "0x21FA1C",
+    false
+   ],
+   [
+    "body",
+    "0x21FA3C",
+    false
+   ]
+  ]
+ },
+ "kicker_skeleton": {
+  "sources": {
+   "body": {
+    "sprite": "0x25DA58",
+    "gfx": "0x259214",
+    "palettes": "0x25C320"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x25D990",
+    true
+   ],
+   [
+    "body",
+    "0x25D9A0",
+    true
+   ],
+   [
+    "body",
+    "0x25D9FC",
+    false
+   ],
+   [
+    "body",
+    "0x25DA18",
+    false
+   ],
+   [
+    "body",
+    "0x25DA30",
+    false
+   ],
+   [
+    "body",
+    "0x25DA3C",
+    false
+   ]
+  ]
+ },
+ "weretiger": {
+  "sources": {
+   "body": {
+    "sprite": "0x216A40",
+    "gfx": "0x1CBF7C",
+    "palettes": "0x20A5C4"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x2169A4",
+    true
+   ],
+   [
+    "body",
+    "0x2169F4",
+    false
+   ],
+   [
+    "body",
+    "0x216A08",
+    false
+   ],
+   [
+    "body",
+    "0x216A20",
+    false
+   ],
+   [
+    "body",
+    "0x216A28",
+    true
+   ]
+  ]
+ },
+ "killer_mantle": {
+  "sources": {
+   "body": {
+    "sprite": "0x24AE0C",
+    "gfx": "0x1F421C",
+    "palettes": "0x20BD04"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24AD70",
+    true
+   ],
+   [
+    "body",
+    "0x24AD80",
+    false
+   ],
+   [
+    "body",
+    "0x24AD88",
+    false
+   ],
+   [
+    "body",
+    "0x24ADA4",
+    false
+   ],
+   [
+    "body",
+    "0x24ADB0",
+    false
+   ],
+   [
+    "body",
+    "0x24ADCC",
+    false
+   ],
+   [
+    "body",
+    "0x24ADD8",
+    false
+   ],
+   [
+    "body",
+    "0x24ADE8",
+    false
+   ]
+  ]
+ },
+ "mudman": {
+  "sources": {
+   "body": {
+    "sprite": "0x2138AC",
+    "gfx": "0x1CBF4C",
+    "palettes": "0x20A4AC"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x213834",
+    false
+   ],
+   [
+    "body",
+    "0x21385C",
+    true
+   ],
+   [
+    "body",
+    "0x21386C",
+    false
+   ],
+   [
+    "body",
+    "0x213880",
+    false
+   ],
+   [
+    "body",
+    "0x213890",
+    true
+   ],
+   [
+    "body",
+    "0x21389C",
+    false
+   ]
+  ]
+ },
+ "gargoyle": {
+  "sources": {
+   "body": {
+    "sprite": "0x21C688",
+    "gfx": "0x1CBFDC",
+    "palettes": "0x20A804"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x21C640",
+    true
+   ],
+   [
+    "body",
+    "0x21C660",
+    false
+   ],
+   [
+    "body",
+    "0x21C668",
+    false
+   ],
+   [
+    "body",
+    "0x21C674",
+    false
+   ]
+  ]
+ },
+ "red_minotaur": {
+  "sources": {
+   "body": {
+    "sprite": "0x23AE10",
+    "gfx": "0x1E41A4",
+    "palettes": "0x20B7B0"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x23AD64",
+    true
+   ],
+   [
+    "body",
+    "0x23AD78",
+    false
+   ],
+   [
+    "body",
+    "0x23AD94",
+    true
+   ],
+   [
+    "body",
+    "0x23ADB8",
+    false
+   ],
+   [
+    "body",
+    "0x23ADEC",
+    false
+   ]
+  ]
+ },
+ "beam_skeleton": {
+  "sources": {
+   "body": {
+    "sprite": "0x24F9AC",
+    "gfx": "0x1F427C",
+    "palettes": "0x20BF54"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x24F8F0",
+    true
+   ],
+   [
+    "body",
+    "0x24F900",
+    true
+   ],
+   [
+    "body",
+    "0x24F914",
+    false
+   ],
+   [
+    "body",
+    "0x24F924",
+    true
+   ],
+   [
+    "body",
+    "0x24F96C",
+    false
+   ],
+   [
+    "body",
+    "0x24F988",
+    true
+   ]
+  ]
+ },
+ "alastor": {
+  "sources": {
+   "body": {
+    "sprite": "0x24FEE0",
+    "gfx": "0x1F4294",
+    "palettes": "0x20BFE0"
+   }
+  },
+  "palette": 0,
+  "anims": []
+ },
+ "skull_millione": {
+  "sources": {
+   "body": {
+    "sprite": "0x24A8E0",
+    "gfx": "0x1F4214",
+    "palettes": "0x20BCA0"
+   }
+  },
+  "palette": 2,
+  "anims": [
+   [
+    "body",
+    "0x24A89C",
+    true
+   ],
+   [
+    "body",
+    "0x24A8B0",
+    false
+   ],
+   [
+    "body",
+    "0x24A8D8",
+    false
+   ]
+  ]
+ },
+ "gladiator": {
+  "sources": {
+   "body": {
+    "sprite": "0x229104",
+    "gfx": "0x1CC0AC",
+    "palettes": "0x20AF98"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x229068",
+    true
+   ],
+   [
+    "body",
+    "0x22907C",
+    false
+   ],
+   [
+    "body",
+    "0x22901C",
+    true
+   ],
+   [
+    "body",
+    "0x2290D0",
+    false
+   ],
+   [
+    "body",
+    "0x228F54",
+    true
+   ],
+   [
+    "body",
+    "0x228F68",
+    false
+   ],
+   [
+    "body",
+    "0x228FD8",
+    false
+   ],
+   [
+    "body",
+    "0x2290B8",
+    true
+   ]
+  ]
+ },
+ "bael": {
+  "sources": {
+   "body": {
+    "sprite": "0x24FDB0",
+    "gfx": "0x1F428C",
+    "palettes": "0x20BF9C"
+   }
+  },
+  "palette": 1,
+  "anims": []
+ },
+ "succubus": {
+  "sources": {
+   "body": {
+    "sprite": "0x222EFC",
+    "gfx": "0x1CC03C",
+    "palettes": "0x20AAF4"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x222D2C",
+    false
+   ],
+   [
+    "body",
+    "0x222D84",
+    true
+   ],
+   [
+    "body",
+    "0x222DB0",
+    false
+   ],
+   [
+    "body",
+    "0x222DD0",
+    false
+   ],
+   [
+    "body",
+    "0x222EE4",
+    false
+   ],
+   [
+    "body",
+    "0x222EF0",
+    true
+   ]
+  ]
+ },
+ "mimic": {
+  "sources": {
+   "body": {
+    "sprite": "0x223698",
+    "gfx": "0x1CC04C",
+    "palettes": "0x20AB7C"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x223608",
+    true
+   ],
+   [
+    "body",
+    "0x223648",
+    true
+   ],
+   [
+    "body",
+    "0x22365C",
+    false
+   ],
+   [
+    "body",
+    "0x22366C",
+    false
+   ]
+  ]
+ },
+ "stolas": {
+  "sources": {
+   "body": {
+    "sprite": "0x225224",
+    "gfx": "0x1CC064",
+    "palettes": "0x20AC28"
+   },
+   "part1": {
+    "sprite": "0x21FA5C",
+    "gfx": "0x1CC00C",
+    "palettes": "0x20A95C"
+   },
+   "part2": {
+    "sprite": "0x23AE10",
+    "gfx": "0x1E41A4",
+    "palettes": "0x20B7B0"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x225178",
+    true
+   ],
+   [
+    "body",
+    "0x22518C",
+    false
+   ],
+   [
+    "body",
+    "0x2251B0",
+    false
+   ],
+   [
+    "body",
+    "0x2251E4",
+    true
+   ],
+   [
+    "part1",
+    "0x21F9D0",
+    true
+   ],
+   [
+    "part1",
+    "0x21F9E0",
+    true
+   ],
+   [
+    "part1",
+    "0x21F9F4",
+    false
+   ],
+   [
+    "part1",
+    "0x21FA08",
+    false
+   ],
+   [
+    "part1",
+    "0x21FA1C",
+    false
+   ],
+   [
+    "part2",
+    "0x23AD64",
+    true
+   ],
+   [
+    "part2",
+    "0x23AD78",
+    false
+   ],
+   [
+    "part2",
+    "0x23AD94",
+    true
+   ],
+   [
+    "part2",
+    "0x23ADB8",
+    false
+   ],
+   [
+    "part2",
+    "0x23ADEC",
+    false
+   ]
+  ]
+ },
+ "erinys": {
+  "sources": {
+   "body": {
+    "sprite": "0x21285C",
+    "gfx": "0x1CBF2C",
+    "palettes": "0x20A3FC"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x2127F8",
+    true
+   ],
+   [
+    "body",
+    "0x21281C",
+    false
+   ],
+   [
+    "body",
+    "0x212848",
+    false
+   ]
+  ]
+ },
+ "lubicant": {
+  "sources": {
+   "body": {
+    "sprite": "0x24A334",
+    "gfx": "0x1F4214",
+    "palettes": "0x20BCA0"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x24A2E4",
+    true
+   ],
+   [
+    "body",
+    "0x24A2F8",
+    false
+   ],
+   [
+    "body",
+    "0x24A318",
+    false
+   ],
+   [
+    "body",
+    "0x24A320",
+    true
+   ]
+  ]
+ },
+ "basilisk": {
+  "sources": {
+   "body": {
+    "sprite": "0x242994",
+    "gfx": "0x1E41CC",
+    "palettes": "0x20B8A4"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x242900",
+    true
+   ],
+   [
+    "body",
+    "0x242944",
+    false
+   ],
+   [
+    "body",
+    "0x242988",
+    true
+   ]
+  ]
+ },
+ "demon_lord": {
+  "sources": {
+   "body": {
+    "sprite": "0x220A38",
+    "gfx": "0x1CC014",
+    "palettes": "0x20A9A0"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x2209C0",
+    true
+   ],
+   [
+    "body",
+    "0x2209C8",
+    true
+   ],
+   [
+    "body",
+    "0x2209DC",
+    false
+   ],
+   [
+    "body",
+    "0x2209F4",
+    true
+   ],
+   [
+    "body",
+    "0x22095C",
+    true
+   ],
+   [
+    "body",
+    "0x220970",
+    true
+   ]
+  ]
+ },
+ "flame_demon": {
+  "sources": {
+   "body": {
+    "sprite": "0x220A38",
+    "gfx": "0x1CC014",
+    "palettes": "0x20A9A0"
+   }
+  },
+  "palette": 3,
+  "anims": [
+   [
+    "body",
+    "0x2209FC",
+    true
+   ],
+   [
+    "body",
+    "0x220A04",
+    true
+   ],
+   [
+    "body",
+    "0x220A18",
+    false
+   ],
+   [
+    "body",
+    "0x220A30",
+    true
+   ],
+   [
+    "body",
+    "0x220970",
+    true
+   ]
+  ]
+ },
+ "headhunter": {
+  "sources": {
+   "body": {
+    "sprite": "0x21C190",
+    "gfx": "0x118F00",
+    "palettes": "0x20A780"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x21BFA0",
+    true
+   ],
+   [
+    "body",
+    "0x21BFB4",
+    true
+   ],
+   [
+    "body",
+    "0x21BFC8",
+    false
+   ],
+   [
+    "body",
+    "0x21C14C",
+    true
+   ],
+   [
+    "body",
+    "0x21C154",
+    false
+   ],
+   [
+    "body",
+    "0x21C168",
+    false
+   ],
+   [
+    "body",
+    "0x21C174",
+    false
+   ]
+  ]
+ },
+ "death": {
+  "sources": {
+   "body": {
+    "sprite": "0x249C48",
+    "gfx": "0x119498",
+    "palettes": "0x20BC1C"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x2499B4",
+    true
+   ],
+   [
+    "body",
+    "0x2499EC",
+    false
+   ],
+   [
+    "body",
+    "0x249A14",
+    false
+   ],
+   [
+    "body",
+    "0x249A48",
+    false
+   ],
+   [
+    "body",
+    "0x249BD8",
+    false
+   ],
+   [
+    "body",
+    "0x249B7C",
+    false
+   ],
+   [
+    "body",
+    "0x249BA8",
+    false
+   ]
+  ]
+ },
+ "legion": {
+  "sources": {
+   "body": {
+    "sprite": "0x2258FC",
+    "gfx": "0x1190C0",
+    "palettes": "0x20AC4C"
+   }
+  },
+  "palette": 1,
+  "anims": [
+   [
+    "body",
+    "0x5281C8",
+    true
+   ],
+   [
+    "body",
+    "0x528240",
+    false
+   ],
+   [
+    "body",
+    "0x528274",
+    false
+   ],
+   [
+    "body",
+    "0x528298",
+    true
+   ],
+   [
+    "body",
+    "0x528328",
+    true
+   ],
+   [
+    "body",
+    "0x528330",
+    true
+   ],
+   [
+    "body",
+    "0x528340",
+    true
+   ]
+  ]
+ },
+ "balore": {
+  "sources": {
+   "body": {
+    "sprite": "0x244220",
+    "gfx": "0x1193FC",
+    "palettes": "0x20B92C"
+   }
+  },
+  "palette": 7,
+  "anims": [
+   [
+    "body",
+    "0x244064",
+    false
+   ],
+   [
+    "body",
+    "0x24407C",
+    false
+   ],
+   [
+    "body",
+    "0x244084",
+    false
+   ],
+   [
+    "body",
+    "0x2440A4",
+    false
+   ],
+   [
+    "body",
+    "0x2441D4",
+    false
+   ],
+   [
+    "body",
+    "0x2441DC",
+    false
+   ],
+   [
+    "body",
+    "0x2441E4",
+    false
+   ]
+  ]
+ },
+ "belmont": {
+  "sources": {
+   "body": {
+    "sprite": "0x252748",
+    "gfx": "0x119520",
+    "palettes": "0x20C028"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x25241C",
+    true
+   ],
+   [
+    "body",
+    "0x252430",
+    true
+   ],
+   [
+    "body",
+    "0x252470",
+    false
+   ],
+   [
+    "body",
+    "0x252484",
+    false
+   ],
+   [
+    "body",
+    "0x252550",
+    false
+   ],
+   [
+    "body",
+    "0x252558",
+    false
+   ],
+   [
+    "body",
+    "0x2525B0",
+    false
+   ],
+   [
+    "body",
+    "0x2525B8",
+    false
+   ]
+  ]
+ },
+ "chaos": {
+  "sources": {
+   "body": {
+    "sprite": "0x226B58",
+    "gfx": "0x119224",
+    "palettes": "0x20AD70"
+   }
+  },
+  "palette": 0,
+  "anims": [
+   [
+    "body",
+    "0x226A94",
+    false
+   ],
+   [
+    "body",
+    "0x2269BC",
+    true
+   ],
+   [
+    "body",
+    "0x2269F0",
+    false
+   ]
+  ]
+ }
+}

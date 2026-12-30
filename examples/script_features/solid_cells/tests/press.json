@@ -1,0 +1,8 @@
+{
+ "name": "a new press of Y asks for the platform once (offline there is no stage grid, so 0 cells are made)",
+ "steps": [
+  {"event": "update", "expect": {"no_log": ["solid cells"]}},
+  {"event": "update", "fields": {"held": 64}, "expect": {"log": ["solid cells made"]}},
+  {"event": "update", "repeat": 5, "expect": {"no_log": ["solid cells"]}}
+ ]
+}

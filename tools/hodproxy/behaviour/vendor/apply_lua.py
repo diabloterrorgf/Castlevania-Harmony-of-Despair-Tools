@@ -197,6 +197,77 @@ patch("ltable.c", "next/pairs charge the slots they scan (v0.13)",
   if (i + asize - i0 >= 16) bh_charge(L, (i + asize - i0) >> 4);
   return 0;  /* no more elements */""")
 patch("ltable.c", "(lbh.h)", '#include "lvm.h"\n', '#include "lvm.h"\n#include "lbh.h"\n')
+patch("ltable.c", "whole-number keys from 4096 on and floats are hashed with a salt, so that keys from another PC cannot be made to collide",
+      r'''static Node *hashint (const Table *t, lua_Integer i) {
+  lua_Unsigned ui = l_castS2U(i);
+  if (ui <= cast_uint(INT_MAX))
+    return hashmod(t, cast_int(ui));
+  else
+    return hashmod(t, ui);
+}
+''',
+      r'''/* HoD: keys from 4096 on are mixed with a salt of this run: else another PC could send keys that all collide (lbh.h) */
+static Node *hashsalted (const Table *t, lua_Unsigned x) {
+  x = (x ^ bh_table_salt) * 0xff51afd7ed558ccdull;
+  x ^= x >> 32;
+  x = (x + bh_table_salt) * 0xc4ceb9fe1a85ec53ull;
+  x ^= x >> 32;
+  return gnode(t, lmod(cast_uint(x), sizenode(t)));
+}
+
+
+static Node *hashint (const Table *t, lua_Integer i) {
+  lua_Unsigned ui = l_castS2U(i);
+  if (ui < 4096)  /* HoD */
+    return hashmod(t, cast_int(ui));
+  else
+    return hashsalted(t, ui);
+}
+''')
+patch("ltable.c", "(floats)",
+      r'''/*
+** Hash for floating-point numbers.
+** The main computation should be just
+**     n = frexp(n, &i); return (n * INT_MAX) + i
+** but there are some numerical subtleties.
+** In a two-complement representation, INT_MAX does not has an exact
+** representation as a float, but INT_MIN does; because the absolute
+** value of 'frexp' is smaller than 1 (unless 'n' is inf/NaN), the
+** absolute value of the product 'frexp * -INT_MIN' is smaller or equal
+** to INT_MAX. Next, the use of 'unsigned int' avoids overflows when
+** adding 'i'; the use of '~u' (instead of '-u') avoids problems with
+** INT_MIN.
+*/
+#if !defined(l_hashfloat)
+static int l_hashfloat (lua_Number n) {
+  int i;
+  lua_Integer ni;
+  n = l_mathop(frexp)(n, &i) * -cast_num(INT_MIN);
+  if (!lua_numbertointeger(n, &ni)) {  /* is 'n' inf/-inf/NaN? */
+    lua_assert(luai_numisnan(n) || l_mathop(fabs)(n) == cast_num(HUGE_VAL));
+    return 0;
+  }
+  else {  /* normal case */
+    unsigned int u = cast_uint(i) + cast_uint(ni);
+    return cast_int(u <= cast_uint(INT_MAX) ? u : ~u);
+  }
+}
+#endif
+''',
+      r'''/*
+** HoD: floats (never whole numbers: those are integers here) by all their bits, salted
+*/
+static Node *hashfloat (const Table *t, lua_Number n) {
+  lua_Unsigned x;
+  memcpy(&x, &n, sizeof(x));
+  return hashsalted(t, x);
+}
+''')
+patch("ltable.c", "(their use)", "      return hashmod(t, l_hashfloat(n));", "      return hashfloat(t, n);  /* HoD */")
+patch("ltable.c", "(string.h)", "#include <limits.h>\n", "#include <limits.h>\n#include <string.h>\n")
+patch("lstate.c", "(the salt is made with the first state)", "  g->seed = luai_makeseed(L);\n",
+      "  g->seed = luai_makeseed(L);\n  bh_salt_once(g->seed);  /* HoD */\n")
+patch("lstate.c", "(lbh.h)", '#include "lapi.h"\n', '#include "lapi.h"\n#include "lbh.h"\n')
 
 # --- string library -------------------------------------------------------------------------------------------------
 patch("lstrlib.c", "(lbh.h)", '#include "lualib.h"\n', '#include "lualib.h"\n#include "lbh.h"\n')
@@ -518,6 +589,19 @@ patch("lutf8lib.c", "utf8.codes charged per step (v0.13)",
       """  lua_Unsigned n = (lua_Unsigned)lua_tointeger(L, 2);
   bh_charge(L, 1);  /* HoD */
   if (n < len) {""")
+
+patch("ldebug.c", "an error raised inside the count hook (the engine's stop) calls no message handler: hooks are off there, so a script's xpcall handler would run without any limit",
+      """  if (L->errfunc != 0) {  /* is there an error handling function? */""",
+      """  if (L->errfunc != 0 && L->allowhook) {  /* HoD: never from inside the count hook (it would run without one) */""")
+
+
+# --- numbers written in a script --------------------------------------------------------------------------------------
+patch("llex.c", "numbers written in a script pass the engine's hook: in an enemy's script they are read as 32-bit floats (bh_enemyscript.h)",
+      """    seminfo->r = fltvalue(&obj);
+    return TK_FLT;""",
+      """    seminfo->r = bh_numeral(ls->L, fltvalue(&obj));  /* HoD */
+    return TK_FLT;""")
+patch("llex.c", "(lbh.h)", '#include "lzio.h"\n', '#include "lzio.h"\n#include "lbh.h"\n')
 
 
 def main():

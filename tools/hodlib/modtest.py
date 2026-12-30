@@ -2,7 +2,7 @@
 API follow-up B part 6).
 
   hodtools test <mod folder | file.hodmod> [--tests DIR] [--test NAME] [-v]
-  hodtools test <mod> --from-log <hodproxy.log> [--record N] [--out tests/NAME.json] [--no-log]
+  hodtools test <mod> --from-log <log> [--record N] [--out tests/NAME.json] [--no-log]
 
 The first form runs every test of the mod (tests/*.json in the mod's folder; for a .hodmod the "tests" folder beside it,
 or --tests): its Lua and WebAssembly scripts in the real behaviour engine (the HoD proxy's own engine headers, built
@@ -27,13 +27,20 @@ A test file (JSON):
     T index I)). A value is a number, true / false or null (not readable).
   data: a data file of the mod replaced for this test (and the value of one the Mod Loader makes at Start).
   stage_start: a stage_start before the first step (default true).
-  A step: {"event": "update" | "input" | "hurt" | "stage_start" | "stage_end" | "spawn" | "state", ...,
+    A value may also be an item's name: one of the mod's own ("boots") or a game item ("game:armor/sandals"), as in
+    {"equip.3": "boots"}.
+  A step: {"event": "update" | "input" | "hurt" | "cast" | "stage_start" | "stage_end" | "spawn" | "state", ...,
            "fields": {...} (set before the step), "expect": {...}}
     update: "dt" (seconds, default 1/60), "repeat" (default 1): the player's updates (the global and the player's frame
       and ticks, timers, the end-of-update drain). input: "held", "pressed" (default held), "released" (default 0).
-    hurt: "amount", "elements", "status". spawn: a host character's spawn. state: "phase" ("enter" | "update" |
+    hurt: "amount", "elements", "status"; "of": N (1-99: enemy N is hurt, by a weapon's collider, not the player),
+      "by": 1 (the player behind that collider is the test player). hit: "of": N (default 1), "hp_lost", "direct": 1
+      (the attacker is the player itself, not a weapon's collider): its handlers run at the next update. cast: "item" (a name, as above: the player uses this skill), "level" (default 0),
+      "x", "y", "dir" (where it leaves the hand: default the player's place, 1): the cast event and the claims; when
+      they answer "handled", the cast_fire event at the next update. spawn: a host character's spawn. state: "phase" ("enter" | "update" |
       "exit"), "base", "other" (a host character's script state).
-  expect: input "held" / "pressed" / "released" / "consume", hurt "amount" / "cancel" (the game's answer after the
+  expect: cast "result" ("handled", "refuse" or "native": the game makes its own), input "held" / "pressed" /
+    "released" / "consume", hurt "amount" / "cancel" (the game's answer after the
     chain); "fields" {name: value} after the step; "calls" (each text must be in one of the step's calls, such as
     "strike power=75", "set next_state=38", "call recover", "sound <cue>"), "no_calls"; "log" (each text in one of
     the mod's log lines of the step), "no_log"; "off": true when the mod must go off at this step (else a mod that
@@ -53,19 +60,28 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from hodlib import behaviourmod, hodmod, itemslots, texture_art   # noqa: E402
+from hodlib import behaviourmod, cotmkit, gamenames, helperprog, hodmod, itemslots, mod2check, texture_art   # noqa: E402
 
 RUNNER = os.path.join(TOOLS, "bin", "hodmodtest", "hodmod_test.exe")
+RUNNER2 = os.path.join(TOOLS, "bin", "hodmodtest", "hodmod_test2.exe")   # (behaviour API 2: the engine as OpenHoD builds it)
 BUILD = os.path.join(TOOLS, "hodmodtest", "build.cmd")
 ENGINE = os.path.join(TOOLS, "hodproxy", "behaviour")
-EVENTS = ("update", "input", "hurt", "stage_start", "stage_end", "spawn", "state")
+FORK_TREE = os.environ.get("HOD_FORK_TREE") or os.path.join(ROOT, "recomps", "hodfork", "HarmonyRecomp-sdk")
+# (an OpenHoD checkout: build.cmd's 2nd argument builds RUNNER2 from it)
+OWN_ITEM_BASE = 0x2100   # (api 2 offline: a mod's own items are numbered from here up, past the game's, 0x208A)
+EXT_BASE, EXT_SHIFT, EXT_TYPES = 0x10000, 20, (3, 15)   # (OpenHoD's extension ids: src/hod/items/items.h)
+RUNNER_API = 2   # (hodmod_test.exe: the HoD proxy's engine, bh_api.h kApiVersion 1, for api 1 mods; hodmod_test2.exe:
+#                  -DHOD_FORK_HOST, OpenHoD's bh_values.h and runner.cpp's stand-ins for bh_host.cpp, for api 2 mods)
+EVENTS = ("update", "input", "hurt", "hit", "cast", "stage_start", "stage_end", "spawn", "state")
 STEP_KEYS = {"update": ("dt", "repeat"), "input": ("held", "pressed", "released"),
-             "hurt": ("amount", "elements", "status"), "stage_start": (), "stage_end": (), "spawn": (),
+             "hurt": ("amount", "elements", "status", "of", "by"), "hit": ("of", "hp_lost", "direct"),
+             "cast": ("item", "level", "x", "y", "dir"), "stage_start": (), "stage_end": (), "spawn": (),
              "state": ("phase", "base", "other", "dt")}
-EXPECT_KEYS = {"input": ("held", "pressed", "released", "consume"), "hurt": ("amount", "cancel")}
+EXPECT_KEYS = {"input": ("held", "pressed", "released", "consume"), "hurt": ("amount", "cancel"), "cast": ("result",)}
 EXPECT_ANY = ("fields", "calls", "no_calls", "log", "no_log", "off")
 PHASES = {"enter": 0, "update": 1, "exit": 2}
 NAME_RE = re.compile(r"^[a-z0-9_.]{1,47}\Z")
+ITEM_RE = re.compile(r"^(game:[a-z]+/)?[a-z0-9][a-z0-9-]{0,63}\Z")   # (an item's name in a test)
 MAX_STEPS = 10000
 UPDATE_EVENTS = ("frame", "tick", "before_update", "after_update", "anim", "land", "display")   # (a recording's events
 #                                                                    the runner's "update" step makes again)
@@ -103,11 +119,14 @@ def read_mod(path):
                 for n in names:
                     p = os.path.join(d, n)
                     files[os.path.relpath(p, path).replace(os.sep, "/")] = open(p, "rb").read()
-            b = manifest.get("behaviour") or {}
-            named = [s.get("wasm") or s.get("lua") for s in b.get("scripts") or []]
-            named += [v for v in (b.get("data") or {}).values() if isinstance(v, str)]
-            named += [v.get("file") for v in (b.get("data") or {}).values() if isinstance(v, dict)]
-            named += [v for v in (b.get("bins") or {}).values() if isinstance(v, str)]
+            named = []
+            for b in (manifest.get("behaviour") or {}, manifest if manifest.get("format_version") == 2 else {}):
+                # (a format 2 mod names its scripts and data at the top)
+                named += [s.get("wasm") or s.get("lua") for s in b.get("scripts") or [] if isinstance(s, dict)]
+                named += [v for v in (b.get("data") or {}).values() if isinstance(v, str)]
+                named += [v.get("file") for v in (b.get("data") or {}).values() if isinstance(v, dict)]
+                named += [v for v in (b.get("bins") or {}).values() if isinstance(v, str)]
+                named += [c.get("motions") for c in (b.get("characters") or []) if isinstance(c, dict)] if b is manifest else []
             for p in named:
                 if isinstance(p, str) and p not in files and p.startswith("files/"):
                     flat = os.path.join(path, *p[len("files/behaviour/"):].split("/")) \
@@ -127,6 +146,8 @@ def _block(patch, test):
     (the engine's host seats), other character references on ids 1 up, items numbered 1 up, the data files the Mod
     Loader makes at Start from the test's "data" (else {})."""
     b = dict(patch.m["behaviour"])
+    if mod_api(patch) >= behaviourmod.VALUES_API and b.get("api", 1) < behaviourmod.VALUES_API:   # (a format 2 mod)
+        b["api"], b["mod_uuid"] = behaviourmod.VALUES_API, patch.uuid.replace("-", "").lower()
     over = test.get("data") or {}
     built = {"data": {}, "bins": {}}
     for d in b.get("data") or []:
@@ -148,20 +169,80 @@ def _block(patch, test):
             if "host" in ref:
                 got[name].update(behaviourmod.host_keys(ref))
         b["characters_data"] = over.get("characters", got)
+    if any("module" in e for e in b.get("enemies") or []):   # (modules without a slot: the files' names a PC that has no
+        # other mod picks)
+        b["module_paths"] = cotmkit.module_paths(patch.m, names=cotmkit.pick_names(patch.m))
     if (b.get("assets") or {}).get("textures"):   # (assets.textures: the frames the loader's check gives them)
         b["textures_data"] = texture_art.files(patch.id, b["assets"]["textures"], lambda n: patch.files.get(n))[1]
+    if patch.m.get("mod2") and patch.m["mod2"].sounds:   # (a format 2 mod's banks: made at the install, here only their paths)
+        b["assets"] = dict(b.get("assets") or {"textures": [], "sprites": []}, sounds=[
+            {"id": s.id, "xsb": "data/sound/VX_T%03d.xsb" % k, "xwb": "data/sound/VX_T%03d.xwb" % k}
+            for k, s in enumerate(patch.m["mod2"].sounds)])
+    if patch.m.get("mod2"):   # (its sprites, by the names a package with this mod alone has)
+        from hodlib import sharedpack
+        rows = mod2check.sprite_data(patch.m["mod2"], sharedpack.tags_of([patch.m["mod2"]]))
+        if rows:
+            b["assets"] = dict(b.get("assets") or {"textures": [], "sounds": []}, sprites=rows)
     if b.get("items") is not None:   # (an official entry has its real numbers; the others get offline ids that skip those)
         got = {name: itemslots.official_info(ref, "behaviour.items.%s" % name)
                for name, ref in b["items"].items() if itemslots.is_official(ref)}
-        used, n = {x["id"] for x in got.values()}, 0
-        for name in b["items"]:
+        # (api 2: as OpenHoD numbers a mod's item, an extension id of its kind's type past the stock range, which the
+        #  runner's item table decodes (src/hod/items/items.cpp IdOf); the mod's UUID for each, which hod.item(uuid)
+        #  finds; one with no kind: above every game item's id, OWN_ITEM_BASE)
+        v2 = b.get("api", 1) >= behaviourmod.VALUES_API
+        used, n, ext = {x["id"] for x in got.values()}, OWN_ITEM_BASE if v2 else 0, {}
+        for name, ref in b["items"].items():
             if name not in got:
+                u = ref.get("item") if v2 and isinstance(ref, dict) and isinstance(ref.get("item"), str) else None
+                k = itemslots.KINDS.get(ref.get("kind")) if v2 and isinstance(ref, dict) else None
+                if k is not None and EXT_TYPES[0] <= k.type <= EXT_TYPES[1]:
+                    off = ext[k.type] = ext.get(k.type, -1) + 1
+                    got[name] = {"kind": k.name, "type": k.type, "index": itemslots.STOCK_RANGE.get(k.name, k.count) + off,
+                                 "id": EXT_BASE + (k.type << EXT_SHIFT) + off, "cast": k.cast, "uuid": u}
+                    continue
                 n += 1
                 while n in used:
                     n += 1
-                got[name] = {"kind": None, "type": 0, "index": n, "id": n, "cast": 0, "uuid": None}
+                got[name] = {"kind": None, "type": 0, "index": n, "id": n, "cast": 0, "uuid": u}
         b["items_data"] = over.get("items", {name: got[name] for name in b["items"]})
+    if patch.m.get("mod2"):   # (its characters' typed commands ask for the martial arts by the numbers above)
+        own = {x["uuid"]: x["index"] for x in (b.get("items_data") or {}).values() if isinstance(x, dict) and x.get("uuid")}
+        b["commands_data"] = mod2check.commands_data(patch.m["mod2"], lambda u: own.get(u, 0))
     return b
+
+
+def mod_api(patch):
+    """The behaviour API a mod's scripts run as: a format 2 mod's VALUES_API (OpenHoD with script values: mod2check),
+    else its behaviour block's "api"."""
+    if patch.m.get("mod2"):
+        return behaviourmod.VALUES_API
+    return patch.m["behaviour"].get("api", 1)
+
+
+def _write_values(root, block):
+    """An api 2 test's kinds/game_names.txt (hod.item and hod.character's "game:" names) and values.txt (the UUIDs the
+    runner's value resolvers answer: "char <uuid> <number>" for the game's characters and the mod's own at their offline seats, "item <uuid> <id> <official>"
+    for the game's items and the mod's own at their offline ids) in the test's root (runner.cpp fork_values_load)."""
+    rows = []
+    for kind, d in gamenames.names().items():
+        for g in d.values():
+            if kind == "character":
+                rows.append("char %s %d" % (g.uuid, g.number))
+            elif gamenames.OFFICIAL.get(kind) == "item":
+                rows.append("item %s %d 1" % (g.uuid, g.number))
+    # (the mod's own characters: without them the test player is nobody's, and a script a character lists hears no cast,
+    #  pickup or item use. Ids to 12 are this file's stand-ins for a reference to one of the game's)
+    for v in (block.get("characters_data") or {}).values():
+        if isinstance(v, dict) and v.get("uuid") and v.get("id", 0) > 12:
+            rows.append("char %s %d" % (v["uuid"], v["id"]))
+    for v in (block.get("items_data") or {}).values():
+        if isinstance(v, dict) and v.get("uuid") and v.get("id"):
+            rows.append("item %s %d 0" % (v["uuid"], v["id"]))
+    os.makedirs(os.path.join(root, "kinds"), exist_ok=True)   # (the engine's loader reads it there: bh_loader.h)
+    with open(os.path.join(root, "kinds", gamenames.FORK_FILE), "w", encoding="utf-8", newline="\n") as f:
+        f.write(gamenames.fork_text())
+    with open(os.path.join(root, "values.txt"), "w", encoding="ascii", newline="\n") as f:
+        f.write("".join(r + "\n" for r in rows))
 
 
 def host_seat(patch):
@@ -175,9 +256,9 @@ def host_seat(patch):
 def _value(v, what):
     if v is None or isinstance(v, bool):
         return v
-    if isinstance(v, (int, float)) and v == v and abs(v) < 1e15:
+    if isinstance(v, (int, float)) and v == v and abs(v) < 1e15 or isinstance(v, str) and ITEM_RE.match(v):
         return v
-    raise TestError("%s: a number, true, false or null" % what)
+    raise TestError("%s: a number, true, false, null or an item's name" % what)
 
 
 def _fields(v, what):
@@ -226,8 +307,13 @@ def parse_test(obj, name):
             if k == "phase":
                 if k in s and not (isinstance(s[k], str) and s[k] in PHASES):
                     raise TestError("%s: phase is enter, update or exit" % what)
+            elif k == "item":
+                if not isinstance(s.get(k), str) or not ITEM_RE.match(s[k]):
+                    raise TestError("%s: item is the name of the skill that is used" % what)
             elif k in s and not (isinstance(s[k], (int, float)) and not isinstance(s[k], bool) and s[k] == s[k]):
                 raise TestError("%s: %s is a number" % (what, k))
+        if "of" in s and not (isinstance(s["of"], int) and 1 <= s["of"] <= 99):
+            raise TestError("%s: of is 1-99" % what)
         if ev == "update" and not (isinstance(s.get("repeat", 1), int) and 1 <= s.get("repeat", 1) <= 100000):
             raise TestError("%s: repeat is 1-100000" % what)
         exp = s.get("expect") or {}
@@ -269,7 +355,23 @@ def load_tests(folder, only=None):
     return out
 
 
-def _field_line(name, v):
+def _item(name, block):
+    """{"id", "cast", "index"} of an item's name in a test: the mod's own (its offline numbers) or a "game:" one."""
+    if name.startswith(gamenames.PREFIX):
+        g = next((g for d in gamenames.names().values() for g in d.values() if g.ref == name and gamenames.OFFICIAL.get(g.kind) == "item"), None)
+        if g is not None:
+            kind, index = itemslots.index_of_id(g.number)
+            return {"id": g.number, "cast": itemslots.KINDS[kind].cast, "index": index}
+    else:
+        got = (block.get("items_data") or {}).get(name)
+        if isinstance(got, dict) and "id" in got:
+            return got
+    raise TestError("no item is named %r" % name)
+
+
+def _field_line(name, v, block=None):
+    if isinstance(v, str):
+        v = _item(v, block or {})["id"]
     if v is None:
         return "field %s nil -" % name
     if isinstance(v, bool):
@@ -280,21 +382,27 @@ def _field_line(name, v):
 
 
 def script(mid, runs):
-    """The runner's script: runs [(feature root, test, default character)]."""
+    """The runner's script: runs [(feature root, test, default character, its behaviour block)]."""
     lines = ["mod %s" % mid]
-    for root, t, seat in runs:
+    for root, t, seat, *more in runs:
+        block = more[0] if more else None
         lines += ["root %s" % root, "test %s" % t["name"]]
         if seat is not None and "character" not in t["fields"]:
             lines.append(_field_line("character", seat))
-        lines += [_field_line(k, v) for k, v in t["fields"].items()]
+        lines += [_field_line(k, v, block) for k, v in t["fields"].items()]
         k = 0
         if t["stage_start"]:
             lines.append("step 0 stage_start")
         for k, s in enumerate(t["steps"], 1):
-            lines += [_field_line(n, v) for n, v in s["fields"].items()]
+            lines += [_field_line(n, v, block) for n, v in s["fields"].items()]
             args = []
+            if s["event"] == "cast":
+                it = _item(s["item"], block)
+                if not it["cast"]:
+                    raise TestError("%s: step %d: %s is no skill: a cast needs one" % (t["name"], k, s["item"]))
+                args += ["kind=%d" % it["cast"], "index=%d" % it["index"]]
             for key in STEP_KEYS[s["event"]]:
-                if key in s:
+                if key in s and key != "item":
                     v = PHASES[s[key]] if key == "phase" else s[key]
                     args.append("%s=%r" % (key, v))
             lines.append(" ".join(["step %d %s" % (k, s["event"])] + args))
@@ -302,30 +410,40 @@ def script(mid, runs):
     return "\n".join(lines) + "\n"
 
 
-def runner(build=True):
-    """hodmod_test.exe's path, built first in a checkout when it is missing or older than the engine's headers.
-    Raises TestError when there is none."""
-    have = os.path.isfile(RUNNER)
-    newest = 0
-    if os.path.isdir(ENGINE):
-        for d, _, names in os.walk(ENGINE):
-            for n in names:
-                if n.endswith((".h", ".c")):
-                    newest = max(newest, os.path.getmtime(os.path.join(d, n)))
-        newest = max(newest, os.path.getmtime(os.path.join(TOOLS, "hodmodtest", "runner.cpp")))
-    if build and os.path.isfile(BUILD) and (not have or os.path.getmtime(RUNNER) < newest):
-        sys.stderr.write("building the offline runner (tools/hodmodtest/build.cmd)...\n")
-        r = subprocess.run(["cmd", "/c", BUILD], stdin=subprocess.DEVNULL, capture_output=True, text=True)
-        if r.returncode and not have:
-            raise TestError("the offline runner could not be built: %s" % (r.stdout + r.stderr).strip()[-400:])
-        if r.returncode:
-            sys.stderr.write("the offline runner could not be rebuilt: the older one runs (%s)\n" %
-                             (r.stdout + r.stderr).strip()[-200:])
-        have = os.path.isfile(RUNNER)
+def sources(api):
+    """What tools/hodmodtest/build.cmd compiles for a mod of behaviour API `api`."""
+    return helperprog.below(os.path.join(TOOLS, "hodmodtest")) + (helperprog.fork(FORK_TREE) if api >= 2 else helperprog.engine())
+
+
+def runner(build=True, api=1):
+    """The offline runner for a mod of behaviour API `api`: hodmod_test.exe (api 1: the HoD proxy's engine) or
+    hodmod_test2.exe (api 2: OpenHoD's), built first in a checkout when it is missing or made from other sources
+    (api 2: from the OpenHoD checkout FORK_TREE). Raises TestError when there is none."""
+    exe = RUNNER2 if api >= 2 else RUNNER
+    have = os.path.isfile(exe)
+    args = ["cmd", "/c", "call", BUILD]   # ("call": cmd keeps the quotes of the three paths with spaces)
+    can = os.path.isfile(BUILD)
+    if api >= 2:
+        can = can and os.path.isfile(os.path.join(FORK_TREE, "src", "hod", "behaviour", "bh_values.h"))
+        args += [os.path.dirname(exe), FORK_TREE]
+    if build and can and helperprog.state(exe, sources(api)) != "own":
+        sys.stderr.write("building the offline runner (tools/hodmodtest/build.cmd%s)...\n" %
+                         (" with OpenHoD's engine" if api >= 2 else ""))
+        try:
+            helperprog.ensure(exe, sources(api), args)
+        except helperprog.BuildError as e:
+            if not have:
+                raise TestError("the offline runner could not be built: %s" % e)
+            sys.stderr.write("the offline runner could not be rebuilt: the older one runs (%s)\n" % str(e)[-300:])
+        have = os.path.isfile(exe)
     if not have:
+        if api >= 2:
+            raise TestError("no offline runner for behaviour API 2 (tools/bin/hodmodtest/hodmod_test2.exe): a release "
+                            "ships it; in a checkout tools/hodmodtest/build.cmd builds it from an OpenHoD checkout "
+                            "(%s)" % FORK_TREE)
         raise TestError("no offline runner (tools/bin/hodmodtest/hodmod_test.exe): a release ships it; in a checkout "
                         "tools/hodmodtest/build.cmd builds it")
-    return RUNNER
+    return exe
 
 
 def parse_output(text):
@@ -377,10 +495,12 @@ def _same(a, b):
         return type(a) is type(b) and a == b
     if a is None or b is None:
         return a is b
+    if isinstance(a, str) or isinstance(b, str):
+        return a == b
     return abs(float(a) - float(b)) <= 1e-6 * max(1.0, abs(float(b)))
 
 
-def check(t, out):
+def check(t, out, block=None):
     """The failures of one test's output against its expectations: ["step 3 (input): held 16, expected 24", ...]."""
     fails = []
     if not out["loaded"]:
@@ -408,7 +528,7 @@ def check(t, out):
                                                         json.dumps(exp[key])))
         for n, v in (exp.get("fields") or {}).items():
             have = (got["fields"] or {}).get(n)
-            if not _same(have, v):
+            if not _same(have, _item(v, block)["id"] if isinstance(v, str) else v):
                 fails.append("%s: field %s %s, expected %s" % (what, n, json.dumps(have), json.dumps(v)))
         for c in exp.get("calls") or []:
             if not any(c in x for x in got["calls"]):
@@ -440,18 +560,28 @@ def run(path, tests_dir=None, only=None, verbose=False, out=sys.stdout, exe=None
     patch, default_tests = read_mod(path)
     if not patch.m.get("behaviour") or not patch.m["behaviour"].get("scripts"):
         raise TestError("%s has no behaviour scripts to test" % path)
+    api = mod_api(patch)
+    if api > RUNNER_API:   # (the engine would refuse it at load: every test "went off" with no word why)
+        raise TestError("%s is made for behaviour API %d; the offline runners have API %d at most: test it in the "
+                        "game" % (path, api, RUNNER_API))
     tests = load_tests(tests_dir or default_tests, only)
     mid, seat = patch.id, host_seat(patch)
-    exe = exe or runner()
+    # (a format 1 mod that needs an OpenHoD feature uses calls only OpenHoD's engine has: that engine runs api 1 mods too)
+    exe = exe or runner(api=behaviourmod.VALUES_API if patch.m.get("needs_features") else api)
     with tempfile.TemporaryDirectory(prefix="hodmodtest_") as tmp:
         runs = []
         for i, t in enumerate(tests):
             root = os.path.join(tmp, "t%d" % i)
             try:
-                behaviourmod.write_mods(root, [(mid, _block(patch, t), patch.files, True)])
+                block = _block(patch, t)
+                behaviourmod.write_mods(root, [(mid, block, patch.files, True)], grown=True,
+                                        fields=True)   # (the tools' own engine: it reads field lines, bh_loader.h, as
+                #                                        the Mod Loader writes them for a proxy with FIELDS_MARK)
+                if api >= behaviourmod.VALUES_API:
+                    _write_values(root, block)
             except behaviourmod.BehaviourError as e:
                 raise TestError("%s: the mod can't be written for the engine: %s" % (t["name"], e)) from None
-            runs.append((root, t, seat))
+            runs.append((root, t, seat, block))
         sp = os.path.join(tmp, "script.txt")
         with open(sp, "w", encoding="utf-8", newline="\n") as f:
             f.write(script(mid, runs))
@@ -464,8 +594,8 @@ def run(path, tests_dir=None, only=None, verbose=False, out=sys.stdout, exe=None
     if len(results) != len(tests):
         raise TestError("the offline runner stopped (exit %d): %s" % (r.returncode, (r.stdout + r.stderr)[-600:]))
     passed = failed = 0
-    for t, res in zip(tests, results):
-        fails = check(t, res)
+    for (_root, t, _seat, block), res in zip(runs, results):
+        fails = check(t, res, block)
         if fails:
             failed += 1
             out.write("FAIL  %s (%d steps, %.0f ms)\n" % (t["name"], len(t["steps"]), res["ms"]))
@@ -510,6 +640,9 @@ def _details(t, res, out, verbose):
 
 # --- recordings -------------------------------------------------------------------------------------------------------
 
+# OpenHoD's log has "<date> <time> <level> <module> t<thread> openhod: " before each line of its engine, the HoD proxy's
+# log nothing (modloader/proxylog.py FORK_HEAD)
+_FORK_HEAD = re.compile(r"^\d{4}-\d\d-\d\d \d[\d:.]* .*?openhod: ")
 _REC = re.compile(r"^([A-Za-z0-9_.\-]{1,47}): \[info\] [0-9.]+ t=(\d+) (?:p\d+|-) record (\d+): (\{.*\})\s*$")
 _SCRIPT = re.compile(r"^([A-Za-z0-9_.\-]{1,47}): \[(?:debug|info|warn|error)\] [0-9.]+ (?:t=(\d+) (?:p\d+|-) )?(\S+) "
                      r"(\S+): (.*)$")
@@ -529,6 +662,7 @@ def recordings(text, mid):
     pending = []          # [(tick or None, event column, message)]
     first = None          # (the begin's tick until the recording's first step; None otherwise)
     for line in text.splitlines():
+        line = _FORK_HEAD.sub("", line, count=1)
         m = _REC.match(line)
         if m and m.group(1) == mid:
             tick, n = int(m.group(2)), int(m.group(3))
@@ -674,7 +808,7 @@ def main(argv=None):
     ap.add_argument("--tests", help="the tests' folder (default: tests/ in the mod's folder, or beside the .hodmod)")
     ap.add_argument("--test", help="only this test (its file name or name)")
     ap.add_argument("-v", "--verbose", action="store_true", help="every step's calls, answers and log lines")
-    ap.add_argument("--from-log", metavar="LOG", help="make a test from a hod.debug.record recording in this log")
+    ap.add_argument("--from-log", metavar="LOG", help="make a test from a hod.debug.record recording in this log (OpenHoD's or the HoD proxy's)")
     ap.add_argument("--record", type=int, help="with --from-log: the recording's number (default: the mod's last)")
     ap.add_argument("--out", help="with --from-log: the test file to write")
     ap.add_argument("--no-log", action="store_true", help="with --from-log: no expected log lines")

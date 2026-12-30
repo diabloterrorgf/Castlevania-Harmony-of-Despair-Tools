@@ -41,6 +41,7 @@ REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
 from hodlib import cotm_dss_art as da, cotm_nathan as cn, cotm_trace as ct, sotn_sprites as ss  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 import test_cotm_nathan as tcn  # noqa: E402
 
 try:
@@ -51,7 +52,7 @@ if Image is not None:
     from test_ooe_glyphs import DANA as HS  # noqa: E402
     DN = tcn.DANA
 
-GAME_DATA = os.path.join(REPO, "recomps", "wrexxial", "game", "assets", "data")
+GAME_DATA = gamefiles.DATA
 DANA_NATHAN = os.path.join(REPO, "work", "cvhdmods_dl", "x", "CVHDmods-main", "mods", "nathan")
 check, raises, sha, FAILS = tcn.check, tcn.raises, tcn.sha, tcn.FAILS
 clone = copy.deepcopy

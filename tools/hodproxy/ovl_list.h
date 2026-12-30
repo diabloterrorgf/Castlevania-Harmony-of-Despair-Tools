@@ -16,10 +16,16 @@
 #include <cstring>
 #include <cmath>
 #include "ovl_font.h"
+#include "behaviour/bh_grow.h"
 
 namespace ovl {
 
-static const int kListQuads = 16384, kListTexts = 1024, kTextMax = 128;
+#ifdef HOD_FORK_HOST   // (OpenHoD: as many as the scripts' budget pays for; the lists grow. A quarter of INT32_MAX: 4 corners a quad)
+static const int kListQuads = INT32_MAX / 4, kListTexts = INT32_MAX;
+#else
+static const int kListQuads = 16384, kListTexts = 1024;
+#endif
+static const int kTextMax = 128;
 static const uint64_t kStaleMs = 250;
 
 struct LQuad {
@@ -37,8 +43,9 @@ struct List {
   uint32_t frame;
   int nq, nt;
   uint64_t tick;      // (published: GetTickCount64)
-  LQuad q[kListQuads];
-  LText t[kListTexts];
+  LQuad* q;           // [qcap], [tcap]: they grow, under g_list_lk (a snapshot's: its owner's)
+  LText* t;
+  int qcap, tcap;
 };
 // The camera the world points are drawn with (as features.h behaviour_screen_cam: the game's back buffer pixel of a
 // world point is x * zoom - sx + shx, y * zoom + sy + shy; gw x gh the game's back buffer)
@@ -80,7 +87,7 @@ static bool layer_live() {
 // ---- the game thread's side
 static LQuad* list_quads(uint32_t frame, int n) {   // (g_list_lk held exclusive) room for n quads of this frame
   if (g_cur.frame != frame) g_cur.frame = frame, g_cur.nq = g_cur.nt = 0;
-  if (g_cur.nq + n > kListQuads) return nullptr;
+  if (n > kListQuads - g_cur.nq || !bh::array_room(g_cur.q, g_cur.qcap, g_cur.nq + n)) return nullptr;
   LQuad* q = &g_cur.q[g_cur.nq];
   g_cur.nq += n;
   return q;
@@ -98,11 +105,18 @@ static bool add_quads(uint32_t frame, const LQuad* q, int n) {
 static bool add_text(uint32_t frame, const LText& t) {
   AcquireSRWLockExclusive(&g_list_lk);
   if (g_cur.frame != frame) g_cur.frame = frame, g_cur.nq = g_cur.nt = 0;
-  bool ok = g_cur.nt < kListTexts;
+  bool ok = g_cur.nt < kListTexts && bh::array_room(g_cur.t, g_cur.tcap, g_cur.nt + 1);
   if (ok) g_cur.t[g_cur.nt++] = t;
   ReleaseSRWLockExclusive(&g_list_lk);
   if (!ok) g_list_dropped.fetch_add(1, std::memory_order_relaxed);
   return ok;
+}
+// l's rows into out (its lists grow; without the memory for them it is empty)
+static void list_copy(List* out, const List& l) {
+  const bool room = bh::array_room(out->q, out->qcap, l.nq) && bh::array_room(out->t, out->tcap, l.nt);
+  out->frame = l.frame, out->nq = room ? l.nq : 0, out->nt = room ? l.nt : 0;
+  if (out->nq) memcpy(out->q, l.q, sizeof(LQuad) * (size_t)out->nq);
+  if (out->nt) memcpy(out->t, l.t, sizeof(LText) * (size_t)out->nt);
 }
 // The end of a player's update in frame: this frame's list (so far) becomes the drawn one; with none this frame, an
 // older one is dropped once it is 2 frames old (the overlay hidden, the mod off)
@@ -110,9 +124,8 @@ static void publish(uint32_t frame) {
   if (!g_list_have.load(std::memory_order_relaxed) && g_cur.frame != frame) return;   // (nothing either way)
   AcquireSRWLockExclusive(&g_list_lk);
   if (g_cur.frame == frame) {
-    g_pub.frame = frame, g_pub.nq = g_cur.nq, g_pub.nt = g_cur.nt, g_pub.tick = GetTickCount64();
-    memcpy(g_pub.q, g_cur.q, sizeof(LQuad) * (size_t)g_cur.nq);
-    memcpy(g_pub.t, g_cur.t, sizeof(LText) * (size_t)g_cur.nt);
+    list_copy(&g_pub, g_cur);
+    g_pub.tick = GetTickCount64();
     g_list_have.store(g_pub.nq + g_pub.nt > 0, std::memory_order_relaxed);
   } else if (frame - g_pub.frame > 2) {
     g_pub.nq = g_pub.nt = 0;
@@ -135,9 +148,9 @@ static bool snapshot(List* out) {
   AcquireSRWLockShared(&g_list_lk);
   bool ok = g_pub.nq + g_pub.nt > 0 && GetTickCount64() - g_pub.tick < kStaleMs;
   if (ok) {
-    out->frame = g_pub.frame, out->nq = g_pub.nq, out->nt = g_pub.nt, out->tick = g_pub.tick;
-    memcpy(out->q, g_pub.q, sizeof(LQuad) * (size_t)g_pub.nq);
-    memcpy(out->t, g_pub.t, sizeof(LText) * (size_t)g_pub.nt);
+    list_copy(out, g_pub);
+    out->tick = g_pub.tick;
+    ok = out->nq + out->nt > 0;
   }
   ReleaseSRWLockShared(&g_list_lk);
   return ok;
@@ -164,13 +177,14 @@ static void picture(const Cam* cam, int bw, int bh, double* px, double* py, doub
   double kx = bw / cam->gw, ky = bh / cam->gh, k = kx < ky ? kx : ky;
   *pw = cam->gw * k, *ph = cam->gh * k, *px = (bw - *pw) * 0.5, *py = (bh - *ph) * 0.5;
 }
-// A point into back buffer pixels (bw x bh): world through the camera (none: false), screen as a 1280x720 view of the
-// game's picture (no camera: of the whole buffer); both on the picture where the game shows it (picture above)
+// A point into back buffer pixels (bw x bh): world through the camera (none: false), screen as the 1280x720 view of
+// the game's picture's largest 16:9 part in the middle (bh::screen_area; no camera: of the whole buffer); both on the picture where the game shows it (picture above)
 static bool to_bb(bool screen, double x, double y, const Cam* cam, int bw, int bh, double* ox, double* oy) {
   double px, py, pw, ph;
   picture(cam, bw, bh, &px, &py, &pw, &ph);
-  if (screen) {
-    *ox = px + x * pw / 1280.0, *oy = py + y * ph / 720.0;
+  if (screen) {   // (the picture's 16:9 screen area, as hod.draw: B-fork-overlay-screen-ultrawide)
+    const bh::ScreenArea a = bh::screen_area(pw, ph);
+    *ox = px + a.ox + x * a.k, *oy = py + a.oy + y * a.k;
     return true;
   }
   if (!cam || !cam->ok || !(cam->gw > 0) || !(cam->gh > 0)) return false;

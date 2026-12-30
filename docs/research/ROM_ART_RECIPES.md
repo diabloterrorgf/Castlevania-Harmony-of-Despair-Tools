@@ -1,4 +1,6 @@
-# ROM art recipes: generic `rom-sprite` and `rom-sound` kinds (design, 2026-12-01)
+# ROM art recipes: generic `rom-sprite` and `rom-sound` kinds (2026-12-01)
+
+_The files this text names that aren't in the release package are the tools' own notes and code: you don't need them to make a mod._
 
 Status: design + build (this file is the spec the code follows). Code: `tools/hodlib/romart.py` (readers, ops,
 writer), `tools/hodlib/resrecipes.py` (the kind), canned recipes in `tools/hodlib/rom_art/*.json`, tests
@@ -9,7 +11,7 @@ writer), `tools/hodlib/resrecipes.py` (the kind), canned recipes in `tools/hodli
 Every ROM recipe today is a named kind with its inputs and its image work in Python (`ooe-refectio-art`,
 `ooe-arma-custos-art`, `cotm-nathan-art`, `cotm-worm-art`, `cotm-cerberus-art`, `cotm-bomber-art`,
 `cotm-voice-banks`). A modder who wants "take these frames from the player's Order of Ecclesia ROM" can't: there
-is no kind for their art, and adding one means editing our Python. The user's rule (2026-11-30): no code for
+is no kind for their art, and adding one means editing our Python. The rule: no code for
 specific mods, generic mechanisms that our mods use too. `rom-sprite` is that mechanism for sprite art: the
 .hodmod names the ROM, the source frames, what to do with them and what files come out; the loader's converter is
 shared by every mod.
@@ -54,7 +56,7 @@ A game code from the loader's ROM table (one entry per release whose readers are
 A PC-98 disk has no game code: `PC98-RUSTY` is the name the resources block's `pc98-hdi` accept entries give the game,
 and the release (Japanese, or the English patch: the same art and sound files, in another folder) is the accept entry
 whose files' sha256 match; its `folder` puts the paths under the release's game folder, or `"*"` finds each file by
-name anywhere on the disk (`PC98_RUSTY_FORMATS.md` 7).
+name anywhere on the disk.
 
 The resources block must take every input from one source accepting that game code (`resrecipes.source_of`,
 `hodmod._disc_source`: unchanged rules). The block's sha256 pins (one on every taken file: `resources.py` requires it) are the only version check: a recipe names frame
@@ -68,7 +70,7 @@ added when someone needs it; nothing in a mod can name a reader that isn't in th
 | `ooe-sprite` | NDS | `sprite` (an `so/*.dat`), `texture` (its `sc2/*.dat` 4-bit page, 128 wide), `palettes` `{at, size, skip}` (a ROM range; 16-colour palettes from byte `skip`) | the sprite's frame table; `anim`/`step` look a frame up in its animation table | `index` k: the k-th 32 bytes after `skip` |
 | `cotm-enemy` | GBA | `enemy` (index in CotM's enemy tables) | the enemy's OAM part frames (tiles LZ77-unpacked from its graphics row) | `index` k: the k-th palette bank its parts use |
 | `cotm-sheet` | GBA | `parts`, `script` (part block bounds), `tiles`, `tiles_size`, `tile_base`, `palette` (ROM offsets, hex strings), optional `lz77` | the block's frames (a part with flag bit 0 ends one) | `index` 0: the palette at `palette` |
-| `pc98-tbl` | PC-98 | `tbl` (a `.TBL`), `dat` (default: the `.TBL`'s name as `.DAT`), `rgb` (a `.RGB`), `black` (1-15, default the lowest colour the sheet never draws), `origin` (`bottom-center` default, `center`, `top-left`, or `game`: where the game draws each frame, PAGE0 (Rusty) and PAGE1 (her whip) from `exe`, the game's `JO.EXE`, any other sheet at the game's draw point with no `exe`), `exe`, `scale` (default `aspect`: the PC-98's 1.2-tall pixels corrected; `none`, a HoD character's height (`shanoa`, ...), `match` pixels or `factor` x/y: `PC98_RUSTY_FORMATS.md` 4) | the sheet's frames (`frame` n), one image each: `pack` `rows` only; opaque colour 0 drawn as `black` | `index` 0: the `.RGB` (4 to 5 bits a channel), slot `black` = its colour 0 |
+| `pc98-tbl` | PC-98 | `tbl` (a `.TBL`), `dat` (default: the `.TBL`'s name as `.DAT`), `rgb` (a `.RGB`), `black` (1-15, default the lowest colour the sheet never draws), `origin` (`bottom-center` default, `center`, `top-left`, or `game`: where the game draws each frame, PAGE0 (Rusty) and PAGE1 (her whip) from `exe`, the game's `JO.EXE`, any other sheet at the game's draw point with no `exe`), `exe`, `scale` (default `aspect`: the PC-98's 1.2-tall pixels corrected; `none`, a HoD character's height (`shanoa`, ...), `match` pixels or `factor` x/y) | the sheet's frames (`frame` n), one image each: `pack` `rows` only; opaque colour 0 drawn as `black` | `index` 0: the `.RGB` (4 to 5 bits a channel), slot `black` = its colour 0 |
 | `gba-sprite`, `gba-cells` | GBA (HoD, AoS) | section 13.3 | a HoD or AoS sprite's frames; a page cut into equal cells (Soma's poses) | `index` k: row k of the source's palette list |
 | `png-pages` | the mod | `pages`: carried indexed PNGs (`files/...`, 128x128, at most 16 colours) | only `raw` frames (below) | `index` 0: the first page's PNG palette (8-bit channels >> 3) |
 
@@ -92,10 +94,15 @@ palette and animations never reach the output: only those headers.
 | `pack` | `"rows"`: each frame is one image, packed left to right in rows on 128x128 pages (a new page when full); or `{"pages": [{"src", "mirror"}]}`: the source textures kept as the pages, frames keep their parts' page coordinates (an x-flipped part draws from a `mirror` page) |
 | `frames` | the output frames, in order (2.5) |
 | `palettes`, `rest` | the palettes written (`{src, index, clear0}`: `clear0` makes colour 0 black), then the rest of the 256 palettes: zero (default) or a copy of palette `rest` |
+| `palettes` `{template: row}`, any entry's `set`, `rest: "template"` | a row (0-255) of the template's own palette file instead of a source's; `set` `{"1"-"15": "rrggbb"}` changes single colours after; `rest: "template"` keeps the template file's own rows for the rest (2026-12-15) |
+| `origin: "template"` | the template frame's own origin (two s16 at +33 of a frame record; Alucard's (32, 31), Maria's (16, 26), 0 on most bodies) is added to every part: without it those two bodies are drawn out of place. Boxes are written as given, so give them from that origin (2026-12-15) |
+| `up` | optional, -128 to 128, not 0: every frame is drawn that many pixels higher, its boxes with it. Build a character writes it for a ROM body on a frame whose position is at another height, such as Alucard's body on Jonathan (`hostparts.rise`, 2026-12-27) |
+| a frame's `part_palettes` | ds-sprite, pack rows, without `trim` or `ops`: `{"<the ROM part's palette>": palette row}`; the frame is written as one image per run of parts with one palette, the others use `palette` (2026-12-15) |
 | `boxes` | `{"inset": [ix, iy], "min": m}`: each frame with one part gets the hitbox (x+ix, y+iy, max(w-2ix, m), max(h-2iy, m)); none without it |
 | `anims` | `{"count", "default", "set": {"<n>": steps}, "head": "own" or n, "tail": n}`: animation n's steps `[[frame, ticks], ...]` from `set`, else `default`; heads from the template's animation n (`own`, falling back to animation `tail` past its count) or all from animation `head`; every step's tail from animation `tail`'s first step. No `anims`: the sprite has none |
 | `frame_count` | optional: refuse a run that makes another number of frames |
-| `share`, `pages_max` | rows only, optional: `share: true` draws identical images (same pixels, place and palette) once, later frames reusing the picture; `pages_max` 1-64 (default 16) is the most pages the frames may take (the stem's page names run to it). For whole player bodies: ROM_CHARACTER.md |
+| `share`, `pages_max` | rows only, optional: `share: true` draws identical images (same pixels, place and palette) once, later frames reusing the picture; `pages_max` 1-64 (default 16) is the most pages the frames may take (the stem's page names run to it). Made for whole player bodies |
+| `own` | rows with a `pages` stem and `anims` only, optional, not with a fallback: `{"move_art.json": "files/...", "<name>.png": "files/..."}`, a character's own animations (the mod's files, `hodlib/moveart.py`), merged in after the ROM's |
 
 ### 2.5 Frames
 
@@ -108,7 +115,7 @@ palette and animations never reach the output: only those headers.
 | `{"raw": [[x, y, page, u, v, w, h, flags], ...]}` | pages | parts as given (pages are the sprite's page list) |
 
 Ops (rows): `["move", dx, dy]`, `["flip", "x" | "y"]`, `["tilt", degrees, squash]` (squash vertically, rotate,
-nearest pixel, crop: the DS's affine draw as Dana writes it), `["rotate", degrees]` (`tilt` with squash 1),
+nearest pixel, crop: the DS's affine draw), `["rotate", degrees]` (`tilt` with squash 1),
 `["scale", factor]` (nearest pixel), `["crop", x, y, w, h]` (in the image's own coordinates, origin-relative).
 
 ### 2.6 `pictures`
@@ -156,11 +163,11 @@ zips in the checkout's root as the other tests) that the generic run gives today
 **Refectio** (`refectio.json`): source `ooe-sprite` rbc05; `pack.pages` = the texture and its mirror; frames: anim
 0 steps 0-5 `only: unflipped, dy: 30` (ring A), anim 0 steps 1-5 `only: flipped, dy: 30` and one `empty` (ring B,
 a pose later), anim 1 steps 0-7 (plume), frames 14-19 (flecks: the frames after the plume's), 80 `band_of` frames
-(12+k, band b of 10); palette index 1; `settings` = the refectio feature's layout. Fallback: Dana's generated art
+(12+k, band b of 10); palette index 1; `settings` = the refectio feature's layout. Fallback: generated art
 as carried `png-pages` + 26 `raw` frames + the same 80 bands (`refectio_fallback.json` and the PNGs; the wrapper
 keeps calling the old generator, the test checks the carried form is the same bytes).
 
-**Arma Custos** (`arma_custos.json`): `pack: rows`; frames 0-5 twice, `flips: false, trim: true` (Dana's reader
+**Arma Custos** (`arma_custos.json`): `pack: rows`; frames 0-5 twice, `flips: false, trim: true` (the reader
 reads the parts' flip from an unused byte, so it never flips: kept for identical bytes), ops `move 0 -cy` (cy, the
 ring centre, computed once from frames 2 and 3: a number in the data) then `tilt +75 0.5` (ring A) or `tilt -75
 0.5` (ring B); frames 6-8 `trim: true, palette: 1`; palettes 0 and 1 `clear0`. Fallback `{}`.
@@ -205,7 +212,7 @@ recipe files are in `CODE_FILES`).
 
 ## 7. `rom-sound`: XACT banks from ROM sounds (2026-12-01)
 
-The user: "Not just sprites, consider sounds too". Code `tools/hodlib/romsound.py`, tests `test_romsound.py`.
+Code `tools/hodlib/romsound.py`, tests `test_romsound.py`.
 
 ```json
 {"kind": "rom-sound", "output": "VX_ENEMY_X.xwb", "params": {
@@ -225,6 +232,7 @@ The user: "Not just sprites, consider sounds too". Code `tools/hodlib/romsound.p
 | `nes-sound` | NES-CV1-USA, NES-CV2-USA, NES-CV3-USA | `sound` (the game's own sound number, 1 to $54 / $5B / $6C), `seconds` | the game's sound driver on a 6502 and an APU model (`nes_sound.py`, section 14), 44.1 kHz mono, box-averaged to `rate` 44100 / 22050 / 11025 |
 | `sdat-strm` | YR9E | `sdat` (ROM path), `strm` (symbol name: OoE's voices are `STRM_SHA_*`, enemy voices `STRM_EN_*`), `seconds` | the stream (PCM8 / PCM16 / IMA-ADPCM, mono or stereo), resampled linearly to `rate` |
 | `sdat-wave` | YR9E | `sdat`, `swar` (wave archive symbol), `wave` (index), `seconds` | one SWAV (its loop region played once), resampled |
+| `mix` | every ROM | `of`: a list of up to 8 sources of this table, each with `at` (ticks of 1/60 s, 0 to 600; 100 in all) | each decoded as alone (untrimmed), begun at its ticks and added; a DS sound archive's player ends its oldest sound when one more begins than it plays at once (its `INFO` entry); a sum past 16 bits is turned down as a whole. No mix in a mix |
 | `pc98-voice` | PC98-RUSTY | `ppl` (`VOICES.PPL`), `ppt` (`VOICES.PPT`), `index` (a voice, 0-71 in Rusty), `seconds` | 4-bit linear PCM, high nibble first, 16 kHz mono (`pc98.pcm4`): the PPT row's bytes of the unpacked PPL; resampled |
 | `pc98-pps` | PC98-RUSTY | `pps` (a `.PPS`), `index` (slot 0-13), `seconds` | the same 4-bit PCM, one PPS slot (its tone byte, PMD's drum pitch, not applied); resampled |
 | `sotn-sound` | SLUS_00067 | `id` (DRA.BIN sound table id 0x600-0xFFF, a number or "0x..."), `bank` (`common`: DRA.BIN's VAB, slot 0; else a `SERVANT/<bank>.VH/.VB`, slot 2), `seconds` | `sotn_audio.build_clip`: the row (or its script) as SPU register writes, pitch from the disc's own `_spu_note2pitch`, rendered by ps1audio at 44.1 kHz stereo and trimmed 20 ms after the last audible frame; resampled |
@@ -233,13 +241,33 @@ The SotN row is a PS1 disc: its "game code" is the disc's volume id `SLUS_00067`
 `ps1-disc` accept names (`volume_id`); `resrecipes._code_key` and `hodmod._disc_source` compare it there. Inputs:
 `SLUS_000.67`, `DRA.BIN` and the `SERVANT/` VABs the sounds name (one required `ps1-disc` source).
 
-Steps, per sound: decode (at most `seconds`, 20 s), convert to `rate`/`channels` ((L+R)/2 for mono), `trim` (Dana's
-rule: frames above 12, 4 ms before / 60 ms after, scaled to the rate), `fade` (5 ms linear). Per cue: `cut` (seconds,
+Steps, per sound: decode (at most `seconds`, 20 s), convert to `rate`/`channels` ((L+R)/2 for mono), `trim` (frames above 12, 4 ms before / 60 ms after, scaled to the rate), `fade` (5 ms linear). Per cue: `cut` (seconds,
 then faded again), then the bank's `peak` (one gain so its loudest sample is `peak`) times the cue's `gain_db`,
 rounded half to even and clipped. Banks: one wave and one simple cue per cue entry, category (bank default, per cue
-override) and the XACT volume byte; the twin holds the same waves with the cue names `same` or `vxj` (VX_ -> VXJ_: the
+override) and the XACT volume byte; a cue with `loop` (`true`: the whole wave; `{"start", "end"}`: sample frames at
+`rate` after `cut`, start < end <= the wave's frames; refused in a `cvhd` bank) gets the wave entry's loop region and
+a complex sound whose one PlayWave event has loop count 255 (as the game's stage music: `xact.music_soundbank`), and
+a bank with any looping cue has its sound bank written by `xact` (`romsound.write_loop_bank`, the names chained as
+`sotn_audio.pack_banks`) and checked by reading both banks back; the twin holds the same waves with the cue names `same` or `vxj` (VX_ -> VXJ_: the
 game swaps a cue's VX_ for VXJ_ when Japanese voices are on). `to`: `file:data/sound/` (new game files; an overlay
 claims each) or `package:data/sound/`.
+
+**Distance** (2026-12-27; read from the game's code and `DHD_Sound.xgs`): the game cuts nothing itself. At a
+start `sub_82591D70` pans the sound and sets one of five variables, `CameraMode_01_Small` ... `CmaeraMode_05_All` (index 7-11, the zoom of
+now at `0x8291CB80`, written by `sub_82598BB8`), to the distance in pixels from the listener (`0x82930B14`), who stands the zoom's depth before the picture (100, 500, 1000, 2000, 2000), the other four to 0. Only a sound
+with the RPC block (flags 2, `cotm_enemy_audio.DISTANCE_RPC`) has their volume curves:
+
+| zoom | full until | -6 / -7 dB (Huge -4) | silent from |
+| --- | --- | --- | --- |
+| Small | 220 px | 400 | 900 |
+| Normal | 360 | 650 | 1600 |
+| Big | 1000 | 1650 | 2500 |
+| Huge (full-screen view, "Play All SFX" off) | 2100 | 3600 | 4500 |
+| All (full-screen view, "Play All SFX" on) | -4 dB at 0, -5 at 2000, -8 from 3000 on: never silent | | |
+
+The distance is set once, when the sound starts. The block costs 4.13 dB at any distance, so `soundbank(near=True)` writes
+`near_volume(volume)`: as loud close by as before. `"heard"` (a bank or a cue): `near`, the default but for categories 2-5, 17 and 18,
+or `everywhere` (no block). A `cvhd` bank's `volume` is written as it is, as always.
 
 Writer: the shared one (`cotm_nathan_audio.wavebank` + `cotm_enemy_audio.soundbank` / `verify`), which the Enemy
 Maker's own sounds (`enemysounds.build_bank`) use too; `romsound.write_bank` wraps the three. A bank with `"layout":
@@ -266,20 +294,17 @@ game-checked 2026-12-05), and `hod.sound` answers false for a cue no loaded bank
 bank fails to open and `hod.sound` still answers true (game-checked 2026-12-05).
 
 Not in this step: loop points (the XWB loop fields and a looping XSB sound are an engine fact not tested in game yet;
-a looping CotM sound is `cut`, as Cerberus's laser hum); SSEQ/SSAR sequences (OoE effects played on SBNK
-instruments: needs an NDS sequencer); other ROM releases; a fallback (a sound recipe needs its ROM).
+a looping CotM sound is `cut`, as Cerberus's laser hum); other ROM releases; a fallback (a sound recipe needs its ROM).
 
-## 8. Audit items done here (modloader_generic_audit 2026-12-01)
+## 8. More kinds and texts (2026-12-01)
 
 - **A4** `character-menu-art` (resrecipes.py, `nathan_menu_art.build(reference_slot=, frame=)`): any character's four
   menu textures from a portrait, laid out like a reference character's (`dlc:NN` or `base`, its menu `slot`), `seat`
   required. Frame: the recorded ten-panel frame for Simon's panel (dlc:15 slot 9: Nathan's bytes, unchanged), else
-  Dana's rule over the reference's panel and the base game's five (no stored positions). `nathan-menu-art` runs it
-  (golden: `test_character_menu_art.py`). The Nathan .hodmod keeps `nathan-menu-art` until its next version (v5 is
-  released, v6 is the host build; decision 2026-12-01, user asleep).
-- **A8** the Mod Loader's "Dana's generated art for the X glyph" text (hodmods.py `GLYPH_NAMES` + `OOE_KINDS`) becomes
-  data: rom-sprite's `fallback.note`, which `refectio.json` (glyphs mod) carries. The loader side (describe() reading
-  `resrecipes.fallback_note` of the overlays made without the ROM) is the Mod Loader generic session's file; asked.
+  a rule over the reference's panel and the base game's five (no stored positions). `nathan-menu-art` runs it
+  (golden: `test_character_menu_art.py`).
+- **A8** the Mod Loader's text about generated art is
+  data: rom-sprite's `fallback.note`, which `refectio.json` (glyphs mod) carries.
 
 ## 9. `rom-icon`: item icons from the SotN disc, the CotM ROM and Rusty's disk (A7, 2026-12-01; 9.1, 9.2 2026-12-04)
 
@@ -301,8 +326,8 @@ Each icon is drawn as `item_icons.sotn_icon` (PS1 15-bit colours to the sheet's 
 put with `put_icon`: the same sheet when the cell holds exactly that icon, refused when the cell holds anything else
 (so two mods stack; the kind is in `hodmod.COMPOSING_KINDS`). Another disc's icon tables would be another `rom` row.
 
-The audit's suggestion was "item-icon-art taking a recipe output as its drawing". Decision (Opus, 2026-12-01): a
-generic kind that reads the disc itself. item-icon-art is a game-only kind (no dump), and changing whether a kind reads
+Why a
+generic kind that reads the disc itself: item-icon-art is a game-only kind (no dump), and changing whether a kind reads
 a dump by its params would touch every `is_game` caller. A recipe output feeding another recipe is a loader feature
 nobody has built. rom-icon is the same shape as rom-sprite and rom-sound.
 
@@ -312,7 +337,7 @@ synthetic sheet and disc and on the real ones. `sotn-card-icon` is a thin wrappe
 resources block's sha256 pins instead.
 
 
-### 9.1 Circle of the Moon and Rusty (PC-98) (2026-12-04, asked by Dana)
+### 9.1 Circle of the Moon and Rusty (PC-98) (2026-12-04)
 
 `rom` `AAME` (CotM USA ROM, `gba-rom`, capability `cotm-convert`, reads the whole ROM as `rom-sprite` does and is
 held to the same SHA-1 by `cotm_gfx.check_rom`) and `PC98-RUSTY` (`pc98-hdi`, `pc98-convert`, reads the files its
@@ -323,7 +348,7 @@ icons name). Code `item_icons._icon_cotm`, `cotm_icon`, `_icon_pc98`, `pc98_icon
 | `AAME` | `cell`, `parts`, `tiles`, `tiles_size`, `palette`, optional `tile_base` (default 0), `lz77` (default false) | the part records from `parts` to the first with flag bit 0 (at most 16), each baked with its flips (`cotm_gfx.baked`) from the tiles (raw `tiles_size` bytes, or BIOS LZ77) loaded at VRAM tile `tile_base`, in the palette at `palette`; at most 16x16, centred |
 | `PC98-RUSTY` | `cell`, `tbl`, `rgb`, `frame`, optional `dat`, `crop` `[x0, x1]`, `size` `[w, h]` | `pc98.Sheet` frame `frame` (unmasked pixels clear) in the `.RGB`'s colours (`c * 17`), columns `x0`-`x1` kept, then nearest-neighbour to `w` x `h` as Pillow's `Image.NEAREST` (`item_icons._taps`: the step added in doubles, so 16 to 15 rows takes row 7, not 8); at most 16x16, centred |
 
-Dana's two icons as data (her `mods/nathan/tools/nathan_card_icons.py` `drop_sprite` and
+Two icons as data (the original mods' `mods/nathan/tools/nathan_card_icons.py` `drop_sprite` and
 `mods/rusty/tools/rusty_subweapons.py` `icon_images`, read for the addresses and the method, not run):
 
 ```json
@@ -336,11 +361,11 @@ Dana's two icons as data (her `mods/nathan/tools/nathan_card_icons.py` `drop_spr
   {"cell": 51, "tbl": "PAGE2.TBL", "rgb": "BG1.RGB", "frame": 7, "crop": [6, 26], "size": [16, 15]}]}}
 ```
 
-Checked on this PC's images (2026-12-04): the CotM ROM (SHA-1 d661b01e..., the one `cotm_gfx` pins) holds the card's
+Checked on real images (2026-12-04): the CotM ROM (SHA-1 d661b01e..., the one `cotm_gfx` pins) holds the card's
 two 8x16 part records at 0x454140/0x454148 (the second ends the frame), the sheet the game DMAs from 0x084548A4 to
 object VRAM 0x06016000 (tile 768, 0x1BC0 bytes; the copies at ROM 0xD1CC and 0x62928) and palette 0x08453EC0 loaded
 to object palette 1 (0x62940). Nathan's card and Rusty's four pickups (the English-patch disk, 46 OkuMen v1.0.3) come
-out with the same visible pixels as Dana's steps; empty cells differ only in the colour bits behind alpha 0, which
+out with the same visible pixels as the original mods' steps; empty cells differ only in the colour bits behind alpha 0, which
 `put_icon` clears as it always has. Cells 48-51 and 80 are free in the base sub sheet. Not tried: the Japanese Rusty
 disk, and the icons in the game.
 
@@ -402,10 +427,10 @@ something (palette 0) for a release in `DS_ITEM_ICONS` (`artbrowse._find_ds_icon
    "sc/f_item04.dat", "sc/f_item05.dat"], "palettes": "0x020D177C", "code": "arm9", "icon": 16, "palette": 6}]}}
 ```
 
-Not tried: the icons in the game (owed, `docs/research/TEST_STATUS_INDEX.md`); the glyph icons (Order of Ecclesia's
+Not tried: the icons in the game; the glyph icons (Order of Ecclesia's
 32x32 glyph pages) and the souls' icons are not item icons and are not read.
 
-## 10. What stays a named SotN kind (A7 decisions, 2026-12-01)
+## 10. What stays a named SotN kind (2026-12-01)
 
 - **`sotn-familiar-art`, `sotn-shield-spells`**: they trace the disc's own code (sotn_trace) to lay the art out. A data
   recipe can't run disc code (section 3), and K7 retires both kinds (audit C3). They are not generalised. The Lua
@@ -418,7 +443,7 @@ Not tried: the icons in the game (owed, `docs/research/TEST_STATUS_INDEX.md`); t
   its outputs). Golden: the same sprites and `art_json(familiars.dat)` on the real disc (`test_familiars_mod.py`).
   `make_hodmods.py --familiars-lua` builds the Lua Familiars that way (`FAMILIARS_ART_BUILD`): its sotn-familiar-art
   overlays come from the `{"behaviour": true}` run and its `data.art` names that run's art.json by recipe, so the .hodmod
-  carries only main.lua, settings.json and Dana's card drawing. The art.json is byte for byte the file the build carried
+  carries only main.lua, settings.json and the card drawing. The art.json is byte for byte the file the build carried
   before (golden on the real disc).
 - **`sotn-rod-sprite`** becomes data: `rom-weapon` (section 11) with `rom_art/shield_rod_sprite.json`.
 
@@ -442,7 +467,7 @@ Code `tools/hodlib/romweapon.py`, tests `test_romweapon.py`.
 | `page_header` | a game .csr whose 0x230-byte header the pages take |
 | `sprite_id`, `package` | names P_ARSW<id>.OPD, T_ARSW<id>.CSR (T_ARSW<id>B.CSR when the parts use the sheet's right half); in `dlc:NN/data/opd/weapon/ar/` (the package whose weapon table holds the weapon's row: the game looks a DLC weapon's sprite up there) or, without `package`, the base `data/opd/weapon/ar/`. All new files |
 
-The conversion is `sotn_sprites.convert_weapon`, the rules HoD used for its own SotN clubs (Dana's shield_rod.py): SotN
+The conversion is `sotn_sprites.convert_weapon`, the rules HoD used for its own SotN clubs: SotN
 frame n -> HoD frame n - 1, parts moved by (32, 31) in reverse order, clut + the slot's palette offset, flag bit 1 ->
 flip, hitbox (cx, cy, w, h) -> (cx + 32 - w, cy + 31 - h, 2w, 2h), pose list i + 1 -> animation i. `validate_clubs`
 rebuilds HoD's Mace, Holy Rod and Moon Rod from their slots by the same rules. WEAPON0.BIN is checked against the USA
@@ -543,7 +568,7 @@ Template paths of the base game have no `data/` (`opd/player/tpm/P_TPM.OPD`; wit
 
 ## 13. GBA: Harmony of Dissonance, Aria of Sorrow and the other regions (2026-12-04)
 
-The user added the other GBA Castlevania dumps and asked that the ROM art work with all of them. Code
+The ROM art works with the other GBA Castlevania games too. Code
 `tools/hodlib/gba_art.py` (the releases, the readers), `romart.py` (sources `gba-sprite`, `gba-cells`), `item_icons.py`
 (`rom-icon`), `romsound.py` (`m4a-song`); tests `tools/hodlib/test_gba_art.py`; example recipes for every release
 `tools/hodlib/rom_art/gba_examples.json` (Juste, Soma, one item icon each).
@@ -594,6 +619,8 @@ on the dumps by drawing it:
 - **Graphics page:** 4 bytes (u8 kind: 0 raw, 1 LZ77 at the u32 after the header; u8 bits a pixel, 4 read, 8 refused;
   u8 ?; u8 size in 512-byte blocks), then 4-bit tiles, 16 to a row (128 pixels wide). A part reads from the tile its
   `u`, `v` fall in (rounded down to 8).
+  What LZ77 data unpacks to begins with 4 such bytes of its own (0, bits, u16 bytes of tiles): skipped since 2026-12-27; before, every tile was drawn one row off.
+  All 351 packed pages of the USA Harmony of Dissonance and all 342 of the USA Aria of Sorrow have them.
 - **Graphics list:** u8 ?, u8 count, u8 ?, u8 ?, then count u32 pointers to pages.
 - **Palette list:** u8 0, u8 ?, u8 rows, u8 0, then rows x 16 BGR555 colours.
 - **Sprite:** HoD: u16 frames, u16 ?, u32 frame list, u32 first animation; it has no animation list (the game's code
@@ -665,12 +692,12 @@ sample for sample as the single release's (`ACHE`; `A2CE` for `BXKE-A2C`, `A2CP`
 Offline (`test_gba_art.py`): synthetic pages, lists, palettes, both sprite layouts, animation kinds, cells, the
 refusals (a modified ROM, the Double Pack for a single release's recipe, an 8 MB file with a Double Pack's code, the
 other cart, the Japanese CotM, another game, a USA recipe's own offset where the European ROM differs); on the real dumps every example on every release it runs on, and the CotM cross-checks of 13.1. Not
-checked: LZ77 pages on a real sprite (none of the examples has one), 8-bit pages, animation step kind 0, and sound
+checked: 8-bit pages, animation step kind 0, and sound
 banks made from HoD or AoS songs.
 
 ## 14. `nes-sprite`: the Castlevania NES games (2026-12-04)
 
-The user added the three USA Castlevania NES games and asked for support. They join the ROM-art system as `nes-rom`
+The three USA Castlevania NES games. They join the ROM-art system as `nes-rom`
 dumps (`hodlib/dumps.NesRom`), with the `rom-sprite` source format `nes-sprite` (`hodlib/nes_gfx.py`) and NES icons in
 `rom-icon`. Capabilities: `cv1-convert`, `cv2-convert`, `cv3-convert`.
 
@@ -776,8 +803,7 @@ and the last sample for sample as the cartridge's.
 
 ## 15. DxLib games on the PC: Rosenkreuzstilette and Freudenstachel (Steam) (2026-12-05)
 
-Asked by the user: "Add support for X:\STEAM\steamapps\common\Rosenkreuzstilette Freudenstachel and
-X:\STEAM\steamapps\common\Rosenkreuzstilette". Both are DxLib games (`rks.exe`, `rksf.exe`). The player's install is
+Both are DxLib games (`rks.exe`, `rksf.exe`). The player's install is
 only read: nothing in its folder is changed or run, and no file of it is in a mod or in this checkout. Code:
 `tools/hodlib/dxlib.py` (the archive, the folder, the sheets); tests `tools/hodlib/test_dxlib.py`.
 
@@ -831,18 +857,17 @@ the bank's rate and channels as the other sources are.
 
 ### 15.6 Examples, checks
 
-`examples/script_features/rks_art` (Spiritia's cells 0-3 as a package sprite), `rksf_art` (Grolla's) and `rks_icons`
+`examples/script_features/rks_art` (Spiritia's cells 0-3 as an item's sprite), `rksf_art` (Grolla's) and `rks_icons`
 (Spiritia's head from `system.dat/item_1up.bmp` rect `[2, 27, 53, 37]` size `[16, 11]` in sub-sheet cell 90, the
 Schnee Kristall from Freudenstachel's `weapon.dat/schnee_kristal.bmp` in cell 91). `test_dxlib.py`: a synthetic folder
 and version 5 archive (stored and packed files, a folder, an unknown key), the resources rules and the params'
 refusals; on the Steam installs, every archive file, the files taken through a resources block, Spiritia's and
 Grolla's cells read back from the made sprite (both palette modes) and both icons equal to Pillow's shrink.
 **Not checked:** other releases (the Japanese download versions, older patches) have other program hashes; a mod
-for them names their sha256 in another accept entry. A game check is in game-test-results.md when it is run.
+for them names their sha256 in another accept entry.
 
 ## 16. GameMaker and Unity games on the PC: Touhou Luna Nights and Gestalt: Steam & Cinder (Steam) (2026-12-05)
 
-Asked by the user (with other games, which other sections take): "Add ... Gestalt, Touhou Luna Nights ... support".
 Touhou Luna Nights is a GameMaker Studio 2 game (`touhou_luna_nights.exe`, its art in `data.win`); Gestalt: Steam &
 Cinder a Unity 2021.3.29f1 game built with IL2CPP (`Gestalt.exe`, its art in `Gestalt_Data/*.assets` and their
 `.resS` files). La-Mulana 2 (section 18.6) is a Unity 2017.2.2f1 game read the same way since 2026-12-06. The
@@ -969,7 +994,7 @@ the channels, 2: the real rate, 11: the Vorbis setup header's CRC-32). Codec 2, 
 Gestalt's 778 clips, most of Aletheia's and the enemies' effects (jump, blade swings, hurt, death; up to 96 kHz,
 averaged down to 48 kHz or less). Codec 15, Vorbis, the other 685 (the music and the rest, such as
 `sfx_aletheia_double_jump`), is rebuilt as an Ogg Vorbis file that ffmpeg decodes (`tools/hodlib/fsb5vorbis.py`,
-pure Python; added 2026-12-05, the user's OK to fetch the table): FSB5 keeps only the audio packets (u16 size, the
+pure Python; added 2026-12-05): FSB5 keeps only the audio packets (u16 size, the
 packet; a size 0 or the end stops them), so the three headers are put back. The id header comes from the channels
 and rate (block sizes 256 and 2048, FMOD's), a comment header with no comments, and the setup header from FMOD's
 table of them by the chunk-11 CRC-32: `tools/hodlib/fsb5/vorbis_headers.bin`, python-fsb5's
@@ -990,10 +1015,10 @@ none). La-Mulana 2's AudioClips have 2021.3's layout: all 393 (`resources.assets
 
 ### 16.7 Examples, checks
 
-`examples/script_features/luna_art` (Sakuya's `player_stop` frames 0, 4, 8, 12, 16 and 20 as a package sprite),
+`examples/script_features/luna_art` (Sakuya's `player_stop` frames 0, 4, 8, 12, 16 and 20 as an item's sprite),
 `gestalt_art` (Aletheia's 8 idle frames) and `pc_icons` (Sakuya's pocket watch `item_time_up` size `[14, 16]` in
 sub-sheet cell 90, Gestalt's top-left sword of `iconset_16x16_gear_weapons` rect `[0, 0, 16, 16]` in cell 91);
-`lamulana2_art` (Lumisa's frames 0, 1, 3 and 4 of set `a2495e0f` as a package sprite, and `se05_lumissa` as a bank
+`lamulana2_art` (Lumisa's frames 0, 1, 3 and 4 of set `a2495e0f` as an item's sprite, and `se05_lumissa` as a bank
 `VX_LUMISA`) and `lamulana2_icons` (the Leather Whip of `icons_itemmenu`, rect `[1, 1, 32, 32]` size `[16, 16]`, in
 cell 92).
 `test_pcgames.py`: a synthetic data.win and a synthetic Unity file with a `.resS` in game folders, the frames file's
@@ -1011,12 +1036,11 @@ versions refused; on the La-Mulana 2 install, Lumisa's frames and the Whip icon 
 examples' sha256, read back from the made sprite (both palette modes), and `se05_lumissa` (Vorbis, with ffmpeg) made
 into a bank. `test_fsb5vorbis.py`: the table (161 headers, each
 one's modes), Ogg pages (CRC, lacing, a packet over 255 segments, granules) and a round trip, a tone made Ogg Vorbis
-by ffmpeg's libvorbis taken apart as FSB5 keeps it, rebuilt and decoded to the same samples. A game check is in game-test-results.md when it is run.
+by ffmpeg's libvorbis taken apart as FSB5 keeps it, rebuilt and decoded to the same samples.
 
 ## 17. Inti Creates games on the PC: Bloodstained: Curse of the Moon 1 and 2 (Steam); Gal Guardians (2026-12-05)
 
-Asked by the user: "Add La Mulana 2, Both Gal Guardians, both Bloodstained 2d games, ..." (`X:\STEAM\steamapps\common`;
-"They may not all be installed yet"). Curse of the Moon (2018) and Curse of the Moon 2 (2020) share one engine and one
+Curse of the Moon (2018) and Curse of the Moon 2 (2020) share one engine and one
 file format. The player's install is only read: nothing in its folder is changed or run, and no file of it is in a mod
 or in this checkout. Code: `tools/hodlib/inti.py` (the folder, the cipher, the sprite banks); tests
 `tools/hodlib/test_inti.py`.
@@ -1043,13 +1067,11 @@ Every data file is XORed with a stream from a 64-bit state: the state starts at 
 a key string (as a signed byte) as `s = (s + b) * multiplier mod 2^64`; then byte i of the file is
 `c ^ ((s >> (i & 31)) & 0xFF)` and the state takes the encrypted byte c the same way. Each kind of file has its own
 key string; a sprite bank (`.osb`) is a u32 size and a zlib stream after decrypting. **None of the game's values (seed,
-multiplier, key strings) is in the tools, the docs or a mod** (the user, 2026-12-05: "Make a tool for finding the keys
-that uses the player's copy"). They are found in the player's own program:
+multiplier, key strings) is in the tools, the docs or a mod** (2026-12-05). They are found in the player's own program:
 
 - Steam ships both programs wrapped in SteamStub 3.1 (x86), which encrypts their code. When the player first chooses
   a Curse of the Moon program that has no keys yet, the Mod Loader asks (its question lists every step) whether to use
-  Steamless (atom0s's open-source SteamStub remover, github.com/atom0s/Steamless; the user's decision: "Authorize
-  steamless as an optional download for the mod, enable support only if they use steamless"). On yes,
+  Steamless (atom0s's open-source SteamStub remover, github.com/atom0s/Steamless: an optional download; without it these programs aren't supported). On yes,
   `hodlib/steamless.py` downloads the fixed release zip (v3.1.0.5, 610,646 bytes, its SHA-256 checked) from its GitHub
   release page into `tools/steamless` (only `Steamless.CLI.exe`, its config and the unpacker plug-ins), copies the
   program into a fresh folder under the tools' `work` folder and runs Steamless on the copy there. The game's install
@@ -1187,7 +1209,7 @@ inner key (not read).
 
 ### 17.6a `rom-sound` from Gal Guardians (`.bigrp`, the engine's DCT codec)
 
-Asked by the coordinator for the user (2026-12-05): "write our own decoder for Gal Guardians' .bigrp audio", in pure
+The tools' own decoder for Gal Guardians' `.bigrp` audio (2026-12-05), in pure
 Python, with no game constants or keys in the tools, matching the game sample for sample where it can.
 
 **Use.** `"rom": "GGDP-STEAM"` or `"GGSD-STEAM"` (capability `inti-convert`): `{"format": "inti-sound", "file": "<a
@@ -1242,7 +1264,7 @@ a `rom-sound` bank from a taken file. About 1-3 s of Python per second of stereo
 
 ### 17.7 Examples, checks
 
-`examples/script_features/cotm_art` (Zangetsu's frames 1-4 as a package sprite, one palette from those frames),
+`examples/script_features/cotm_art` (Zangetsu's frames 1-4 as an item's sprite, one palette from those frames),
 `cotm2_art` (Dominique's) and `cotm_icons` (the heart in sub-sheet cell 92, the top of a portrait cropped to 16x16 in
 cell 93). `test_inti.py`: synthetic folders in both layouts (both headers, a mirrored rectangle, packing and the
 cipher), the resources rules, the refusals of the params and of damaged banks; on the Steam installs, both programs
@@ -1256,12 +1278,11 @@ word that opens nothing, no name hash, no index, an index moved); on the install
 `GGDP_UNPACKED`, `GGSD_UNPACKED`), the wrapped program opened, both player banks drawn, `ItemBox` refused, an icon and
 a `rom-sprite` sprite made; their sounds as 17.6a says.
 **Not checked:** other releases (GOG, consoles) may differ in their files' hashes; a mod for them names their sha256
-in another accept entry. A game check is in game-test-results.md when it is run.
+in another accept entry.
 
 ## 18. PC games with plain picture files: Cave Story+ and La-Mulana (Steam); La-Mulana 2 (2026-12-05)
 
-Asked by the user: "Add La Mulana 2, Both Gal Guardians, both Bloodstained 2d games, the 2d castlevanias, Gestalt,
-Touhou Luna Nights, Cave Story, and La Mulana support as well" ("They may not all be installed yet"). This section is
+This section is
 Cave Story+ and La-Mulana; the others are sections 16 and 17. Both games keep their art as ordinary `.png` files: no
 archive, no key. The player's install is only read: nothing in its folder is changed or run, and no file of it is in a
 mod or in this checkout. Code: `tools/hodlib/cavestory_lamulana.py` (the folder, the `.mdd`, the pages); tests
@@ -1350,7 +1371,7 @@ texture is in another file, `holy`'s atlas sprites (rects not whole pixels).
 
 ### 18.7 Examples, checks
 
-`examples/script_features/csplus_art` (Quote's cells 0-3 as a package sprite, one palette a frame), `lamulana_art`
+`examples/script_features/csplus_art` (Quote's cells 0-3 as an item's sprite, one palette a frame), `lamulana_art`
 (Lemeza's body rects 0-3) and `csplus_lamulana_icons` (the Polar Star in sub-sheet cell 90, the Leather Whip in cell
 91). `test_cavestory_lamulana.py`: a synthetic folder (a page with half-transparent shadows, an `.mdd`), cells, rects,
 the `.mdd`, the key, the resources rules, a zip and a Unity folder refused and the params' refusals; on the Steam
@@ -1358,12 +1379,11 @@ installs, the files taken through a resources block, Quote's cells and Lemeza's 
 sprite (both palette modes), both icons equal to Pillow's crop and shrink, an effect of each game as a bank, the start
 of a song of each decoded by ffmpeg (when it is there), and La-Mulana 2 refused when it is installed.
 **Not checked:** other releases (GOG's La-Mulana, the Nicalis Cave Story+ outside Steam) may differ in their pages'
-hashes; a mod for them names their sha256 in another accept entry. A game check is in game-test-results.md when it is
-run.
+hashes; a mod for them names their sha256 in another accept entry.
 
 ## 19. Konami's Steam Castlevania collections as sources (2026-12-05)
 
-Asked by the user ("Add ... the 2d castlevanias ... X:\STEAM\steamapps\common"). For a player who owns a
+For a player who owns a
 Castlevania game only through the Steam collections: the recipes written for the cartridge dumps (sections 12-14) run
 on the collection's copy, read from the install in memory. Nothing is ever written into the install, copied into the
 checkout or shipped; a mod carries only the sha256 values below.
@@ -1380,7 +1400,7 @@ code is our own):
 | Item | Layout |
 | --- | --- |
 | `.m` file | u32 magic `mdf\0` (zlib), i32 unpacked size, then the zlib stream XORed from byte 8 with a key repeated: MT19937 `init_by_array` of the four little-endian u32 words of MD5(seed + the file's own name in lower case), its outputs as little-endian bytes, cut to the key length |
-| keys | Advance and Anniversary: seed `25G/xpvTbsb+6`, 64 bytes (the RED-Project wiki's); Dominus: seed `Illegal function call`, 92 bytes (found here: a string in its program, the length by trying) |
+| keys | 64 bytes (Advance, Anniversary) or 92 (Dominus). The seed is Konami's and stands nowhere in our code, tests or notes: it is one of the strings in the collection's own `game.exe`. `m2collection.find_seed` tries the strings of the player's copy on the index, those nearest to the archive's name first (read only, under a second; kept in memory, never written down or shown) |
 | `alldata.psb.m` | a PSB (M2's binary JSON, version 3: key-name trie, strings, streams, root) whose root is `{id: "archive", file_info: {name: [offset, size]}}` into `alldata.bin` (files 2048-aligned) |
 | members | Advance: `system/roms/0N_<Circle|Byakuya|Akatsuki>_<US|EU|JP>.patch_<date>m.bin.m`; Anniversary: `system/roms/*.nes.m`; Dominus: `draNN/data/files.bin` (the NitroFS files) with `files_info.psb` (`list` of `{path, offset, bytes}`) and `bindata.psb` |
 
@@ -1435,7 +1455,7 @@ as a ROM range, make the cartridge's bytes from the Dominus Collection.
 
 ### 19.5 Sound (`rom-sound`)
 
-Asked by the user ("Add sound for all castlevania games too"). The same sources and capabilities as the cartridges'
+The same sources and capabilities as the cartridges'
 (`cotm-convert`, `hodis-convert`, `aos-convert`, `dos-convert`, `por-convert`, `ooe-convert`); the Mod Loader's
 browse prompt already offers a collection's `game.exe` for these kinds.
 
@@ -1516,7 +1536,7 @@ Each player's Mod Loader makes the music from their own copy (the ROM, a `.zip` 
 (recipes, loops, banks), `tools/hodlib/nds_sseq.py` (a DS SDAT reader and sequence renderer), `gba_m4a.render_song`
 (GBA, with `loop_tail` for the loop marks), `musicpack.py` (recipe packs), the Mod Loader's Music page and the Music
 tab's **From a game** box. Tests: `tools/hodlib/test_rommusic.py` (synthetic SDAT, packs, drafts, loader, and the AoS
-and DoS loops when `HOD_ROMS` holds the USA zips). Examples: `examples/soundtracks/` (four AoS songs, four DoS
+and DoS loops when `HOD_ROMS` holds the USA zips). Examples in the tools' source (four AoS songs, four DoS
 sequences, 22 kHz mono).
 
 **Sources** (`source.format`, by the game's kind in `romsound.ROMS`):
@@ -1576,7 +1596,7 @@ Not here: SotN's CD-DA/XA music (its disc tracks are not read yet), sequences th
 
 ## 22. J2ME: Castlevania: Order of Shadows, the phone game (2026-12-05)
 
-Asked by the user: "Add support for the two types of Order of Shadows roms." The player's copy is a Java phone game's
+The player's copy is a Java phone game's
 `.jar` (a zip of classes and data), or a `.zip` holding such `.jar` files. It is only read: never changed, extracted to
 disk or run, and nothing from it is in a mod or in this checkout. Code: `tools/hodlib/j2me.py` (the `.jar`, its
 formats, the MIDI rendering); tests `tools/hodlib/test_j2me.py` (synthetic, and golden against the player's files when
@@ -1643,7 +1663,7 @@ can be named. Accept entries: `{"game_code": "OOS-J2ME", "files": {"metainfo.bin
 - `rom-music` (soundtrack packs, 21): `{"format": "j2me-midi", "file": "186"}`; `"loop": "auto"` loops the whole tune
   (MIDI 186 is 61 s), as the phone repeats it.
 
-Examples: `examples/script_features/oos_art` (Desmond's first four upper-body frames as a package sprite, and 6 s of
+Examples: `examples/script_features/oos_art` (Desmond's first four upper-body frames as an item's sprite, and 6 s of
 MIDI 186 as a bank) and `oos_icons` (item icon frame 3 in cell 94 of the sub sheet).
 
 ### 22.4 The tools
@@ -1661,3 +1681,23 @@ MIDI 186 as a bank) and `oos_icons` (item icon frame 3 in cell 94 of the sub she
 - **Music tab** (soundtrack packs): the `.jar` or `.zip` opens as a game; its MIDI files are the tracks.
 - **Character tools**: not plugged in. `charhost/romchar.py` reads DS sprites and their animation tables only;
   Order of Shadows has no animation data to map onto a host's moves. Desmond's frames are there for `rom-sprite`.
+
+## 23. `rom-picture`: a whole picture as a `.png` (2026-12-27)
+
+Why: a character's `menu_art` could only be files the mod carries, and Rusty's was a drawing that isn't ours to ship. Code:
+`hodlib/rompicture.py` (params, run), `pc98.mag` (the format). Output `portrait.png`, `("picture", name)` as rom-icon's pictures.
+`sharedchars.pictures_like` and `modcheck` treat it as a portrait: it is laid out like `menu_like`'s menu pictures.
+
+**`.MAG` (MAKIchan Graphics 2):** `"MAKI02  "`, a comment up to `0x1A`, then the header: u8 0, machine, machine flag, screen mode
+(bit 7: 256 colours, refused), u16 left, top, right, bottom, u32 offset of flag A, of flag B, size of flag B, offset and size of
+the pixels; then 16 colours as G, R, B. All offsets count from the header. A line has a flag byte for every 8 pixels, two flags
+of 4 pixels each. Flag A has a bit for each flag byte: 1 = it changes, by xor of flag B's next byte with the line above's. Flag 0:
+the next two pixel bytes; 1 to 15: a copy from (left, up) in bytes and lines: (2,0) (4,0) (8,0) (0,1) (2,1) (0,2) (2,2) (4,2) (0,4)
+(2,4) (4,4) (0,8) (2,8) (4,8) (0,16). All 58 `.MAG` pictures of 100 pixels and more on the English disk read by eye as pictures. The
+`.MGX` files start `"MAKI02A "` and aren't read.
+`VS6_01.MAG` (176x272, Rusty standing) is the same file in both releases, sha256 `367d5c42...176c`.
+
+**Nathan's two dive kicks from the ROM** (`cotm-nathan-art` with `{"kicks": "rom"}`, 2026-12-27): compared pixel for pixel, the two pictures the mod
+used to carry are pieces of the ROM's own frames (the straight kick: 198 px of resource 10 frame 4 and 94 px of resource 22 frame 0; the diagonal one: 217 px
+of resource 22 frame 2 and 98 px of frame 0) with 6 and 7 pixels of the foot changed. `rom_art/nathan_kicks.json` says which pixels come from
+where; `cotm_nathan.dive_kick_poses` cuts them. `p_nathan.opd` and its eight other files are byte for byte the same as with the pictures.

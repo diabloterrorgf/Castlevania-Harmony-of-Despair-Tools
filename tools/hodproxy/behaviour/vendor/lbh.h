@@ -22,6 +22,16 @@ extern void (*bh_charge_hook) (lua_State *L, size_t units);
 #define bh_charge(L,n) \
   do { if (bh_charge_hook) bh_charge_hook((L), (size_t)(n)); } while (0)
 
+/* a number with a point or exponent as a script writes it (the lexer): what the engine makes of it (NULL: as it is) */
+extern double (*bh_numeral_hook) (lua_State *L, double v);
+
+#define bh_numeral(L,v)  (bh_numeral_hook ? bh_numeral_hook((L), (v)) : (v))
+
+/* the salt of whole-number and float keys in tables (ltable.c hashsalted): made once, with the first state, and the same for all of
+** them. 'pairs' gives keys below 4096 in the same order on every PC, others not (as texts, whose hash has a seed) */
+extern unsigned long long bh_table_salt;
+void bh_salt_once (unsigned int seed);
+
 /* the VM's remaining count to the next count hook (L->hookcount), for the engine's accounting */
 LUA_API int bh_hookcount (lua_State *L);
 

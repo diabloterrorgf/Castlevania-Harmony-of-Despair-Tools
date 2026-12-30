@@ -24,7 +24,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import dev_unlock_lib  # noqa: E402
-from hodlib import gamepaths, procs  # noqa: E402
+from hodlib import buildtarget, gamepaths, msruntime, procs  # noqa: E402
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 # Window handles as HWND everywhere: with ctypes' default int a handle with bit 31 set compares unequal.
@@ -48,14 +48,14 @@ def stopped():
         raise SystemExit("Play was stopped")
 
 # Start and Back are pressed with both runtimes' keys: Dojutsu's Harmony binds Start to Return and B to Backspace,
-# Wrexxial's HarmonyRecomp binds Start to Escape and B to Shift. Each leaves the other's keys unbound. An entry is a
+# the older PC build binds Start to Escape and B to Shift. Each leaves the other's keys unbound. An entry is a
 # list of chords pressed one after another (a chord's keys go down together). B's keys go one at a time: Dojutsu's
 # runtime fires a binding only when the held modifiers match it exactly, so Backspace with Shift held is not its B.
 VK = {"start": ((0x0D, 0x1B),), "back": ((0x08,), (0x10,)), "space": ((0x20,),), "w": ((0x57,),), "s": ((0x53,),),
       "a": ((0x41,),), "d": ((0x44,),)}
-# When the build is known only its own keys go: Escape is Wrexxial's Start, but in Dojutsu's runtime it cancels the
+# When the build is known only its own keys go: Escape is the older PC build's Start, but in Dojutsu's runtime it cancels the
 # game's message boxes (and a cancel wins over a button pressed in the same frame), such as "Create save data now?".
-BUILD_KEYS = {"dojutsu": {"start": ((0x0D,),), "back": ((0x08,),)}, "wrexxial": {"start": ((0x1B,),), "back": ((0x10,),)}}
+BUILD_KEYS = {"dojutsu": {"start": ((0x0D,),), "back": ((0x08,),)}, "harmonyrecomp": {"start": ((0x1B,),), "back": ((0x10,),)}}
 
 
 def use_build_keys(exe):
@@ -455,7 +455,7 @@ def set_lobby(a):
     _, chapter = dev_unlock_lib.select_stage(stage=a.stage or None, chapter=a.number)
     if a.unlock_all:
         dev_unlock_lib.unlock(32)
-    elif 32 < chapter <= 99:   # (33-99: the HoD proxy's chapters feature opens it on normal, and on hard once chapter 6
+    elif chapter > 32:   # (33 and up: OpenHoD, or to 99 the HoD proxy's chapters feature, opens it on normal, and on hard once chapter 6
         # is cleared on normal; the save holds no record of it, so only chapter 6's flags are touched, and put back)
         if a.difficulty == "hard":
             flags = dev_unlock_lib.clear_flags(6)
@@ -464,7 +464,7 @@ def set_lobby(a):
             dev_unlock_lib.clear_chapter(6)
     else:   # a cleared chapter is open (external/Harmony-of-Despair/src/chapter_unlock_hooks.h)
         if not 1 <= chapter <= 32:
-            raise ValueError("chapter %d of %s is outside 1-99" % (chapter, a.stage))
+            raise ValueError("chapter %d of %s is no chapter number" % (chapter, a.stage))
         # The editor's own chapter keeps the record (it is only ever the copy Play puts there); any other gets its
         # own record back when Play ends. (Read once the main menu has settled: the save is loaded by then.)
         flags = dev_unlock_lib.clear_flags(chapter)
@@ -591,6 +591,7 @@ def play_fast(a, launch):
                     del env[k]
             with open(a.start_env, encoding="utf-8") as f:
                 env.update({str(k): str(v) for k, v in json.load(f).items()})
+        env["HOD_NO_LAST_START"] = "1"   # (OpenHoD: this start's mods are what is named here, never the last start's; hodlib/laststart.py)
         env.pop("HOD_COLLSHAPES", None)   # (an older proxy's switch: never left in the environment)
         nonce = None if a.no_proxy_start else fastplay_request(a)
         if nonce:   # the HoD proxy skips the logos and presses Start on the title (docs/research/FAST_PLAY.md)
@@ -600,8 +601,14 @@ def play_fast(a, launch):
             # (the shapes themselves come from the start's kind file: the Mod Loader's start variables above, with the
             # mod that declares them on; the proxy holds no shapes of its own. COLLISION_SHAPES.md)
             print("Extended collision: the HoD proxy stays next to the game", flush=True)
-        procs.start_detached(launch, cwd=gamepaths.launch_cwd(launch), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             env=env)   # (outlives Play and HoD Tools.exe)
+        why = msruntime.problem(launch[0])
+        if why:
+            sys.exit("The game was not started. " + why)
+        if getattr(a, "api_access", ""):   # (Game-sense setup.api_access: an OpenHoD start with game API tokens)
+            start_with_api(a, launch, env)
+        else:
+            procs.start_detached(launch, cwd=gamepaths.launch_cwd(launch), stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, env=env)   # (outlives Play and HoD Tools.exe)
     hwnd = None
     for _ in range(480):   # (about 2 minutes: a first start, when the release launcher sets things up, takes longer)
         stopped()
@@ -770,7 +777,7 @@ def apply_netplay(a):
     """--netplay: the online switches in the settings file of the copy named by --exe (never the install)."""
     from hodlib import library, netplay_toml
     if not a.exe:
-        raise SystemExit("--netplay needs --exe (the game copy's harmonyrecomp.exe)")
+        raise SystemExit("--netplay needs --exe (the game copy's OpenHoD.exe)")
     exe = gamepaths.game_exe(a.exe)
     toml = gamepaths.game_config_path(exe)
     try:
@@ -779,6 +786,32 @@ def apply_netplay(a):
     except ValueError as e:
         raise SystemExit("--netplay: %s" % e)
     print("netplay in %s: %s" % (toml, ", ".join("%s = %s" % kv for kv in w.items())))
+
+
+def start_with_api(a, launch, env):
+    """--api-access: the game started by openhodapi.start_with_tokens (only the token pipe's handle is inherited, its
+    number in HOD_API_TOKEN_PIPE), then the access file written with the --api-levels tokens. The game serves its API
+    pipe only with a HOD_LAUNCH_ID: a fresh one when the start has none (HOD_LAUNCHER stays unset: not the Mod
+    Loader's start). The tokens are never printed."""
+    import uuid
+    from hodlib import openhodapi
+    if not buildtarget.is_program(launch[0]):   # (a script in between, e.g. a release setup script, would not pass the handle on)
+        raise SystemExit("--api-access needs the game exe itself as the launch command, not %s" % launch[0])
+    grants = tuple(g for g in a.api_grants.split(",") if g)
+    levels = tuple(g for g in a.api_levels.split(",") if g)
+    if not set(levels) <= set(grants):
+        raise SystemExit("--api-levels %s are not all in --api-grants %s" % (a.api_levels, a.api_grants))
+    if not env.get("HOD_LAUNCH_ID"):
+        env["HOD_LAUNCH_ID"] = uuid.uuid4().hex
+    if os.path.isfile(a.api_access):   # (an earlier start's file: never read by this start's clients)
+        os.remove(a.api_access)
+    _, tokens = openhodapi.start_with_tokens(
+        launch, env=env, grants=grants, online=a.api_online, start=procs.start_detached,
+        cwd=gamepaths.launch_cwd(launch), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    levels = tuple(g for g in levels if g in tokens)   # (an online start has no test token)
+    openhodapi.write_access(a.api_access, env.get("HOD_INSTANCE") or 1, env["HOD_LAUNCH_ID"], tokens, levels)
+    print("game API: started with grants %s; access file %s (%s)" % (",".join(sorted(tokens)), a.api_access,
+                                                                       ",".join(levels)), flush=True)
 
 
 def main():
@@ -818,7 +851,15 @@ def main():
     ap.add_argument("--pad-daemon", type=int, default=0, metavar="PORT",
                     help="menu presses go to the paddaemon (tools/hodsense/paddaemon.py) on this port, not to the keyboard: "
                          "no window focus; with --number or --stage")
+    ap.add_argument("--api-access", default="", metavar="FILE",
+                    help="OpenHoD: start the game with game API tokens on an inherited pipe (tools/hodlib/openhodapi.py "
+                         "start_with_tokens) and write this client access file (the --api-levels tokens only)")
+    ap.add_argument("--api-grants", default="read,control", help="with --api-access: the start's grant levels")
+    ap.add_argument("--api-levels", default="read", help="with --api-access: the levels written to the access file")
+    ap.add_argument("--api-online", action="store_true", help="with --api-access: an online start (no test token)")
     a = ap.parse_args()
+    if a.api_access and not ((a.stage or a.number) and not a.slow and a.launch and not a.no_launch):
+        raise SystemExit("--api-access goes with --launch and --number or --stage (the fast start launches the game)")
 
     global PAD_PORT
     if a.pad_daemon:

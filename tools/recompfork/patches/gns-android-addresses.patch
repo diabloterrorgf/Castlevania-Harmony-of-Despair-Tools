@@ -1,0 +1,29 @@
+diff --git a/src/public/tier0/platform_sockets.h b/src/public/tier0/platform_sockets.h
+index a5cf6d6..a049781 100644
+--- a/src/public/tier0/platform_sockets.h
++++ b/src/public/tier0/platform_sockets.h
+@@ -87,9 +87,7 @@ typedef char SteamNetworkingErrMsg[ 1024 ];
+ 	#include <poll.h>
+ 	#include <errno.h>
+ 
+-	#if !IsAndroid()
+-		#include <ifaddrs.h>
+-	#endif
++	#include <ifaddrs.h>	// OpenHoD: Android has it since API 24 (our app needs 29)
+ 	#include <net/if.h>
+ 
+ 	#ifndef closesocket
+diff --git a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_socketthread.cpp b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_socketthread.cpp
+index 5a43c21..35ad2a8 100644
+--- a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_socketthread.cpp
++++ b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_socketthread.cpp
+@@ -4225,7 +4225,8 @@ bool GetLocalAddresses( CUtlVector<LocalAddress_t> *pAddrs )
+     free( pAddrInfo );
+ 	return true;
+ 
+-#elif IsPosix() && !IsPlaystation() && !IsAndroid() && !IsNintendoSwitch()
++// OpenHoD: Android too. Without the device's own addresses ICE has no interface and never asks the relay: no phone got a link by room code.
++#elif IsPosix() && !IsPlaystation() && !IsNintendoSwitch()
+ 
+ 	ifaddrs *pMyAddrInfo = NULL;
+ 	int r = getifaddrs( &pMyAddrInfo );

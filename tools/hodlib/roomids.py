@@ -1,4 +1,4 @@
-"""Room ids for levels with more than 255 rooms (docs/research/ROOM_ID_REUSE.md section 2, task T-le-room-id-reuse).
+"""Room ids for levels with more than 255 rooms (docs/research/OPENHOD_ROOM_IDS.md section 2, task T-le-room-id-reuse).
 
 The game's room id is one byte (map format, collision handles, DLC module ABI), so a level can have 255 rooms at most.
 The Level Editor lifts that limit by keeping its own room numbers (1..65535, "editor rooms") in the project and giving
@@ -7,7 +7,7 @@ every room a game id 1..255 only when the level is exported:
 * a level whose highest room number is 255 or less: room n keeps id n (identity, nothing else changes);
 * a level whose rooms number 255 or fewer but are numbered higher: the rooms are renumbered 1..n in order (every room
   has an id of its own, so no rule can be broken);
-* otherwise ids are reused where the game can't tell two rooms apart (rules R1-R5, ROOM_ID_REUSE.md section 1):
+* otherwise ids are reused where the game can't tell two rooms apart (rules R1-R5, OPENHOD_ROOM_IDS.md section 1):
     R1  rooms that touch get different ids,
     R2  rooms that share an id are at least SHARE_GAP_CELLS (40 cells = 640 px) apart (Chebyshev gap between their
         bounding boxes; every distance gate the RE found is smaller),
@@ -23,6 +23,8 @@ Everything here is pure (numpy only); build_package.apply_room_ids wires it into
 import json
 
 import numpy as np
+
+from .stage import g_px, x_px, y_px
 
 MAX_GAME_ROOMS = 255
 SHARE_GAP_CELLS = 40            # R2: 640 px between bounding boxes
@@ -90,12 +92,16 @@ def special_rooms(project, rooms2d):
     for r in more if isinstance(more, list) else []:
         if isinstance(r, int) and not isinstance(r, bool):
             mark(r, "an extra boss room")
+    for e in project.get("boss_rooms") if isinstance(project.get("boss_rooms"), list) else []:   # (OpenHoD's boss rooms)
+        r = e.get("room") if isinstance(e, dict) else None
+        if isinstance(r, int) and not isinstance(r, bool):
+            mark(r, "a boss room (Rules panel)")
     custom = {c.get("id"): c for c in project.get("custom_enemies") or [] if isinstance(c, dict)}
     for mode in modes_of(project):
         q = project[mode]
         for e in q.get("enemies") or []:
             try:
-                cx, cy = (int(e["x"]) >> 1) // 16, ((int(e["y"]) & 0x3FFF) - 8) // 16
+                cx, cy = x_px(int(e["x"])) // 16, (y_px(int(e["y"])) - 8) // 16
             except (KeyError, TypeError, ValueError):
                 continue
             room = _cell_room(rooms2d, cx, cy)
@@ -113,7 +119,7 @@ def special_rooms(project, rooms2d):
         for s in q.get("spawners") or []:
             try:
                 x1, x2 = sorted((int(s["x1"]) // 16, int(s["x2"]) // 16))
-                y1, y2 = sorted(((int(s["y1"]) & 0x3FFF) // 16, (int(s["y2"]) & 0x3FFF) // 16))   # (bits 14-15: co-op/solo condition)
+                y1, y2 = sorted((y_px(int(s["y1"])) // 16, y_px(int(s["y2"])) // 16))   # (bits 14-15: co-op/solo condition)
             except (KeyError, TypeError, ValueError):
                 continue
             h, w = rooms2d.shape
@@ -124,7 +130,7 @@ def special_rooms(project, rooms2d):
             name = str(g.get("name", "")).lstrip("+")
             if name.lower() in SWITCH_GIMMICKS:
                 try:
-                    mark(_cell_room(rooms2d, int(g["x"]) // 16, int(g["y"]) // 16), "an enemySwitch")
+                    mark(_cell_room(rooms2d, g_px(int(g["x"])) // 16, g_px(int(g["y"])) // 16), "an enemySwitch")
                 except (KeyError, TypeError, ValueError):
                     pass
     return out
@@ -258,10 +264,12 @@ def room_shape_keys(hit, rows, legacy):
     return out
 
 
-def to_game(hit, rooms_map, rows, legacy):
+def to_game(hit, rooms_map, rows, legacy, cells=None):
     """(u16 game cells, rows of the game table) from the packed editor cells: the room byte is the game id and the
     custom shape codes of rooms that share an id are renumbered so each (id, code) names one shape.
-    rows: {(editor room, code): (mod, shape)}; the result's rows: [{"room": id, "code": c, "mod": m, "shape": s}]."""
+    rows: {(editor room, code): (mod, shape)}; the result's rows: [{"room": id, "code": c, "mod": m, "shape": s}].
+    cells: the indices of per-cell shapes' cells (OPENHOD_LIMITS.md §5.3): they keep code 0x10 and stay out of the
+    renumbering, and a game id holding one gives 0x10 to no room shape."""
     rooms = (hit >> 8).astype(np.int64)
     lut = np.zeros(MAX_EDITOR_ROOM + 1, np.int64)
     for r, g in rooms_map.items():
@@ -270,10 +278,16 @@ def to_game(hit, rooms_map, rows, legacy):
     lo = (hit & 0xFF).astype(np.int64)
     out_lo = lo.copy()
     sel = (lo >= SHAPE_CODES[0]) & (lo <= SHAPE_CODES[-1]) & (rooms > 0)
+    taken = {}                           # game id -> {code: key}
+    if cells:
+        idx = np.fromiter(cells, np.int64, len(cells))
+        sel = sel.copy()
+        sel[idx] = False
+        for g in set(gid[idx].tolist()):
+            taken[g] = {0x10: None}      # (the per-cell marker: no room shape of this game id gets it)
     table = {}
     if sel.any():
         pairs = np.unique(np.stack((gid[sel], rooms[sel], lo[sel])), axis=1).T.tolist()
-        taken = {}                       # game id -> {code: key}
         newcode = {}                     # (editor room, code) -> code
         # rooms that keep their codes first (the identity of a level without sharing never changes a code)
         for g, r, c in pairs:
@@ -296,7 +310,8 @@ def to_game(hit, rooms_map, rows, legacy):
                 newcode[(r, c)] = free
         for g, t in taken.items():
             for c, k in t.items():
-                table[(g, c)] = {"room": g, "code": c, "mod": k[0], "shape": k[1]}
+                if k is not None:
+                    table[(g, c)] = {"room": g, "code": c, "mod": k[0], "shape": k[1]}
         for (r, c), nc in newcode.items():
             if nc != c:
                 m = sel & (rooms == r) & (lo == c)
@@ -306,5 +321,7 @@ def to_game(hit, rooms_map, rows, legacy):
         for i in np.nonzero(stray)[0]:
             if (int(gid[i]), int(out_lo[i])) in table:
                 out_lo[i] = int(out_lo[i]) & 0x0F
+            elif int(out_lo[i]) == 0x10 and taken.get(int(gid[i]), {}).get(0x10, 1) is None:
+                out_lo[i] = 0x00             # (the per-cell marker of a game id with per-cell shapes: plain air)
     game = ((gid << 8) | out_lo).astype(np.uint16)
     return game, [table[k] for k in sorted(table)]

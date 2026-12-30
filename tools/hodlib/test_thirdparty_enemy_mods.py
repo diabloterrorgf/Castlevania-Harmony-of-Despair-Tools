@@ -55,7 +55,7 @@ def dana_style(version=5, more=False):
     m = {"format": "hodmod", "format_version": 1, "id": COTM, "uuid": COTM_UUID, "version": version,
          "title": "Test CotM-style enemies", "author": "test", "online": "safe",
          "needs": ["packages", "resources", "cotm-convert", "behaviour"], "touches": [], "groups": [],
-         "builds": [{"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": False}],
+         "builds": [{"name": "harmonyrecomp-v0.6.0", "family": "harmonyrecomp", "tested": False}],
          "resources": {"sources": [{"id": "cotm", "label": "A GBA ROM", "kind": "gba-rom", "required": True,
                                     "accept": [{"id": "usa", "label": "USA", "game_code": "AAME",
                                                 "sha256": "00" * 32}]}],
@@ -72,7 +72,7 @@ def dana_style(version=5, more=False):
                        "enemies": {"DLL_PWorm": enemy("Test Worm", "DLL_FCbat", "0x87600000"),
                                    "DLL_Cerbs": enemy("Test Hound", "DLL_Region", "0x87900000", boss=True, hp=900)},
                        "shots": {}, "items": [], "templates": [2, 4]},
-         "behaviour": {"api": 1, "families": ["wrexxial"],
+         "behaviour": {"api": 1, "families": ["harmonyrecomp"],
                        "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
                        "enemies": [{"id": "worm", "slot": "0x87600000", "think": "instead", "base": "bat"}]}}
     if more:
@@ -97,6 +97,7 @@ def main():
         run(tmp)
     finally:
         ce.ADDED_MODS_DIR, ce.BUILTIN_MODS_DIR, ce.MOD_ENEMY_STORE, ce.MOD_STATE_FILE = saved
+        levelrefs.BUILTIN_DIR = None
         shutil.rmtree(tmp, ignore_errors=True)
     print("\nall passed" if not FAILS else "\n%d FAILED" % len(FAILS))
     return 1 if FAILS else 0
@@ -105,9 +106,10 @@ def main():
 def run(tmp):
     added, builtin, store = (os.path.join(tmp, n) for n in ("added", "builtin", "kits"))
     os.makedirs(added)
-    os.makedirs(builtin)   # (no tools' own mod has enemies: Dana's mods are not shipped)
+    os.makedirs(builtin)   # (tools without Dana's mods: shippedmods.FORMER counts there only)
     ce.ADDED_MODS_DIR, ce.BUILTIN_MODS_DIR, ce.MOD_ENEMY_STORE = added, builtin, store
     ce.MOD_STATE_FILE = os.path.join(tmp, "none.json")
+    levelrefs.BUILTIN_DIR = builtin
 
     # 1. the Dana-style update: one of the tools' own mods (FORMER)
     m = hodmod.Patch(write(added, COTM + ".hodmod", dana_style())).m

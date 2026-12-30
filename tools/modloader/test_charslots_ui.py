@@ -12,7 +12,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from hodlib import behaviourmod, charseats, hodmod, modstores  # noqa: E402
-from modloader import hodmods, steamtunnel  # noqa: E402
+from modloader import hodmods, roomsetup  # noqa: E402
 from modloader import test_charslots as T  # noqa: E402
 
 check, U = T.check, T.U
@@ -71,34 +71,33 @@ def test_room():
     print("-- the room: seated characters in the summary, and the marks")
     mods = [{"id": "nathan", "sha256": "a" * 64, "title": "Nathan", "_chars": [[charseats.NATHAN, 12, "Nathan Graves"]]},
             {"id": "hero", "sha256": "b" * 64, "title": "Hero", "_chars": [[U(1), 13, "Hero"]]}]
-    mine = steamtunnel.setup_summary([], mods)
+    mine = roomsetup.setup_summary([], mods)
     check(mine["ch"] == [[U(1).replace("-", ""), 13, "Hero"], [charseats.NATHAN.replace("-", ""), 12, "Nathan Graves"]],
           "the summary lists the seated characters by uuid32 (%s)" % mine["ch"])
-    back = steamtunnel.read_summary(json.dumps(mine))
+    back = roomsetup.read_summary(json.dumps(mine))
     check(back["ch"] == mine["ch"], "it reads back")
-    old = steamtunnel.read_summary(json.dumps({"c": [], "m": []}))
+    old = roomsetup.read_summary(json.dumps({"c": [], "m": []}))
     check(old is not None and old["ch"] is None, "an older Mod Loader's summary: no character data")
-    bad = [steamtunnel.read_summary(json.dumps({"c": [], "m": [["x", "h", "X"]], "ch": c}))
+    bad = [roomsetup.read_summary(json.dumps({"c": [], "m": [["x", "h", "X"]], "ch": c}))
            for c in ([["x" * 32, 13, "Bad"]], [[U(1).replace("-", ""), 16, "Axe"]], [[U(1).replace("-", ""), "13", "S"]],
                      "nope", [[1, 2]])]
     check(all(b is not None and b["ch"] is None and b["m"] == [["x", "h", "X"]] for b in bad),
           "bad character data (a bad uuid, an id outside 12-15, a text id, wrong shapes): only the marks go (%s)" % bad)
-    check(steamtunnel.char_lines(mine, back) == [], "the same characters at the same ids: no mark")
-    check(steamtunnel.char_lines(mine, old) == [] and steamtunnel.char_lines(old, mine) == [],
+    check(roomsetup.char_lines(mine, back) == [], "the same characters at the same ids: no mark")
+    check(roomsetup.char_lines(mine, old) == [] and roomsetup.char_lines(old, mine) == [],
           "no mark against an older Mod Loader")
-    theirs = steamtunnel.read_summary(json.dumps(steamtunnel.setup_summary([], [
+    theirs = roomsetup.read_summary(json.dumps(roomsetup.setup_summary([], [
         {"id": "nathan", "sha256": "a" * 64, "_chars": [[charseats.NATHAN, 12, "Nathan Graves"]]},
         {"id": "other", "sha256": "c" * 64, "_chars": [[U(7), 13, "Villa"]]},
         {"id": "hero", "sha256": "b" * 64, "_chars": [[U(1), 14, "Hero"]]},
         {"id": "far", "sha256": "d" * 64, "_chars": [[U(8), 15, ""]]}])))
-    lines = steamtunnel.char_lines(mine, theirs)
-    check(len(lines) == 3, "three marks (%s)" % lines)
-    check(any("you don't have: Villa (id 13); your game shows Hero in its place" in x for x in lines),
+    lines = roomsetup.char_lines(mine, theirs)
+    check(len(lines) == 2 and not any("Hero" in x for x in lines),
+          "two marks: none for a character you have, whatever its id there (%s)" % lines)
+    check(any("you don't have: Villa; you see Axe Armor in its place" in x for x in lines),
           "a character you don't have, at an id yours holds")
-    check(any("Hero is id 14 for them, id 13 for you; nobody holds id 14" in x for x in lines),
-          "a character you have at another id")
-    check(any("you don't have: %s (id 15); nobody holds id 15" % U(8).replace("-", "")[:8] in x for x in lines),
-          "no name: the short uuid; nobody at that id here")
+    check(any("you don't have: %s; you see Axe Armor" % U(8).replace("-", "")[:8] in x for x in lines),
+          "no name: the short uuid")
 
 
 def test_debug_store():
@@ -120,7 +119,7 @@ def test_debug_store():
     seen = {}
     real_ss, real_wm, real_ready = modstores.start_stores, behaviourmod.write_mods, hodmods.Mods.__dict__["stores_ready"]
     modstores.start_stores = lambda root, cr, gd, mods, tools, ok, proxy_v2=False: (seen.setdefault("mods", mods) and None, "")
-    behaviourmod.write_mods = lambda root, mods, lines, fields=False: ""
+    behaviourmod.write_mods = lambda root, mods, lines, fields=False, most=None, grown=False: ""
     try:
         m = hodmods.Mods.__new__(hodmods.Mods)
         m.feature_root = lambda: "."

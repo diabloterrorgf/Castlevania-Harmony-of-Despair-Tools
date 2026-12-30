@@ -5,12 +5,21 @@
    Decrypts (AES-128-CBC with the retail key, the way XexModule::ReadImage does) and decompresses (none, basic or
    normal/LZX), then writes the image as the loader maps it: image_size bytes starting at the image base. The
    editor's clone pipeline (tools/hodlib/enemyclone.py) rebases that image and writes it back as a plain XEX2.
-   Built by tools/hodxex/build.cmd from the rexglue SDK's libmspack and rijndael sources. */
+   Built by tools/hodxex/build.cmd (Linux: tools/build_linux_helpers.sh) from the rexglue SDK's libmspack and rijndael sources. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
 #include <wchar.h>
+typedef wchar_t argchar;   /* (wide arguments and _wfopen: DLC and temp paths may hold characters outside the code page) */
+#define OPEN_FILE(path, mode) _wfopen(path, L##mode)
+#define MAIN wmain
+#else
+typedef char argchar;
+#define OPEN_FILE(path, mode) fopen(path, mode)
+#define MAIN main
+#endif
 
 #include "system.h"   /* (first: it defines off_t for lzx.h) */
 #include "lzx.h"
@@ -66,10 +75,9 @@ static void m_free(void *p) { free(p); }
 static void m_copy(void *a, void *b, size_t n) { memmove(b, a, n); }
 static struct mspack_system g_sys = {m_open, m_close, m_read, m_write, m_seek, m_tell, m_msg, m_alloc, m_free, m_copy, NULL};
 
-/* (wide arguments and _wfopen: DLC and temp paths may hold characters outside the system code page) */
-int wmain(int argc, wchar_t **argv) {
+int MAIN(int argc, argchar **argv) {
   if (argc != 3) return fail("usage: hodxex <in.xex> <out.bin>");
-  FILE *f = _wfopen(argv[1], L"rb");
+  FILE *f = OPEN_FILE(argv[1], "rb");
   if (!f) return fail("cannot open the input");
   fseek(f, 0, SEEK_END);
   long n = ftell(f);
@@ -166,7 +174,7 @@ int wmain(int argc, wchar_t **argv) {
     return fail("unknown compression");
   }
   if (img[0] != 'M' || img[1] != 'Z') return fail("the image has no PE header (wrong key?)");
-  FILE *o = _wfopen(argv[2], L"wb");
+  FILE *o = OPEN_FILE(argv[2], "wb");
   if (!o || fwrite(img, 1, image_size, o) != image_size) return fail("cannot write the output");
   fclose(o);
   printf("image %08X bytes, encryption %u, compression %u\n", image_size, enc, comp);

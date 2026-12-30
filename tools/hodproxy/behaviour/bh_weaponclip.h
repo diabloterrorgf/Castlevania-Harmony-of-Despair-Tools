@@ -1,9 +1,9 @@
 // bh_weaponclip.h: `hod.weapon_clip` (spec §5.3 "chooses the weapon hitbox clip"; DSS `weapon_clip`, Nathan's whip
 // clip per DSS pair), included by bh_api.h inside namespace bh after bh_character_api.h. Lua:
-//   hod.weapon_clip(p, clip [, weapon]) -> true / false: from now on, while p's weapon object (kind 1, as the compiled
-//     whip clip reads it: weapon +0x8C) plays its animation 0 or 1 (the attack's), it plays animation `clip` (0-65535)
-//     of its own sprite instead: its picture (823D31C8) and its hit clips (823D4098, under the weapon's frame 824699B8
-//     and collision query 82469D18). weapon: only that WEPN row (weapon +0x88; nil: any). clip nil: native again.
+//   hod.weapon_clip(p, clip [, weapon]) -> true / false: from now on, while p swings a hand weapon, in any
+//     pose (a mod that wants a clip per pose sets it by p's motion), it plays animation `clip` (0-65535) of its own
+//     sprite instead: its picture and its hit boxes (features.h behaviour_swing_clip, on the swing object). Alucard's
+//     held shield is a weapon too (behaviour_weapon_scope). weapon: only that WEPN row (nil: any). clip nil: native again.
 //     Held until changed, the stage ends, or another object takes p's address. p: a player of this mod's host
 //     character (any copy: every machine sets its own copies); false for another player or once the character fell
 //     (the mod off). A clip past the sprite's animations plays nothing (the game's own check, 823D4098: count u16 at
@@ -66,6 +66,14 @@ static int32_t wclip_for(uint32_t guest, uint32_t row) {
 }
 
 static int api_weapon_clip(lua_State* L) {
+#ifdef HOD_FORK_HOST
+  if (lua_api2(L) && !lua_isnoneornil(L, 3)) {   // (api 2: the third argument is a weapon: its row)
+    const bhfork::ItemArg item = lua_item(L, 3, "hod.weapon_clip");
+    if (item.type != 3) return luaL_error(L, "hod.weapon_clip: the item must be a weapon");
+    lua_pushinteger(L, (lua_Integer)item.index);
+    lua_replace(L, 3);
+  }
+#endif
   LuaMod* lm = lm_of(L);
   uint64_t h = lm_to_handle(L, 1, K_PLAYER);
   if (!h) return luaL_error(L, "hod.weapon_clip: the first argument must be a player");
@@ -94,6 +102,14 @@ m3ApiRawFunction(wapi_weapon_clip) {
   m3ApiGetArg(int32_t, row);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   if (!wh) m3ApiTrap("hod.weapon_clip: the first argument must be a player");
+#ifdef HOD_FORK_HOST
+  if (wasm_api2(runtime)) {   // (api 2: row is an item value, a weapon; 0 none)
+    bhfork::ItemArg item;
+    if (row) BH_WITEM("hod.weapon_clip", row, item);
+    if (row && item.type != 3) m3ApiTrap("hod.weapon_clip: the item must be a weapon");
+    row = row ? (int32_t)item.index : -1;
+  }
+#endif
   if (clip < -1 || clip > 65535 || row < -1 || row > 65535) m3ApiTrap("hod.weapon_clip: clip / weapon out of range");
   if (!wm->mod->nchars) m3ApiTrap("hod.weapon_clip: this mod has no host character");
   if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));

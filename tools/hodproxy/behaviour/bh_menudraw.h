@@ -14,7 +14,7 @@
 //     hod.draw's mean, same ranges (bh_draw_api.h lua_draw_opts); depth (-1e6..1e6) is added to the menu's own
 //     sprite depth (it may go below it); list, relative, palette_of and layer raise (the row keeps the menu's own UI
 //     render list).
-//     false: the table is full (64 rows over the mods that are on; an off mod's rows are reused). Bad arguments raise.
+//     false: the table is full (64 rows over the mods that are on; an off mod's rows are reused; OpenHoD: any number). Bad arguments raise.
 //   hod.menu_draw(nil, {screen, name}) -> true: that row withdrawn (none there: true too).
 //   hod.menu_draw_clear([screen]) -> count: this mod's rows withdrawn (on that screen, or on every screen).
 //   hod.sprite_ready(sprite) answers for the menus too: the proxy loads a sprite that has a row on the shown screen
@@ -41,7 +41,7 @@ struct MenuDrawRow {
   int16_t palette;  // -1: row 0
   uint8_t blend, flip;
 };
-static MenuDrawRow g_mdraw[kMenuDrawMax];
+static Grow<MenuDrawRow, kMenuDrawMax> g_mdraw;   // (kMenuDrawMax: the older proxy's; OpenHoD: any number)
 static SRWLOCK g_mdraw_lk = SRWLOCK_INIT;
 static std::atomic<int> g_mdraw_n{0};   // (rows in use: the menu hooks' quick out)
 
@@ -63,9 +63,10 @@ static bool menu_draw_set(const MenuDrawRow& r, bool withdraw) {
     if (e) e->mod = nullptr, g_mdraw_n.fetch_sub(1);
   } else {
     bool fresh = !e;
-    for (int i = 0; i < kMenuDrawMax && !e; i++)
+    for (uint32_t i = 0; i < g_mdraw.n && !e; i++)
       if (!g_mdraw[i].mod) e = &g_mdraw[i];
-    for (int i = 0; i < kMenuDrawMax && !e; i++)   // (full: a row of a mod that is off is never drawn again)
+    if (!e) e = g_mdraw.add();
+    for (uint32_t i = 0; i < g_mdraw.n && !e; i++)   // (full: a row of a mod that is off is never drawn again)
       if (g_mdraw[i].mod->off.load()) e = &g_mdraw[i], fresh = false;
     if (e) {
       if (fresh) g_mdraw_n.fetch_add(1);
@@ -98,10 +99,9 @@ static int menu_draw_snapshot(int screen, MenuDrawRow* out, int cap) {
   int n = 0;
   for (const MenuDrawRow& m : g_mdraw)
     if (m.mod && m.screen == screen && !m.mod->off.load() && n < cap) out[n++] = m;
-  // (insertion sort by load order: a later mod draws later, over an earlier one. Under the lock: it reads each row's
+  // (sorted by load order: a later mod draws later, over an earlier one. Under the lock: it reads each row's
   //  mod, which menu_draws_drop's exclusive take keeps alive until then; out's mod pointers are not read after this)
-  for (int i = 1; i < n; i++)
-    for (int k = i; k > 0 && out[k - 1].mod->index > out[k].mod->index; k--) std::swap(out[k - 1], out[k]);
+  std::stable_sort(out, out + n, [](const MenuDrawRow& a, const MenuDrawRow& b) { return a.mod->index < b.mod->index; });
   ReleaseSRWLockShared(&g_mdraw_lk);
   return n;
 }

@@ -43,6 +43,8 @@ def grab(hwnd):
 if __name__ == "__main__":
     n, name = int(sys.argv[1]), sys.argv[2]
     scale = float(sys.argv[3]) if len(sys.argv) > 3 else 0.5
+    if not os.path.isdir(os.path.join(HERE, "..", "..", "work", "gameport_check")):
+        sys.exit("this needs our own multi-instance set-up (work/gameport_check), which the public source leaves out")
     sys.path.insert(0, os.path.join(HERE, "..", "..", "work", "gameport_check"))
     import mictl
     hwnd = mictl.instance_windows()[n]

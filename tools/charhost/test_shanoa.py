@@ -111,7 +111,7 @@ def real(t):
     from hodlib import enemyclone, recipes
     path = T.default_module(t)
     if not path or not os.path.isfile(path) or not os.path.isfile(enemyclone.HODXEX):
-        print("skip  Shanoa's module file (no recomps/wrexxial assets/data/player_dll/dllShanoa.dll or no hodxex.exe)")
+        print("skip  Shanoa's module file (no recomps/gamefiles assets/data/player_dll/dllShanoa.dll or no hodxex.exe)")
         return
     with open(path, "rb") as f:
         src = f.read()

@@ -25,9 +25,9 @@ static bool call_fn(void*, uint8_t*, hodexe::GuestFn fn, const uint64_t* a, int,
 }
 static bool g_clear = false;
 static int g_sight_calls = 0;
-static bool sight_fn(void*, uint8_t*, double, double, double, double, bool* clear) {
+static bool sight_fn(void*, uint8_t*, double, double, double, double, double* wall) {
   g_sight_calls++;
-  *clear = g_clear;
+  *wall = g_clear ? 0.0 : 50.0;   // (a wall 50 px away, or none)
   return true;
 }
 

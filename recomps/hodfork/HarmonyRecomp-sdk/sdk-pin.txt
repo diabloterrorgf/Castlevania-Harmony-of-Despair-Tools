@@ -1,0 +1,9 @@
+# The ReXGlue SDK this branch is built and tested with: OUR SDK fork, not plain upstream ReXGlue.
+# It is upstream development 173734e0 (holds release v0.15.0, https://github.com/rexglue/rexglue-sdk; before: v0.14.0)
+# plus the game's SDK changes on its branch sdk-newest. Plain upstream builds a game that misbehaves (a maximised
+# window's picture is stretched, held triggers repeat as buttons).
+# url=hodfork:rexglue-sdk: our copy has no repository of its own; its files are in ..\rexglue-sdk
+# (recomps\hodfork\rexglue-sdk). scripts\build.py stops when that checkout, or a prebuilt SDK's
+# hodfork-sdk-commit.txt (--sdk-dir), is at another commit. Move commit= here when the game moves to a new SDK.
+url=hodfork:rexglue-sdk
+commit=aeb72af2713137ee787734c491d34190d3ba843f

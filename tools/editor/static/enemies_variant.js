@@ -4,7 +4,7 @@
 // source's moves, AI, animations and sounds. Server: POST /api/enemylib/variant (hodlib/enemylib.make_variant; dry:
 // the values it would get, nothing saved). Uses enemies.js's S, $, post, esc, status, baseName, isBg, bgCaps, loadLib,
 // select, save, cloneBlocked, loadIndex, groupItems and spriteanim.js's animFrameAt.
-const V = { src: null, base: null, kind: null, from: null, art: {}, named: false, sprite: null, t0: 0, key: '', wait: 0, dry: 0, seq: 0, last: null };
+const V = { src: null, base: null, kind: null, from: null, art: {}, named: false, sprite: null, t0: 0, key: '', wait: 0, dry: 0, seq: 0, last: null, size: null };
 const V_STATS = [['hp', 'HP'], ['attack', 'Attack'], ['defense', 'Defence'], ['defense2', 'Magic defence'], ['points', 'Points']];
 const V_CHANCES = [['common_chance', 'Common chance'], ['rare_chance', 'Rare chance'], ['soul_chance', 'Soul chance']];
 
@@ -37,7 +37,7 @@ async function varOpen() {
 // The picked source: its values (a game enemy's from a dry run), its colours, kind and the dialog's fields.
 async function varSource() {
   V.src = $('var-src').value || null;
-  V.from = null; V.last = null; V.sprite = null; V.key = '';
+  V.from = null; V.last = null; V.sprite = null; V.key = ''; V.size = null;
   if (!V.src) return;
   const seq = ++V.seq;
   let from;
@@ -55,9 +55,10 @@ async function varSource() {
   $('var-hue').value = +a.hue || 0; $('var-sat').value = a.sat ?? 100; $('var-light').value = a.light ?? 100;
   $('var-tint-on').checked = !!a.tint; $('var-tint').value = a.tint || '#ff0000'; $('var-tint-amt').value = a.tint_amount ?? 50;
   V.swap = Object.assign({}, a.swap || {});
+  $('var-size').value = String(+a.scale || 1); $('var-size-note').textContent = '';
   $('var-kind-l').classList.toggle('hidden', !varIsDlcBase());
-  // (a DLC base: an own module by default, the one kind whose colours show in the game: a DLC variant draws from the
-  //  official DLC's sprite files, B-em-dlc-variant-colours; a variant only when modules can't be built here)
+  // (a DLC base: an own module by default, the one kind whose colours show in every game and are its own in a level; a
+  //  variant only when modules can't be built here)
   $('var-kind').value = varIsDlcBase() && !cloneBlocked() ? 'clone' : 'variant';
   varKindNote();
   await varFields();
@@ -65,19 +66,43 @@ async function varSource() {
   varChanged();
 }
 
+// Why a DLC variant can't have colours in the game the tools are set to, or '' (customenemies.variant_colours_refused).
+function varColoursWhy() { return (S.lib.variant_colours_refused || {})[V.base] || ''; }
+
 function varKindNote() {
   const b = baseName(V.base);
   const kind = varIsDlcBase() ? $('var-kind').value : V.kind;
   const caps = isBg(V.base) ? bgCaps(V.base) : null;
-  $('var-kind-note').textContent = kind === 'clone' ? `An own module: it gets its own game name and guest address, so its colours are its own; press Build modules once it is made.${cloneBlocked() ? ' ' + cloneBlocked() + '.' : ''}`
-    : kind === 'basegame' ? `A copy of ${b}: no module, the HoD proxy runs it.${caps && !caps.sprites ? ` ${b} has no colours of its own yet, so it looks like its base.` : ''}`
-    : `A variant: no module, and no colours of its own: in the game it draws with the official DLC's sprite files (pick "an own module" to change its colours).`;
-  const noArt = (!!caps && !caps.sprites) || kind === 'variant';   // (a DLC variant's colours never show: make_variant refuses them)
+  $('var-kind-note').textContent = kind === 'clone' ? `An own module: it gets its own game name, so its colours are its own; press Build modules once it is made.${cloneBlocked() ? ' ' + cloneBlocked() + '.' : ''}`
+    : kind === 'basegame' ? `A copy of ${b}: no module, ${hostWords('the HoD proxy')} runs it.${caps && !caps.sprites ? ` ${b} has no colours of its own yet, so it looks like its base.` : ''}`
+    : varColoursWhy() ? `A variant: no module, and no colours of its own: ${varColoursWhy()}. Pick "an own module" to change its colours.`
+    : `A variant: no module to build. All variants of ${b} in one level share their colours, and its shots keep the official ones (pick "an own module" for colours of its own).`;
+  const noArt = (!!caps && !caps.sprites) || (kind === 'variant' && !!varColoursWhy());   // (make_variant refuses them)
   for (const id of ['var-hue', 'var-sat', 'var-light', 'var-tint-on', 'var-tint', 'var-tint-amt']) $(id).disabled = noArt;
   for (const sel of document.querySelectorAll('#var-swaps select[data-swap]')) sel.disabled = noArt;
-  $('var-art-note').textContent = kind === 'variant' ? '(an own module only: a variant draws with the official sprites)'
+  $('var-art-note').textContent = kind === 'variant' ? (noArt ? '(an own module only: a variant draws with the official sprites)' : '')
     : noArt ? '(not available for this enemy)' : '';
+  varSizeState();
 }
+
+// The Size select (art.scale, T-em-variant-scale): an own module of a base whose body box comes from its sprite only;
+// the server's dry run says why not (size.why) and the page count before and after (size.pages).
+function varSizeWhy() {
+  const kind = varIsDlcBase() ? $('var-kind').value : V.kind;
+  if (kind === 'variant' && !isBg(V.base)) return 'A variant runs the official module: make it as an own module (clone) to change its size';
+  if (S.lib.scale_refused && S.lib.scale_refused[V.base]) return S.lib.scale_refused[V.base];
+  if (!V.size) return 'checking…';
+  return V.size.why || '';
+}
+function varSizeState() {
+  const why = varSizeWhy(), sel = $('var-size');
+  sel.disabled = !!why;
+  sel.title = why ? why[0].toUpperCase() + why.slice(1) : 'Its own size, rewritten at install';
+  const p = V.size && !why && V.size.pages;
+  $('var-size-note').textContent = why && why !== 'checking…' ? '(not for this enemy)' : p ? `pages: ${p[0]} → ${p[1]}` :
+    V.size && V.size.error && +sel.value !== 1 ? `(${V.size.error})` : '';
+}
+function varSizeNow() { return $('var-size').disabled ? (+(V.from && V.from.art && V.from.art.scale) || 1) : +$('var-size').value || 1; }
 
 async function varFields() {
   const f = V.from, locked = varLocked();
@@ -128,6 +153,7 @@ function varSpec() {
   if (!$('var-hue').disabled)   // (colours it can't have are not sent: the source's stay as they are)
     spec.art = { hue: hue || null, sat: sat === 100 ? null : sat, light: light === 100 ? null : light,
       tint: tint ? $('var-tint').value : null, tint_amount: tint ? +$('var-tint-amt').value : null, swap: Object.keys(swap).length ? swap : null };
+  if (!$('var-size').disabled) { spec.art = spec.art || {}; spec.art.scale = +$('var-size').value === 1 ? null : +$('var-size').value; }
   if (varLocked()) return spec;
   const stats = {};
   for (const [k] of V_STATS.concat(V_CHANCES)) {
@@ -157,9 +183,11 @@ async function varDry() {
   const seq = V.seq, spec = varSpec();
   if (!spec.name) { varMsg('Give it a name', true); return; }
   try {
-    const e = (await post('/api/enemylib/variant', { source: varSourceRef(), spec, dry: true })).enemy;
+    const r = await post('/api/enemylib/variant', { source: varSourceRef(), spec, dry: true }), e = r.enemy;
     if (seq !== V.seq) return;
     V.last = e;
+    V.size = r.size || { why: null, pages: null };
+    varSizeState();
     for (const [k] of V_STATS.concat(V_CHANCES)) {
       const el = document.querySelector(`.res[data-res="${k}"]`), was = V.from[k] || 0, now = e[k] || 0, ch = k.endsWith('_chance');
       el.textContent = was === now ? `${ch ? was / 10 : was}${ch ? '%' : ''}` : `${ch ? was / 10 : was} → ${ch ? now / 10 : now}${ch ? '%' : ''}`;
@@ -194,12 +222,14 @@ function varDraw(t) {
   const m = V.sprite, cv = $('var-pv');
   if (!m || !m.im || !$('var-dlg').open) return;
   const ctx = cv.getContext('2d');
-  const scale = Math.max(1, Math.min(4, Math.floor(Math.min(180 / m.w, 140 / m.h))));
-  if (cv.width !== m.w * scale + 20 || cv.height !== m.h * scale + 20) { cv.width = m.w * scale + 20; cv.height = m.h * scale + 20; }
+  // (its size drawn on top of the zoom 100 % gets, so sizes compare; nearest neighbour as the install's resample)
+  const scale = Math.max(1, Math.min(4, Math.floor(Math.min(180 / m.w, 140 / m.h)))) * varSizeNow();
+  const w = Math.round(m.w * scale), h = Math.round(m.h * scale);
+  if (cv.width !== w + 20 || cv.height !== h + 20) { cv.width = w + 20; cv.height = h + 20; }
   const f = animFrameAt(m.durations, t - V.t0, true, m.frames);
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, cv.width, cv.height);
-  ctx.drawImage(m.im, f * m.w, 0, m.w, m.h, 10, 10, m.w * scale, m.h * scale);
+  ctx.drawImage(m.im, f * m.w, 0, m.w, m.h, 10, 10, w, h);
 }
 requestAnimationFrame(varDraw);
 

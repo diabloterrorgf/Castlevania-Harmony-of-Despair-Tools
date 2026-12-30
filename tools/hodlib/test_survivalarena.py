@@ -16,6 +16,7 @@ TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import hodmod, survivalarena as sa  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from hodlib.library import BASE_DEFS  # noqa: E402
 from hodlib.stage import SetFile, StageDef  # noqa: E402
 from modloader import hodmods  # noqa: E402
@@ -40,7 +41,7 @@ def raises(fn, text=""):
 # ---------------------------------------------------------------- the mod and the format
 m = make_hodmods.stamp_uuids(make_hodmods.survival_arena())
 p = hodmod.parse_manifest(m)
-ok("the mod parses with a survival_arena block and no groups", p["survival_arena"] == {"families": ["wrexxial"]}
+ok("the mod parses with a survival_arena block and no groups", p["survival_arena"] == {"families": ["harmonyrecomp"]}
    and not p["groups"] and p["stage_time"] is None)
 ok("its built file matches the maker", hodmod.Patch(MOD).m["survival_arena"] == p["survival_arena"])
 ok("survival_arena without the capability is refused",
@@ -49,20 +50,20 @@ ok("the capability without the block is refused",
    raises(lambda: hodmod.parse_manifest({k: v for k, v in m.items() if k != "survival_arena"}), "no survival_arena block"))
 ok("bad families are refused", raises(lambda: hodmod.parse_manifest(dict(m, survival_arena={"families": ["xbox"]})),
                                       "survival_arena"))
-ok("extra keys are refused", raises(lambda: hodmod.parse_manifest(dict(m, survival_arena={"families": ["wrexxial"],
+ok("extra keys are refused", raises(lambda: hodmod.parse_manifest(dict(m, survival_arena={"families": ["harmonyrecomp"],
                                                                                           "x": 1})), "survival_arena"))
 mods = hodmods.Mods(os.path.join(TOOLS, "modloader", "mods"), tempfile.mkdtemp(), lambda *a: {}, lambda *a: None, lambda c: None)
 ok("a player's own mod may not use survival-arena", "survival-arena" not in mods.allowed({}, builtin=False)
    and "survival-arena" in mods.allowed({}, builtin=True))
-exe = os.path.join(ROOT, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+exe = gamefiles.OLD_EXE   # (what the loader says about the stock v0.6.0 build)
 if os.path.isfile(exe):
     res = hodmod.check(hodmod.Patch(MOD), exe, None, None, set(hodmod.CAPABILITIES))
-    ok("compatible with the Wrexxial game, with survival_arena in its plan, not yet tested",
+    ok("compatible with the older game, with survival_arena in its plan, not yet tested",
        res["status"] == "compatible" and res["plan"]["survival_arena"] and not res["plan"]["stage_time"]
        and not res["plan"]["early"] and res.get("tested") is False, res.get("reason"))
     ok("the loader describes it", any("Survival plays" in s for s in hodmods.Mods.describe(hodmod.Patch(MOD), res["plan"])))
 else:
-    ok("(no Wrexxial game here: check skipped)", True)
+    ok("(no older PC build here: check skipped)", True)
 img = os.path.join(ROOT, "work", "re", "default_image.bin")
 if os.path.isfile(img):
     with open(img, "rb") as f:
@@ -210,7 +211,7 @@ ok("with no arena it is on and says why", st["state"] == "applied" and "no insta
    and not st["needs_loader"], st)
 
 # ---------------------------------------------------------------- arenas among the installed packages
-GAME_STAGE = os.path.join(ROOT, "recomps", "wrexxial", "game", "assets", "data", "stage")
+GAME_STAGE = os.path.join(gamefiles.DATA, "stage")
 
 
 def package(root, folder, stage, files=sa.SET_FILES, junk=False):
@@ -262,8 +263,35 @@ try:
     with open(os.path.join(scratch, sa.CHOICE_FILE), "w", encoding="utf-8") as f:
         f.write("[1, 2")
     ok("a broken pick file is no pick", sa.chosen(scratch) is None)
+    # the pick handed to an OpenHoD build with "survival-chapters" once (settle at each start, given after the file is written)
+    sa.save_choice(scratch, None)
+    ok("no pick: no file", not os.path.exists(os.path.join(scratch, sa.CHOICE_FILE)))
+    ff = os.path.join(scratch, sa.FORK_FILE)
+    ok("nothing given: nothing taken", not sa.settle(scratch, ff) and not os.path.exists(os.path.join(scratch, sa.CHOICE_FILE)))
+    sa.save_choice(scratch, "stage25_00")
+    sa.given(scratch)
+    with open(ff, "w") as f:
+        f.write(sa.fork_text("stage25_00"))
+    ok("given, the game's file still there: not taken, whatever this start does with the file", not sa.settle(scratch, ff) and
+       sa.chosen(scratch) == "stage25_00")
+    os.remove(ff)
+    ok("... so a start of another game that removes it doesn't count as taken", not sa.settle(scratch, ff))
+    sa.given(scratch)
+    ok("given and the file gone: taken", sa.settle(scratch, ff) and sa.chosen(scratch) == "stage25_00")
+    ok("... for good, also after another pick or none for an older game", sa.settle(scratch, ff) and
+       (sa.save_choice(scratch, "stage31_00"), sa.settle(scratch, ff))[1] and (sa.save_choice(scratch, None), sa.settle(scratch, ff))[1])
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
+
+# fork_text: the OpenHoD build's kinds\survival_arena.txt (its stage start in source, fork survivalarena.h)
+ok("fork_text: the header and the arena", sa.fork_text("stage31_99") == "survivalarena 1\nstage31_99\n")
+ok("fork_text: no arena, no file", sa.fork_text(None) == "")
+for bad_name in ("", "stage 31", "stage/31", "a" * 32, 5):
+    try:
+        sa.fork_text(bad_name)
+        ok("fork_text refuses %r" % (bad_name,), False)
+    except ValueError:
+        ok("fork_text refuses %r" % (bad_name,), True)
 
 bad = [o for o in out if not o[1]]
 for what, good, detail in out:

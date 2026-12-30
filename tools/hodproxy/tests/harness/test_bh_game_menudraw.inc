@@ -115,7 +115,7 @@ static void test_menudraw_lua() {
   CHECK(menu_draw_snapshot(MS_SELECT, r, kMenuDrawMax) == 2, "menu_draw: an off mod's rows are skipped");
   mb->mod.off.store(false);
   sprite_set_state(ma->mod.sprites[0], true, 8);   // (the boot check: 8 frames)
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   CHECK(has_err("e_frame", "frame must be one of the sprite's frames") && boolean("d1b") == 1,
         "menu_draw: the frame checked against the file's count");
   n = menu_draw_snapshot(MS_SELECT, r, kMenuDrawMax);
@@ -125,15 +125,25 @@ static void test_menudraw_lua() {
   CHECK(n == 3 && one && one->frame == 4, "menu_draw: the same key replaces its row");
   ev_stage_end();
   // 64 rows: b's 1 + a's 2 + 61 of the 70 new ones; then the clears (a's: 63 on select, none left)
-  CHECK(num("n_full") == 61, "menu_draw: false once the 64-row table is full");
-  CHECK(num("cleared") == 63 && num("cleared2") == 0 && g_mdraw_n.load() == 1, "menu_draw_clear: this mod's rows only");
+#ifdef HOD_FORK_HOST   // (any number of rows)
+  const int first = 70;
+#else
+  const int first = 61;
+#endif
+  CHECK(num("n_full") == first, "menu_draw: false once the 64-row table is full (OpenHoD: never)");
+  CHECK(num("cleared") == first + 2 && num("cleared2") == 0 && g_mdraw_n.load() == 1, "menu_draw_clear: this mod's rows only");
   mb->mod.off.store(true);
   MenuDrawRow x = {};
   x.mod = &ma->mod, x.screen = MS_SELECT, strcpy(x.name, "z");
   for (int i = 0; i < kMenuDrawMax - 1; i++) snprintf(x.name, sizeof x.name, "z%d", i), menu_draw_set(x, false);
   snprintf(x.name, sizeof x.name, "last");
+#ifdef HOD_FORK_HOST
+  CHECK(g_mdraw_n.load() == kMenuDrawMax && menu_draw_set(x, false) && g_mdraw_n.load() == kMenuDrawMax + 1,
+        "menu_draw: a 65th row, and the off mod keeps its own");
+#else
   CHECK(g_mdraw_n.load() == kMenuDrawMax && menu_draw_set(x, false) && g_mdraw_n.load() == kMenuDrawMax,
         "menu_draw: a full table reuses an off mod's row");
+#endif
   mb->mod.off.store(false);
   run("");
   CHECK(g_mdraw_n.load() == 0 && menu_draw_snapshot(MS_SELECT, r, kMenuDrawMax) == 0,
@@ -168,7 +178,7 @@ static void test_menudraw_wasm() {
   CHECK(gem && gem->frame == 2 && gem->blend == 1 && gem->flip == 1 && gem->tint == 0x00FF00 && gem->scale_x == 2 &&
             gem->opacity == 0.5f && gem->palette == 2 && gem->depth == 3,
         "menu_draw wasm: flags, tint, scale, opacity, palette, depth");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(m->mod.off.load(), "menu_draw wasm: select-confirm traps");
   ev_stage_end();

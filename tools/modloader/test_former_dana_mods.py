@@ -1,8 +1,8 @@
 """Dana's mods after the tools stopped shipping them (the user, 2026-12-02; hodlib/shippedmods.py FORMER): a player's
 added copy (or one an older tools version left in the tools' mods folder) keeps the tools' own mods' rules, capped by
 the last shipped version's powers; the newest copy is used; an added copy can be deleted, a left-over one can't; another
-uuid is an ordinary added mod; a Dana uuid under another id and extra powers are refused. Also: the tools ship none of
-the five, and the built files in tools/dana_mods stay within FORMER. Nothing is installed and the game is never started.
+uuid is an ordinary added mod; a Dana uuid under another id and extra powers are refused. Also: what ships of
+the five is in format 2, and the built files in tools/dana_mods stay within FORMER. Nothing is installed and the game is never started.
   .venv/Scripts/python.exe -I tools/modloader/test_former_dana_mods.py"""
 import json
 import os
@@ -36,18 +36,19 @@ def raises(fn, w, part):
 def man(mid, uuid, version, code=False):
     m = {"format": "hodmod", "format_version": 1, "id": mid, "uuid": uuid, "version": version, "title": mid.title(),
          "author": "Dana", "needs": ["memory-patch"] + (["code-patch"] if code else []),
-         "groups": [{"id": "g", "when": "module:dllCharlotte.dll", "families": ["wrexxial"],
+         "groups": [{"id": "g", "when": "module:dllCharlotte.dll", "families": ["harmonyrecomp"],
                      "writes": [{"id": "w", "target": {"kind": "guest-module", "module": "dllCharlotte.dll",
                                                        "rva": "0x30F8"}, "expect": "00", "write": "01"}]}]}
     return hodmod.build_patch(m, {})
 
 
-# 1. the real record: none of the five ship, and the built ones for Dana's pull requests stay within FORMER
+# 1. the real record: the format 1 versions don't ship (1.0.0 has the six in format 2: test_dana_mods.py), and the built
+#    ones for Dana's pull requests stay within FORMER
 mods = os.path.join(TOOLS, "modloader", "mods")
 rec = shippedmods.load(mods) or {}
-check(not set(rec) & set(shippedmods.FORMER), "shipped.json records none of Dana's mods")
-check(not [f for f in os.listdir(mods) if os.path.splitext(f)[0] in shippedmods.FORMER],
-      "tools/modloader/mods holds none of Dana's mods")
+for mid in sorted(set(rec) & set(shippedmods.FORMER)):
+    m = hodmod.Patch(os.path.join(mods, mid + hodmod.EXT)).m
+    check(m.get("mod2") and m["uuid"] == shippedmods.FORMER[mid]["uuid"], "%s ships in format 2, with Dana's uuid" % mid)
 dana = os.path.join(TOOLS, "dana_mods")
 for mid in sorted(shippedmods.FORMER):
     p = os.path.join(dana, mid + hodmod.EXT)

@@ -3,7 +3,10 @@
   * the block is checked (package, recipes with kit outputs, enemies, shots, items, templates, slots);
   * KitSpec from a mod that is not the built-in cotm-enemies one: its slots, its store folder, no native module code
     (extra None), enemy.json with the manifest's slot, the kit's files from a module-clone run;
-  * the built-in cotm-enemies mod without a block still has its constants' kit.
+  * the built-in cotm-enemies mod without a block still has its constants' kit;
+  * a kit without slots (OpenHoD, T-recomp-fork-enemy-slots step 6): its form, the features it needs, the switch that still
+    refuses it, the files' names on this PC, its files and package, and the build from two images (no compiler: a
+    stand-in for enemymodule.build's caller).
 
   .venv/Scripts/python.exe -I tools/hodlib/test_enemy_kit.py
 
@@ -20,7 +23,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
-from hodlib import cotmkit, customenemies, hodmod, moduleclone as mc, resrecipes  # noqa: E402
+from hodlib import cotmkit, customenemies, hodmod, modpackage, moduleclone as mc, modulelib, playerhost, relocmodule, resrecipes  # noqa: E402
 
 FAILS = []
 BUILT = os.path.join(TOOLS, "dana_mods", "cotm-enemies.hodmod")
@@ -203,8 +206,229 @@ def main():
     x["needs"] = [n for n in x["needs"] if n != "packages"]
     x["enemy_kit"] = copy.deepcopy(KIT)
     refused(x, names, "", "a kit in a mod without packages")
+    any_address(m, names)
     print("\nall passed" if not FAILS else "\n%d FAILED" % len(FAILS))
     return 1 if FAILS else 0
+
+
+BALL = {"kind": "module-clone", "params": {"template": "dllshotRegionHuman", "name": "mist-ball",
+                                           "strings": {"sprite": "data/enemy/mist/p_ball.opd"}}}
+
+
+def any_manifest(base):
+    m = copy.deepcopy(base)
+    m["id"] = "mist-mod"
+    m["needs_features"] = ["enemy-by-module", "shots-by-name"]
+    m["packages"][0]["make"] = {"dll/shot/mist-ball.dll": copy.deepcopy(BALL)}
+    m["enemy_kit"] = {
+        "package": m["packages"][0]["id"],
+        "recipes": [{"kind": "module-clone", "params": {"template": "DLL_FCbat", "name": "mist-bat", "strings": {
+            "sprite": "data/enemy/{name}/p_Mist.opd", "common_sprite": "data/enemy/{name}/p_none.opd",
+            "module_name": "{name}"}}}],
+        "enemies": {"mist-bat": {"title": "Mist Bat", "template": "DLL_FCbat", "stats": {"hp": 24}, "kit_shots": ["mist-ball"]}},
+        "shots": ["mist-ball"], "templates": [2, 4],
+        "files": {"mist-bat/portrait.png": "files/kit/p.png", "mist-bat/sprites/{name}/p_Mist.opd": "files/kit/s.opd"}}
+    b = m["behaviour"]
+    m["behaviour"] = dict({k: b[k] for k in ("families", "scripts")}, api=2, enemies=[
+        {"id": "mistbat", "module": "mist-bat", "think": "beside", "base": "bat", "preload_shots": [{"shot": "ball"}]}],
+        shots=[{"id": "ball", "module": "mist-ball", "think": "beside", "base": "legion_body"}])
+    return m
+
+
+def any_address(base, names):
+    print("-- a kit without slots")
+    m = any_manifest(base)
+    names = set(names) | {"files/kit/p.png", "files/kit/s.opd"}
+    keep = hodmod.ENEMY_BY_MODULE
+    try:
+        hodmod.ENEMY_BY_MODULE = False
+        refused(m, names, "can't install yet", "a mod in order, while the switch is off")
+        bad = copy.deepcopy(m)
+        bad["needs_features"] = []
+        refused(bad, names, "enemy-by-module", "what is wrong with it comes first")
+        hodmod.ENEMY_BY_MODULE = True
+        _any_address(m, names)
+    finally:
+        hodmod.ENEMY_BY_MODULE = keep
+
+
+def _any_address(m, names):
+    p = hodmod.parse_manifest(m, names)
+    ek = p["enemy_kit"]
+    check(ek["any_address"] is True and ek["shots"] == {"mist-ball": None} and ek["enemies"]["mist-bat"]["slot"] is None and
+          p["behaviour"]["enemies"][0]["module"] == "mist-bat" and p["behaviour"]["api"] == 2 and
+          p["behaviour"]["mod_uuid"] == m["uuid"].replace("-", "") and "script-values" in p["needs_features"],
+          "the block parses (no slot; api 2 brings the mod's UUID and the feature that runs it)")
+
+    def ch(fn):
+        x = copy.deepcopy(m)
+        fn(x, x["enemy_kit"], x["behaviour"])
+        return x
+    for fn, part, what in (
+            (lambda x, k, b: x.update(needs_features=["enemy-by-module"]), "shots-by-name", "shots without their feature"),
+            (lambda x, k, b: x.update(needs_features=["shots-by-name"]), "enemy-by-module", "enemies without theirs"),
+            (lambda x, k, b: b.update(api=1), "behaviour.api: 2", "shots with api 1"),
+            (lambda x, k, b: k["enemies"]["mist-bat"].update(slot="0x86000000"),
+             "enemy_kit.enemies.mist-bat has a slot and enemy_kit.recipes[0] has none", "an enemy with a slot"),
+            (lambda x, k, b: k["recipes"][0]["params"].update(slot="0x86000000"),
+             "enemy_kit.recipes[0] has a slot and enemy_kit.enemies.mist-bat has none", "a recipe with a slot"),
+            (lambda x, k, b: k.update(shots={"mist-ball": "0x86100000"}),
+             "enemy_kit.shots has a slot and enemy_kit.recipes[0] has none", "shots with slots"),
+            (lambda x, k, b: b["enemies"][0].update(slot="auto"), "has a slot and behaviour.shots[0] has none",
+             "a script's enemy with \"auto\""),
+            (lambda x, k, b: x["packages"][0].update(make={"dll/shot/dllshotBall.dll": {"kind": "module-clone", "params": {
+                "template": "dllshotRegionHuman", "name": "dllshotBall", "slot": "0x86100000"}}}),
+             "dllshotBall.dll has a slot and enemy_kit has none", "a package's shot with a slot"),
+            (lambda x, k, b: k.update(shots=["mist-ball", "Mist-Bat"]), "listed twice", "an enemy and a shot of one name"),
+            (lambda x, k, b: k.update(shots=["mist ball"]), "the mod's own", "a name with a space"),
+            (lambda x, k, b: k["files"].update({"mist-bat/sprites/DLL_Abcde/a.opd": "files/kit/s.opd"}), "enemy_kit.files",
+             "a sprite folder written out"),
+            (lambda x, k, b: x["packages"][0]["make"].update({"dll/shot/other.dll": copy.deepcopy(BALL)}),
+             "not a shot module", "a make entry under another name")):
+        refused(ch(fn), names, part, what)
+    check(cotmkit.added_shots_problem(p) is None, "its shot is in order")
+
+    def hundred(x, k, b):
+        shot = x["packages"][0]["make"].pop("dll/shot/mist-ball.dll")
+        for i in range(100):
+            n = "e%d" % i
+            k["enemies"][n] = dict(k["enemies"]["mist-bat"], kit_shots=["s%d" % i])
+            k["recipes"].append({"kind": "module-clone", "params": dict(k["recipes"][0]["params"], name=n)})
+            x["packages"][0]["make"]["dll/shot/s%d.dll" % i] = dict(shot, params=dict(shot["params"], name="s%d" % i))
+            b["enemies"].append(dict(b["enemies"][0], id=n, module=n, preload_shots=[{"shot": "s%d" % i}]))
+            b["shots"].append(dict(b["shots"][0], id="s%d" % i, module="s%d" % i))
+        x["packages"][0]["make"]["dll/shot/mist-ball.dll"] = shot
+        k["shots"] = ["mist-ball"] + ["s%d" % i for i in range(100)]
+    big = hodmod.parse_manifest(ch(hundred), names)
+    got = cotmkit.pick_names(big)
+    check(cotmkit.added_shots_problem(big) is None and len({v.lower() for v in got.values()}) == 202,
+          "a mod of 101 enemies and 101 shots, each with a file name of its own")
+    x = hodmod.parse_manifest(ch(lambda x, k, b: k["shots"].append("extra")), names)
+    check("no module-clone make entry" in (cotmkit.added_shots_problem(x) or ""), "a shot nothing makes is said")
+    x = ch(lambda x, k, b: (k.update(shots=[]), k["enemies"]["mist-bat"].update(kit_shots=[]),
+                            b.pop("shots"), b["enemies"][0].pop("preload_shots"), b.update(api=1)))
+    check("is not in enemy_kit.shots" in (cotmkit.added_shots_problem(hodmod.parse_manifest(x, names)) or ""),
+          "a shot the kit does not list is said")
+
+    # the names on this PC
+    got = cotmkit.pick_names(p)
+    check(got == cotmkit.pick_names(p) and mc.module_name_ok(got["mist-bat"], "enemy") and len(got["mist-ball"]) == 17 and
+          mc.module_name_ok(got["mist-ball"], "shot"), "each module gets a file name, the same each time (%s)" % got)
+    other = dict(p, uuid="22222222-2222-4222-8222-222222222222")
+    check(not set(got.values()) & set(cotmkit.pick_names(other).values()), "another mod with the same names: other files")
+    t = cotmkit.pick_names(p, taken=[got["mist-bat"].upper()])
+    check(t["mist-bat"].lower() != got["mist-bat"].lower() and t["mist-ball"] == got["mist-ball"], "a taken name: the next one")
+    check(cotmkit.pick_names(p, kept=t) == t and cotmkit.pick_names(p, taken=[t["mist-bat"]], kept=t)["mist-bat"] !=
+          t["mist-bat"], "a name the kit has here stays, unless another module took it")
+    x = hodmod.parse_manifest(ch(lambda x, k, b: (k["enemies"].update({"DLL_ExBat": k["enemies"].pop("mist-bat")}),
+                                                  k["recipes"][0]["params"].update(name="DLL_ExBat"), k.pop("files"),
+                                                  b["enemies"][0].update(module="DLL_ExBat"))), names)
+    check(cotmkit.pick_names(x)["DLL_ExBat"] == "DLL_ExBat" and
+          cotmkit.pick_names(x, taken=["dll_exbat"])["DLL_ExBat"] != "DLL_ExBat",
+          "a name a file can have is the file's, when free")
+    olds = {"DLL_PWorm", "DLL_FCbat"}
+    check(not {v.lower() for v in cotmkit.pick_names(x, kept={"DLL_ExBat": "DLL_PWorm"}).values()} &
+          {o.lower() for o in olds}, "never one of the CotM modules' names")
+
+    # the kit
+    none = cotmkit.spec_of(p)
+    check(none.any_address and none.slots == {}, "a spec without names says what the kit is")
+    try:
+        cotmkit.targets("PKG", None, none)
+        check(False, "nothing is made without names")
+    except cotmkit.CotmKitError as e:
+        check("no file name on this PC yet" in str(e), "nothing is made without names (%s)" % e)
+    spec = cotmkit.spec_of(p, names=got)
+    bat, ball = got["mist-bat"], got["mist-ball"]
+    check(spec.guest_paths() == {"mist-bat": "dll/enemy/%s.dll" % bat.lower(), "mist-ball": "dll/shot/%s.dll" % ball.lower()}
+          and spec.module(ball) == {"kind": "shot", "slot": None}, "the guest paths for behaviour.txt")
+    from hodlib import behaviourmod
+    text = behaviourmod.manifest_text(2, [("main", "lua")], enemies=p["behaviour"]["enemies"],
+                                      module_paths=spec.guest_paths())
+    check("enemy mistbat module dll/enemy/%s.dll beside\n" % bat.lower() in text, "and its lines")
+    mod_files = {"files/kit/p.png": b"PNG", "files/kit/s.opd": b"OPD"}
+    params = spec.recipes[0][1]
+    files = cotmkit.kit_files([("module-clone", params, {bat + ".dll": b"MZ"})], 3, spec, mod_files)
+    ej = json.loads(files["mist-bat/enemy.json"])
+    check(files["mist-bat/module/%s.dll" % bat] == b"MZ" and files["mist-bat/sprites/%s/p_Mist.opd" % bat] == b"OPD" and
+          ej["name"] == "mist-bat" and ej["module"] == bat and ej["sprites"] == [bat] and "image_base" not in ej and
+          ej["mod_uuid"] == m["uuid"], "the kit's folder has the mod's name, the files in it this PC's")
+    with tempfile.TemporaryDirectory() as tmp:
+        cotmkit.write_kit(files, tmp, spec)
+        check(cotmkit.kept_names(p, tmp) == got and cotmkit.kept_names(other, tmp) == {}, "the names are kept with the kit")
+        tg = cotmkit.targets("PKG", tmp, spec, prof="hodfork")
+        check([t[0] for t in tg] == [bat, ball] and os.path.isfile(tg[0][1]) and
+              tg[1][1] == os.path.join("PKG", "dll", "shot", ball + ".dll"), "its modules' files")
+    s = cotmkit.local_package(p["packages"][0], spec)
+    check(list(s["make"]) == ["dll/shot/%s.dll" % ball] and s["shot_modules"] == list(s["make"]) and
+          s["make"]["dll/shot/%s.dll" % ball]["params"]["module"] == ball and
+          "dll/shot/mist-ball.dll" in p["packages"][0]["make"], "the package makes the shot under this PC's name")
+    keep_run = modpackage._resource_run
+    modpackage._resource_run = lambda spec_, r, *a: {r["params"]["module"] + ".dll": b"SHOT"}
+    try:
+        out = modpackage.assemble(dict(s, own=[], add={}), {}, None, s["built_package"], lambda rel: None)
+    finally:
+        modpackage._resource_run = keep_run
+    check(out.get("dll/shot/%s.dll" % ball) == b"SHOT", "the package holds it (%s)" % ", ".join(out))
+
+    # no claims, no clashes
+    claims = {}
+    check(cotmkit.kit_claim_problem(spec, False, claims, "Mist", True) is None and claims == {}, "it claims nothing")
+    with tempfile.TemporaryDirectory() as tmp:
+        check(cotmkit.slot_clashes(tmp, spec) == [], "and clashes with no slot")
+
+    # the build
+    made = []
+    mc_clone, mc_build, reader = mc.clone_module, mc.build_module, mc.content_reader
+    stubs = {"runtime_key": lambda r: "rt", "usable_with": lambda lib, r: "", "profile_for": lambda r: "hodfork",
+             "runtime_of": lambda exe: "RT"}
+    old = {k: getattr(playerhost, k) for k in stubs}
+
+    def clone(name, source, unpack=None, spec=None, base=None, **k):
+        return b"%s@%X" % (name.encode(), base), {}
+
+    def build_module(prof, name, src, out, extra=None, log=None, spec=None, reloc=None):
+        made.append((prof, name, spec, reloc))
+        with open(os.path.join(out, modulelib.module_file(name)), "wb") as f:
+            f.write(b"LIB")
+        info = {"name": name, "profile": prof, "image_base": "0x86000000", "guest_path": mc.guest_path(name, spec)}
+        if reloc is not None:
+            info.update(relocatable=True, layout=relocmodule.LAYOUT)
+        with open(os.path.join(out, "%s.%s.json" % (name, prof)), "w") as f:
+            json.dump(info, f)
+        return info
+    mc.clone_module, mc.build_module, mc.content_reader = clone, build_module, lambda d: lambda src: b"T"
+    for k, v in stubs.items():
+        setattr(playerhost, k, v)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            xex, cache = os.path.join(tmp, bat + ".dll"), os.path.join(tmp, "cache")
+            with open(xex, "wb") as f:
+                f.write(b"%s@86000000" % bat.encode())
+            hit = cotmkit.build(bat, xex, "RT", cache=cache, profile={"source": "root"}, spec=spec, content_dir="C")
+            check(made == [("hodfork", bat, {"kind": "enemy", "slot": None}, b"%s@86100000" % bat.encode())] and
+                  hit[1]["relocatable"] is True, "a library for any address: built from the module at two bases")
+            sha = playerhost._sha_file(xex)
+            check(cotmkit.find(bat, "RT", sha, cache=cache, anywhere=True) is not None and
+                  cotmkit.find(bat, "RT", sha, cache=cache) is None, "the cache keeps it apart from one at a slot")
+            out = os.path.join(tmp, "out")
+            cotmkit.place(hit, bat, xex, out, False)
+            xs = playerhost.extra_digest(None)
+            check(cotmkit.placed(bat, xex, out, "RT", xs, False, True) and
+                  not cotmkit.placed(bat, xex, out, "RT", xs, False), "and so do the kit's folders")
+            with open(xex, "wb") as f:
+                f.write(b"another module")
+            try:
+                cotmkit.build(bat, xex, "RT", cache=cache, profile={"source": "root"}, spec=spec, content_dir="C")
+                check(False, "a module file the recipe doesn't make is refused")
+            except cotmkit.CotmKitError as e:
+                check("other tools" in str(e), "a module file the recipe doesn't make is refused (%s)" % e)
+            playerhost.profile_for = lambda r: "harmonyrecomp"
+            check(cotmkit.ensure(tmp, "x.exe", spec=spec)["text"] == cotmkit.OPENHOD_ONLY, "another game: said, nothing built")
+    finally:
+        mc.clone_module, mc.build_module, mc.content_reader = mc_clone, mc_build, reader
+        for k, v in old.items():
+            setattr(playerhost, k, v)
 
 
 if __name__ == "__main__":

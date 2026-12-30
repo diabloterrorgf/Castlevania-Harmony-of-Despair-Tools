@@ -1,7 +1,9 @@
-"""Character from a ROM, one click: a host character whose body is the player's own DS ROM's sprite, every animation
-of the host drawn with the ROM character's poses (docs/research/ROM_CHARACTER.md).
+"""Characters from a ROM: a body drawn with the sprites of the player's own DS ROM (docs/research/ROM_CHARACTER.md).
+Build a character (charbuild.py) offers these as body art: builder_body(). The rest of this file is the older
+one-click maker (the Mod Loader's button until 2026-12-15, now this command line only): a host character with every
+animation of the host drawn with the ROM character's poses. Mods it made keep working.
 
-What it makes is an ordinary .hodmod that carries only recipes: a rom-sprite make for the body (the ROM's frames, the
+What the one-click maker makes is an ordinary .hodmod that carries only recipes: a rom-sprite make for the body (the ROM's frames, the
 host's own animation steps, ticks and hurt/attack boxes), the host's def clone, weapon row, equipment bits and menu
 art, and the behaviour entry that puts the character on the host. Nothing of the ROM or the game is inside: the
 Mod Loader makes the body from the player's ROM when the mod is turned on, as for any ROM art mod.
@@ -244,7 +246,10 @@ def host_boxes(doc, i):
     """The boxes of the host body's frame i, as [x, y, w, h] lists (box 0 hurt, 1 attack: the exe reads them so)."""
     rec = doc.frames[i]
     n = struct.unpack_from(">H", rec, 39)[0]
-    return [list(struct.unpack_from(">hhhh", rec, 45 + 8 * k)) for k in range(n)]
+    (x0, y0), (x1, y1) = (struct.unpack_from(">hh", r, 33) for r in (doc.frames[0], rec))
+    dx, dy = x0 - x1, y0 - y1   # (stored from the frame's own origin; every made frame has the first one's)
+    out = [struct.unpack_from(">hhhh", rec, 45 + 8 * k) for k in range(n)]
+    return [[x + dx, y + dy, w, h] for x, y, w, h in out]
 
 
 # ------------------------------------------------------------------------------------------------ the recipe
@@ -282,9 +287,91 @@ def body_params(rom, char, host, read, table=None):
     params = {"rom": rom.code, "sources": {"rom": src}, "template": tpl, "sprites": [{
         "opd": "p_%s.opd" % SPRITE, "pages": "f_%s" % SPRITE, "col": "c_%s.col" % SPRITE,
         "to": "package:%s/" % dst.rsplit("/", 1)[0], "pack": "rows", "share": True, "pages_max": 64,
+        "origin": "template",   # (Alucard's and Maria's frames have one of their own: (32, 31) and (16, 26))
         "palettes": [{"src": "rom", "index": pal}], "frames": frames,
         "anims": {"count": len(hanims), "set": sets, "head": "own", "tail": 0}}]}
     return params, files, pl, dst
+
+
+def _effect_rows(reader, used, col):
+    """{"n": HoD row}: the rows of the twin's palette file that hold the ROM sprite's other palettes (the effect
+    colours HoD keeps in rows 8 up: PoR's 1 is Jonathan's row 10, Maria's 2 her row 32), matched by their colours."""
+    from hodlib import romart
+    rows = [[c[:3] for c in romart._template_row(col, k)] for k in range(64)]
+    out = {}
+    for n in sorted(used):
+        try:
+            pal = reader.palette(n)
+        except romart.RomArtError:   # (a number past the ROM's list: drawn in the main colours)
+            continue
+        same, row = max((sum(a == b for a, b in zip(pal[2:], rows[k][2:])), -k) for k in range(8, 64))
+        if same >= 12 and len(set(pal[2:])) > 2:
+            out[str(n)] = -row
+    return out
+
+
+def builder_body(rom, char, read, folder, key, costumes=None, own=None, up=0):
+    """The body part "from your own ROM" of Build a character (charbuild.py): (rom-sprite params, resources files,
+    .opd name). It is the twin's HoD body with the ROM's poses: the twin's animations by their own numbers (its
+    ticks, hurt and attack boxes), so the Builder treats it as the twin's body. Costume 1 is the ROM's palette, 2-8
+    and the effect rows the twin's own (both draw with the same colour numbers); costumes: the character's own
+    colours (hostparts.check_costumes). folder: the package folder it goes to ("data/opd/player/chost/"). key: what
+    makes the file names its own (the game keeps pages and palettes by file stem, so two characters need two). own:
+    the character's own animations, {name: (the mod's files/... path, bytes)} (moveart.spec_files), merged in after the
+    body's; their contents are part of what names the files. up: hostparts.rise() of the character's frame and the twin."""
+    from hodlib import romart
+    host = CHARACTERS[char]["twin"]
+    params, files, _pl, _dst = body_params(rom, char, host, read)
+    sp = params["sprites"][0]
+    reader = romart._DsSprite(romart._ds_source(params["sources"]["rom"], "src", 0x7FFFFFFF), rom.files)
+    _doc, _csr, col = romart._template_files(params["template"], lambda p: read(p if p.startswith("dlc:") else
+                                                                                "data/" + p))
+    main = sp["palettes"][0]["index"]
+    pals = {f["frame"]: set(reader.part_palettes(f["frame"])) - {main} for f in sp["frames"]}
+    rows = _effect_rows(reader, set().union(*pals.values()), col)
+    for f in sp["frames"]:
+        mine = {str(n): rows[str(n)] for n in sorted(pals[f["frame"]]) if str(n) in rows}
+        if mine:
+            f["part_palettes"] = mine
+    colours = costumes or {}
+    sp["palettes"] = [dict({"src": "rom", "index": main} if k == 0 else {"template": k},
+                           **({"set": colours[str(k)]} if colours.get(str(k)) else {})) for k in range(8)]
+    sp["rest"] = "template"
+    if up:
+        sp["up"] = up
+    what = [key, params]
+    if own:
+        sp["own"] = {n: path for n, (path, _b) in own.items()}
+        what.append(sorted((n, hashlib.sha256(b).hexdigest()) for n, (_path, b) in own.items()))
+    stem = "r" + hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:4]
+    sp.update(opd="p_%s.opd" % stem, pages="f_%s" % stem, col="c_%s.col" % stem, to="package:" + folder)
+    return params, files, sp["opd"]
+
+
+def rom_source_entry(rom, files):
+    """The .hodmod's "resources" block of a body made from this ROM (the source is named "rom")."""
+    from hodlib import romart
+    first = next(f for f in files if "path" in f["get"])
+    name = romart.ROMS[rom.code]["name"]
+    return {"sources": [{"id": "rom", "kind": "nds-rom", "label": name + " ROM",
+                         "accept": [{"id": rom.code.lower(), "label": name, "game_code": rom.code,
+                                     "files": {first["get"]["path"]: first["sha256"]}}]}],
+            "files": files}
+
+
+def open_rom(path, char):
+    """The ROM at path, read for this character (RomCharError when it isn't the character's game)."""
+    import ds_sprite_info as D
+    _need(char in CHARACTERS, "no such character: %s (%s)" % (char, ", ".join(sorted(CHARACTERS))))
+    rom_code(path)
+    try:
+        rom = D.Rom(path)
+    except SystemExit as e:
+        raise RomCharError(str(e)) from None
+    _need(rom.code[:3] == CHARACTERS[char]["game"], "%s is in %s, and this ROM is %s (%s)" % (
+        CHARACTERS[char]["name"], GAMES[CHARACTERS[char]["game"]], rom.code, ", ".join(characters_for(rom.code)) or
+        "no character of it is known"))
+    return rom
 
 
 def manifest(rom, char, host, read, table=None, version=1):
@@ -315,12 +402,7 @@ def manifest(rom, char, host, read, table=None, version=1):
         _swap_uuid(ov, MT.MODS[host]["uuids"][1], uu[1])
     cap = romart.ROMS[rom.code]["capability"]
     m["needs"] = sorted(set(m["needs"]) | {"resources", cap})
-    first = next(f for f in files if "path" in f["get"])
-    m["resources"] = {"sources": [{"id": "rom", "kind": "nds-rom", "label": romart.ROMS[rom.code]["name"] + " ROM",
-                                   "accept": [{"id": rom.code.lower(), "label": romart.ROMS[rom.code]["name"],
-                                               "game_code": rom.code,
-                                               "files": {first["get"]["path"]: first["sha256"]}}]}],
-                      "files": files}
+    m["resources"] = rom_source_entry(rom, files)
     # the run's body folder, taken whole (its pages and palette by their own names), and its .opd taken by name at the
     # host's placeholder (one run: the same kind and params): seat_names puts the folder at the seat's (chost13/) and
     # the .opd at the seat's body name (chost13/p_ch13.opd), the name the seat's clone loads (game check 2026-12-05:
@@ -378,24 +460,15 @@ def mod_id(char, host):
 def build(rom_path, char, host=None, exe=None, read=None, version=1):
     """(.hodmod bytes, info) of a character from the ROM at rom_path on a host (default: its twin). version: the
     mod's (a build again is a higher version of the same mod, which the loader takes in the old one's place)."""
-    import ds_sprite_info as D
     import make_hodmods
-    from hodlib import hodmod
+    from hodlib import gamefiles, hodmod
     _need(char in CHARACTERS, "no such character: %s (%s)" % (char, ", ".join(sorted(CHARACTERS))))
     host = host or CHARACTERS[char]["twin"]
     _need(host in hosts(), "no such host: %s (%s)" % (host, ", ".join(hosts())))
-    rom_code(rom_path)
-    try:
-        rom = D.Rom(rom_path)
-    except SystemExit as e:
-        raise RomCharError(str(e)) from None
-    _need(rom.code[:3] == CHARACTERS[char]["game"], "%s is in %s, and this ROM is %s (%s)" % (
-        CHARACTERS[char]["name"], GAMES[CHARACTERS[char]["game"]], rom.code, ", ".join(characters_for(rom.code)) or
-        "no character of it is known"))
+    rom = open_rom(rom_path, char)
     try:
         if read is None:
-            read, _stack = make_hodmods.glyph_reader(exe or os.path.join(REPO, "recomps", "wrexxial", "game",
-                                                                          "harmonyrecomp.exe"))
+            read, _stack = make_hodmods.glyph_reader(exe or gamefiles.EXE)
         m, carried, info = manifest(rom, char, host, read, version=version)
     except SystemExit as e:   # (the game's data not found)
         raise RomCharError(str(e)) from None

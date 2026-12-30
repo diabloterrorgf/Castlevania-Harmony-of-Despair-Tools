@@ -1,0 +1,2098 @@
+{
+ "format": "hodmod",
+ "format_version": 2,
+ "uuid": "9e10c84c-f890-58aa-b863-e1243c9c6b46",
+ "id": "glyphs",
+ "version": 14,
+ "title": "Shanoa: New Glyphs",
+ "summary": "By Dana (GitHub: DanaCrysalis), CVHDmods, ported with permission. Seven Order of Ecclesia glyphs for Shanoa: Refectio heals over 20 s; Arma Custos raises STR for 60 s; Umbra sends a dark soul after enemies; Cubus drops blocks to stand on; the weapons Arcus (bow), Ascia (thrown axe) and Scutum (a shield that stops enemy shots). Found in chests of Chapters 1, 2, 5, 6 and 7, but Arma Custos only where a custom stage puts it. All art comes from your own OoE (USA) ROM. Needs the Pyramid Map Pack, Legend of Fuma and DLC package 04.",
+ "author": "Dana (danacrysalis), ported by HoD Map Editor",
+ "made_with": {
+  "tool": "pack_dana_mods.py",
+  "version": "1.0.0"
+ },
+ "items": [
+  {
+   "id": "refectio",
+   "uuid": "b13f8b09-daa8-535d-96e0-7649388a674e",
+   "kind": "glyph",
+   "copy_of": "game:glyph/luminatio",
+   "name": {
+    "en": "Refectio",
+    "ja": "レフェクティオ"
+   },
+   "description": {
+    "en": "Slowly restores HP over\n20 seconds.",
+    "de": "Regeneriert 20 Sekunden lang\nnach und nach HP.",
+    "es": "Restablece poco a poco el\nPoder Sanador durante 20 s.",
+    "fr": "Restaure peu à peu les PV\npendant 20 secondes.",
+    "it": "Ripristina gradualmente i PS\nper 20 secondi.",
+    "ja": "20秒かけて少しずつ\nダメージを回復する印術"
+   },
+   "set": {
+    "element": [],
+    "power": -60,
+    "power_max": -150,
+    "mp": 40
+   }
+  },
+  {
+   "id": "arma-custos",
+   "uuid": "c58f9173-ee07-5a2e-a167-3384b99ca4fb",
+   "kind": "glyph",
+   "copy_of": "game:glyph/luminatio",
+   "name": {
+    "en": "Arma Custos",
+    "ja": "アルマ・クストス"
+   },
+   "description": {
+    "en": "The third head of Cerberus raises\nSTR for 60 s, more at low HP.",
+    "de": "Der dritte Kopf des Zerberus erhöht\n60 Sek. lang STR, mehr bei wenig HP.",
+    "es": "La tercera cabeza de Cerbero\naumenta la FZA 60 s, más si\nqueda poco Poder Sanador.",
+    "fr": "La troisième tête de Cerbère\naugmente FOR 60 s, plus si\nles PV sont bas.",
+    "it": "La terza testa di Cerbero aumenta\nFOR per 60 s, di più con pochi PS.",
+    "ja": "６０秒間ＳＴＲアップ\nＨＰが少ないほど効果大"
+   },
+   "set": {
+    "element": [],
+    "power": 0,
+    "power_max": 0,
+    "mp": 80
+   }
+  },
+  {
+   "id": "umbra",
+   "uuid": "b2f37301-3306-4e2a-b51e-333585b78046",
+   "kind": "glyph",
+   "copy_of": "game:glyph/luminatio",
+   "name": {
+    "en": "Umbra",
+    "ja": "ウンブラ"
+   },
+   "description": {
+    "en": "Releases a soul of darkness\nthat seeks out enemies.",
+    "de": "Entlässt eine Seele der\nDunkelheit, die Feinde jagt.",
+    "es": "Libera un alma de oscuridad\nque persigue enemigos.",
+    "fr": "Libère une âme de ténèbres\nqui traque les ennemis.",
+    "it": "Libera un'anima d'oscurità\nche insegue i nemici.",
+    "ja": "てきを おいかける\nやみの たましいを はなつ"
+   },
+   "set": {
+    "element": "dark",
+    "power": 8,
+    "power_max": 64,
+    "mp": 18,
+    "rarity": 3
+   }
+  },
+  {
+   "id": "arcus",
+   "uuid": "c7840d2d-89ac-4b42-89fa-7197bf3989d8",
+   "kind": "weapon",
+   "copy_of": "game:weapon/dextro-custos",
+   "name": {
+    "en": "Arcus",
+    "ja": "アルクス"
+   },
+   "description": {
+    "en": "Draws a bow and looses an arrow\nstraight ahead.",
+    "de": "Spannt einen Bogen und schießt\neinen Pfeil geradeaus.",
+    "es": "Tensa un arco y dispara una\nflecha hacia delante.",
+    "fr": "Bande un arc et décoche une\nflèche droit devant.",
+    "it": "Tende un arco e scocca una\nfreccia in avanti.",
+    "ja": "ゆみを ひき まえに\nやを はなつ"
+   },
+   "set": {
+    "attack": 6,
+    "attack_max": 48,
+    "element": "pierce",
+    "rarity": 2
+   },
+   "chests_like": "game:weapon/dextro-custos"
+  },
+  {
+   "id": "ascia",
+   "uuid": "319993d1-82b8-4114-90ff-65c449f0be0a",
+   "kind": "weapon",
+   "copy_of": "game:weapon/dextro-custos",
+   "name": {
+    "en": "Ascia",
+    "ja": "アスキア"
+   },
+   "description": {
+    "en": "Tosses a spinning axe\nin an arc.",
+    "de": "Wirft eine wirbelnde Axt\nim Bogen.",
+    "es": "Lanza un hacha giratoria\nen arco.",
+    "fr": "Lance une hache tournoyante\nen arc de cercle.",
+    "it": "Lancia un'ascia rotante\nad arco.",
+    "ja": "かいてんする おのを\nほうぶつせんに なげる"
+   },
+   "set": {
+    "attack": 10,
+    "attack_max": 64,
+    "element": "slash",
+    "rarity": 2
+   },
+   "chests_like": "game:weapon/dextro-custos"
+  },
+  {
+   "id": "scutum",
+   "uuid": "b77aca21-878b-46b5-8593-488a6c77c681",
+   "kind": "weapon",
+   "copy_of": "game:weapon/dextro-custos",
+   "name": {
+    "en": "Scutum",
+    "ja": "スクトゥム"
+   },
+   "description": {
+    "en": "Raises a shield overhead.",
+    "de": "Hebt einen Schild über\nden Kopf.",
+    "es": "Alza un escudo sobre\nla cabeza.",
+    "fr": "Lève un bouclier au-dessus\nde la tête.",
+    "it": "Alza uno scudo sopra\nla testa.",
+    "ja": "たてを ずじょうに\nかかげる"
+   },
+   "set": {
+    "attack": 0,
+    "attack_max": 0,
+    "element": "strike",
+    "rarity": 2
+   },
+   "chests_like": "game:weapon/dextro-custos"
+  },
+  {
+   "id": "cubus",
+   "uuid": "6ac77b74-279c-4c9d-96bc-002f8482296b",
+   "kind": "glyph",
+   "copy_of": "game:glyph/luminatio",
+   "name": {
+    "en": "Cubus",
+    "ja": "クブス"
+   },
+   "description": {
+    "en": "Drops a block that can be\nstood upon. Blocks stack.",
+    "de": "Lässt einen Block fallen, auf\ndem man stehen kann. Stapelbar.",
+    "es": "Suelta un bloque sobre el que\nse puede estar. Se apilan.",
+    "fr": "Lâche un bloc sur lequel on\npeut se tenir. Ils s'empilent.",
+    "it": "Fa cadere un blocco su cui\nsalire. Si impilano.",
+    "ja": "のることのできる ブロックを\nおとす つみかさねられる"
+   },
+   "set": {
+    "element": "strike",
+    "power": 4,
+    "power_max": 32,
+    "mp": 10,
+    "rarity": 2
+   }
+  }
+ ],
+ "characters": [
+  {
+   "id": "game:character/shanoa",
+   "equips": {
+    "items": [
+     "refectio",
+     "arma-custos",
+     "umbra",
+     "arcus",
+     "ascia",
+     "scutum",
+     "cubus"
+    ]
+   }
+  }
+ ],
+ "loot": {
+  "chests": [
+   {
+    "stage": "game:stage/00-04",
+    "difficulty": "normal",
+    "chest": "boss",
+    "item": "refectio",
+    "chance": 10
+   },
+   {
+    "stage": "game:stage/00-04",
+    "difficulty": "hard",
+    "chest": 17,
+    "item": "refectio",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-04",
+    "difficulty": "hard",
+    "chest": 18,
+    "item": "refectio",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-04",
+    "difficulty": "hard",
+    "chest": 19,
+    "item": "refectio",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-04",
+    "difficulty": "hard",
+    "chest": 20,
+    "item": "refectio",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-04",
+    "difficulty": "hard",
+    "chest": 21,
+    "item": "refectio",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-04",
+    "difficulty": "hard",
+    "chest": "boss",
+    "item": "refectio",
+    "chance": 10
+   },
+   {
+    "stage": "game:stage/00-07",
+    "difficulty": "normal",
+    "chest": "boss",
+    "item": "umbra",
+    "chance": 5
+   },
+   {
+    "stage": "game:stage/00-07",
+    "difficulty": "normal",
+    "chest": "boss",
+    "item": "game:weapon/lapiste",
+    "remove": true
+   },
+   {
+    "stage": "game:stage/00-07",
+    "difficulty": "normal",
+    "chest": "boss",
+    "item": "game:weapon/pneuma",
+    "remove": true
+   },
+   {
+    "stage": "game:stage/00-00",
+    "difficulty": "normal",
+    "chest": "boss",
+    "item": "arcus",
+    "chance": 5
+   },
+   {
+    "stage": "game:stage/00-00",
+    "difficulty": "normal",
+    "chest": 15,
+    "item": "scutum",
+    "chance": 5
+   },
+   {
+    "stage": "game:stage/00-00",
+    "difficulty": "normal",
+    "chest": 16,
+    "item": "scutum",
+    "chance": 5
+   },
+   {
+    "stage": "game:stage/00-00",
+    "difficulty": "hard",
+    "chest": 1,
+    "item": "scutum",
+    "chance": 5
+   },
+   {
+    "stage": "game:stage/00-00",
+    "difficulty": "hard",
+    "chest": 2,
+    "item": "scutum",
+    "chance": 5
+   },
+   {
+    "stage": "game:stage/00-01",
+    "difficulty": "normal",
+    "chest": "boss",
+    "item": "ascia",
+    "chance": 5
+   },
+   {
+    "stage": "game:stage/00-08",
+    "difficulty": "normal",
+    "chest": "boss",
+    "item": "cubus",
+    "chance": 5
+   },
+   {
+    "stage": "game:stage/00-08",
+    "difficulty": "normal",
+    "chest": "boss",
+    "item": "game:weapon/lapiste",
+    "remove": true
+   },
+   {
+    "stage": "game:stage/00-08",
+    "difficulty": "normal",
+    "chest": "boss",
+    "item": "game:weapon/pneuma",
+    "remove": true
+   }
+  ]
+ },
+ "scripts": [
+  {
+   "id": "refectio",
+   "lua": "files/behaviour/refectio.lua"
+  },
+  {
+   "id": "arma-custos",
+   "lua": "files/behaviour/arma-custos.lua"
+  },
+  {
+   "id": "ooe-glyphs",
+   "lua": "files/behaviour/ooe-glyphs.lua"
+  }
+ ],
+ "data": {
+  "settings": "files/behaviour/settings.json",
+  "ooe-glyphs": "files/behaviour/ooe-glyphs.json"
+ },
+ "art": [
+  {
+   "id": "rfx00",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "YR9E",
+    "sources": {
+     "rfx": {
+      "format": "ooe-sprite",
+      "sprite": "so/p_rbc05.dat",
+      "texture": "sc2/f_rbc05.dat",
+      "palettes": {
+       "at": "0xDA01C",
+       "size": 68,
+       "skip": 4
+      }
+     }
+    },
+    "template": {
+     "opd": "opd/skill/rbc/p_rbc08.opd",
+     "csr": "opd/skill/rbc/f_rbc08.csr",
+     "col": "opd/skill/rbc/c_rbc08.col"
+    },
+    "sprites": [
+     {
+      "opd": "p_rfx00.opd",
+      "pages": "f_rfx00",
+      "col": "c_rfx00.col",
+      "to": "file:data/opd/skill/rfx/",
+      "pack": {
+       "pages": [
+        {
+         "src": "rfx"
+        },
+        {
+         "src": "rfx",
+         "mirror": true
+        }
+       ]
+      },
+      "palettes": [
+       {
+        "src": "rfx",
+        "index": 1
+       }
+      ],
+      "frames": [
+       {
+        "src": "rfx",
+        "anim": 0,
+        "step": 0,
+        "only": "unflipped",
+        "dy": 30
+       },
+       {
+        "src": "rfx",
+        "anim": 0,
+        "step": 1,
+        "only": "unflipped",
+        "dy": 30
+       },
+       {
+        "src": "rfx",
+        "anim": 0,
+        "step": 2,
+        "only": "unflipped",
+        "dy": 30
+       },
+       {
+        "src": "rfx",
+        "anim": 0,
+        "step": 3,
+        "only": "unflipped",
+        "dy": 30
+       },
+       {
+        "src": "rfx",
+        "anim": 0,
+        "step": 4,
+        "only": "unflipped",
+        "dy": 30
+       },
+       {
+        "src": "rfx",
+        "anim": 0,
+        "step": 5,
+        "only": "unflipped",
+        "dy": 30
+       },
+       {
+        "src": "rfx",
+        "anim": 0,
+        "step": 1,
+        "only": "flipped",
+        "dy": 30
+       },
+       {
+        "src": "rfx",
+        "anim": 0,
+        "step": 2,
+        "only": "flipped",
+        "dy": 30
+       },
+       {
+        "src": "rfx",
+        "anim": 0,
+        "step": 3,
+        "only": "flipped",
+        "dy": 30
+       },
+       {
+        "src": "rfx",
+        "anim": 0,
+        "step": 4,
+        "only": "flipped",
+        "dy": 30
+       },
+       {
+        "src": "rfx",
+        "anim": 0,
+        "step": 5,
+        "only": "flipped",
+        "dy": 30
+       },
+       {
+        "empty": true
+       },
+       {
+        "src": "rfx",
+        "anim": 1,
+        "step": 0
+       },
+       {
+        "src": "rfx",
+        "anim": 1,
+        "step": 1
+       },
+       {
+        "src": "rfx",
+        "anim": 1,
+        "step": 2
+       },
+       {
+        "src": "rfx",
+        "anim": 1,
+        "step": 3
+       },
+       {
+        "src": "rfx",
+        "anim": 1,
+        "step": 4
+       },
+       {
+        "src": "rfx",
+        "anim": 1,
+        "step": 5
+       },
+       {
+        "src": "rfx",
+        "anim": 1,
+        "step": 6
+       },
+       {
+        "src": "rfx",
+        "anim": 1,
+        "step": 7
+       },
+       {
+        "src": "rfx",
+        "frame": 14
+       },
+       {
+        "src": "rfx",
+        "frame": 15
+       },
+       {
+        "src": "rfx",
+        "frame": 16
+       },
+       {
+        "src": "rfx",
+        "frame": 17
+       },
+       {
+        "src": "rfx",
+        "frame": 18
+       },
+       {
+        "src": "rfx",
+        "frame": 19
+       },
+       {
+        "band_of": 12,
+        "band": 0,
+        "bands": 10
+       },
+       {
+        "band_of": 12,
+        "band": 1,
+        "bands": 10
+       },
+       {
+        "band_of": 12,
+        "band": 2,
+        "bands": 10
+       },
+       {
+        "band_of": 12,
+        "band": 3,
+        "bands": 10
+       },
+       {
+        "band_of": 12,
+        "band": 4,
+        "bands": 10
+       },
+       {
+        "band_of": 12,
+        "band": 5,
+        "bands": 10
+       },
+       {
+        "band_of": 12,
+        "band": 6,
+        "bands": 10
+       },
+       {
+        "band_of": 12,
+        "band": 7,
+        "bands": 10
+       },
+       {
+        "band_of": 12,
+        "band": 8,
+        "bands": 10
+       },
+       {
+        "band_of": 12,
+        "band": 9,
+        "bands": 10
+       },
+       {
+        "band_of": 13,
+        "band": 0,
+        "bands": 10
+       },
+       {
+        "band_of": 13,
+        "band": 1,
+        "bands": 10
+       },
+       {
+        "band_of": 13,
+        "band": 2,
+        "bands": 10
+       },
+       {
+        "band_of": 13,
+        "band": 3,
+        "bands": 10
+       },
+       {
+        "band_of": 13,
+        "band": 4,
+        "bands": 10
+       },
+       {
+        "band_of": 13,
+        "band": 5,
+        "bands": 10
+       },
+       {
+        "band_of": 13,
+        "band": 6,
+        "bands": 10
+       },
+       {
+        "band_of": 13,
+        "band": 7,
+        "bands": 10
+       },
+       {
+        "band_of": 13,
+        "band": 8,
+        "bands": 10
+       },
+       {
+        "band_of": 13,
+        "band": 9,
+        "bands": 10
+       },
+       {
+        "band_of": 14,
+        "band": 0,
+        "bands": 10
+       },
+       {
+        "band_of": 14,
+        "band": 1,
+        "bands": 10
+       },
+       {
+        "band_of": 14,
+        "band": 2,
+        "bands": 10
+       },
+       {
+        "band_of": 14,
+        "band": 3,
+        "bands": 10
+       },
+       {
+        "band_of": 14,
+        "band": 4,
+        "bands": 10
+       },
+       {
+        "band_of": 14,
+        "band": 5,
+        "bands": 10
+       },
+       {
+        "band_of": 14,
+        "band": 6,
+        "bands": 10
+       },
+       {
+        "band_of": 14,
+        "band": 7,
+        "bands": 10
+       },
+       {
+        "band_of": 14,
+        "band": 8,
+        "bands": 10
+       },
+       {
+        "band_of": 14,
+        "band": 9,
+        "bands": 10
+       },
+       {
+        "band_of": 15,
+        "band": 0,
+        "bands": 10
+       },
+       {
+        "band_of": 15,
+        "band": 1,
+        "bands": 10
+       },
+       {
+        "band_of": 15,
+        "band": 2,
+        "bands": 10
+       },
+       {
+        "band_of": 15,
+        "band": 3,
+        "bands": 10
+       },
+       {
+        "band_of": 15,
+        "band": 4,
+        "bands": 10
+       },
+       {
+        "band_of": 15,
+        "band": 5,
+        "bands": 10
+       },
+       {
+        "band_of": 15,
+        "band": 6,
+        "bands": 10
+       },
+       {
+        "band_of": 15,
+        "band": 7,
+        "bands": 10
+       },
+       {
+        "band_of": 15,
+        "band": 8,
+        "bands": 10
+       },
+       {
+        "band_of": 15,
+        "band": 9,
+        "bands": 10
+       },
+       {
+        "band_of": 16,
+        "band": 0,
+        "bands": 10
+       },
+       {
+        "band_of": 16,
+        "band": 1,
+        "bands": 10
+       },
+       {
+        "band_of": 16,
+        "band": 2,
+        "bands": 10
+       },
+       {
+        "band_of": 16,
+        "band": 3,
+        "bands": 10
+       },
+       {
+        "band_of": 16,
+        "band": 4,
+        "bands": 10
+       },
+       {
+        "band_of": 16,
+        "band": 5,
+        "bands": 10
+       },
+       {
+        "band_of": 16,
+        "band": 6,
+        "bands": 10
+       },
+       {
+        "band_of": 16,
+        "band": 7,
+        "bands": 10
+       },
+       {
+        "band_of": 16,
+        "band": 8,
+        "bands": 10
+       },
+       {
+        "band_of": 16,
+        "band": 9,
+        "bands": 10
+       },
+       {
+        "band_of": 17,
+        "band": 0,
+        "bands": 10
+       },
+       {
+        "band_of": 17,
+        "band": 1,
+        "bands": 10
+       },
+       {
+        "band_of": 17,
+        "band": 2,
+        "bands": 10
+       },
+       {
+        "band_of": 17,
+        "band": 3,
+        "bands": 10
+       },
+       {
+        "band_of": 17,
+        "band": 4,
+        "bands": 10
+       },
+       {
+        "band_of": 17,
+        "band": 5,
+        "bands": 10
+       },
+       {
+        "band_of": 17,
+        "band": 6,
+        "bands": 10
+       },
+       {
+        "band_of": 17,
+        "band": 7,
+        "bands": 10
+       },
+       {
+        "band_of": 17,
+        "band": 8,
+        "bands": 10
+       },
+       {
+        "band_of": 17,
+        "band": 9,
+        "bands": 10
+       },
+       {
+        "band_of": 18,
+        "band": 0,
+        "bands": 10
+       },
+       {
+        "band_of": 18,
+        "band": 1,
+        "bands": 10
+       },
+       {
+        "band_of": 18,
+        "band": 2,
+        "bands": 10
+       },
+       {
+        "band_of": 18,
+        "band": 3,
+        "bands": 10
+       },
+       {
+        "band_of": 18,
+        "band": 4,
+        "bands": 10
+       },
+       {
+        "band_of": 18,
+        "band": 5,
+        "bands": 10
+       },
+       {
+        "band_of": 18,
+        "band": 6,
+        "bands": 10
+       },
+       {
+        "band_of": 18,
+        "band": 7,
+        "bands": 10
+       },
+       {
+        "band_of": 18,
+        "band": 8,
+        "bands": 10
+       },
+       {
+        "band_of": 18,
+        "band": 9,
+        "bands": 10
+       },
+       {
+        "band_of": 19,
+        "band": 0,
+        "bands": 10
+       },
+       {
+        "band_of": 19,
+        "band": 1,
+        "bands": 10
+       },
+       {
+        "band_of": 19,
+        "band": 2,
+        "bands": 10
+       },
+       {
+        "band_of": 19,
+        "band": 3,
+        "bands": 10
+       },
+       {
+        "band_of": 19,
+        "band": 4,
+        "bands": 10
+       },
+       {
+        "band_of": 19,
+        "band": 5,
+        "bands": 10
+       },
+       {
+        "band_of": 19,
+        "band": 6,
+        "bands": 10
+       },
+       {
+        "band_of": 19,
+        "band": 7,
+        "bands": 10
+       },
+       {
+        "band_of": 19,
+        "band": 8,
+        "bands": 10
+       },
+       {
+        "band_of": 19,
+        "band": 9,
+        "bands": 10
+       }
+      ],
+      "frame_count": 106
+     }
+    ]
+   }
+  },
+  {
+   "id": "acx00",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "YR9E",
+    "sources": {
+     "acx": {
+      "format": "ooe-sprite",
+      "sprite": "so/p_rbc09.dat",
+      "texture": "sc2/f_rbc09.dat",
+      "palettes": {
+       "at": "0xDA14C",
+       "size": 68,
+       "skip": 4
+      }
+     }
+    },
+    "template": {
+     "opd": "opd/skill/rbc/p_rbc08.opd",
+     "csr": "opd/skill/rbc/f_rbc08.csr",
+     "col": "opd/skill/rbc/c_rbc08.col"
+    },
+    "sprites": [
+     {
+      "opd": "p_acx00.opd",
+      "pages": "f_acx00",
+      "col": "c_acx00.col",
+      "to": "file:data/opd/skill/acx/",
+      "pack": "rows",
+      "palettes": [
+       {
+        "src": "acx",
+        "index": 0,
+        "clear0": true
+       },
+       {
+        "src": "acx",
+        "index": 1,
+        "clear0": true
+       }
+      ],
+      "frames": [
+       {
+        "src": "acx",
+        "frame": 0,
+        "flips": false,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          32
+         ],
+         [
+          "tilt",
+          75.0,
+          0.5
+         ]
+        ]
+       },
+       {
+        "src": "acx",
+        "frame": 1,
+        "flips": false,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          32
+         ],
+         [
+          "tilt",
+          75.0,
+          0.5
+         ]
+        ]
+       },
+       {
+        "src": "acx",
+        "frame": 2,
+        "flips": false,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          32
+         ],
+         [
+          "tilt",
+          75.0,
+          0.5
+         ]
+        ]
+       },
+       {
+        "src": "acx",
+        "frame": 3,
+        "flips": false,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          32
+         ],
+         [
+          "tilt",
+          75.0,
+          0.5
+         ]
+        ]
+       },
+       {
+        "src": "acx",
+        "frame": 4,
+        "flips": false,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          32
+         ],
+         [
+          "tilt",
+          75.0,
+          0.5
+         ]
+        ]
+       },
+       {
+        "src": "acx",
+        "frame": 5,
+        "flips": false,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          32
+         ],
+         [
+          "tilt",
+          75.0,
+          0.5
+         ]
+        ]
+       },
+       {
+        "src": "acx",
+        "frame": 0,
+        "flips": false,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          32
+         ],
+         [
+          "tilt",
+          -75.0,
+          0.5
+         ]
+        ]
+       },
+       {
+        "src": "acx",
+        "frame": 1,
+        "flips": false,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          32
+         ],
+         [
+          "tilt",
+          -75.0,
+          0.5
+         ]
+        ]
+       },
+       {
+        "src": "acx",
+        "frame": 2,
+        "flips": false,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          32
+         ],
+         [
+          "tilt",
+          -75.0,
+          0.5
+         ]
+        ]
+       },
+       {
+        "src": "acx",
+        "frame": 3,
+        "flips": false,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          32
+         ],
+         [
+          "tilt",
+          -75.0,
+          0.5
+         ]
+        ]
+       },
+       {
+        "src": "acx",
+        "frame": 4,
+        "flips": false,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          32
+         ],
+         [
+          "tilt",
+          -75.0,
+          0.5
+         ]
+        ]
+       },
+       {
+        "src": "acx",
+        "frame": 5,
+        "flips": false,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          32
+         ],
+         [
+          "tilt",
+          -75.0,
+          0.5
+         ]
+        ]
+       },
+       {
+        "src": "acx",
+        "frame": 6,
+        "flips": false,
+        "trim": true,
+        "palette": 1
+       },
+       {
+        "src": "acx",
+        "frame": 7,
+        "flips": false,
+        "trim": true,
+        "palette": 1
+       },
+       {
+        "src": "acx",
+        "frame": 8,
+        "flips": false,
+        "trim": true,
+        "palette": 1
+       }
+      ],
+      "frame_count": 15
+     }
+    ]
+   }
+  },
+  {
+   "id": "umx00",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "YR9E",
+    "sources": {
+     "ram08": {
+      "format": "ooe-sprite",
+      "sprite": "so/p_ram08.dat",
+      "texture": "sc2/f_ram08.dat",
+      "palettes": {
+       "at": "0xD9978",
+       "size": 68,
+       "skip": 4
+      }
+     }
+    },
+    "template": {
+     "opd": "opd/skill/ram/p_ram0a.opd",
+     "csr": "opd/skill/ram/f_ram0a.csr",
+     "col": "opd/skill/ram/c_ram0a.col"
+    },
+    "sprites": [
+     {
+      "opd": "p_umx00.opd",
+      "pages": "f_umx00",
+      "col": "c_umx00.col",
+      "to": "file:data/opd/skill/umx/",
+      "pack": {
+       "pages": [
+        {
+         "src": "ram08"
+        }
+       ]
+      },
+      "palettes": [
+       {
+        "src": "ram08",
+        "index": 0
+       },
+       {
+        "src": "ram08",
+        "index": 1
+       }
+      ],
+      "frames": [
+       {
+        "src": "ram08",
+        "frame": 0
+       },
+       {
+        "src": "ram08",
+        "frame": 1
+       },
+       {
+        "src": "ram08",
+        "frame": 2
+       },
+       {
+        "src": "ram08",
+        "frame": 3
+       },
+       {
+        "src": "ram08",
+        "frame": 4
+       },
+       {
+        "src": "ram08",
+        "frame": 5
+       },
+       {
+        "src": "ram08",
+        "frame": 6
+       },
+       {
+        "src": "ram08",
+        "frame": 7
+       },
+       {
+        "src": "ram08",
+        "frame": 8
+       },
+       {
+        "src": "ram08",
+        "frame": 9
+       },
+       {
+        "src": "ram08",
+        "frame": 10
+       },
+       {
+        "src": "ram08",
+        "frame": 11
+       },
+       {
+        "src": "ram08",
+        "frame": 12
+       },
+       {
+        "src": "ram08",
+        "frame": 13
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "arx00",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "YR9E",
+    "sources": {
+     "rap03": {
+      "format": "ooe-sprite",
+      "sprite": "so/p_rap03.dat",
+      "texture": "sc2/f_rap03.dat",
+      "palettes": {
+       "at": "0xD944C",
+       "size": 36,
+       "skip": 4
+      }
+     }
+    },
+    "template": {
+     "opd": "opd/skill/ram/p_ram0a.opd",
+     "csr": "opd/skill/ram/f_ram0a.csr",
+     "col": "opd/skill/ram/c_ram0a.col"
+    },
+    "sprites": [
+     {
+      "opd": "p_arx00.opd",
+      "pages": "f_arx00",
+      "col": "c_arx00.col",
+      "to": "file:data/opd/skill/arx/",
+      "pack": "rows",
+      "palettes": [
+       {
+        "src": "rap03",
+        "index": 0,
+        "clear0": true
+       }
+      ],
+      "frames": [
+       {
+        "src": "rap03",
+        "frame": 0,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 1,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 2,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 3,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 4,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 5,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 6,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 7,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 8,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 9,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 10,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 11,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 12,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 13,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 14,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 15,
+        "flips": true,
+        "trim": true
+       },
+       {
+        "src": "rap03",
+        "frame": 16,
+        "flips": true,
+        "trim": true
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "asx00",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "YR9E",
+    "sources": {
+     "rap04": {
+      "format": "ooe-sprite",
+      "sprite": "so/p_rap04.dat",
+      "texture": "sc2/f_rap04.dat",
+      "palettes": {
+       "at": "0xD9470",
+       "size": 36,
+       "skip": 4
+      }
+     }
+    },
+    "template": {
+     "opd": "opd/skill/ram/p_ram0a.opd",
+     "csr": "opd/skill/ram/f_ram0a.csr",
+     "col": "opd/skill/ram/c_ram0a.col"
+    },
+    "sprites": [
+     {
+      "opd": "p_asx00.opd",
+      "pages": "f_asx00",
+      "col": "c_asx00.col",
+      "to": "file:data/opd/skill/asx/",
+      "pack": {
+       "pages": [
+        {
+         "src": "rap04"
+        }
+       ]
+      },
+      "palettes": [
+       {
+        "src": "rap04",
+        "index": 0
+       }
+      ],
+      "frames": [
+       {
+        "src": "rap04",
+        "frame": 0
+       },
+       {
+        "src": "rap04",
+        "frame": 1
+       },
+       {
+        "src": "rap04",
+        "frame": 2
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "asx01",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "YR9E",
+    "sources": {
+     "raw16": {
+      "format": "ooe-sprite",
+      "sprite": "so/p_raw16.dat",
+      "texture": "sc2/f_raw16.dat",
+      "palettes": {
+       "at": "0xDA8A0",
+       "size": 36,
+       "skip": 4
+      }
+     }
+    },
+    "template": {
+     "opd": "opd/skill/ram/p_ram0a.opd",
+     "csr": "opd/skill/ram/f_ram0a.csr",
+     "col": "opd/skill/ram/c_ram0a.col"
+    },
+    "sprites": [
+     {
+      "opd": "p_asx01.opd",
+      "pages": "f_asx01",
+      "col": "c_asx01.col",
+      "to": "file:data/opd/skill/asx/",
+      "pack": {
+       "pages": [
+        {
+         "src": "raw16"
+        }
+       ]
+      },
+      "palettes": [
+       {
+        "src": "raw16",
+        "index": 0
+       }
+      ],
+      "frames": [
+       {
+        "src": "raw16",
+        "frame": 0
+       },
+       {
+        "src": "raw16",
+        "frame": 1
+       },
+       {
+        "src": "raw16",
+        "frame": 2
+       },
+       {
+        "src": "raw16",
+        "frame": 3
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "scx00",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "YR9E",
+    "sources": {
+     "rap09": {
+      "format": "ooe-sprite",
+      "sprite": "so/p_rap09.dat",
+      "texture": "sc2/f_rap09.dat",
+      "palettes": {
+       "at": "0xD9524",
+       "size": 36,
+       "skip": 4
+      }
+     }
+    },
+    "template": {
+     "opd": "opd/skill/ram/p_ram0a.opd",
+     "csr": "opd/skill/ram/f_ram0a.csr",
+     "col": "opd/skill/ram/c_ram0a.col"
+    },
+    "sprites": [
+     {
+      "opd": "p_scx00.opd",
+      "pages": "f_scx00",
+      "col": "c_scx00.col",
+      "to": "file:data/opd/skill/scx/",
+      "pack": {
+       "pages": [
+        {
+         "src": "rap09"
+        },
+        {
+         "src": "rap09",
+         "mirror": true
+        }
+       ]
+      },
+      "palettes": [
+       {
+        "src": "rap09",
+        "index": 0
+       }
+      ],
+      "frames": [
+       {
+        "src": "rap09",
+        "frame": 0
+       },
+       {
+        "src": "rap09",
+        "frame": 1
+       },
+       {
+        "src": "rap09",
+        "frame": 2
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "cbx00",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "YR9E",
+    "sources": {
+     "ram10": {
+      "format": "ooe-sprite",
+      "sprite": "so/p_ram10.dat",
+      "texture": "sc2/f_ram10.dat",
+      "palettes": {
+       "at": "0xD9C18",
+       "size": 68,
+       "skip": 4
+      }
+     }
+    },
+    "template": {
+     "opd": "opd/skill/ram/p_ram0a.opd",
+     "csr": "opd/skill/ram/f_ram0a.csr",
+     "col": "opd/skill/ram/c_ram0a.col"
+    },
+    "sprites": [
+     {
+      "opd": "p_cbx00.opd",
+      "pages": "f_cbx00",
+      "col": "c_cbx00.col",
+      "to": "file:data/opd/skill/cbx/",
+      "pack": {
+       "pages": [
+        {
+         "src": "ram10"
+        }
+       ]
+      },
+      "palettes": [
+       {
+        "src": "ram10",
+        "index": 0
+       },
+       {
+        "src": "ram10",
+        "index": 1
+       }
+      ],
+      "frames": [
+       {
+        "src": "ram10",
+        "frame": 0
+       },
+       {
+        "src": "ram10",
+        "frame": 1
+       },
+       {
+        "src": "ram10",
+        "frame": 2
+       },
+       {
+        "src": "ram10",
+        "frame": 3
+       },
+       {
+        "src": "ram10",
+        "frame": 4
+       },
+       {
+        "src": "ram10",
+        "frame": 5
+       },
+       {
+        "src": "ram10",
+        "frame": 6
+       },
+       {
+        "src": "ram10",
+        "frame": 7
+       },
+       {
+        "src": "ram10",
+        "frame": 8
+       },
+       {
+        "src": "ram10",
+        "frame": 9
+       },
+       {
+        "src": "ram10",
+        "frame": 10
+       },
+       {
+        "src": "ram10",
+        "frame": 11
+       },
+       {
+        "src": "ram10",
+        "frame": 12
+       },
+       {
+        "src": "ram10",
+        "frame": 13
+       },
+       {
+        "src": "ram10",
+        "frame": 14
+       },
+       {
+        "src": "ram10",
+        "frame": 15
+       },
+       {
+        "src": "ram10",
+        "frame": 16
+       },
+       {
+        "src": "ram10",
+        "frame": 17
+       },
+       {
+        "src": "ram10",
+        "frame": 18
+       },
+       {
+        "src": "ram10",
+        "frame": 19
+       },
+       {
+        "src": "ram10",
+        "frame": 20
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "ooe",
+    "label": "Castlevania: Order of Ecclesia (USA) ROM",
+    "kind": "nds-rom",
+    "required": true,
+    "hint": "Your own USA ROM (.nds, or a .zip holding it): every glyph's art is made from it.",
+    "accept": [
+     {
+      "id": "usa",
+      "label": "USA (YR9E)",
+      "game_code": "YR9E",
+      "files": {
+       "so/p_rbc05.dat": "92f89e6e3386fd119ca3fa602f9aa098fb295f69e476b796bb2259030464c185",
+       "sc2/f_rbc05.dat": "4af4d65eee9d4f8de3d11bf83753076975c0d54a50a916d570e7cce7723db895",
+       "so/p_rbc09.dat": "16112135ad11243860e51b72b426494e15aadbfe8cd4e44053c2e6ddab976a57",
+       "sc2/f_rbc09.dat": "f2795a5365563228d65c96f9df1c6ae61ea05b903bcdd53e2ffad74046111672"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/ooe/so/p_rbc05.dat",
+    "from": "ooe",
+    "get": {
+     "path": "so/p_rbc05.dat"
+    },
+    "sha256": "92f89e6e3386fd119ca3fa602f9aa098fb295f69e476b796bb2259030464c185"
+   },
+   {
+    "name": "raw/ooe/sc2/f_rbc05.dat",
+    "from": "ooe",
+    "get": {
+     "path": "sc2/f_rbc05.dat"
+    },
+    "sha256": "4af4d65eee9d4f8de3d11bf83753076975c0d54a50a916d570e7cce7723db895"
+   },
+   {
+    "name": "raw/ooe/so/p_rbc09.dat",
+    "from": "ooe",
+    "get": {
+     "path": "so/p_rbc09.dat"
+    },
+    "sha256": "16112135ad11243860e51b72b426494e15aadbfe8cd4e44053c2e6ddab976a57"
+   },
+   {
+    "name": "raw/ooe/sc2/f_rbc09.dat",
+    "from": "ooe",
+    "get": {
+     "path": "sc2/f_rbc09.dat"
+    },
+    "sha256": "f2795a5365563228d65c96f9df1c6ae61ea05b903bcdd53e2ffad74046111672"
+   },
+   {
+    "name": "raw/ooe/palette_DA01C.bin",
+    "from": "ooe",
+    "get": {
+     "offset": "0xDA01C",
+     "size": 68
+    },
+    "size": 68,
+    "sha256": "c330017470b65d370753acb9cff6b22b020b8928844b0786c748c9af0aecf6ca"
+   },
+   {
+    "name": "raw/ooe/palette_DA14C.bin",
+    "from": "ooe",
+    "get": {
+     "offset": "0xDA14C",
+     "size": 68
+    },
+    "size": 68,
+    "sha256": "36ae7fbd9a3f2d76cc90acb9759b1634f1b817a300a624983784de0e93b98038"
+   },
+   {
+    "name": "raw/ooe/so/p_ram08.dat",
+    "from": "ooe",
+    "get": {
+     "path": "so/p_ram08.dat"
+    },
+    "sha256": "973b9e949c6dc0f67712b613a9521829b1a685a6dcade9e283753db46906aa22"
+   },
+   {
+    "name": "raw/ooe/sc2/f_ram08.dat",
+    "from": "ooe",
+    "get": {
+     "path": "sc2/f_ram08.dat"
+    },
+    "sha256": "729ad394809da363c48e07f6630ff50a18f3498cc42bd886fd4849ca50f9003d"
+   },
+   {
+    "name": "raw/ooe/palette_D9978.bin",
+    "from": "ooe",
+    "get": {
+     "offset": "0xD9978",
+     "size": 68
+    },
+    "size": 68,
+    "sha256": "6f00bb23ff2b05d8ac490d0c1ccd6020aa6c385aebc853fdb0b220aa671da3d3"
+   },
+   {
+    "name": "raw/ooe/so/p_rap03.dat",
+    "from": "ooe",
+    "get": {
+     "path": "so/p_rap03.dat"
+    },
+    "sha256": "e52f82e6af15453e0200fa1c0a1876cafe6ffbcb801eeee34f4e15b6716ea962"
+   },
+   {
+    "name": "raw/ooe/sc2/f_rap03.dat",
+    "from": "ooe",
+    "get": {
+     "path": "sc2/f_rap03.dat"
+    },
+    "sha256": "0a946078eea4b5adf4b5e2ce9453ac6d494529ee35f9d2ab343387838e1b0834"
+   },
+   {
+    "name": "raw/ooe/palette_D944C.bin",
+    "from": "ooe",
+    "get": {
+     "offset": "0xD944C",
+     "size": 36
+    },
+    "size": 36,
+    "sha256": "0f2f454015d93645e9ad1eb8ea4fb6a900888e567950e3647137e80dbdf67e9f"
+   },
+   {
+    "name": "raw/ooe/so/p_rap04.dat",
+    "from": "ooe",
+    "get": {
+     "path": "so/p_rap04.dat"
+    },
+    "sha256": "a8f04ab3f36ec19c676b624204c028a7b2b79e7c306cddef07081a89c4ad68bd"
+   },
+   {
+    "name": "raw/ooe/sc2/f_rap04.dat",
+    "from": "ooe",
+    "get": {
+     "path": "sc2/f_rap04.dat"
+    },
+    "sha256": "29f1d0b5c2fdd080aef8e3ae70e77ca8b2db3a3006ce46e7dbc20bd72aec8ace"
+   },
+   {
+    "name": "raw/ooe/palette_D9470.bin",
+    "from": "ooe",
+    "get": {
+     "offset": "0xD9470",
+     "size": 36
+    },
+    "size": 36,
+    "sha256": "426da5f93cd65f823aa2a89341c6c628a8aa913ee1f141cc03724e866e7e494d"
+   },
+   {
+    "name": "raw/ooe/so/p_raw16.dat",
+    "from": "ooe",
+    "get": {
+     "path": "so/p_raw16.dat"
+    },
+    "sha256": "ee1b63d7973b64fee55b358a40ab79d0cee69c4c908444fe41b9db68bc7d9d0e"
+   },
+   {
+    "name": "raw/ooe/sc2/f_raw16.dat",
+    "from": "ooe",
+    "get": {
+     "path": "sc2/f_raw16.dat"
+    },
+    "sha256": "ad357c95d3d1ecaee0d19dca1d848012c7920c73094c31b092745acf8c579845"
+   },
+   {
+    "name": "raw/ooe/palette_DA8A0.bin",
+    "from": "ooe",
+    "get": {
+     "offset": "0xDA8A0",
+     "size": 36
+    },
+    "size": 36,
+    "sha256": "479d292ccc3dde85a583a30d101c4d17b67ee4cd477382d5e836eb3681e561a7"
+   },
+   {
+    "name": "raw/ooe/so/p_rap09.dat",
+    "from": "ooe",
+    "get": {
+     "path": "so/p_rap09.dat"
+    },
+    "sha256": "31b1db305d499c2a5524233f533a2e64c86e6e7a84434682d59afb21fe0397be"
+   },
+   {
+    "name": "raw/ooe/sc2/f_rap09.dat",
+    "from": "ooe",
+    "get": {
+     "path": "sc2/f_rap09.dat"
+    },
+    "sha256": "c5256c808e0cb53160c10412e0a561a684578ee8aaef793796cbc5435524eda6"
+   },
+   {
+    "name": "raw/ooe/palette_D9524.bin",
+    "from": "ooe",
+    "get": {
+     "offset": "0xD9524",
+     "size": 36
+    },
+    "size": 36,
+    "sha256": "442bc8f8434464202ccfad5d3e10aee55f5dfae76983b3f60b36252e3cbfbe66"
+   },
+   {
+    "name": "raw/ooe/so/p_ram10.dat",
+    "from": "ooe",
+    "get": {
+     "path": "so/p_ram10.dat"
+    },
+    "sha256": "5206bd7e80cec70f0912b6fb397c63bb16ea9c65bbeb648c868d39fa879d4a79"
+   },
+   {
+    "name": "raw/ooe/sc2/f_ram10.dat",
+    "from": "ooe",
+    "get": {
+     "path": "sc2/f_ram10.dat"
+    },
+    "sha256": "88fb3a9ce9e463b9c7569d34a1e40e90f5b239bc24f72572394b61c3f17e1604"
+   },
+   {
+    "name": "raw/ooe/palette_D9C18.bin",
+    "from": "ooe",
+    "get": {
+     "offset": "0xD9C18",
+     "size": 68
+    },
+    "size": 68,
+    "sha256": "b7a62c320da9d7610f6747eb3748fa928585af0da8567f8145ddb7f7a15c4d44"
+   }
+  ]
+ },
+ "sprites": [
+  {
+   "id": "rfx00",
+   "art": {
+    "art": "rfx00"
+   }
+  },
+  {
+   "id": "acx00",
+   "art": {
+    "art": "acx00"
+   }
+  },
+  {
+   "id": "umx00",
+   "art": {
+    "art": "umx00"
+   }
+  },
+  {
+   "id": "arx00",
+   "art": {
+    "art": "arx00"
+   }
+  },
+  {
+   "id": "asx00",
+   "art": {
+    "art": "asx00"
+   }
+  },
+  {
+   "id": "asx01",
+   "art": {
+    "art": "asx01"
+   }
+  },
+  {
+   "id": "scx00",
+   "art": {
+    "art": "scx00"
+   }
+  },
+  {
+   "id": "cbx00",
+   "art": {
+    "art": "cbx00"
+   }
+  }
+ ]
+}

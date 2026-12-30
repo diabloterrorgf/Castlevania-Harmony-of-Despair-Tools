@@ -123,7 +123,7 @@ static void test_skills_lua() {
     return v;
   };
   auto has_s = [&](const char* n, const char* part) { return gstr(m, n).find(part) != std::string::npos; };
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   lua_pushinteger(L, 1), lua_setglobal(L, "step");
   frame();
@@ -193,7 +193,7 @@ static void test_skills_wasm() {
   CHECK(run("gskillsw") == 1, "skills wasm: the mod loads");
   LoadedMod* m = find("gskillsw");
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(has("skills: status 11 cure 1 skill 11 orb 11 none 0"), "skills wasm: status, cure, a skill object, an orb, exists");
   CHECK(g_casts.size() == 1 && g_casts[0].kind == 8 && g_casts[0].id == 2 && g_casts[0].level == 1 && g_casts[0].dir == 1,
@@ -265,7 +265,7 @@ static void test_add_status_lua() {
     return v;
   };
   auto has_s = [&](const char* n, const char* part) { return gstr(m, n).find(part) != std::string::npos; };
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   lua_pushinteger(L, 1), lua_setglobal(L, "step");
   size_t c0 = g_calls.size();
@@ -337,7 +337,7 @@ static void test_add_status_stone_end() {
     return n;
   };
   auto arm = [&]() { lua_pushinteger(L, 1), lua_setglobal(L, "step"), frame(); };
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   arm();
   CHECK((g_status[0] & 4) && g_stone_left == 3 && !g_status_writes.empty() && g_status_writes.back().off == 2820 &&
@@ -363,7 +363,7 @@ static void test_add_status_stone_end() {
   g_status[0] = 0;
   arm();
   ev_stage_end();
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   g_stone_left = 0;
   frame();
   CHECK((g_status[0] & 4) && cures() == 1, "stone end: dropped at the stage's end");
@@ -394,7 +394,7 @@ static void test_add_status_wasm() {
   CHECK(run("gaddstw") == 1, "add_status wasm: the mod loads");
   LoadedMod* m = find("gaddstw");
   if (!m || m->mod.off.load() || !m->nwasm) return (void)(g_game.host_wr = nullptr, printf("%s", g_log.c_str()));
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(has("addstatus: 1 1"), "add_status wasm: two calls queued");
   frame();

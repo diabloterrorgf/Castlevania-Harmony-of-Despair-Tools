@@ -42,15 +42,16 @@ def main():
     saved = {k: getattr(ml, k) for k in ("config", "game_running", "_pkg_in_use", "_hodmod_packages_sync",
                                          "_pkg_snapshot", "check_installed", "launch_game", "LOCK", "WAIT_NOTE",
                                          "EDITOR_CHANGED")}
-    real_launch = ml.launch_game
+    real_launch, supported = ml.launch_game, ml.directplay.supported
     calls = []
     hit = threading.Event()
 
-    anyways = []
+    anyways, plays = [], []
 
-    def fake_launch(pressed=None, anyway=False):
+    def fake_launch(pressed=None, anyway=False, play=None):
         calls.append(pressed)
         anyways.append(anyway)
+        plays.append(play)
         hit.set()
         return {}
 
@@ -116,6 +117,26 @@ def main():
         hit.wait(5)
         time.sleep(0.2)
         check(anyways == [False, True] and len(calls) == 2, "an 'anyway' start that waits for a build keeps 'anyway'")
+        # (B-ml-start-wait-drops-chapter: so is the chapter of a Start straight into one)
+        chapter = {"chapter": 41, "character": 2, "difficulty": "hard"}
+        ml.launch_game = real_launch
+        ml.directplay.supported = lambda exe: True
+        real_launch(play=dict(chapter))
+        ml.directplay.supported = supported
+        ml.launch_game = fake_launch
+        hit.clear()
+        ml._start_after_build("done", "")
+        hit.wait(5)
+        time.sleep(0.2)
+        check(plays == [None, None, chapter] and len(calls) == 3, "a Start into a chapter that waits for a build starts into it")
+        ml.launch_game = real_launch
+        real_launch()
+        ml.launch_game = fake_launch
+        hit.clear()
+        ml._start_after_build("done", "")
+        hit.wait(5)
+        time.sleep(0.2)
+        check(plays[3:] == [None], "...and the next plain Start that waits opens the menus")
         del calls[1:], anyways[1:]
 
         # 4. a failed build ends the wait with its reason
@@ -196,7 +217,7 @@ def main():
         check(len(calls) == n and not waiting(), "a refused press: the build that ended during it starts nothing")
 
         # 9. the start after the build tells its own refusal
-        def bad_launch(pressed=None, anyway=False):
+        def bad_launch(pressed=None, anyway=False, play=None):
             hit.set()
             raise chapterpack.PackError("the game was not started: something else")
         hit.clear()
@@ -271,6 +292,7 @@ def main():
         os.remove(ml.EDITOR_CHANGED)
     finally:   # (no waiting start left, and its threads done, before the real launch and LOCK come back)
         ml._wait_cancel()
+        ml.directplay.supported = supported
         time.sleep(0.3)
         for k, v in saved.items():
             setattr(ml, k, v)

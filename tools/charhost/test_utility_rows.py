@@ -1,6 +1,6 @@
 """A host weapon table's "utility" rows (recipes._host_table_row, equipment.package_make utility=): the host Nathan's
 Card Swap (nathan v9, Dana's request 2026-12-01). Always: the params, refusals, reseat, the package's text banks and
-def, the built nathan.hodmod's declared tables. With the development checkout's game (recomps/wrexxial/game; skipped
+def, the built nathan.hodmod's declared tables. With the development checkout's game (recomps/gamefiles; skipped
 cleanly without it): the rows made for seats 12-15 match the compiled Nathan's utility row but for the mask, and the
 host def starts with Card Swap in word 1.
 
@@ -105,10 +105,23 @@ def test_rows(read):
         q = wq if seat == 13 else recipes.reseat("table-row", wq, seat)
         b = recipes.run("table-row", q, read, pkg=18)
         check(q.get("sprites") == 0xFFF2F1F0 and u32(b, 16 + T.sprite_offset(seat)) == 0xFFF2F1F0 and
-              u32(b, 16 + T.sprite_offset(simon["slot"])) == simon["sprites"],
-              "seat %d: sprites 0xFFF2F1F0 in the seat's slot, Simon's slot as his" % seat)
+              u32(b, 16 + T.sprite_offset(simon["slot"])) == 0xFFF2F1F0,
+              "seat %d: sprites 0xFFF2F1F0 in the seat's slot and in Simon's slot of this own row (OpenHoD "
+              "weapon_sprites.like = Simon reads it)" % seat)
     b = recipes.run("table-row", recipes.parse("table-row", dict(HOST, seat=13, first=0x95)), read, pkg=18)
-    check(u32(b, 16 + T.sprite_offset(13)) == simon["sprites"], "no sprites param: the template's sprite ids")
+    check(u32(b, 16 + T.sprite_offset(13)) == simon["seat_sprites"] and
+          u32(b, 16 + T.sprite_offset(simon["slot"])) == simon["seat_sprites"],
+          "no sprites param: the template's seat sprite ids, in the seat's slot and in Simon's slot of this own row")
+    for host in sorted(f[:-5] for f in os.listdir(os.path.join(os.path.dirname(T.__file__), "templates"))
+                       if f.endswith(".json")):   # (OpenHoD weapon_sprites.like = the template: its own slot of the
+        # package's row carries the seat's art, e.g. Alucard's p_wp0c where his own 0 would name p_wp00)
+        hw = (T.equipment(T.load(host)) or {}).get("weapon")
+        if not hw:
+            continue
+        r = recipes.parse("table-row", {"from": {"host": host}, "seat": 13, "first": 0x95})
+        sets = r["rows"][0]["set"]
+        check([T.sprite_offset(hw["slot"]), "u32", hw["seat_sprites"]] in sets or hw["slot"] == 13,
+              "%s: the template's own slot of the package row gets its seat sprite ids" % host)
     d = recipes.run("def-clone", recipes.parse("def-clone", MH.nathan_host_package()["make"][MH.NATHAN_HOST_DEF][
         "params"]), read, pkg=18)
     check(u32(d, 0x34) == 0xC9 and u32(d, 0x30) == 0xC8 and struct.unpack_from(">H", d, 0x2C)[0] == 0x7FFC,

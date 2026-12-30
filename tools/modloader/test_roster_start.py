@@ -197,7 +197,7 @@ def test_start_bench():
 # ------------------------------------------------------------------ a scan with five on
 def fake_check(p, exe, gd=None, chosen=None, allowed=None, packages=None, stack=None, res=None, slots=None,
                seats=None):
-    base = {"build": "b", "family": "wrexxial"}
+    base = {"build": "b", "family": "harmonyrecomp"}
     plan = {"early": [], "early_lib": [], "modules": {}, "overlays": [], "files": {}, "features": []}
     chars = p.m.get("characters") or []
     if chars and seats is not None:   # (as hodmod.check: seated or benched)

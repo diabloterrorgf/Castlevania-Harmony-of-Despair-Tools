@@ -63,7 +63,7 @@ static void test_history_lua() {
     lua_setglobal(L, "step");
   };
   auto has_s = [&](const char* n, const char* part) { return gstr(m, n).find(part) != std::string::npos; };
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   for (int k = 0; k < 9; k++) frame_hist(k);   // (9 updates: x 100..108, frames 100..108)
   setstep(1);
   frame_hist(9);   // (the 10th: x 109, frame 109, recorded before its after_update)
@@ -90,7 +90,7 @@ static void test_history_lua() {
   CHECK(num("x0") == 360 && num("x47") == 313, "history: 48 entries kept, the oldest dropped");
   // a new stage forgets
   ev_stage_end();
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   setstep(3);
   frame_hist(-1);
   CHECK(num("after_n") == 4 && num("after_stage") == 100 && num("after5") == 100,
@@ -100,7 +100,7 @@ static void test_history_lua() {
   g_x_shift = 0;
   // nothing recorded while no mod wants it
   hist_clear();
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame_hist(5);
   HistEntry e;
   CHECK(!hist_get(g_p[0].guest, 0, &e), "history: nothing recorded while no mod names body_history");

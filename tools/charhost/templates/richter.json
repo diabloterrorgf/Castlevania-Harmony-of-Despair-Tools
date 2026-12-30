@@ -1259,6 +1259,20 @@
       "note": "keeps the buttons, drops state 53 (as Simon's): its enter asks for the idle state (setState 1)"
     }
   ],
+  "commands": [
+    {"state": 37, "kind": "martial_art", "art": 1, "input": ["0x40", 2, 8, 1, 4]},
+    {"state": 41, "kind": "martial_art", "art": 0, "input": ["0x40", 4, 8]}
+  ],
+  "groups": [
+    {
+      "group": "richter_uppercut",
+      "title": "Uppercut",
+      "caps": "0x1",
+      "states": [{"state": 41, "motions": [33]}],
+      "trigger": {"kind": "command"},
+      "tag": "code"
+    }
+  ],
   "patches": [
     {
       "name": "id",

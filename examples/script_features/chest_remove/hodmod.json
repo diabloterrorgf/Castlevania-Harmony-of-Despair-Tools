@@ -1,22 +1,17 @@
 {
  "format": "hodmod",
- "format_version": 1,
- "uuid": "8a3bf5c1-51ef-4574-8b88-0d555d5898b5",
+ "format_version": 2,
  "id": "example-chest-remove",
- "version": 1,
+ "uuid": "8a3bf5c1-51ef-4574-8b88-0d555d5898b5",
+ "version": 2,
  "title": "Example: take items out of a chest",
  "summary": "Example for mod makers: the chest-items recipe's remove list, here taking Lapiste (weapon 133) and Pneuma (134) out of the boss chest of stage 00_00 on Hard and adding a Mace. Not a finished mod.",
  "author": "HoD Map Editor",
- "online": "same-set",
- "needs": ["file-overlay", "table-edit"],
- "overlays": [
-  {
-   "id": "chest",
-   "target": "data/stage/stage00_00_set_hard.dat",
-   "build": {"kind": "chest-items",
-             "params": {"style": 4, "pools": [5, 6], "expect_chests": 1, "add": [[3, 65, 50]], "remove": [[3, 133], [3, 134]]}},
-   "expect_sha256": "9b88fd7f68dd96edf226808b02cd7c389696ebee313e31df0d64ba0045578104",
-   "sha256": "2d7a125729359e8fb46d7779eef6ca67063efe4017ffed71228201fb6ce8f69f"
-  }
- ]
+ "loot": {
+  "chests": [
+   {"stage": "game:stage/00-00", "difficulty": "hard", "chest": "boss", "item": "game:weapon/mace", "chance": 5},
+   {"stage": "game:stage/00-00", "difficulty": "hard", "chest": "boss", "item": "game:weapon/lapiste", "remove": true},
+   {"stage": "game:stage/00-00", "difficulty": "hard", "chest": "boss", "item": "game:weapon/pneuma", "remove": true}
+  ]
+ }
 }

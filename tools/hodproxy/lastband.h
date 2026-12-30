@@ -1,4 +1,4 @@
-// lastband.h: Menace copies' edge bands (T-proxy-menace-edge-bands) [code, 2026-12-07, wrexxial recomp].
+// lastband.h: Menace copies' edge bands (T-proxy-menace-edge-bands) [code, 2026-12-07, HarmonyRecomp v0.6.0].
 // His decision 822A67D0 runs from his think 8229F598 in state 0 (+0xF3A4) step 1 (+0xF3A8) when the value 4 of
 // [[obj+0xF3F8]+72] is set (`rlwinm. r11,r11,30,31,31`) (offline it skips the session test; host the same). It sets +0xF4E8 from his body points
 // L = +0xF404 and R = +0xF40C (the think writes them from his bones just before):

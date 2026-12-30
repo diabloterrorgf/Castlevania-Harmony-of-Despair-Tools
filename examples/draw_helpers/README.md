@@ -11,7 +11,7 @@ A library for spell effects and other drawings in behaviour mods, built only on 
 | `selftest_wasm/` | The C header's offline tests, compiled to WASM (`build.cmd`). |
 | `crystal_spell/` | The example mod: a spinning textured crystal, a glowing ring and sparks round the caster. |
 | `make_textures.py` | Draws the example's own textures (`crystal.png`, `spark.png`). |
-| `test_draw_helpers.py` | Runs all of the above offline. |
+| `test_draw_helpers.py` | Runs all of the above offline (in the tools' source only). |
 
 Run the tests (no game needed):
 
@@ -185,7 +185,7 @@ seen from the side that is drawn.
 | `D.camera{mode = "perspective" \| "ortho", focal = 400, distance = 400, near = 8, x, y}` | A camera. A point at depth z is scaled by `focal / (distance - z)` toward the vanishing point (x, y). If x and y are left out, each object uses its own position; give `hod.camera()`'s centre for one shared point. With focal equal to distance, z = 0 is drawn 1:1. |
 | `D.project(cam, x, y, z [, ex, ey])` | Returns sx, sy, scale, or nil when the point is nearer than `near`. |
 | `D.light{x, y, z, ambient = 0.35, strength = 1}` | A light. x, y, z point **toward** the light. |
-| `D.render(b, mesh, t, opts)` | Draws the mesh. Returns faces drawn, the subdivision used, and faces cut. `t = {x, y, z, rx, ry, rz, scale}`. opts: see below. |
+| `D.render(b, mesh, t, opts)` | Draws the mesh. Returns faces drawn, the subdivision used, and faces cut. `t = {x, y, z, rx, ry, rz, scale, sx, sy, sz}` (`sx`, `sy`, `sz` scale one axis more). opts: see below. |
 | `D.billboard(b, cam, x, y, z, w, h, c [, angle])` | A card that always faces the viewer, scaled by its depth. |
 
 `D.render` opts:
@@ -194,7 +194,7 @@ seen from the side that is drawn.
 - `smooth`: shades per vertex;
 - `subdivide`: 1-8, default 2;
 - `max_quads`: default 300;
-- `faces`: `"front"`, `"back"` or `"both"`;
+- `faces`: `"front"`, `"back"` or `"both"` (`two_sided = true` is the same as `"both"`);
 - `glow = {batch, color, rim}`: each face again in an additive batch, strongest edge-on.
 
 ## C (WebAssembly): `hoddraw.h`
@@ -268,14 +268,8 @@ Mod Loader makes them into a sprite through `behaviour.assets.textures`, and the
 `hod.texture` arrived with the textures change (proxy after 0.8.1). Without it, the example logs one warning and draws
 nothing.
 
-## What isn't checked in the game yet
+## What was checked
 
-All of this is checked offline only: the maths, the budgets, and that the engine accepts the calls. Not yet seen in
-the game:
-
-- how it looks;
-- that the clockwise corner order matches what the game draws;
-- the ring's before/after-body split;
-- that `flip_left` afterimages face the right way.
-
-See `docs/research/TEST_STATUS_INDEX.md`.
+The crystal spell was seen in the game and looks right. The
+maths, the budgets, and that the engine accepts the calls are checked offline. Not checked in the game: that `flip_left`
+afterimages face the right way.

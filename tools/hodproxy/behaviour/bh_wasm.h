@@ -18,6 +18,7 @@
 #include <cstring>
 #include "wasm3/wasm3.h"
 #include "bh_mod.h"
+#include "bh_stable.h"
 #include "bh_store.h"
 #include "bh_timeguard.h"
 #include "bh_wasmcheck.h"
@@ -65,7 +66,11 @@ static const size_t kWasmMaxBytes = 4u << 20;                // a .wasm file (sp
 static const uint64_t kWasmUnitsPerInstr = 50;               // host work in gas units per Lua-equivalent instruction (v0.21 C, H)
 
 
+#ifdef HOD_FORK_HOST   // (OpenHoD: no count of its own)
+static const int kMaxWasmHandlers = INT32_MAX;
+#else
 static const int kMaxWasmHandlers = 64;
+#endif
 
 struct WasmHandler {   // one `on` registration (bh_api.h): sorted by (order, seq)
   uint8_t event;
@@ -88,6 +93,10 @@ struct WasmMissDecl {
 
 struct WasmMod {
   Mod* mod;
+  void* enemy;        // the EnemyScript this module belongs to (bh_enemyscript.h), or null
+#ifdef HOD_FORK_HOST
+  const bhfork::Owners* who;   // (api 2: the characters that list the module, null: everyone hears; bh_values_events.h)
+#endif
   IM3Environment env;
   IM3Runtime rt;
   IM3Module module;   // owned by rt once loaded
@@ -96,20 +105,22 @@ struct WasmMod {
   bool timed_out;     // the time guard stopped the current entry
   size_t pages_booked;   // linear memory bytes counted in mod->mem
   char last_error[160];
-  WasmHandler handlers[kMaxWasmHandlers];
-  int nhandlers;
-  WasmMissDecl misses[kMaxWasmHandlers];   // (entries written before nmisses publishes them; never changed after)
+  WasmHandler* handlers;   // [handlers_cap]: grows (and moves) at a registration, read under the mod's lock only
+  int handlers_cap, nhandlers;
+  Stable<WasmMissDecl> misses;   // (entries never move: hooks read them with no lock; written before nmisses publishes them; never changed after)
   volatile LONG nmisses;
   bool reg_open;         // a stage_start handler of this module runs: `on` is open
   uint64_t event_mask;   // the events it has handlers for (a racy read: hooks' fast path)
   uint8_t cur_event;     // the event whose handler runs (bh_events.h ev_wasm_run), 0 none (hod.store_flush)
+  const void* val_args;  // the running handler's arguments that may be texts, tables or fractions (EmitArg; bh_net.h arg_*)
+  int val_nargs, val_first;   // (their count, and the handler's argument the first one is)
   bool replay;           // (v0.68) a remote copy's `input` replay runs (bh_character.h char_input_replay): is_replay
   // an answered event's handler runs (bh_events.h ev_block / ev_input): hod.answer's target, a copy of the event's
   // state taken only when the handler ends cleanly. ans_fn: -1 not a key of the event, 0 ignored, 1 taken
   int (*ans_fn)(void* st, const char* key, size_t n, double v, int mod);
   void* ans_st;
   struct WasmSrcMap* srcmap;   // the module's source map for tracebacks (bh_wasmtrace.h), or null
-  uint32_t stat_key;     // hod.debug.stats: the running handler's row (module << 16 | event << 8 | rank; 0: not a
+  uint64_t stat_key;     // hod.debug.stats: the running handler's row (bh_dbgstats.h stat_key_of; 0: not a
                          //  handler, the entry's name is its label), set by bh_events.h ev_wasm_run around its call
 #if HOD_WASM_AOT         // (the dev AOT tier, bh_wasm_aot.h: set when this module runs there)
   void* aot_module;      // wasm_module_t
@@ -142,6 +153,7 @@ static void wm_stage_clear(WasmMod* wm, Mod& m) {
   uint64_t mask = 0;
   for (int i = 0; i < k; i++) mask |= 1ull << wm->handlers[i].event;
   wm->event_mask = mask;
+  heard_changed(&m);
 }
 
 static int wm_time_check(IM3Runtime rt) {
@@ -222,6 +234,16 @@ static bool wm_sync_memory(WasmMod* wm) {
   size_t total = m.total.load();
   size_t room = total < m.cap ? m.cap - total : 0;
   return wm_set_mem_limit(wm->rt, (uint64_t)(now + room));
+}
+
+// Around a host call that keeps bytes for the mod outside its linear memory (hod.shared, item texts): what memory.grow
+// took since the entry is booked first, and its ceiling comes down after, so a later grow answers -1 instead of
+// passing the 16 MB (which turns the mod off). keep: bool()
+template <class F>
+static bool wm_keep(WasmMod* wm, F keep) {
+  const bool ok = wm_sync_memory(wm) && keep();
+  wm_sync_memory(wm);
+  return ok;
 }
 
 static void wm_fail_closed(WasmMod* wm, const char* why) {
@@ -359,16 +381,18 @@ static WasmCallResult wm_call_fn(WasmMod* wm, IM3Function f, const char* name, u
   wm->timed_out = false;
   wm->active = true;
   store_tx_begin(*wm->mod);   // (the entry's store changes: one transaction, v0.22 D)
+  uint32_t note = entry_note_begin('W', wm->mod->id, name);   // (the host's crash log, bh_dbgstats.h)
 #if HOD_WASM_AOT
   if (wm->aot_inst) r = wm_aot_call(wm, f, argc, argv, units);
   else
 #endif
   r = m3_Call(f, argc, argv);
+  entry_note_end(note);
   double stat_cpu = dstats_cpu_ms(wm->guard.entry_cycles, wm->guard.excluded_cycles);
   {   // (hod.debug.stats: what the entry spent, in ops as the budget counts them; a trapped entry too)
     uint64_t left = wm_gas_left(wm), used = left < units ? units - left : 0;
     const char* label = wm->stat_key ? name : !strcmp(name, "a timer") ? "timer" : name;
-    dstats_entry(wm->mod->dstats, wm->stat_key ? (1u << 24 | wm->stat_key) : kStatNoKey, 1, label,
+    dstats_entry(wm->mod->dstats, wm->stat_key ? wm->stat_key : kStatNoKey, 1, label,
                  (int64_t)(used / kWasmUnitsPerInstr), stat_cpu);
   }
   if (g_timing_every && units == kWasmHandlerUnits) {   // (B5 in game: the handler's own CPU per tier, bh_tiertime.h)
@@ -421,6 +445,8 @@ static void wm_close(WasmMod* wm) {
   if (wm->rt) m3_FreeRuntime(wm->rt);   // (frees the loaded module)
   else if (wm->module) m3_FreeModule(wm->module);
   if (wm->env) m3_FreeEnvironment(wm->env);
+  free(wm->handlers);
+  wm->misses.reset();
   free(wm);
 }
 

@@ -57,7 +57,9 @@
       if (!devices.length) msg.textContent = 'No output device was found in Windows\' list: each instance plays on the default one.';
     } catch (e) { box.innerHTML = ''; msg.textContent = e.message; }
   }
-  async function save() {
+  let saving = Promise.resolve();   // (one after the other: of two quick changes the first one's save could arrive last)
+  const save = () => (saving = saving.then(write));
+  async function write() {
     if (!sets) return;
     box.querySelectorAll('select[data-n]').forEach((s) => { sets.devices[s.dataset.n] = s.value; });
     sets.own_pads = pads.checked;

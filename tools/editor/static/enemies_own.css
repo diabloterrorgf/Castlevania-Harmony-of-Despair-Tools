@@ -71,3 +71,23 @@ dialog.own-romdlg { width: min(860px, 96vw); }
 .own-romgrid figure img { max-width: 100%; height: 64px; object-fit: contain; image-rendering: pixelated; }
 .own-romgrid figure .none { height: 64px; display: flex; align-items: center; justify-content: center; }
 .own-romgrid figcaption { font-size: 12px; }
+/* an object to throw or break (enemies_thing.js) */
+.th-two { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 16px; align-items: start; }
+.th-pic { height: 170px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 4px; margin-bottom: 6px; background: repeating-conic-gradient(#20242c 0 25%, #1a1d23 0 50%) 0 0 / 16px 16px; }
+.th-pic img { min-width: 40%; max-width: 90%; max-height: 150px; object-fit: contain; image-rendering: pixelated; }
+.th-strip { display: flex; flex-wrap: wrap; gap: 3px; margin: 10px 0 6px; }
+.th-strip img { width: 46px; height: 46px; object-fit: contain; image-rendering: pixelated; border: 1px solid var(--border); border-radius: 3px; background: #1a1d23; }
+#own-thing input[type="number"] { width: 5.5em; }
+#own-thing label { display: inline-flex; align-items: center; gap: 5px; }
+#own-thing > .th-two > div > label { display: flex; margin: 5px 0; }
+/* controls for what a script or the file alone could say before (enemies_abilities.js) */
+.ab-more { border-left: 3px solid var(--accent); padding: 4px 10px; margin: 6px 0; }
+.ab-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.ab-grid input, .ab-grid select { width: 100%; }
+.ab-kinds { flex-wrap: wrap; gap: 3px 10px; }
+.ab-kinds span { display: contents; }
+.ab-table input[type="number"] { width: 5em; }
+.ab-pic img { max-width: 40px; max-height: 40px; object-fit: contain; image-rendering: pixelated; display: block; }
+.ab-old { color: #e8b84a; margin: 4px 0; }
+#os-list button.on { border-color: var(--accent); color: var(--accent); }
+.ab-table select[data-ex] { width: 8em; }

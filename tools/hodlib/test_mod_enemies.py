@@ -10,7 +10,7 @@
 
   .venv/Scripts/python.exe -I tools/hodlib/test_mod_enemies.py
 
-No game, DLC or clone kit is needed: everything is made in a temp folder (fake DLC row, fake XEX, fake host library).
+No game, DLC or compiler is needed: everything is made in a temp folder (fake DLC row, fake XEX, fake host library).
 """
 import json
 import os
@@ -23,6 +23,8 @@ TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TOOLS)
 from hodlib import customenemies as ce  # noqa: E402
 from hodlib import enemyclone, enemylib, enemyproxy, modpackage, moduleclone, resrecipes, txrc  # noqa: E402
+from hodlib import chapterpack, gamefiles  # noqa: E402
+OLD = gamefiles.use_test_game()   # (OpenHoD's rules; the stock build's with run_all_tests.py --old-build)
 
 FAILS = []
 MOD = "cotm-enemies"
@@ -91,10 +93,10 @@ def make_kit(store, name, image_base, title, template="DLL_FCbat", voice=None, h
     from PIL import Image
     Image.new("RGBA", (96, 68), (200, 40, 40, 255)).save(os.path.join(d, "portrait.png"))
     if host:
-        pd = os.path.join(d, "hodmods", "wrexxial")
+        pd = os.path.join(d, "hodmods", "harmonyrecomp")
         write(os.path.join(pd, "harmonyrecomp_%s.dll" % name), b"MZ host library")
-        write(os.path.join(pd, "%s.wrexxial.json" % name), json.dumps({
-            "name": name, "profile": "wrexxial", "guest_path": "dll/enemy/%s.dll" % name.lower(),
+        write(os.path.join(pd, "%s.harmonyrecomp.json" % name), json.dumps({
+            "name": name, "profile": "harmonyrecomp", "guest_path": "dll/enemy/%s.dll" % name.lower(),
             "pe_name": name.lower() + ".dll", "library": "harmonyrecomp_%s.dll" % name, "image_base": "0x%08X" % image_base,
             "layout": enemyclone.LAYOUT, "runtime_imports": {"rexruntime.dll": ["a"]}, "engine": "x"}))
     return d
@@ -183,18 +185,24 @@ def l2(tmp):
     check(enemies[0]["base"] == WORM and enemies[0]["name"] == "DLL_PWorm" and enemies[0]["hp"] == 30,
           "a mod enemy checks, with its own stats; without a name it is named by its module")
     many = [{"id": "w%d" % i, "base": WORM} for i in range(ce.MAX_PER_BASE + 1)]
-    raises(lambda: ce.check_project({"custom_enemies": many}), ce.CustomEnemyError,
-           "more than MAX_PER_BASE copies of one mod enemy are refused", "at most %d" % ce.MAX_PER_BASE)
+    if OLD:
+        raises(lambda: ce.check_project({"custom_enemies": many}), ce.CustomEnemyError,
+               "more than MAX_PER_BASE copies of one mod enemy are refused", "at most %d" % ce.MAX_PER_BASE)
+    else:
+        check(len(ce.check_project({"custom_enemies": many})[0]) == len(many), "more than MAX_PER_BASE copies of one mod enemy go in")
     mixed = [{"id": "w%d" % i, "base": WORM} for i in range(5)] + \
             [{"id": "c%d" % i, "base": CERB} for i in range(5)] + [{"id": "z", "base": "DLL_FCzombi"}]
-    raises(lambda: ce.check_project({"custom_enemies": mixed}), ce.CustomEnemyError,
-           "mod enemies count in MAX_ENEMIES", "at most %d" % ce.MAX_ENEMIES)
+    if OLD:
+        raises(lambda: ce.check_project({"custom_enemies": mixed}), ce.CustomEnemyError,
+               "mod enemies count in MAX_ENEMIES", "at most %d" % ce.MAX_ENEMIES)
+    else:
+        check(len(ce.check_project({"custom_enemies": mixed})[0]) == len(mixed) > ce.MAX_ENEMIES, "more than MAX_ENEMIES mod enemies go in")
     check(len(ce.check_project({"custom_enemies": mixed[:10]})[0]) == 10, "ten mod enemies fit")
     for key, val in (("clone", {"name": "DLL_PWorm", "image_base": "0x86000000"}), ("ai", "walk"), ("art", {"hue": 20}),
                      ("gravity", 2), ("own", {"x": 1})):
         raises(lambda k=key, v=val: ce.check_project({"custom_enemies": [{"id": "w", "base": WORM, k: v}]}),
                ce.CustomEnemyError, "a mod enemy can't have %s of its own" % key, "can't have")
-    raises(lambda: ce.check_project({"custom_enemies": [{"id": "w", "base": "mod:%s/DLL_PW" % MOD}]}),
+    raises(lambda: ce.check_project({"custom_enemies": [{"id": "w", "base": "mod:%s/DLL PW" % MOD}]}),
            ce.CustomEnemyError, "a damaged mod base is refused", "cannot be used as a base")
     raises(lambda: ce.check_project({"custom_enemies": [{"id": "c", "base": "DLL_FCbat",
                                                          "clone": {"name": "DLL_pWorm", "image_base": "0x86000000"}}]}),
@@ -261,14 +269,34 @@ def l4(tmp, store):
                                         "bestiary": True}], "art": {}}
     write(os.path.join(dst, *ce.RECIPE.split("/")), json.dumps(recipe))
     out = ce.finalize(dst, 20, content, game)
-    g0, g1 = ce.variant_name("DLL_PWorm", 20, 0), ce.variant_name("DLL_PWorm", 20, 1)
-    check([o["game_name"] for o in out] == [g0, g1] and g0 != g1 and g0.lower() == g1.lower() == "dll_pworm" and
-          g0 != "DLL_PWorm", "each copy gets its own case flip of the module's name")
+    f0, f1 = ce.variant_name("DLL_PWorm", 20, 0), ce.variant_name("DLL_PWorm", 20, 1)
+    r0, r1 = [o["game_name"] for o in out]   # (the records' names; g0, g1: the names of the module's files)
+    check(f0 != f1 and f0.lower() == f1.lower() == "dll_pworm" and f0 != "DLL_PWorm", "a case flip of the module's name for each copy")
+    if OLD:
+        g0, g1 = f0, f1
+        check([r0, r1] == [f0, f1], "each copy gets its own case flip of the module's name")
+    else:
+        g0 = g1 = "DLL_PWorm"
+        check(r0 != r1 and [(o["runs"], o["flip"]) for o in out] == [("DLL_PWorm", f0), ("DLL_PWorm", f1)],
+              "each copy has a name of its own and runs the one module; its case flip is kept for other PCs")
     check(all(o.get("mod") == MOD and o.get("clone") is True and o.get("module") == "DLL_PWorm" for o in out),
           "the install says which mod and module each came from (the proxy's plan needs its module)")
+    # (a file exported before the mod gave its enemies other names: hodlib/modernize_enemies.py)
+    from hodlib import levelrefs
+    old_name, moved = "mod:%s/DLL_OldWorm" % MOD, levelrefs.moved_enemy
+    levelrefs.moved_enemy = lambda b, kits=None: WORM if b == old_name else None
+    try:
+        write(os.path.join(dst, *ce.RECIPE.split("/")), json.dumps(dict(recipe, enemies=[dict(e, base=old_name) for e in recipe["enemies"]])))
+        check([(o["game_name"], o.get("module")) for o in ce.finalize(dst, 20, content, game)] == [(o["game_name"], o.get("module")) for o in out],
+              "a level file with the enemy's old name installs like one with today's")
+        check(chapterpack._bases_now([{"base": old_name}, {"base": CERB}, "x"]) == sorted([WORM, CERB]), "its manifest names today's too")
+    finally:
+        levelrefs.moved_enemy = moved
+    write(os.path.join(dst, *ce.RECIPE.split("/")), json.dumps(recipe))
+    ce.finalize(dst, 20, content, game)
     recs = ce.read_records(os.path.join(dst, "data", "enemy", "EnemyParam20.dat"))
     v0, v1 = ce.record_values(recs[0]), ce.record_values(recs[1])
-    check(ce.record_name(recs[0]) == g0 and v0["hp"] == 22 and v0["attack"] == 4 and v0["soul"] == 0x60074 and
+    check(ce.record_name(recs[0]) == r0 and v0["hp"] == 22 and v0["attack"] == 4 and v0["soul"] == 0x60074 and
           v0["soul_chance"] == 40 and v1["hp"] == 99 and v1["attack"] == 4,
           "its row: the template's with the kit's stats, the level's own on top")
     check(struct.unpack_from(">H", recs[1], 0x2A)[0] == 1 and struct.unpack_from(">H", recs[0], 0x4E)[0] ==
@@ -277,9 +305,9 @@ def l4(tmp, store):
     mod_bytes = open(os.path.join(kit, "module", "DLL_PWorm.dll"), "rb").read()
     check(all(open(os.path.join(dst, "dll", "enemy", g + ".dll"), "rb").read() == mod_bytes for g in (g0, g1)),
           "its module is the kit's XEX under each case-flipped name")
-    check(os.path.isfile(os.path.join(dst, "hodmods", "wrexxial", "harmonyrecomp_DLL_PWorm.dll")) and
-          os.path.isfile(os.path.join(dst, "hodmods", "wrexxial", "DLL_PWorm.wrexxial.json")),
-          "its host library and description are linked into the package's hodmods/wrexxial")
+    check(os.path.isfile(os.path.join(dst, "hodmods", "harmonyrecomp", "harmonyrecomp_DLL_PWorm.dll")) and
+          os.path.isfile(os.path.join(dst, "hodmods", "harmonyrecomp", "DLL_PWorm.harmonyrecomp.json")),
+          "its host library and description are linked into the package's hodmods/harmonyrecomp")
     check(os.path.isfile(os.path.join(dst, "data", "enemy", "DLL_PWorm", "p_PWorm.opd")), "its sprites are copied")
     from hodlib import dds
     pic = os.path.join(dst, "data", "enemy", "dictionary", "enemy_%03d.dds" % ce.global_index(20, 0))
@@ -288,11 +316,11 @@ def l4(tmp, store):
     files = txrc.read(open(os.path.join(dst, "data", "text", "textres20_en.txrc"), "rb").read())[1]
     check(files[0][9] == ["Poison Worm", "Big Worm"] and files[0][10][0] == "Poison Worm from Circle of the Moon",
           "groups 9/10: the kit's title and text unless the level names it")
-    mods = enemyproxy.package_modules(content, "wrexxial")
+    mods = enemyproxy.package_modules(content, "harmonyrecomp")
     check([(os.path.basename(f), i["name"], i["guest_path"]) for f, i, _ in mods] ==
           [("HoDMod_20", "DLL_PWorm", "dll/enemy/dll_pworm.dll")], "the proxy side finds the linked host library")
-    check(ce.generated("hodmods/wrexxial/harmonyrecomp_DLL_PWorm.dll") and ce.generated("hodmods/wrexxial/DLL_PWorm.wrexxial.json")
-          and not ce.generated("hodmods/wrexxial/harmonyrecomp_DLL_Abcde.dll") and ce.generated("dll/enemy/%s.dll" % g0)
+    check(ce.generated("hodmods/harmonyrecomp/harmonyrecomp_DLL_PWorm.dll") and ce.generated("hodmods/harmonyrecomp/DLL_PWorm.harmonyrecomp.json")
+          and not ce.generated("hodmods/harmonyrecomp/harmonyrecomp_DLL_Abcde.dll") and ce.generated("dll/enemy/%s.dll" % g0)
           and ce.generated("data/enemy/DLL_PWorm/p_PWorm.opd"),
           "generated(): the mod enemy's files and host library never go into a .hodchapter (clones' libraries still do)")
     refresh(content, dst, kit, (g0, g1))
@@ -306,17 +334,67 @@ def l4(tmp, store):
     ce.write_records(os.path.join(content, "DLC02", "data", "enemy", "EnemyParam02.dat"), [record("DLL_Region", 500)])
     make_kit(store, "DLL_Cerbs", 0x87900000, "Cerberus", template="DLL_Region", voice="ENEMY_CERBERUS")
     out = ce.finalize(dst, 20, content, game)
-    check(out[0]["game_name"].lower() == "dll_cerbs" and
+    check((out[0].get("runs") or out[0]["game_name"]).lower() == "dll_cerbs" and
           sorted(f for f in os.listdir(os.path.join(dst, "data", "sound"))) ==
           ["VXJ_ENEMY_CERBERUS.xsb", "VXJ_ENEMY_CERBERUS.xwb", "VX_ENEMY_CERBERUS.xsb", "VX_ENEMY_CERBERUS.xwb"],
           "Cerberus installs with its voice bank (and its Japanese twin)")
-    check(not os.path.exists(os.path.join(dst, "hodmods", "wrexxial", "harmonyrecomp_DLL_PWorm.dll")) and
+    check(not os.path.exists(os.path.join(dst, "hodmods", "harmonyrecomp", "harmonyrecomp_DLL_PWorm.dll")) and
           not os.path.exists(os.path.join(dst, "dll", "enemy", g0 + ".dll")),
           "a reinstall without the worm takes its module and host library away")
     check(ce.read_records(os.path.join(dst, "data", "enemy", "EnemyParam20.dat"))[0][0x04:0x08] == struct.pack(">I", 22),
           "Cerberus's row starts from Legion's (the template's) with the kit's stats")
 
     # refusals
+    # two authors' enemies with files of one name (the game goes by the name only): told, and the first one keeps its voice
+    d = make_kit(store, "DLL_PWorm", 0x87600000, "Poison Worm", voice="ENEMY_CERBERUS")
+    both = json.loads(json.dumps(recipe))
+    both["enemies"] = [dict(recipe["enemies"][0], id="a1", base="mod:%s/DLL_Cerbs" % MOD), dict(recipe["enemies"][0], id="a2", base=WORM)]
+    write(os.path.join(dst, *ce.RECIPE.split("/")), json.dumps(both))
+    check(not any(o.get("note") for o in ce.finalize(dst, 20, content, game)), "the same bank with the same bytes: nothing to say")
+    write(os.path.join(d, "sound", "VX_ENEMY_CERBERUS.xsb"), b"another bank")
+    write(os.path.join(d, "sprites", "DLL_PWorm", "P_cerbs.opd"), b"another sprite")
+    write(os.path.join(dst, *ce.RECIPE.split("/")), json.dumps(both))
+    notes = [o.get("note") for o in ce.finalize(dst, 20, content, game)]
+    check(notes[0] is None and "VX_ENEMY_CERBERUS.xsb" in notes[1] and "P_cerbs.opd" in notes[1] and "Poison Worm" in notes[1],
+          "a voice bank and a sprite of the same name as another enemy's: told at the install (%s)" % notes[1])
+    with open(os.path.join(dst, "data", "sound", "VX_ENEMY_CERBERUS.xsb"), "rb") as f:
+        check(f.read() == b"bank VX_", "... the first one's bank is kept")
+    check(ce.refresh_mod_hosts(content) == [] and open(os.path.join(dst, "data", "sound", "VX_ENEMY_CERBERUS.xsb"), "rb").read() == b"bank VX_",
+          "... also when a start brings the level up to date, and nothing is written again")
+    # banks of other names with a cue of one name, and a bank named like one of the game's own (B-tools-enemy-voice-bank-same-name)
+    from hodlib import cotm_enemy_audio as cea
+    shutil.rmtree(d)
+    d = make_kit(store, "DLL_PWorm", 0x87600000, "Poison Worm", voice="ENEMY_WORM")
+    c = ce.mod_kit_dir(MOD, "DLL_Cerbs", store)
+
+    def bank(folder, name, *cues):
+        for pre in ("VX_", "VXJ_"):
+            write(os.path.join(folder, pre + name + ".xsb"), cea.soundbank(pre + name, list(cues)))
+
+    def notes_now():
+        write(os.path.join(dst, *ce.RECIPE.split("/")), json.dumps(both))
+        return [o.get("note") for o in ce.finalize(dst, 20, content, game)]
+    bank(os.path.join(c, "sound"), "ENEMY_CERBERUS", "VX_CERB_ATK", "VX_CERB_DIE")
+    bank(os.path.join(d, "sound"), "ENEMY_WORM", "VX_WORM_ATK", "VX_WORM_DIE")
+    n = notes_now()
+    check(n == [None, None], "two voice banks with sounds of other names (each with its Japanese twin): nothing to say (%s)" % n)
+    bank(os.path.join(d, "sound"), "ENEMY_WORM", "VX_WORM_ATK", "vx_cerb_die")
+    n = notes_now()
+    check(n[0] is None and n[1] and "VX_ENEMY_WORM and VX_ENEMY_CERBERUS" in n[1] and "VX_CERB_DIE" in n[1] and "VXJ_" not in n[1],
+          "two voice banks with a sound of one name: told at the install (%s)" % n[1])
+    official = os.path.join(content, "DLC02", "data", "sound")
+    bank(official, "ENEMY_WORM", "VX_GAME_WORM")
+    bank(os.path.join(d, "sound"), "ENEMY_WORM", "VX_WORM_ATK")
+    n = notes_now()
+    check(n[0] is None and n[1] and "VX_ENEMY_WORM has the name of one of the game's own" in n[1], "a voice bank named like one of the game's DLC: told (%s)" % n[1])
+    shutil.copyfile(os.path.join(official, "VX_ENEMY_WORM.xsb"), os.path.join(d, "sound", "VX_ENEMY_WORM.xsb"))
+    shutil.copyfile(os.path.join(official, "VXJ_ENEMY_WORM.xsb"), os.path.join(d, "sound", "VXJ_ENEMY_WORM.xsb"))
+    check(notes_now() == [None, None], "the game's own bank, byte for byte: nothing to say")
+    shutil.rmtree(official)
+    shutil.rmtree(d)
+    make_kit(store, "DLL_PWorm", 0x87600000, "Poison Worm")
+    write(os.path.join(dst, *ce.RECIPE.split("/")), json.dumps(rc))
+
     shutil.rmtree(ce.mod_kit_dir(MOD, "DLL_Cerbs", store))
     raises(lambda: ce.finalize(dst, 20, content, game), ce.CustomEnemyError,
            "no kit on this PC: told to turn the mod on", "turn it on in the Mod Loader")
@@ -343,10 +421,10 @@ def l4(tmp, store):
 
 def refresh(content, dst, kit, game_names):
     """refresh_mod_hosts: an installed level's copies follow the kit's rebuilt host library (and module)."""
-    kd, pd = os.path.join(kit, "hodmods", "wrexxial"), os.path.join(dst, "hodmods", "wrexxial")
-    kjp, klib, kmod = (os.path.join(kd, "DLL_PWorm.wrexxial.json"), os.path.join(kd, "harmonyrecomp_DLL_PWorm.dll"),
+    kd, pd = os.path.join(kit, "hodmods", "harmonyrecomp"), os.path.join(dst, "hodmods", "harmonyrecomp")
+    kjp, klib, kmod = (os.path.join(kd, "DLL_PWorm.harmonyrecomp.json"), os.path.join(kd, "harmonyrecomp_DLL_PWorm.dll"),
                        os.path.join(kit, "module", "DLL_PWorm.dll"))
-    jp, lib = os.path.join(pd, "DLL_PWorm.wrexxial.json"), os.path.join(pd, "harmonyrecomp_DLL_PWorm.dll")
+    jp, lib = os.path.join(pd, "DLL_PWorm.harmonyrecomp.json"), os.path.join(pd, "harmonyrecomp_DLL_PWorm.dll")
     mods = [os.path.join(dst, "dll", "enemy", g + ".dll") for g in game_names]
     keep = {p: open(p, "rb").read() for p in (kjp, klib, kmod)}
     read = lambda p: open(p, "rb").read()  # noqa: E731
@@ -456,6 +534,31 @@ def refresh(content, dst, kit, game_names):
             check(ce.refresh_mod_hosts(content) == [(dst, "DLL_PWorm")] and read(lsp) == read(ksp)
                   and not os.path.exists(stale), "changed art: the level's sprite is the kit's new one, dropped art goes")
             check(ce.refresh_mod_hosts(content) == [], "art again: nothing to do")
+            # (a new module that names another sprite file, B-tools-mod2-sprite-stem: old and new are never mixed)
+            knew = os.path.join(os.path.dirname(ksp), "new1234.opd")
+            lnew = os.path.join(os.path.dirname(lsp), "new1234.opd")
+            os.replace(ksp, knew)
+            was, old_mod = read(kmod), [read(m) for m in mods]
+            write(kmod, was[:-1] + b"\x07")
+            write(klib, b"MZ host library for the new sprite name")
+            real = shutil.copyfile
+            for part, there in (("new1234.opd", (True, False)), ("harmonyrecomp_DLL_PWorm.dll", (True, True))):
+                def broken(src, to, part=part, **k):
+                    if os.path.basename(src) == part:
+                        raise OSError("disk full")
+                    return real(src, to, **k)
+                shutil.copyfile = broken
+                try:
+                    ce.refresh_mod_hosts(content)
+                finally:
+                    shutil.copyfile = real
+                check([read(m) for m in mods] == old_mod and (os.path.isfile(lsp), os.path.isfile(lnew)) == there,
+                      "%s can't be copied: the level keeps its old module and that one's sprite" % part)
+            check(ce.refresh_mod_hosts(content) == [(dst, "DLL_PWorm")] and all(read(m) == read(kmod) for m in mods) and
+                  not os.path.exists(lsp) and os.path.isfile(lnew), "the next try: the new module and its sprite, the old one gone")
+            os.replace(knew, ksp)
+            write(kmod, was)
+            ce.refresh_mod_hosts(content)
             dic = os.path.join(dst, "data", "enemy", "dictionary")
             pics = [os.path.join(dic, f) for f in os.listdir(dic)] if os.path.isdir(dic) else []
             if pics:
@@ -488,13 +591,13 @@ def l6(tmp):
     for name in moduleclone.KIT:
         slot = moduleclone.MODULES[name]["slot"]
         write(os.path.join(pkg, "dll", "shot", name + ".dll"), fake_xex(slot))
-        pd = os.path.join(pkg, "hodmods", "wrexxial")
+        pd = os.path.join(pkg, "hodmods", "harmonyrecomp")
         write(os.path.join(pd, "harmonyrecomp_%s.dll" % name), b"MZ")
-        write(os.path.join(pd, "%s.wrexxial.json" % name), json.dumps({
-            "name": name, "profile": "wrexxial", "guest_path": moduleclone.guest_path(name), "pe_name": name.lower() + ".dll",
+        write(os.path.join(pd, "%s.harmonyrecomp.json" % name), json.dumps({
+            "name": name, "profile": "harmonyrecomp", "guest_path": moduleclone.guest_path(name), "pe_name": name.lower() + ".dll",
             "library": "harmonyrecomp_%s.dll" % name, "image_base": "0x%08X" % slot, "layout": enemyclone.LAYOUT,
             "runtime_imports": {}}))
-    mods = enemyproxy.package_modules(content, "wrexxial")
+    mods = enemyproxy.package_modules(content, "harmonyrecomp")
     got = {i["name"]: i for _, i, _ in mods}
     check(sorted(got) == sorted(moduleclone.KIT) and all(i["shot"] for i in got.values()),
           "package_modules picks up the kit package's 7 dll/shot modules")
@@ -504,23 +607,23 @@ def l6(tmp):
                                                                     enemyproxy.module_paths("DLL_PWorm"))))) ==
           moduleclone.modules_line("DLL_PWorm"), "an enemy module's line is unchanged (and matches moduleclone's)")
     os.remove(os.path.join(pkg, "dll", "shot", "dllshotPWorm.dll"))
-    check("dllshotPWorm" not in {i["name"] for _, i, _ in enemyproxy.package_modules(content, "wrexxial")},
+    check("dllshotPWorm" not in {i["name"] for _, i, _ in enemyproxy.package_modules(content, "harmonyrecomp")},
           "a shot module without its XEX in dll/shot/ is left out")
     write(os.path.join(pkg, "mod.json"), json.dumps({"kind": "hodmod", "hodmod": "someones-mod", "package_id": "kit"}))
-    check(enemyproxy.package_modules(content, "wrexxial") == [], "a mod that doesn't come with the tools: no shot modules")
-    other = os.path.join(content, "HoDMod_19", "hodmods", "wrexxial")
+    check(enemyproxy.package_modules(content, "harmonyrecomp") == [], "a mod that doesn't come with the tools: no shot modules")
+    other = os.path.join(content, "HoDMod_19", "hodmods", "harmonyrecomp")
     write(os.path.join(other, "harmonyrecomp_dllshotSBomb.dll"), b"MZ")
-    write(os.path.join(other, "dllshotSBomb.wrexxial.json"), "{}")
+    write(os.path.join(other, "dllshotSBomb.harmonyrecomp.json"), "{}")
     write(os.path.join(content, "HoDMod_19", "dll", "shot", "dllshotSBomb.dll"), b"x")
-    check(enemyproxy.package_modules(content, "wrexxial") == [], "a chapter's package can't bring shot modules")
+    check(enemyproxy.package_modules(content, "harmonyrecomp") == [], "a chapter's package can't bring shot modules")
     check(enemyproxy._clean_info({"name": "dllshotRegionHuman", "image_base": "0x87700000", "layout": enemyclone.LAYOUT,
-                                  "guest_path": "dll/shot/dllshotregionhuman.dll"}, "dllshotRegionHuman", "wrexxial") is None
+                                  "guest_path": "dll/shot/dllshotregionhuman.dll"}, "dllshotRegionHuman", "harmonyrecomp") is None
           and not enemyproxy.is_shot_name("dllshotSoulFCzombi") and enemyproxy.is_shot_name("dllshotLearnCerbs"),
           "an official shot module's name is never registered")
     check(not enemyproxy.is_shot_name("dllshotEighth") and all(enemyproxy.is_shot_name(n) for n in moduleclone.KIT) and
           len(moduleclone.KIT) == 7, "only the seven kit names the HoD proxy registers (an eighth would be refused at boot)")
     check(enemyproxy._clean_info({"name": "dllshotPWorm", "image_base": "0x87700000", "layout": enemyclone.LAYOUT,
-                                  "guest_path": "dll/enemy/dllshotpworm.dll"}, "dllshotPWorm", "wrexxial") is None,
+                                  "guest_path": "dll/enemy/dllshotpworm.dll"}, "dllshotPWorm", "harmonyrecomp") is None,
           "a shot description naming another guest path is refused")
 
     # modpackage: a package kind (the mod's build) may make dll/shot/ modules

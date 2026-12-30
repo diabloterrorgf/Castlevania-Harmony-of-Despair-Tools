@@ -7,9 +7,13 @@ The stage load then reads that stage's map files and, in Survival, "<its package
 swaps list entry 0 with the arena chapter's entry; Survival then loads the arena's map and its package's own Survival
 set files. When the mode leaves Survival (and no stage is running) it swaps them back. Only two pointers in the stage
 manager's list are written: no code, no game files.
+
+An OpenHoD build with "survival-chapters" lists every such level in Survival's own menus (SURVIVAL_CHAPTERS.md). There none of this is
+used: the old pick is handed over once (settle, given) and the game takes it as its first choice.
 """
 import json
 import os
+import re
 import struct
 
 MOD_ID = "survival-arena"            # the built-in game mod (tools/modloader/mods/survival-arena.hodmod)
@@ -17,7 +21,7 @@ CHOICE_FILE = "survival_arena.json"  # (in the Mod Loader's data folder: {"stage
 SET_FILES = ("survival_set.dat", "survival_set_hard.dat")   # (a package's data/stage/: both are always loaded)
 BASE_STAGE = "stage00_00"            # list index 0: the base game's first chapter (Survival's own map)
 
-# Guest addresses (TU2: the same in every Wrexxial build)
+# Guest addresses (TU2: the same in every older build)
 STAGE_MANAGER = 0x8291D9C8           # -> the stage manager
 GAME_MODE = 0x82933588 + 0xFB8       # game state +0xFB8: 1 = co-op, 2 = Survival
 SURVIVAL = 2
@@ -145,13 +149,36 @@ def arenas_from_content(content_dir):
     return out
 
 
-def chosen(data_dir):
-    """The player's pick among several arenas (CHOICE_FILE in the Mod Loader's data folder), or None."""
+def _read_choice(data_dir):
+    """CHOICE_FILE's object; {} for none or a damaged one."""
     try:
         with open(os.path.join(data_dir, CHOICE_FILE), encoding="utf-8") as f:
-            v = json.load(f).get("stage")
-    except (OSError, ValueError, TypeError, AttributeError, RecursionError):
-        return None
+            v = json.load(f)
+    except (OSError, ValueError, TypeError, RecursionError):
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+def _write_choice(data_dir, v):
+    """CHOICE_FILE with what `v` holds; an empty one is removed."""
+    path = os.path.join(data_dir, CHOICE_FILE)
+    v = {k: x for k, x in v.items() if x is not None}
+    if not v:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    os.makedirs(data_dir, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(v, f)
+    os.replace(tmp, path)
+
+
+def chosen(data_dir):
+    """The player's pick among several arenas (CHOICE_FILE in the Mod Loader's data folder), or None."""
+    v = _read_choice(data_dir).get("stage")
     return v if isinstance(v, str) and v else None
 
 
@@ -199,20 +226,49 @@ def loader_state(content_dir, data_dir):
 def save_choice(data_dir, stage):
     """Save the player's pick (CHOICE_FILE), or remove it for stage None (Survival keeps its own stage while several
     arenas are installed). The next start reads it. Raises ValueError for a stage name that isn't one."""
-    path = os.path.join(data_dir, CHOICE_FILE)
-    if stage is None:
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
-        return
-    if not isinstance(stage, str) or not stage or len(stage) > 15 or not all(ch.isalnum() or ch == "_" for ch in stage):
+    if stage is not None and (not isinstance(stage, str) or not stage or len(stage) > 15 or
+                              not all(ch.isalnum() or ch == "_" for ch in stage)):
         raise ValueError("not a stage name: %r" % (stage,))
-    os.makedirs(data_dir, exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"stage": stage}, f)
-    os.replace(tmp, path)
+    _write_choice(data_dir, {"stage": stage, HANDED: _read_choice(data_dir).get(HANDED)})
+
+
+# The old pick goes to a "survival-chapters" game once: a start writes FORK_FILE and notes "given" (given); the game deletes the file when
+# it takes the pick. Every start writes the kinds folder anew, so each looks first (settle): the file gone means taken, for good. The
+# note stays in CHOICE_FILE, because a player with one arena has no pick saved: without it that arena would be handed over again.
+HANDED = "openhod"   # (CHOICE_FILE: "given" or "taken")
+
+
+def settle(data_dir, fork_file):
+    """At every start, before the kinds files are written: what became of a pick given at an earlier one. fork_file: the path of FORK_FILE.
+    -> whether the game has taken it (now or before)."""
+    v = _read_choice(data_dir)
+    if v.get(HANDED) == "given":
+        v[HANDED] = None if os.path.isfile(fork_file) else "taken"   # (still there: this start may take the file away or give it again)
+        try:
+            _write_choice(data_dir, v)
+        except OSError:   # (the next start looks again)
+            pass
+    return v.get(HANDED) == "taken"
+
+
+def given(data_dir):
+    """Notes that this start wrote FORK_FILE."""
+    _write_choice(data_dir, dict(_read_choice(data_dir), **{HANDED: "given"}))
+
+
+FORK_FILE = "survival_arena.txt"   # (OpenHoD: HOD_FEATURE_DATA\kinds\survival_arena.txt, the fork's src/hod/survivalarena.h)
+FORK_HEADER = "survivalarena 1"
+
+
+def fork_text(stage):
+    """The file an OpenHoD build with "survival-arena" reads (its stage start in source plays the arena; no watcher):
+    "survivalarena 1", then the arena's stage name (pick's answer). "" for None (no arena: no file, Survival keeps its
+    own stage). Raises ValueError on a name the fork would refuse (it would then ignore the file)."""
+    if stage is None:
+        return ""
+    if not isinstance(stage, str) or not re.match(r"^[A-Za-z0-9_.-]{1,31}\Z", stage):
+        raise ValueError("a Survival arena stage name the game's stage start can't take: %r" % (stage,))
+    return "%s\n%s\n" % (FORK_HEADER, stage)
 
 
 class GameMismatch(Exception):
@@ -275,7 +331,7 @@ class Watcher:
         if not self.checked:
             c = self.proc.guest(SET_PATH, len(SET_PATH_TEXT))
             if c is None or len(c) != len(SET_PATH_TEXT) or not c.strip(b"\0"):   # (a read that failed, or memory not filled yet: tried again next time;
-                return None                        #  GT-2c 2026-12-05: a check this early refused Wrexxial's own game)
+                return None                        #  GT-2c 2026-12-05: a check this early refused the older PC build's own game)
             if c != SET_PATH_TEXT:
                 raise GameMismatch("this game's Survival stage loading is not the one this mod was made for "
                                    "(%08X holds %r): nothing was changed" % (SET_PATH, c))

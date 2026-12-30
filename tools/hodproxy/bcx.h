@@ -1,1704 +1,369 @@
-// bcx.h: base clones with an AI, sprites, gravity or sounds of their own (hodproxy.cpp's bcx section; ENEMY_DLLS.md
-// §7.5): the per-copy state, the settings reader (hodmods\baseclones.txt), the guest call
-// frames, the AI's services (shots, effects, sight, own sounds, the Axe Knight's axes), the first-stage code checks,
-// gravity, own sprites, the think and first-update bodies and the AI view. The HoD proxy is the host (hodproxy.cpp:
-// its own factory and copied vtables with thunks route a copy's think and first update here). Moved out of
-// hodproxy.cpp unchanged except for the host interface below.
-//
-// Host interface: the includer declares these before including this header (hodproxy.cpp's mapping in brackets).
-//   using PPCFunc = void (*)(void* ctx, uint8_t* base);     a guest function (the runtime's own type)
-//   uint64_t& reg(void* ctx, int n)                         guest register rn of a PPCContext
-//   uint32_t ld32(uint8_t* base, uint32_t a), void st32(uint8_t* base, uint32_t a, uint32_t v)   big-endian guest words
-//   bool gok(uint8_t* base, uint32_t a, uint32_t n, uint32_t align = 4)   guest memory the host may read
-//   void logf(const char* fmt, ...)                         the log
-//   uint32_t fnv1(const char*), int64_t tree_find(uint8_t*, uint32_t head, uint32_t h), kMgrGlobal
-//                                                           the game's name hash, its class-map lookup, the enemy manager
-//   size_t kCtxSaved                                        bytes of PPCContext a guest call saves and puts back (0x250)
-//   HOD_CTX_F0 (ctxlayout.h)                                where f0 sits; HOD_CTX_FPSCR (default 0x144 below): the
-//                                                           cached FP control word a guest call keeps
-//   PPCFunc bcx_host_fn(uint32_t addr)                      the host function of a guest address, or null [g_get(g_disp, addr)]
-//   const wchar_t* bcx_host_dir()                           the game folder with a trailing backslash [g_dir]
-//   int bcx_host_class_of(uint8_t* base, uint32_t obj)      the base class index of a live copy object, or -1 [its obj+0 is
-//                                                           g_bcx.copy[c], our copied vtable]
-//   g_ep_path_step, g_ep_path_has, g_ep_path_anim           enemy patrol paths (enemypaths.h sets them; null: none)
-//   kNumBase, bcx_base_name(int c)  (bcxclasses.h), uint32_t bcx_base_vtable(int c)   class c's vtable address
-//   HOD_FEATURE_BEHAVIOUR builds: bhav:: and bh::g_frame_no (the behaviour engine) for the AI view
-//   <windows.h> (VirtualQuery, Interlocked*, SEH in HOD_FEATURE_HUB builds), <memory>, <string>, <unordered_map>,
-//   <vector>, <cmath>
-// The host fills g_bcx's originals before any copy thinks: o_think[c] / o_vt8[c], class c's own think (vt+112) and first
-// update (vt+8) [the live vtable's slots, at the first stage]; bcx_resolve_fns() at boot and bcx_first_checks(base) at
-// the first ready stage. Proxy-only state (thunks, block, th_*, o_factory, copy, copy_slots) stays in Bcx unused by the
-// code here. Then it calls bcx_read_settings / bcx_prune_enemies at each stage enter, bcx_think_in for a copy's think
-// and bcx_vt8 for its first update.
-#pragma once
-
-#include <cstdint>
-#include <cstring>
-
-#include "../enemyai/hodai_exe.h"
-#include "../enemyai/hodai_sound.h"
-#include "bcxclasses.h"
-#include "bcxkeep.h"
-#include "ctxlayout.h"
-
-#ifndef HOD_CTX_FPSCR
-#define HOD_CTX_FPSCR 0x144   // (the cached FP control word: fpscr's word at 0x144 in both SDKs' PPCContext)
-#endif
-
-
-struct BcxCfg {
-  uint32_t hash = 0;
-  char name[17] = {};
-  int cls = -1, mode = 0;
-  bool sprites = false;
-  float gravity = 1.0f;   // (its "gravity" line: the multiplier of the class's own gravity scale +232; 1 = none)
-  char opd[24] = {};      // (its "opd" line: its folder's main sprite file under its own name; empty: p_<stem>.opd)
-  int boss = -1;          // (its "poke <name> EC <00|01>" line: the boss byte written at our factory; -1: as its class)
-  bool fall_done = false; // (its "poke <name> F3C1 01" line, Gergoth: his fall done from the start, no floor break)
-  // (its "sound <name> <tag> <n>" line: its own sounds, bank VX_ENEMY_<tag> in its package, n cues; bcx_read_sound)
-  char snd_tag[hodsnd::kTagMax + 1] = {};
-  int snd_n = 0;
-  char snd_path[128] = {};   // (this stage's bank path: "" not built yet)
-  hodsnd::Bank snd_bank;
-  std::unique_ptr<uint8_t[]> blob;
-  std::unique_ptr<hodai::Program> prg;
-};
-struct BcxEnemy {
-  uint32_t handle = 0, rec = 0;
-  int cfg = -1;   // index into g_bcx.cfg; -1: no settings (the class's own, as data only)
-  hodexe::Enemy ai;
-  bool own_spr = false;   // its own sprites were made (bcx_own_sprite: obj+0x34 names its own .opd)
-  // its own gravity (bcx_grav_*): the multiplier this think (0: none), the class's own +232 as its code last set it,
-  // and the product last written (0: none)
-  float g_mul = 0, g_own = 0, g_set = 0;
-};
-struct Bcx {
-  bool thunks = false;          // the thunks were made at boot
-  bool off = false;             // a check failed: clones stay data only this session
-  bool tried = false;           // the copies were tried (first ready stage)
-  uint32_t block = 0;           // the guest heap block of the copies
-  uint32_t th_factory[kNumBase] = {}, th_think[kNumBase] = {}, th_vt8[kNumBase] = {};
-  PPCFunc o_factory[kNumBase] = {}, o_think[kNumBase] = {}, o_vt8[kNumBase] = {};
-  uint32_t copy[kNumBase] = {};   // guest address of class c's copied vtable (0: none)
-  uint32_t copy_slots[kNumBase] = {};
-  PPCFunc alloc = nullptr, str_make = nullptr, str_assign = nullptr, str_free = nullptr, spr_make = nullptr,
-          vec_insert = nullptr, pkg_entry = nullptr, set_anim = nullptr, on_ground = nullptr,
-          spr_load = nullptr;   // the sprite's load (vt+0x34 of kSpriteVtable = kFnSprLoad), resolved at the first stage
-  PPCFunc online = nullptr;     // kFnNetOnline (hodexe::Services::online: the AI seeds' online test)
-  PPCFunc wall_l = nullptr, wall_r = nullptr, floor_q = nullptr, shot_index = nullptr, shot_make = nullptr, cell = nullptr,
-          floor_flag = nullptr;
-  bool sprites_ok = false;      // the loader's strings, its call of the name and the sprite's load are as read
-  bool axe_spr_ok = false;      // (bcx_axe_paths: the Axe Knight's thrown axe and its first update are as read)
-  bool logged_axe[kNumBase] = {};
-  bool probes_ok = false;       // the probe services call the queries the tools know (first stage)
-  bool cells_ok = false;        // the cell type query and the wall loop's slope rules are the ones the tools know
-  bool fall_ok = false;         // sub_823C2D80 takes the fall-through flag as sub_82243EA8 passes it (first stage)
-  bool flip_ok = false;         // the sprite's flip store is the leaf the tools know (first stage)
-  // turning with the game's own code (first stage, each fail closed): the flip read-back vt+0x74, the face helper,
-  // each class's turn sites (kTurn), the two turn functions, the sprite place calls (place_ok), the axe knight's
-  // preamble, the functions pros's turn calls (pros_ok) and the sprite's visibility store (show_ok)
-  bool get_ok = false, face_ok = false, place_ok = false, axe_ok = false, frank_ok = false, dm_ok = false,
-       pros_ok = false, show_ok = false;
-  // format 2's services (first stage, each fail closed)
-  PPCFunc sound = nullptr, spr_scale = nullptr, water = nullptr, sight = nullptr, fx_make = nullptr, fx_reg = nullptr,
-          fx_pos = nullptr, fx_del = nullptr;
-  PPCFunc snd_load = nullptr, snd_play = nullptr;   // (own sounds: sub_825912B8, sub_82239218, hodai_sound.h)
-  bool snd_ok = false;
-  bool voice_ok = false;   // (snd_ok and the sound table's address words: `voice "VX_NAME"`, Services::voice)
-  bool sound_ok = false, scale_ok = false, water_ok = false, sight_ok = false, fx_ok = false, pic_ok = false,
-       hard_ok = false;
-  bool turn_ok[kNumBase] = {};
-  PPCFunc own_fn[kNumBase] = {};    // (kOwnCheck: the class's own wall / ledge check when its words checked)
-  uint8_t own_kind[kNumBase] = {};
-  PPCFunc box_frame = nullptr, box_count = nullptr;   // (kOwnBox: the frame and its hitbox count, when checked)
-  float air_g[kNumBase] = {};       // (kAirG: the gravity its think adds while airborne when its words checked; 0)
-  float air_g2[kNumBase] = {};      // (kAirG add2: the gravity added again in one of its states; 0)
-  float air_f[kNumBase] = {};       // (kAirG per_frame: px/s its think adds each airborne frame; 0)
-  bool vy_keep_ok[kNumBase] = {};   // (kVyKeepHalfh: halfh's skid words checked)
-  uint8_t start_wr[kNumBase] = {};  // (kStartWrite: its index + 1 when its words checked; 0 none or not checked yet)
-  bool start_wr_logged[kNumBase] = {};
-  bool start_tgt_logged[kNumBase] = {};   // (kStartWrite's `wait`: its first target logged)
-  bool dm_sync_ok[kNumBase] = {};   // (kDmSync: its words and kDmShared checked, the latch and part step resolved)
-  bool dm_sync_logged[kNumBase] = {};
-  bool dm_look_ok = false;   // (kDmLook: the part's look reads as known)
-  PPCFunc dm_latch = nullptr, dm_step = nullptr;   // (sub_82360348, sub_823CEEA0: ExeHost::dm_sync)
-  bool wait_ok[kNumBase] = {};      // (kOwnWait: its wait mask's words checked)
-  bool anim_keep = false;           // (SetAnimation's repeat rule as read: `anim` asks with force 0)
-  bool air_tmr_ok[kNumBase] = {};   // (kAirTimer: its own timer turn in an air-noise state, when its words checked)
-  bool atk_ok[kNumBase] = {};       // (kAttack: its `attack own` words checked, SetAnimation known: on for its clones)
-  PPCFunc face_to = nullptr, spr_flip = nullptr, spr_pos = nullptr, spr_place = nullptr, frank_turn = nullptr,
-          dm_turn = nullptr, handle_obj = nullptr, spr_off = nullptr, spr_show = nullptr;
-  bool anim_ok = false, ground_ok = false;   // SetAnimation / the airborne query begin as the tools know (first stage)
-  bool shots_ok = false;        // the DLC queue drain calls the shot functions the tools know (first stage)
-  bool logged_shot[kNumBase] = {}, logged_noshot[kNumBase] = {}, logged_noroom[kNumBase] = {};
-  std::vector<BcxCfg> cfg;
-  uint64_t cfg_sig = 0;         // (the file as last read: re-parsed only when it changed)
-  std::unordered_map<uint32_t, BcxEnemy> enemies;
-  bool logged_factory[kNumBase] = {}, logged_think[kNumBase] = {}, logged_vt8[kNumBase] = {}, logged_draw[kNumBase] = {},
-       logged_nograv[kNumBase] = {};
-  // the "gravity scale" lines (bcx_grav_put): how many were written for the class (at most 3) and the class's own value
-  // in the last one
-  int logged_grav[kNumBase] = {};
-  float logged_grav_own[kNumBase] = {};
-  int says = 0;
-};
-static Bcx g_bcx;
-// A guest call from inside a guest function of ours (think, first update, factory, the stage enter): a frame of its
-// own below the caller's r1 (nothing below r1 is in use at a function's entry), with 0x300 bytes of our data at
-// sp+0x100..sp+0x400 that the callee never touches (it writes only below sp). Every register is put back afterwards
-// except the cached FP control word (as guest_insert). False when the stack has no room (nothing ran).
-constexpr uint32_t kFrame = 0x400, kFrameData = 0x100;
-#ifdef HOD_FEATURE_HUB
-// (hub builds: the frame's pages touched under SEH instead of a VirtualQuery, which costs about 250 us on the game's
-// guest stack: the features call the game tens of times a frame; the guest stack is plain committed memory)
-__declspec(noinline) static void bcx_touch(const volatile uint8_t* p) { (void)*p; }
-static bool bcx_probe(uint8_t* base, uint32_t a, uint32_t n) {
-  __try {
-    for (uint32_t o = 0; o < n; o += 0x1000) bcx_touch(base + a + o);
-    bcx_touch(base + a + n - 1);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
-    return false;
-  }
-  return true;
-}
-#endif
-static bool bcx_frame(void* ctx, uint8_t* base, uint32_t* sp) {
-  uint32_t sp0 = (uint32_t)reg(ctx, 1);
-  *sp = (sp0 - kFrame) & ~15u;
-#ifdef HOD_FEATURE_HUB
-  return sp0 >= 0x3000 && sp0 <= 0xFFFF0000u && bcx_probe(base, *sp - 0x2000, 0x2000 + kFrame);
-#else
-  return sp0 >= 0x3000 && gok(base, *sp - 0x2000, 0x2000 + kFrame, 16);
-#endif
-}
-static bool bcx_call(void* ctx, uint8_t* base, PPCFunc fn, const uint64_t* args, int n, const double* f1, uint64_t* r3,
-                     const double* f2 = nullptr, double* f1_out = nullptr, const uint8_t (*frame)[2] = nullptr,
-                     int nframe = 0) {
-  uint32_t sp;
-  if (!fn || n > 8 || !bcx_frame(ctx, base, &sp)) return false;
-  uint8_t save[kCtxSaved];
-  memcpy(save, ctx, kCtxSaved);
-  st32(base, sp, (uint32_t)reg(ctx, 1));   // back chain
-#ifdef HOD_FEATURE_HUB
-  memset(base + sp + 4, 0, 0xFC);   // (the callee's stack arguments read as 0: 8244CA98 reads sp+0x5C..+0x6C)
-#endif
-  for (int i = 0; i < nframe; i++)   // (stack bytes the callee reads: hub::call_ex; 8244BF10's reaction byte at sp+87)
-    if (frame[i][0] >= 4) base[sp + frame[i][0]] = frame[i][1];
-  reg(ctx, 1) = sp;
-  for (int i = 0; i < n; i++) reg(ctx, 3 + i) = args[i];
-  if (f1) memcpy((uint8_t*)ctx + HOD_CTX_F1, f1, 8);
-  if (f2) memcpy((uint8_t*)ctx + HOD_CTX_F2, f2, 8);   // (f2: f0-f31 at 0x150, 8 bytes each)
-  fn(ctx, base);
-  if (r3) *r3 = reg(ctx, 3);
-  if (f1_out) memcpy(f1_out, (uint8_t*)ctx + HOD_CTX_F1, 8);   // (a float result: f1)
-  uint8_t fpcache[4];
-  memcpy(fpcache, (uint8_t*)ctx + HOD_CTX_FPSCR, 4);
-  memcpy(ctx, save, kCtxSaved);
-  memcpy((uint8_t*)ctx + HOD_CTX_FPSCR, fpcache, 4);
-  return true;
-}
-// bcx_call with `len` bytes of data in our frame data (sp+0x100.., above the callee's r1: the callee writes there
-// only through the address it is given): arguments equal to hodexe::kArgData become that address; the data is copied
-// in before and back out after the call (hodexe::CallDataFn)
-static bool bcx_call_data(void* ctx, uint8_t* base, PPCFunc fn, const uint64_t* args, int n, const double* f1,
-                          uint8_t* data, uint32_t len, uint64_t* r3) {
-  uint32_t sp;
-  if (!fn || n > 8 || len > hodexe::kCallDataMax || !bcx_frame(ctx, base, &sp)) return false;
-  uint32_t d = sp + kFrameData;   // (bcx_call makes its frame at the same sp: this lies above it)
-  uint64_t a[8];
-  for (int i = 0; i < n; i++) a[i] = args[i] == hodexe::kArgData ? d : args[i];
-  memcpy(base + d, data, len);
-  if (!bcx_call(ctx, base, fn, a, n, f1, r3)) return false;
-  memcpy(data, base + d, len);
-  return true;
-}
-// The engine's readability check (hodexe::Services::ok), called a few dozen times a think: during one think (bcx_think
-// turns it on) the last region VirtualQuery found committed and readable is kept, and a range inside it needs no new
-// query. Dropped after anything that runs game code that may free memory (the class's own think, a shot's
-// constructor) and when the think ends; within a think the engine itself only reads and calls read-only queries
-struct BcxOkCache { bool on = false; const uint8_t *lo = nullptr, *hi = nullptr; };
-// (a plain static, never thread_local: static TLS makes Windows call DllMain for every new thread, and the game
-// makes threads with small stacks; the thinks all run on the one game thread)
-static BcxOkCache t_okc;
-static void bcx_ok_drop() { t_okc.lo = t_okc.hi = nullptr; }
-static bool bcx_ok(uint8_t* base, uint32_t a, uint32_t n, uint32_t align) {
-  if (!a || (a & (align - 1)) || uint64_t(a) + n > 0x100000000ull) return false;
-  const uint8_t* p = base + a;
-  if (t_okc.on && t_okc.lo && p >= t_okc.lo && p + n <= t_okc.hi) return true;
-  MEMORY_BASIC_INFORMATION mbi;
-  if (!VirtualQuery(p, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
-    return false;
-  const uint8_t* lo = (const uint8_t*)mbi.BaseAddress;
-  const uint8_t* hi = lo + mbi.RegionSize;
-  if (p + n > hi) return false;
-  if (t_okc.on) { t_okc.lo = lo; t_okc.hi = hi; }
-  return true;
-}
-static void bcx_say(uint32_t obj, const char* t) {
-  if (g_bcx.says >= 200) return;   // (a "say" every frame must not fill the disk)
-  if (++g_bcx.says == 200) logf("ai: more says are not logged");
-  logf("ai %08X: %s", (unsigned)obj, t);
-}
-// The AI's "shoot": a full DLC shot made as a stand-in's queue drain sub_82252A68 makes one from a request
-// (req+48 = 0): sub_82486AB0(type, id) (the registry index; -1: that DLC's shot DLL is not installed, nothing made),
-// a 460-byte block of the game heap, sub_8248DB90(shot, owner handle, &request), which loads the shot DLL and
-// preloads its own shots itself. The owner is the clone object (an exe enemy, as a stand-in is). The request sits in
-// our frame data (the callee writes only below the frame); more stack is asked for than for the other calls (the
-// constructor loads a module and calls into it). The VM's caps (hodai_vm.h: 3 a frame, 8 in 60 frames) apply before.
-static bool bcx_shoot(void* ctx, uint8_t* base, uint32_t obj, const uint8_t* req) {
-  if (!g_bcx.shots_ok || !g_bcx.shot_index || !g_bcx.shot_make || !g_bcx.alloc) return false;
-  if (!gok(base, obj, hodexe::kObjRead)) return false;
-  int c = bcx_host_class_of(base, obj);   // (its class, as the host knows its live copies: for the log only)
-  // no room on the guest stack (for the frame, or the shot's kShotRoom): nothing fired this time, the next shoot
-  // tries again (logged once per class; never taken for a shot that is not installed)
-  auto no_room = [&]() {
-    if (c >= 0 && !g_bcx.logged_noroom[c]) {
-      g_bcx.logged_noroom[c] = true;
-      logf("bcx: a %s clone's shot found no room on the guest stack: nothing fired that time (not logged again for %s)",
-           bcx_base_name(c), bcx_base_name(c));
-    }
-    return false;
-  };
-  uint32_t sp;
-  if (!bcx_frame(ctx, base, &sp) || !gok(base, sp - kShotRoom, kShotRoom, 16)) return no_room();
-  uint32_t rq = sp + kFrameData;
-  memcpy(base + rq, req, 60);
-  uint32_t type = ld32(base, rq + 16), id = ld32(base, rq + 20);
-  uint64_t ai[2] = {type, id}, r = 0;
-  if (!bcx_call(ctx, base, g_bcx.shot_index, ai, 2, nullptr, &r)) return no_room();
-  if (int32_t(uint32_t(r)) < 0) {
-    if (c >= 0 && !g_bcx.logged_noshot[c]) {
-      g_bcx.logged_noshot[c] = true;
-      logf("bcx: a %s clone's shot %u:%u is not installed (its DLC): nothing fired (not logged again for %s)",
-           bcx_base_name(c), (unsigned)type, (unsigned)id, bcx_base_name(c));
-    }
-    return false;
-  }
-  uint32_t heap = gok(base, kHeapHolder, 0x30) ? ld32(base, kHeapHolder + 0x2C) : 0;
-  uint64_t aa[3] = {heap, kShotSize, 0}, shot = 0;
-  if (!heap || !bcx_call(ctx, base, g_bcx.alloc, aa, 3, nullptr, &shot) || !shot || !gok(base, (uint32_t)shot, kShotSize))
-    return false;
-  uint64_t am[3] = {shot, ld32(base, obj + hodexe::kHandle), rq};
-  bcx_call(ctx, base, g_bcx.shot_make, am, 3, nullptr, &r);   // (the same frame as above: it has room)
-  bcx_ok_drop();   // (the constructor loads a module and runs its code: the engine's region cache starts again)
-  if (c >= 0 && !g_bcx.logged_shot[c]) {
-    g_bcx.logged_shot[c] = true;
-    logf("bcx: a %s clone fired shot %u:%u (%08X; further %s shots are not logged)", bcx_base_name(c),
-         (unsigned)type, (unsigned)id, (unsigned)shot, bcx_base_name(c));
-  }
-  return true;
-}
-
-// class c's part of the turning services: its own turn code when its sites were checked, its turn function, the axe
-// knight's sprite place calls (hodai_exe.h ExeHost::turn_to / axe_sync)
-static void bcx_turn_services(hodexe::Services& s, int c) {
-  const TurnClass* t = bcx_turn(c);
-  s.turn_ok = t && g_bcx.turn_ok[c];
-  if (s.turn_ok && t->fn == kFnFrankTurn && g_bcx.frank_ok) s.turn_fn = g_bcx.frank_turn;
-  if (s.turn_ok && t->fn == kFnDmTurn && g_bcx.dm_ok) s.turn_fn = g_bcx.dm_turn;
-  if (g_bcx.dm_sync_ok[c]) {   // (the demons' part: kDmSync checked; else nothing of dm_sync / dm_request)
-    s.dm_ok = true;
-    s.dm_look = g_bcx.dm_look_ok;
-    s.dm_latch = g_bcx.dm_latch;
-    s.dm_step = g_bcx.dm_step;
-  }
-  // (the axe knight's preamble: its words and the place calls; maze's: its words, in its kTurn sites, and the place
-  // calls. Without them nothing of the preamble is done, its side factor included)
-  if (s.turn_ok && (((t->flags & TF_AXE) && g_bcx.axe_ok) || ((t->flags & TF_MAZE) && g_bcx.place_ok))) {
-    s.sync_ok = true;
-    s.spr_pos = g_bcx.spr_pos;
-    s.spr_place = g_bcx.spr_place;
-  }
-  if (s.turn_ok && (t->extra & CI::EXTRA_PROS)) {   // (its turn_ok includes pros_ok)
-    s.handle_obj = g_bcx.handle_obj;
-    s.spr_off = g_bcx.spr_off;
-  }
-  // (its own wall / ledge check, for ExeHost::note_own: only with its own turn code in use, as walk_side; the gravity
-  // its think adds while airborne, for a jump beside its own AI)
-  if (s.turn_ok && c >= 0 && c < kNumBase && g_bcx.own_fn[c]) {
-    s.own_check = g_bcx.own_fn[c];
-    s.own_kind = g_bcx.own_kind[c];
-    s.box_frame = g_bcx.box_frame;   // (fm68's and evil's: a frame with no hitbox, no check)
-    s.box_count = g_bcx.box_count;
-  }
-  if (c >= 0 && c < kNumBase) {
-    s.air_g = g_bcx.air_g[c];
-    s.air_f = g_bcx.air_f[c];
-    s.air_g2 = g_bcx.air_g2[c];
-    if (g_bcx.vy_keep_ok[c]) s.vy_keep_off = 0xF3A4, s.vy_keep_states = 1u << 2;   // (halfh only: its skid, state 2)
-    for (const AirClass& ac : kAirG)
-      if (ac.add2_off && !strcmp(ac.name, bcx_base_name(c))) { s.air_g2_off = ac.add2_off; s.air_g2_st = ac.add2_st; }
-  }
-  // (beside its own AI: its states that wait on its own animation, kOwnWait, when its words checked)
-  if (c >= 0 && c < kNumBase && g_bcx.wait_ok[c])
-    if (const OwnWaitClass* w = bcx_own_wait(c)) s.own_wait = &w->w;
-  // (its own timer turns on airborne thinks of its air-noise states: kAirTimer, when its words checked)
-  if (c >= 0 && c < kNumBase && g_bcx.air_tmr_ok[c])
-    for (const AirTimerClass& at : kAirTimer)
-      if (!strcmp(at.name, bcx_base_name(c)) && s.air_tmr_n < hodexe::kAirTimers) s.air_tmr[s.air_tmr_n++] = at.t;
-  // (`attack own`: its kAttack entry when its words checked at the first stage; else it does nothing on this class)
-  if (c >= 0 && c < kNumBase && g_bcx.atk_ok[c])
-    if (const AttackClass* ac = bcx_attack(c)) {
-      s.own_atk = ac->atk;
-      s.own_atk_n = ac->n;
-    }
-}
-// `attack own` (kAttack), checked at the first stage, each class fail closed: its live vtable's slot +108 holds its
-// vt+108, every site word is as read, and SetAnimation is the one the tools know when one of its attacks plays an
-// animation (anim_ok, checked before). Any mismatch or unreadable word: off for that class only, logged once
-template <typename CodeIs>
-static void bcx_check_attacks(CodeIs code_is) {
-  for (const AttackClass& ac : kAttack) {
-    int c = bcx_class(ac.name);
-    if (c < 0) continue;
-    bool ok = ac.n >= 1 && ac.n <= hodexe::kMaxOwnAttacks && code_is(bcx_base_vtable(c) + 108, ac.vt108);
-    for (const TurnSite& st : ac.site)
-      if (st.at) ok = ok && code_is(st.at, st.word);
-    for (int k = 0; k < ac.n && k < hodexe::kMaxOwnAttacks; k++)
-      if (ac.atk[k].anim[0] >= 0 || ac.atk[k].anim[1] >= 0) ok = ok && g_bcx.anim_ok;
-    g_bcx.atk_ok[c] = ok;
-    if (!ok) logf("bcx: %s's own attack is not as the tools know it (or its code can't be read): attack own does nothing on its clones", ac.name);
-  }
-}
-// kOwnWait, checked at the first stage, each class fail closed: every site word as read; any mismatch or unreadable
-// word: its mask off for that class only (its `anim` / `attack N` play in every state), logged once
-template <typename CodeIs>
-static void bcx_check_waits(CodeIs code_is) {
-  for (const OwnWaitClass& ow : kOwnWait) {
-    int c = bcx_class(ow.name);
-    if (c < 0) continue;
-    bool ok = ow.w.state_off != 0;
-    for (const TurnSite& st : ow.site)
-      if (st.at) ok = ok && code_is(st.at, st.word);
-    g_bcx.wait_ok[c] = ok;
-    if (!ok) logf("bcx: %s's own animation waits are not as the tools know them (or its code can't be read): beside its own AI its clones play anim / attack N in every state", ow.name);
-  }
-}
-// format 2's `effect N`: the game's particle, as the Axe Knight's dust makes it (its vt+0xB0 sub_822F5180), with
-// animation n of data/opd/common/p_com00.opd at (x, y): its params (+0 position, +8 0.5 (the dust's 0.2..0.8), +0xC
-// 0.25 (0.1..0.4), +0x10 0.8 (0.6..1.0), +0x14 the colour (white), +0x18 0.0 (the dust's 16..24 rise), +0x1C n)
-static bool bcx_effect(void* ctx, uint8_t* base, int anim, double x, double y) {
-  if (!g_bcx.fx_ok || !g_bcx.alloc || !std::isfinite(x) || !std::isfinite(y)) return false;
-  uint32_t sp;
-  if (!bcx_frame(ctx, base, &sp)) return false;
-  uint32_t d = sp + kFrameData;   // (params 0x20 bytes, the position at +0x20, the handle at +0x28)
-  hodexe::stf(base, d, float(x));
-  hodexe::stf(base, d + 4, float(y));
-  hodexe::stf(base, d + 8, 0.5f);
-  hodexe::stf(base, d + 0xC, 0.25f);
-  hodexe::stf(base, d + 0x10, 0.8f);
-  st32(base, d + 0x14, 0xFFFFFFFFu);
-  hodexe::stf(base, d + 0x18, 0.0f);
-  st32(base, d + 0x1C, uint32_t(anim));
-  hodexe::stf(base, d + 0x20, float(x));
-  hodexe::stf(base, d + 0x24, float(y));
-  st32(base, d + 0x28, 0xFFFFFFFFu);
-  uint32_t heap = gok(base, kHeapHolder, 0x34) ? ld32(base, kHeapHolder + 0x30) : 0;
-  uint64_t aa[3] = {heap, kFxSize, 0}, o = 0, r = 0;
-  if (!heap || !bcx_call(ctx, base, g_bcx.alloc, aa, 3, nullptr, &o) || !o || !gok(base, uint32_t(o), kFxSize)) return false;
-  const double life = 65535.0;   // (the dust's f1, 0x821DF724)
-  uint64_t am[2] = {o, d};
-  bcx_call(ctx, base, g_bcx.fx_make, am, 2, &life, &r);
-  bcx_ok_drop();
-  uint64_t ap[2] = {o, d + 0x20};
-  bcx_call(ctx, base, g_bcx.fx_pos, ap, 2, nullptr, &r);
-  uint64_t ar[2] = {d + 0x28, o};
-  bcx_call(ctx, base, g_bcx.fx_reg, ar, 2, nullptr, &r);
-  if (ld32(base, d + 0x28) == 0xFFFFFFFFu) {   // (not registered: deleted, as the dust's code does)
-    uint64_t ad[2] = {o, 1};
-    bcx_call(ctx, base, g_bcx.fx_del, ad, 2, nullptr, &r);
-  }
-  bcx_ok_drop();
-  return true;
-}
-// format 2's `sees_player`: the game's line test from a to b (sub_8224E890: f1 the distance to what it hit, 0.0 clear)
-static bool bcx_sight(void* ctx, uint8_t* base, double ax, double ay, double bx, double by, bool* clear) {
-  if (!g_bcx.sight_ok || !std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(bx) || !std::isfinite(by)) return false;
-  uint32_t sp;
-  if (!bcx_frame(ctx, base, &sp)) return false;
-  uint32_t d = sp + kFrameData;
-  hodexe::stf(base, d, float(ax));
-  hodexe::stf(base, d + 4, float(ay));
-  hodexe::stf(base, d + 8, float(bx));
-  hodexe::stf(base, d + 0xC, float(by));
-  uint64_t a[2] = {d, d + 8}, r = 0;
-  double f = 1.0;
-  if (!bcx_call(ctx, base, g_bcx.sight, a, 2, nullptr, &r, nullptr, &f)) return false;
-  *clear = f == 0.0;
-  return true;
-}
-
-static bool bcx_own_sound(void* ctx, uint8_t* base, uint32_t obj, int n, double x, double y);   // (below)
-static hodexe::Services bcx_services() {
-  hodexe::Services s;
-  s.call = [](void* ctx, uint8_t* base, hodexe::GuestFn fn, const uint64_t* a, int n, const double* f1, uint64_t* r3) {
-    return bcx_call(ctx, base, fn, a, n, f1, r3);
-  };
-  s.ok = bcx_ok;
-  if (g_bcx.anim_ok) s.set_anim = g_bcx.set_anim;       // (else anim / attack play nothing)
-  s.anim_keep = g_bcx.anim_ok && g_bcx.anim_keep;      // (else `anim` is forced, as before round 55)
-  if (g_bcx.ground_ok) s.on_ground = g_bcx.on_ground;   // (else on_ground reads 0: no ledge, no jump)
-  if (g_bcx.probes_ok) {   // (else wall_ahead / ledge_ahead read 0, +277 aside, and patrol does not turn, as before)
-    s.wall_left = g_bcx.wall_l;
-    s.wall_right = g_bcx.wall_r;
-    s.floor_q = g_bcx.floor_q;
-    if (g_bcx.cells_ok) {   // (else the probes use the fallback rules for slopes: hodai_exe.h)
-      s.cell = g_bcx.cell;
-      s.stage_var = kStageVar;
-    }
-    if (g_bcx.fall_ok) {   // (else a clone falling through platforms is probed as one that stands on them)
-      s.floor_flag = g_bcx.floor_flag;
-      s.stage_var = kStageVar;
-    }
-  }
-  s.sprite_flip = g_bcx.flip_ok;   // (else turning leaves the drawn flip as the class set it)
-  s.call_data = [](void* ctx, uint8_t* base, hodexe::GuestFn fn, const uint64_t* a, int n, const double* f1,
-                   uint8_t* data, uint32_t len, uint64_t* r3) { return bcx_call_data(ctx, base, fn, a, n, f1, data, len, r3); };
-  if (g_bcx.flip_ok) s.spr_flip = g_bcx.spr_flip;   // (turning: hodai_exe.h ExeHost::turn_to; the per-class part is
-  s.spr_get = g_bcx.flip_ok && g_bcx.get_ok;        //  bcx_turn_services)
-  if (g_bcx.face_ok && g_bcx.flip_ok) s.face_to = g_bcx.face_to;   // (it flips through vt+0x70 itself)
-  if (g_bcx.shots_ok) s.shoot = bcx_shoot;
-  s.say = bcx_say;
-  s.path_step = g_ep_path_step;   // (enemy patrol paths: `move path`, null without a path file)
-  s.path_has = g_ep_path_has;
-  s.path_anim = g_ep_path_anim;
-  s.online = g_bcx.online;   // (the AI seeds: null is taken as online, the shared seed)
-  if (g_bcx.show_ok) s.spr_show = g_bcx.spr_show;   // (else the zombie's body is not shown at a mode-2 start)
-  // format 2 (else each does nothing / answers 0)
-  if (g_bcx.sound_ok) s.sound = g_bcx.sound;
-  if (g_bcx.scale_ok) s.scale = g_bcx.spr_scale;
-  if (g_bcx.water_ok) s.water = g_bcx.water;
-  s.pic_ok = g_bcx.pic_ok;
-  if (g_bcx.hard_ok) s.hard_var = kHardVar;
-  if (g_bcx.fx_ok) s.effect = bcx_effect;
-  if (g_bcx.sight_ok) s.sight = bcx_sight;
-  if (g_bcx.snd_ok) s.own_sound = bcx_own_sound;
-  if (g_bcx.voice_ok) s.voice = g_bcx.snd_play;   // (sub_82239218 with a sound-table entry: hodai_exe.h EXT 49)
-  s.call2 = [](void* ctx, uint8_t* base, hodexe::GuestFn fn, const uint64_t* a, int n, double f1, double f2, uint64_t* r3) {
-    return bcx_call(ctx, base, fn, a, n, &f1, r3, &f2);
-  };
-  return s;
-}
-
-// a C string of guest memory (at most n - 1 characters, all of them in `allowed`), or false
-static bool bcx_cstr(uint8_t* base, uint32_t a, char* out, size_t n, const char* allowed_extra) {
-  if (!gok(base, a, 1, 1)) return false;
-  for (size_t i = 0; i < n; i++) {
-    if (!gok(base, a + (uint32_t)i, 1, 1)) return false;
-    char ch = (char)base[a + i];
-    if (!ch) {
-      out[i] = 0;
-      return i > 0;
-    }
-    bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || strchr(allowed_extra, ch);
-    if (!ok || i == n - 1) return false;
-    out[i] = ch;
-  }
-  return false;
-}
-
-// the clone settings of the record name `name` (index into g_bcx.cfg, or -1)
-static int bcx_cfg_of(const char* name) {
-  uint32_t h = fnv1(name);
-  for (size_t i = 0; i < g_bcx.cfg.size(); i++)
-    if (g_bcx.cfg[i].hash == h && !strcmp(g_bcx.cfg[i].name, name)) return (int)i;
-  return -1;
-}
-
-// The AI state of clone objects, by object address. Whether a stage entry ends every enemy is not known (nothing read
-// shows it either way; an owed game test: a second stage in one session), so a stage entry does not clear it all: an
-// entry goes when a new object is made at its address (bcx_factory: every object that reaches our think was made
-// there, so a new object never inherits an old state), and at a stage entry when its object no longer holds the
-// handle and record it had (bcx_prune_enemies; bcx_enemy starts it again then too). New settings clear all
-// (bcx_read_settings: the indices change), and so does a table past 4096 entries once its dead ones are gone
-// (bcx_enemy); before either forgets a live clone, bcx_forget_enemies puts its own gravity back (bcx_grav_release).
-//
-// A clone's own gravity when its entry is forgotten (G1 review): the entry holds the class's own +232 (g_own) and the
-// product written (g_set); a fresh entry takes whatever +232 holds as the class's own, so a live clone whose entry went
-// while +232 held the product would multiply it again (k x k). So the class's own value goes back into the object
-// first: only on a live clone (its object readable, still the handle and record of the entry) whose +232 still holds
-// the product bit for bit (anything else was written by someone else, and is its own already). A dead entry is never
-// written (its address may hold another object now).
-static bool bcx_entry_live(uint8_t* base, uint32_t obj, const BcxEnemy& e) {
-  return gok(base, obj, hodexe::kObjRead) && ld32(base, obj + hodexe::kHandle) == e.handle &&
-         ld32(base, obj + hodexe::kRecord) == e.rec;
-}
-static void bcx_grav_release(uint8_t* base, uint32_t obj, const BcxEnemy& e) {
-  if (e.g_set == 0 || !bcx_entry_live(base, obj, e) || !gok(base, obj + hodexe::kGravityK, 4)) return;
-  float cur = hodexe::ldf(base, obj + hodexe::kGravityK);
-  if (!memcmp(&cur, &e.g_set, 4)) hodexe::stf(base, obj + hodexe::kGravityK, e.g_own);
-}
-static void bcx_forget_enemies(uint8_t* base) {
-  for (auto& kv : g_bcx.enemies) bcx_grav_release(base, kv.first, kv.second);
-  g_bcx.enemies.clear();
-}
-static void bcx_prune_enemies(uint8_t* base) {
-  for (auto it = g_bcx.enemies.begin(); it != g_bcx.enemies.end();) {
-    it = bcx_entry_live(base, it->first, it->second) ? std::next(it) : g_bcx.enemies.erase(it);
-  }
-}
-
-// the object's entry (its settings found once by its record's name, again when its handle or record changed)
-static BcxEnemy* bcx_enemy(int c, uint32_t obj, uint8_t* base) {
-  if (!gok(base, obj, hodexe::kObjRead)) return nullptr;
-  uint32_t handle = ld32(base, obj + hodexe::kHandle), rec = ld32(base, obj + hodexe::kRecord);
-  auto it = g_bcx.enemies.find(obj);
-  if (it != g_bcx.enemies.end() && it->second.handle == handle && it->second.rec == rec) return &it->second;
-  if (g_bcx.enemies.size() > 4096) {   // (never grows without end: the dead ones first, all only if that is not enough)
-    bcx_prune_enemies(base);
-    if (g_bcx.enemies.size() > 4096) bcx_forget_enemies(base);
-  }
-  BcxEnemy& e = g_bcx.enemies[obj];
-  e = BcxEnemy();
-  e.handle = handle;
-  e.rec = rec;
-  char name[17] = {};
-  if (rec && gok(base, rec, 0x60)) {
-    memcpy(name, base + rec + 0x50, 16);
-    if (strnlen(name, 17) < 17) e.cfg = bcx_cfg_of(name);
-  }
-  if (e.cfg >= 0 && g_bcx.cfg[e.cfg].cls != c) e.cfg = -1;   // (another class's settings: never)
-  return &e;
-}
-
-// A clone's own gravity (docs/research/ENEMY_AI.md 4.9): "gravity <name> <k>", after that clone's line, k written as
-// the tools write it (hodlib/enemyproxy.base_clone_settings: "%.2f", customenemies.GRAVITY_MIN..GRAVITY_MAX): 1 digit,
-// a point, 1 or 2 digits, 0.25 <= k <= 3. Refused (logged; the clone keeps the class's gravity): another shape or
-// value, no clone line of that name before it, a second one, a class without collision of its own (the game's gravity
-// never acts on it: kNoCollision). A proxy from before these lines refuses the line alone ("unknown"), not the clone.
-static void bcx_read_gravity(const std::string& line, int lineno) {
-  size_t a = 8, b = line.find(' ', a);
-  if (b == std::string::npos || b == a || b - a > 16 || line.find(' ', b + 1) != std::string::npos) {
-    logf("bcx: line %d refused: not 'gravity <name> <k>'", lineno);
-    return;
-  }
-  char name[17] = {};
-  memcpy(name, line.data() + a, b - a);
-  const std::string k = line.substr(b + 1);
-  bool shape = (k.size() == 3 || k.size() == 4) && k[0] >= '0' && k[0] <= '9' && k[1] == '.';
-  for (size_t i = 2; shape && i < k.size(); i++) shape = k[i] >= '0' && k[i] <= '9';
-  int hundredths = shape ? (k[0] - '0') * 100 + (k[2] - '0') * 10 + (k.size() == 4 ? k[3] - '0' : 0) : -1;
-  int i = bcx_cfg_of(name);
-  if (hundredths < 25 || hundredths > 300) {
-    logf("bcx: line %d refused: %s: its gravity is not 0.25 to 3", lineno, name);
-  } else if (i < 0) {
-    logf("bcx: line %d refused: %s: no clone line before its gravity", lineno, name);
-  } else if (g_bcx.cfg[i].gravity != 1.0f) {
-    logf("bcx: line %d refused: %s: a second gravity", lineno, name);
-  } else if (bcx_data_only(g_bcx.cfg[i].cls)) {
-    logf("bcx: line %d refused: %s: a copy of %s is data only (no gravity of its own)", lineno, name,
-         bcx_base_name(g_bcx.cfg[i].cls));
-  } else if (!bcx_info(g_bcx.cfg[i].cls).collides) {
-    logf("bcx: line %d refused: %s: %s has no collision of its own (the game's gravity never acts on it)", lineno, name,
-         bcx_base_name(g_bcx.cfg[i].cls));
-  } else {
-    g_bcx.cfg[i].gravity = float(hundredths) / 100.0f;
-    if (g_bcx.cfg[i].mode || g_bcx.cfg[i].sprites) logf("bcx: %s: gravity x%.2f", name, g_bcx.cfg[i].gravity);
-  }
-}
-
-// A clone's own sprite file name (docs/research/ENEMY_DLLS.md "Per-copy sprite sets"): "opd <name> <file>", after that
-// clone's line. The game keys every loaded file by its bare name (sub_825B5568 hashes only the text after the last
-// '/'), so a copy whose folder kept the stock names would share the stock enemy's sprites, whichever loaded first; the
-// tools (hodlib/customenemies.rename_copy_sprites) give the copy's files names of the same length that nothing else
-// uses, and this line names its main .opd. Refused (logged; the clone asks for p_<stem>.opd, which a folder the
-// tools renamed no longer has: game-tested 2026-11-16 with a proxy from before these lines, it draws with the stock
-// set when a stock one of its class is in the stage, and is invisible when it is alone; the tools always put the
-// current proxy in place, so only a hand-swapped dxgi.dll meets this):
-// another shape
-// (lower-case letters, digits and '_', one ".opd" at the end, 5 to 23 characters, never "_arc", which sub_823D2280
-// treats apart), no clone line of that name before it, a clone without sprites, a second one. A proxy from before
-// these lines refuses the line alone ("unknown"), not the clone.
-// A clone's boss settings (hodlib/customenemies.BASE_GAME_BOSSES, enemyproxy.base_clone_settings): "poke <name> <hex
-// offset> <hex byte>", after that clone's line; only these, each once (anything else is refused, logged):
-//  * EC 00 on a base-game boss (fafni puppet last brau death): a mini-boss. The spawn 0x8224C478 makes the first enemy
-//    whose +0xEC is set the stage's boss (manager +652, read at 0x8224C87C, after the factory returns; nothing in
-//    between writes it): no intro, no stage clear, several per stage.
-//  * EC 01 on any other class: the stage's boss when it is the first; on its death (+466) our think sets +467, which
-//    the stage clear 0x825950B0 reads on the tracked boss (as the exe bosses' own defeat code does).
-//  * F3C1 01 on fafni: "fall done" (his constructor 0x8228E608 stores 0): no stomp through his tower, no 50 % HP clamp.
-static void bcx_read_poke(const std::string& line, int lineno) {
-  char name[17] = {}, off[8] = {}, val[4] = {};
-  size_t a = 5, b = line.find(' ', a), c2 = b == std::string::npos ? b : line.find(' ', b + 1);
-  if (b == std::string::npos || c2 == std::string::npos || b == a || b - a > 16 || c2 - b - 1 == 0 || c2 - b - 1 > 6 ||
-      line.size() - c2 - 1 != 2) {
-    logf("bcx: line %d refused: not 'poke <name> <offset> <byte>'", lineno);
-    return;
-  }
-  memcpy(name, line.data() + a, b - a);
-  memcpy(off, line.data() + b + 1, c2 - b - 1);
-  memcpy(val, line.data() + c2 + 1, 2);
-  int i = bcx_cfg_of(name);
-  if (i < 0) {
-    logf("bcx: line %d refused: %s: no clone line before its poke", lineno, name);
-    return;
-  }
-  BcxCfg& cf = g_bcx.cfg[i];
-  const bool boss_class = bcx_data_only(cf.cls), fafni = !strcmp(bcx_base_name(cf.cls), "fafni");
-  if (!strcmp(off, "EC") && ((!strcmp(val, "00") && boss_class) || (!strcmp(val, "01") && !boss_class))) {
-    if (cf.boss >= 0) {
-      logf("bcx: line %d refused: %s: a second boss poke", lineno, name);
-      return;
-    }
-    cf.boss = val[1] - '0';
-  } else if (!strcmp(off, "F3C1") && !strcmp(val, "01") && fafni) {
-    if (cf.fall_done) {
-      logf("bcx: line %d refused: %s: a second fall poke", lineno, name);
-      return;
-    }
-    cf.fall_done = true;
-  } else {
-    logf("bcx: line %d refused: %s: poke %s %s is not allowed on %s", lineno, name, off, val, bcx_base_name(cf.cls));
-  }
-}
-
-static void bcx_read_opd(const std::string& line, int lineno) {
-  size_t a = 4, b = line.find(' ', a);
-  if (b == std::string::npos || b == a || b - a > 16 || line.find(' ', b + 1) != std::string::npos) {
-    logf("bcx: line %d refused: not 'opd <name> <file>'", lineno);
-    return;
-  }
-  char name[17] = {};
-  memcpy(name, line.data() + a, b - a);
-  const std::string f = line.substr(b + 1);
-  bool shape = f.size() >= 5 && f.size() < sizeof(BcxCfg::opd) && f.compare(f.size() - 4, 4, ".opd") == 0 &&
-               f.find("_arc") == std::string::npos;
-  for (size_t i = 0; shape && i + 4 < f.size(); i++)
-    shape = (f[i] >= 'a' && f[i] <= 'z') || (f[i] >= '0' && f[i] <= '9') || f[i] == '_';
-  int i = bcx_cfg_of(name);
-  if (!shape) {
-    logf("bcx: line %d refused: %s: not a sprite file name the tools write", lineno, name);
-  } else if (i < 0) {
-    logf("bcx: line %d refused: %s: no clone line before its opd", lineno, name);
-  } else if (!g_bcx.cfg[i].sprites) {
-    logf("bcx: line %d refused: %s: an opd without sprites of its own", lineno, name);
-  } else if (g_bcx.cfg[i].opd[0]) {
-    logf("bcx: line %d refused: %s: a second opd", lineno, name);
-  } else {
-    memcpy(g_bcx.cfg[i].opd, f.data(), f.size());
-    g_bcx.cfg[i].opd[f.size()] = 0;
-  }
-}
-
-// A copy's own sounds (hodlib/enemyproxy._sound_line): "sound <name> <tag> <n>", after its clone line, the tag as
-// hodsnd::tag_ok (hodlib/enemysounds.copy_tag), n 1..16. Refused (logged; the copy plays no sounds of its own): another
-// shape, no clone line of that name before it, a second one. A proxy from before it refuses the line alone.
-static void bcx_read_sound(const std::string& line, int lineno) {
-  size_t a = 6, b = line.find(' ', a), c2 = b == std::string::npos ? b : line.find(' ', b + 1);
-  if (b == std::string::npos || c2 == std::string::npos || b == a || b - a > 16 || c2 - b - 1 == 0 ||
-      c2 - b - 1 > hodsnd::kTagMax || line.size() - c2 - 1 == 0 || line.size() - c2 - 1 > 2 ||
-      line.find(' ', c2 + 1) != std::string::npos) {
-    logf("bcx: line %d refused: not 'sound <name> <tag> <n>'", lineno);
-    return;
-  }
-  char name[17] = {}, tag[hodsnd::kTagMax + 1] = {};
-  memcpy(name, line.data() + a, b - a);
-  memcpy(tag, line.data() + b + 1, c2 - b - 1);
-  const std::string ns = line.substr(c2 + 1);
-  int n = 0;
-  for (char ch : ns) n = ch >= '0' && ch <= '9' ? n * 10 + (ch - '0') : -100;
-  int i = bcx_cfg_of(name);
-  if (!hodsnd::tag_ok(tag) || n < 1 || n > hodsnd::kMaxSounds) {
-    logf("bcx: line %d refused: %s: not a sound tag and count the tools write", lineno, name);
-  } else if (i < 0) {
-    logf("bcx: line %d refused: %s: no clone line before its sound line", lineno, name);
-  } else if (g_bcx.cfg[i].snd_n) {
-    logf("bcx: line %d refused: %s: a second sound line", lineno, name);
-  } else {
-    memcpy(g_bcx.cfg[i].snd_tag, tag, sizeof tag);
-    g_bcx.cfg[i].snd_n = n;
-  }
-}
-
-// The settings file, checked line by line. Returns false (and keeps nothing) when the file as a whole is unusable.
-static void bcx_read_settings(uint8_t* base) {
-  std::wstring path = std::wstring(bcx_host_dir()) + L"hodmods\\baseclones.txt";
-  FILE* f = _wfopen(path.c_str(), L"rb");
-  std::string data;
-  if (f) {
-    static char buf[1 << 16];   // (static, not on the stack: only the stage enter on the game thread reads the file)
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && data.size() < (8u << 20)) data.append(buf, n);
-    fclose(f);
-  }
-  uint64_t sig = 1469598103934665603ull;
-  for (unsigned char ch : data) sig = (sig ^ ch) * 1099511628211ull;
-  sig ^= f ? 1 : 0;
-  if (sig == g_bcx.cfg_sig) return;
-  g_bcx.cfg_sig = sig;
-  g_bcx.cfg.clear();
-  bcx_forget_enemies(base);   // (the live clones' own gravity back first: a fresh entry takes +232 as the class's own)
-  if (!f) {
-    logf("bcx: no hodmods\\baseclones.txt (base clones are data only)");
-    return;
-  }
-  if (data.size() >= (8u << 20)) {
-    logf("bcx: hodmods\\baseclones.txt is too large: refused");
-    return;
-  }
-  bool engine_ok = false;
-  size_t pos = 0;
-  int lineno = 0;
-  while (pos < data.size()) {
-    size_t e = data.find('\n', pos);
-    if (e == std::string::npos) e = data.size();
-    std::string line = data.substr(pos, e - pos);
-    pos = e + 1;
-    lineno++;
-    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-    if (line.empty() || line[0] == '#') continue;
-    if (!line.compare(0, 7, "engine ")) {
-      engine_ok = line == "engine " + std::to_string(hodexe::kEngine);
-      if (!engine_ok) logf("bcx: the settings are for another AI engine (%s, this proxy: %d): refused (sync the tools)", line.c_str() + 7, hodexe::kEngine);
-      continue;
-    }
-    if (!line.compare(0, 8, "gravity ")) {   // gravity <name> <k>: after its clone line (bcx_read_gravity)
-      if (!engine_ok) logf("bcx: line %d refused: no matching engine line before it", lineno);
-      else bcx_read_gravity(line, lineno);
-      continue;
-    }
-    if (!line.compare(0, 4, "opd ")) {   // opd <name> <file>: after its clone line (bcx_read_opd)
-      if (!engine_ok) logf("bcx: line %d refused: no matching engine line before it", lineno);
-      else bcx_read_opd(line, lineno);
-      continue;
-    }
-    if (!line.compare(0, 6, "sound ")) {   // sound <name> <tag> <n>: after its clone line (bcx_read_sound)
-      if (!engine_ok) logf("bcx: line %d refused: no matching engine line before it", lineno);
-      else bcx_read_sound(line, lineno);
-      continue;
-    }
-    if (!line.compare(0, 7, "dlcopd ")) continue;   // (a recoloured DLC variant's sprite names: ds_read's)
-    if (!line.compare(0, 5, "poke ")) {   // poke <name> <offset> <byte>: after its clone line (bcx_read_poke)
-      if (!engine_ok) logf("bcx: line %d refused: no matching engine line before it", lineno);
-      else bcx_read_poke(line, lineno);
-      continue;
-    }
-    if (line.compare(0, 6, "clone ")) {
-      logf("bcx: line %d refused: unknown", lineno);
-      continue;
-    }
-    if (!engine_ok) {
-      logf("bcx: line %d refused: no matching engine line before it", lineno);
-      continue;
-    }
-    // clone <name> <mode> <sprites> <hex|->
-    char name[32] = {}, mode[4] = {}, spr[4] = {};
-    size_t a = 6, b = line.find(' ', a);
-    auto field = [&](char* out, size_t cap) {
-      if (b == std::string::npos || b - a == 0 || b - a >= cap) return false;
-      memcpy(out, line.data() + a, b - a);
-      a = b + 1;
-      b = line.find(' ', a);
-      return true;
-    };
-    if (!field(name, sizeof name) || !field(mode, sizeof mode) || !field(spr, sizeof spr) || b != std::string::npos) {
-      logf("bcx: line %d refused: not 'clone <name> <mode> <sprites> <program>'", lineno);
-      continue;
-    }
-    std::string hex = line.substr(a);
-    // the name's shape (as base_clones_sync and hodlib/customenemies.basegame_name): <class>.<2 digits><digit>
-    size_t nl = strlen(name);
-    const char* dot = strrchr(name, '.');
-    bool shape = nl <= 16 && dot && dot != name && dot - name <= 6 && nl - (dot - name) == 4;
-    for (int i = 1; shape && i <= 3; i++) shape = dot[i] >= '0' && dot[i] <= '9';
-    char cls[8] = {};
-    if (shape) memcpy(cls, name, dot - name);
-    int c = shape ? bcx_class(cls) : -1;
-    if (c < 0) {
-      logf("bcx: line %d refused: %.20s is not a base clone's name", lineno, name);
-      continue;
-    }
-    BcxCfg cf;
-    cf.hash = fnv1(name);
-    memcpy(cf.name, name, nl);
-    cf.cls = c;
-    cf.mode = !strcmp(mode, "0") ? 0 : !strcmp(mode, "1") ? 1 : !strcmp(mode, "2") ? 2 : -1;
-    cf.sprites = !strcmp(spr, "1");
-    if (cf.mode < 0 || (!cf.sprites && strcmp(spr, "0"))) {
-      logf("bcx: line %d refused: %s: bad mode or sprites flag", lineno, name);
-      continue;
-    }
-    if (cf.mode == 2 && !bcx_replace(c)) {
-      logf("bcx: line %d refused: %s: \"only my AI\" is not available for %s", lineno, name, cls);
-      continue;
-    }
-    if (cf.sprites && !bcx_sprite_class(c)) {
-      logf("bcx: line %d refused: %s: own sprites are not available for %s", lineno, name, cls);
-      continue;
-    }
-    if (cf.mode && bcx_data_only(c)) {
-      logf("bcx: line %d refused: %s: a copy of %s is data only (no AI of its own)", lineno, name, cls);
-      continue;
-    }
-    if (cf.mode) {
-      if (hex == "-" || hex.size() % 2 || hex.size() > 2 * 0xFFF4 || hex.size() < 24) {
-        logf("bcx: line %d refused: %s: its program is missing or of a bad size", lineno, name);
-        continue;
-      }
-      size_t len = hex.size() / 2;
-      cf.blob.reset(new uint8_t[len]);
-      bool hexok = true;
-      for (size_t i = 0; i < len && hexok; i++) {
-        int v = 0;
-        for (int k = 0; k < 2; k++) {
-          char ch = hex[2 * i + k];
-          int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
-          if (d < 0) hexok = false;
-          v = v * 16 + d;
-        }
-        cf.blob[i] = (uint8_t)v;
-      }
-      cf.prg.reset(new hodai::Program());
-      if (!hexok || !cf.prg->load(cf.blob.get(), (uint32_t)len)) {
-        logf("bcx: line %d refused: %s: its program is damaged", lineno, name);
-        continue;
-      }
-    } else if (hex != "-") {
-      logf("bcx: line %d refused: %s: a program without a mode", lineno, name);
-      continue;
-    }
-    // (nothing of its own: data only, unless a gravity line follows: kept until the end of the file, then dropped
-    // without one)
-    if (bcx_cfg_of(name) >= 0) {
-      logf("bcx: line %d refused: %s twice", lineno, name);
-      continue;
-    }
-    if (g_bcx.cfg.size() >= kMaxClones) {
-      logf("bcx: line %d refused: more than %zu clones", lineno, kMaxClones);
-      break;
-    }
-    if (cf.mode || cf.sprites)
-      logf("bcx: %s: %s%s", name, cf.mode == 1 ? "AI beside its own" : cf.mode == 2 ? "only its AI" : "no AI",
-           cf.sprites ? ", own sprites" : "");
-    g_bcx.cfg.push_back(std::move(cf));
-  }
-  // the clones with nothing of their own (no AI, sprites, gravity, boss poke, sounds; bcxkeep.h): data only, as before
-  // gravity lines existed
-  for (size_t i = 0; i < g_bcx.cfg.size();) {
-    const BcxCfg& cf = g_bcx.cfg[i];
-    // (a Dracula copy is always kept: its net ids, bcx_factory)
-    if (bcxkeep::kept(cf, !strcmp(bcx_base_name(cf.cls), "x1dr00"))) {
-      if (!cf.mode && !cf.sprites && cf.gravity != 1.0f) logf("bcx: %s: no AI, gravity x%.2f", cf.name, cf.gravity);
-      if (cf.snd_n) logf("bcx: %s: own sounds VX_ENEMY_%s (%d)%s", cf.name, cf.snd_tag, cf.snd_n,
-                         cf.mode ? "" : " (no AI: its bank loads, nothing plays its cues)");
-      if (cf.boss >= 0 || cf.fall_done)
-        logf("bcx: %s:%s%s", cf.name, cf.boss == 0 ? " a mini-boss" : cf.boss == 1 ? " a boss" : "",
-             cf.fall_done ? " (keeps the floor)" : "");
-      if (cf.sprites) logf("bcx: %s: sprite file %s", cf.name, cf.opd[0] ? cf.opd : "p_<stem>.opd (shared with the stock enemy)");
-      i++;
-    } else {
-      g_bcx.cfg.erase(g_bcx.cfg.begin() + (ptrdiff_t)i);
-    }
-  }
-}
-
-// A clone's own gravity (BcxCfg::gravity, its "gravity" line; ENEMY_AI.md 4.9), through the game's own gravity scale
-// +232, which sub_82243EA8 (the collision, after the think) multiplies both gravity terms by: on the clone object only
-// (our think runs only for objects made with the copied vtable), +232 = the class's own value x the user's.
-// - bcx_grav_start, at the start of each think: the class's own value is what +232 holds when it is not the product
-//   written last (the base constructor's 1.0, pros's first update x0.5 (vt+8, 0x82342F7C), ent's first update; before the first
-//   write, whatever it holds); then the product.
-// - bcx_grav_own / bcx_grav_after, around the class's own think (mode 0 and mode 1): its own value back before it runs,
-//   so its code reads and writes its own (cyupa's first state sets 0.7, 0x822FE254); whatever it holds afterwards is
-//   the class's own, and the product goes in again before the collision. So the AI's jump solver (hodai_exe.h
-//   gravity_k reads +232) and the engine's walls-off gravity work with the scale the game applies.
-// - the same around the class's first update (bcx_vt8) once a product was written (the game calls it before the first
-//   think, so normally nothing to do there).
-// - when the entry is forgotten (new settings, a full table: bcx_forget_enemies), the class's own value goes back into
-//   the live clone first, so a fresh entry never takes the product as the class's own (bcx_grav_release).
-// Fail closed: +232 unreadable, or a value or product not believable (hodgame::gravity_k's range: finite, 0 < k <=
-// kGravityKMax), is left alone. Known limit: a class whose code outside its think and first update multiplies +232
-// (none known) would multiply the product. (Not inlined: bcx_think's frame stays within the 4 KB the proxy's
-// guest-thread functions keep to.)
-static bool bcx_grav_ok(float k) { return std::isfinite(k) && k > 0 && k <= float(hodgame::kGravityKMax); }
-// The log line says what applies: the class's own value is only known once its own code has had a say (its first think
-// can set it: cyupa's 0.7), so the first write of a clone (from bcx_grav_start, before that think; settled = false) is
-// not logged; the one after its own think is, or the next think's when its own think did not run. A class whose own value
-// changes later gets a line again (up to 3 lines a class).
-static __declspec(noinline) bool bcx_grav_put(int c, uint8_t* base, uint32_t obj, BcxEnemy& e, bool settled) {
-  const float g = e.g_mul;
-  settled = settled || e.g_set != 0;
-  float want = e.g_own * g;
-  if (!bcx_grav_ok(want)) {
-    if (!g_bcx.logged_nograv[c]) {
-      g_bcx.logged_nograv[c] = true;
-      logf("bcx: %s's gravity scale %g x %.2f is out of range: left as its own", bcx_base_name(c), e.g_own, g);
-    }
-    e.g_set = 0;
-    return false;
-  }
-  hodexe::stf(base, obj + hodexe::kGravityK, want);
-  e.g_set = want;
-  if (settled && g_bcx.logged_grav[c] < 3 &&
-      (!g_bcx.logged_grav[c] || memcmp(&g_bcx.logged_grav_own[c], &e.g_own, 4))) {
-    g_bcx.logged_grav[c]++;
-    g_bcx.logged_grav_own[c] = e.g_own;
-    logf("bcx: a %s clone's gravity scale: %g (x%.2f of its own %g; logged again only if its own value changes)",
-         bcx_base_name(c), want, g, e.g_own);
-  }
-  return true;
-}
-static __declspec(noinline) void bcx_grav_start(int c, uint8_t* base, uint32_t obj, BcxEnemy& e) {
-  if (!gok(base, obj + hodexe::kGravityK, 4)) return;
-  float cur = hodexe::ldf(base, obj + hodexe::kGravityK);
-  if (!bcx_grav_ok(cur)) {
-    e.g_set = 0;
-    return;
-  }
-  if (e.g_set == 0 || memcmp(&cur, &e.g_set, 4)) e.g_own = cur;   // (someone else wrote it: the class's own now)
-  bcx_grav_put(c, base, obj, e, false);
-}
-static __declspec(noinline) void bcx_grav_own(uint8_t* base, uint32_t obj, BcxEnemy& e) {
-  if (e.g_set != 0 && gok(base, obj + hodexe::kGravityK, 4)) hodexe::stf(base, obj + hodexe::kGravityK, e.g_own);
-}
-static __declspec(noinline) void bcx_grav_after(int c, uint8_t* base, uint32_t obj, BcxEnemy& e) {
-  if (e.g_set == 0 || !gok(base, obj + hodexe::kGravityK, 4)) return;
-  float cur = hodexe::ldf(base, obj + hodexe::kGravityK);
-  if (!bcx_grav_ok(cur)) {
-    e.g_set = 0;
-    return;
-  }
-  e.g_own = cur;   // (its own value went in before its think: what it holds now is the class's)
-  bcx_grav_put(c, base, obj, e, true);
-}
-
-// A copy's own sounds (its "sound" line; hodai_sound.h): its bank "<drive>:\\data\\sound\\VX_ENEMY_<tag>" asked for
-// once a stage from its package's drive (as bcx_own_sprite finds it: its record name's package entry, else the package
-// in its name), by the first of its copies to think with room for the call; own_sound N plays cue VX_<tag>_S<NN> at
-// its position once both its banks are in the game's lists (sub_82239218, force 0). Fail closed throughout.
-static auto bcx_snd_game(uint8_t* base) {
-  auto ok = [base](uint32_t a, uint32_t n) { return gok(base, a, n, 1); };
-  return hodsnd::Game<decltype(ok)>{base, ok};
-}
-static bool bcx_drive(void* ctx, uint8_t* base, const BcxCfg& cf, char* drive, size_t n) {
-  uint32_t mgr = ld32(base, kMgrGlobal);
-  if (!gok(base, kMgrGlobal, 4) || !gok(base, mgr, 0x80)) return false;
-  int64_t node = tree_find(base, ld32(base, mgr + 0x60), cf.hash);
-  const char* dot = strrchr(cf.name, '.');
-  if (!dot || !dot[1] || !dot[2]) return false;
-  uint32_t pkg = node > 0 ? ld32(base, (uint32_t)node + 0x10) : (uint32_t)((dot[1] - '0') * 10 + (dot[2] - '0'));
-  uint32_t table = gok(base, kPkgTable, 4) ? ld32(base, kPkgTable) : 0;
-  uint64_t r = 0, a2[2] = {table, pkg};
-  return table && g_bcx.pkg_entry && bcx_call(ctx, base, g_bcx.pkg_entry, a2, 2, nullptr, &r) &&
-         bcx_cstr(base, (uint32_t)r, drive, n, "");
-}
-static void bcx_snd_think(void* ctx, uint8_t* base, BcxCfg& cf) {
-  auto g = bcx_snd_game(base);
-  uint32_t m = 0;
-  float el = 0;
-  if (g.stage_running(&m, &el) && (m != cf.snd_bank.mgr || el < cf.snd_bank.elapsed)) cf.snd_path[0] = 0;
-  if (!cf.snd_path[0]) {
-    char drive[16];
-    if (!bcx_drive(ctx, base, cf, drive, sizeof drive) ||
-        !hodsnd::bank_path(cf.snd_path, sizeof cf.snd_path, drive, cf.snd_tag)) {
-      cf.snd_path[0] = 0;
-      return;
-    }
-  }
-  bool was_ready = cf.snd_bank.ready;
-  bool ask = hodsnd::want_load(cf.snd_bank, g, cf.snd_path);
-  if (cf.snd_bank.ready && !was_ready) logf("bcx: %s: its own sounds' bank is ready", cf.name);
-  if (!ask) return;
-  uint32_t sp;
-  if (!bcx_frame(ctx, base, &sp)) {
-    cf.snd_bank.tried = false;   // (no room this think: the next one asks)
-    return;
-  }
-  uint32_t d = sp + kFrameData;
-  memcpy(base + d, cf.snd_path, strlen(cf.snd_path) + 1);
-  uint64_t a[1] = {d}, r = 0;
-  if (!bcx_call(ctx, base, g_bcx.snd_load, a, 1, nullptr, &r)) {
-    cf.snd_bank.tried = false;
-    return;
-  }
-  logf("bcx: %s: its own sounds' bank asked for (%s)", cf.name, cf.snd_path);
-}
-static bool bcx_own_sound(void* ctx, uint8_t* base, uint32_t obj, int n, double x, double y) {
-  auto it = g_bcx.enemies.find(obj);
-  if (!g_bcx.snd_ok || it == g_bcx.enemies.end() || it->second.cfg < 0 || it->second.cfg >= (int)g_bcx.cfg.size())
-    return false;
-  const BcxCfg& cf = g_bcx.cfg[it->second.cfg];
-  char cue[48];
-  if (!cf.snd_n || n < 0 || n >= cf.snd_n || !cf.snd_bank.ready || !std::isfinite(x) || !std::isfinite(y) ||
-      std::fabs(x) > 1e6 || std::fabs(y) > 1e6 || !hodsnd::cue_name(cue, sizeof cue, cf.snd_tag, n))
-    return false;
-  uint32_t sp;
-  if (!bcx_frame(ctx, base, &sp)) return false;
-  uint32_t d = sp + kFrameData;
-  memcpy(base + d, cue, strlen(cue) + 1);
-  uint64_t a[4] = {d, uint64_t(int64_t(x)), uint64_t(int64_t(y)), 0}, r = 0;
-  bool ok = bcx_call(ctx, base, g_bcx.snd_play, a, 4, nullptr, &r);
-  static int logged = 0;   // (the first few plays, with the game's answer: a handle, or -1 refused / no free slot)
-  if (logged < 8) {
-    logged++;
-    logf("bcx: %s: own sound %d (%s) played: %08X", cf.name, n, cue, ok ? (unsigned)r : 0xFFFFFFFFu);
-  }
-  return ok;
-}
-
-// An Axe Knight copy with its own sprites: the axes it throws draw from its own .opd too. The class's think makes
-// each axe as its own object (sub_822F6DE0) whose shot base names +0x12C after the class's constant name (the stock
-// folder) and whose first update loads +0x12C; so after each call of the class's own think, the axes this copy owns
-// (the handle table 0x8291D9F0 +0xAC: vtable 0x821EA310, +0xA4 its handle, +0x192 set) whose first update has not run
-// (+0x14 = 0, the object manager's test 0x825BF74C) and whose +0x12C still names the stock file get the copy's own
-// path, obj+0x34 as bcx_own_sprite set it, with the exe's string assign. The cache key is the bare file name, so the
-// knight and its axes share the copy's parsed .opd. Fail closed: any read that does not check leaves the axe stock.
-static void bcx_axe_paths(void* ctx, uint8_t* base, int c, uint32_t obj, const BcxEnemy* e, const BcxCfg* cf) {
-  if (!e || !e->own_spr || !cf || !g_bcx.axe_spr_ok || strcmp(bcx_base_name(c), "axe_am")) return;
-  auto text = [&](uint32_t str, char* out, size_t n) {   // a std::string's text (0x1C bytes: +4 buf, +0x14 len, +0x18 cap)
-    if (!bcx_ok(base, str, 0x1C, 4)) return false;
-    uint32_t len = ld32(base, str + 0x14), p = ld32(base, str + 0x18) >= 0x10 ? ld32(base, str + 4) : str + 4;
-    if (len >= n || !bcx_ok(base, p, len + 1, 1)) return false;
-    memcpy(out, base + p, len);
-    out[len] = 0;
-    return strnlen(out, n) == len;
-  };
-  char own[160], cur[160];
-  if (!text(obj + 0x34, own, sizeof own) || !strstr(own, ":data/opd/enemy/")) return;
-  uint32_t mgr = ld32(base, 0x8291D9F0);
-  if (!bcx_ok(base, mgr, 0xB4, 4)) return;
-  uint32_t table = ld32(base, mgr + 0xAC), end = ld32(base, mgr + 0xB0), handle = ld32(base, obj + hodexe::kHandle);
-  if (!table || !handle || end <= table || end - table > 65536u * 16 || (end - table) % 16 || !bcx_ok(base, table, end - table, 4))
-    return;
-  const bool was_on = t_okc.on;
-  t_okc.on = true;   // (one region for the heap's objects: the scan's checks cost no query each)
-  for (uint32_t at = table; at < end; at += 16) {
-    uint32_t axe = ld32(base, at + 4);
-    if (!axe || (axe & 3) || axe < 0x10000 || !bcx_ok(base, axe, 0x1B4, 4)) continue;
-    if (ld32(base, axe) != 0x821EA310u || ld32(base, axe + 0xA4) != handle || base[axe + 0x14] || !base[axe + 0x192]) continue;
-    if (ld32(base, at) != ld32(base, axe + hodexe::kHandle)) continue;   // (a live entry: the object's own handle)
-    if (!text(axe + 0x12C, cur, sizeof cur) || !strcmp(cur, own)) continue;   // (already ours)
-    if (strcmp(cur, "data/opd/enemy/axe_am/p_axe_am.opd")) {
-      static volatile LONG odd;   // (its own axe, but not the path the tools know: left as it is; the game test reads this)
-      if (InterlockedIncrement(&odd) <= 4) logf("bcx: an axe of %s names another path: left as it is", cf->name);
-      continue;
-    }
-    uint64_t as[4] = {axe + 0x12C, obj + 0x34, 0, 0xFFFFFFFFull}, r = 0;
-    bool done = bcx_call(ctx, base, g_bcx.str_assign, as, 4, nullptr, &r);
-    bcx_ok_drop();   // (the assign may have freed the old buffer)
-    if (done && !g_bcx.logged_axe[c]) {
-      g_bcx.logged_axe[c] = true;
-      logf("bcx: axe of %s draws from %s (further axes are not logged)", cf->name, own);
-    }
-  }
-  t_okc.on = was_on;
-  if (!was_on) bcx_ok_drop();
-}
-
-// (enemy patrol paths, hub builds: enemypaths.h sets it while it has recorded objects; an "extend" AI's first move
-// hands its enemy back to that AI for good)
-static void (*g_ep_ai_moved)(uint32_t obj) = nullptr;
-static float bcx_ldf(uint8_t* base, uint32_t a) {
-  uint32_t v = ld32(base, a);
-  float f;
-  memcpy(&f, &v, 4);
-  return f;
-}
-// The AI view's record of a base clone the AI engine thought for (hodexe::Services::view, filled this think): what its
-// senses read, as labelled shapes (src 1): "TARGET" (+96 / +100), the sight ray to it ("SIGHT" clear, "NO SIGHT"
-// blocked) when the AI asked, each side's wall and ledge probe it asked ("WALL" / "NO WALL", "LEDGE" / "NO LEDGE" at
-// the point asked) and patrol's side ("PATROL", a 24 px line). Nothing the AI did not ask this think
-static void bcx_ai_view(uint8_t* base, uint32_t obj, int c, const hodexe::Senses& s) {
-#ifdef HOD_FEATURE_BEHAVIOUR
-  if (!s.filled) return;
-  bhav::Rec v = {};
-  v.obj = obj;
-  v.src = 1;
-  v.handle = gok(base, obj + hodexe::kHandle, 4) ? ld32(base, obj + hodexe::kHandle) : 0;
-  strncpy(v.who, bcx_base_name(c), sizeof v.who - 1);
-  v.x = (float)s.x, v.y = (float)s.y;
-  if (s.target) {
-    bhav::add(v, "TARGET", 2, (float)s.tx, (float)s.ty);
-    if (s.sight >= 0) bhav::add(v, s.sight ? "SIGHT" : "NO SIGHT", 3, v.x, v.y, (float)s.tx, (float)s.ty);
-  }
-  for (int i = 0; i < 2; i++) {
-    if (s.wall[i] >= 0) bhav::add(v, s.wall[i] ? "WALL" : "NO WALL", 2, (float)s.wp[i][0], (float)s.wp[i][1]);
-    if (s.ledge[i] >= 0) bhav::add(v, s.ledge[i] ? "LEDGE" : "NO LEDGE", 2, (float)s.lp[i][0], (float)s.lp[i][1]);
-  }
-  if (s.pdir) bhav::add(v, "PATROL", 3, v.x, v.y, v.x + 24.0f * (s.pdir > 0 ? 1 : -1), v.y);
-  bhav::record(bh::g_frame_no.load(std::memory_order_relaxed), v);
-#else
-  (void)base, (void)obj, (void)c, (void)s;
-#endif
-}
-// "only my AI": kStartWrite's state for class c, written while the field still holds `from` (before each mode-2 think,
-// so before the next vt+0x6C). False: c has a kStartWrite entry whose words are off or not checked (its mode-2 copy then
-// runs its own AI); true otherwise (written, not needed, or the field not readable: nothing written)
-static bool bcx_start_write(int c, uint8_t* base, uint32_t obj) {
-  const uint8_t k = g_bcx.start_wr[c];
-  if (!k) {
-    for (const StartWrite& sw : kStartWrite)
-      if (!strcmp(sw.name, bcx_base_name(c))) {
-        if (!g_bcx.start_wr_logged[c]) {
-          g_bcx.start_wr_logged[c] = true;
-          logf("bcx: %s: \"only my AI\" refused (its start state's words were not checked as known): its own AI runs",
-               bcx_base_name(c));
-        }
-        return false;
-      }
-    return true;
-  }
-  const StartWrite& sw = kStartWrite[k - 1];
-  if (!gok(base, obj + sw.off, 4)) return true;
-  const uint32_t s = ld32(base, obj + sw.off);
-  if (sw.wait) {   // (`wait` until its target +96/+100 is filled: see kStartWrite)
-    if (s != sw.from && s != sw.wait && s != sw.to) return true;
-    const bool tgt = gok(base, obj + 96, 8) && (bcx_ldf(base, obj + 96) != 0 || bcx_ldf(base, obj + 100) != 0);
-    const uint32_t want = tgt ? sw.to : sw.wait;
-    if (s == want) return true;
-    st32(base, obj + sw.off, want);
-    if (want == sw.to && !g_bcx.start_tgt_logged[c]) {   // (its first target, once: the log below has its first write)
-      g_bcx.start_tgt_logged[c] = true;
-      logf("bcx: %s object %08X: only my AI: a target (%.0f, %.0f): its state +0x%X %u -> %u (kStartWrite)", sw.name,
-           (unsigned)obj, bcx_ldf(base, obj + 96), bcx_ldf(base, obj + 100), (unsigned)sw.off, (unsigned)s,
-           (unsigned)sw.to);
-    }
-  } else {
-    if (s != sw.from) return true;
-    st32(base, obj + sw.off, sw.to);
-  }
-  if (!g_bcx.start_wr_logged[c]) {
-    g_bcx.start_wr_logged[c] = true;
-    logf("bcx: %s object %08X: only my AI: its state +0x%X %u -> %u (kStartWrite)", sw.name, (unsigned)obj,
-         (unsigned)sw.off, (unsigned)s, (unsigned)ld32(base, obj + sw.off));
-  }
-  return true;
-}
-
-// "only my AI" for a TF_DM class (the demons): false when its kDmSync words were off or not checked (its mode-2 copy
-// then runs its own AI, logged once: without dm_sync its part would never be placed, stepped or posed)
-static bool bcx_dm_ok(int c) {
-  const TurnClass* t = bcx_turn(c);
-  if (!t || !(t->flags & TF_DM) || g_bcx.dm_sync_ok[c]) return true;
-  if (!g_bcx.dm_sync_logged[c]) {
-    g_bcx.dm_sync_logged[c] = true;
-    logf("bcx: %s: \"only my AI\" refused (its part's think words were not checked as known): its own AI runs",
-         bcx_base_name(c));
-  }
-  return false;
-}
-
-static void bcx_think_in(int c, void* ctx, uint8_t* base, uint32_t obj) {
-  // (a Dracula copy's later forms are adopted from its controller's update, dra_ctl_vt14: the controller never thinks.
-  // The two hooks below never run for a Dracula copy either, and it needs neither: x1dr00 is data only, so its only boss
-  // poke is EC 00 (a mini-boss, never +467; the stock update ends the stage on DRA3's death), and the tools give no boss
-  // copy own sounds (customenemies.py: "not bosses"). B-proxy-dra-ctl-think-hooks, 2026-12-08)
-  BcxEnemy* e = bcx_enemy(c, obj, base);
-  const BcxCfg* cf = e && e->cfg >= 0 ? &g_bcx.cfg[e->cfg] : nullptr;
-  if (cf && cf->snd_n && g_bcx.snd_ok) bcx_snd_think(ctx, base, g_bcx.cfg[e->cfg]);   // (its own sounds' bank)
-  // made a boss (bcx_read_poke): its defeat, as the exe bosses' own code does: +467 once it is dying (+466)
-  if (cf && cf->boss == 1 && gok(base, obj + 466, 2, 1) && base[obj + 466] && !base[obj + 467]) {
-    base[obj + 467] = 1;
-    logf("bcx: %s object %08X defeated (+467 set)", cf->name, (unsigned)obj);
-  }
-  // Gergoth that keeps the floor: "fall done" kept set (our factory sets it after his constructor 0x8228E608, its only
-  // writer of 0; a second guard, should another path clear it)
-  if (cf && cf->fall_done && gok(base, obj + 0xF3C1, 1, 1) && !base[obj + 0xF3C1]) base[obj + 0xF3C1] = 1;
-  if (cf) e->g_mul = cf->gravity != 1.0f && bcx_info(c).collides ? cf->gravity : 0.0f;
-  if (cf && e->g_mul != 0) bcx_grav_start(c, base, obj, *e);
-  if (!cf || !cf->mode) {
-    if (!cf || e->g_mul == 0) {
-      g_bcx.o_think[c](ctx, base);
-      return bcx_axe_paths(ctx, base, c, obj, e, cf);   // (no settings: e->own_spr is false, nothing done)
-    }
-    bcx_grav_own(base, obj, *e);
-    g_bcx.o_think[c](ctx, base);
-    bcx_ok_drop();   // (its own code may have freed memory: the check below reads again)
-    bcx_grav_after(c, base, obj, *e);
-    bcx_axe_paths(ctx, base, c, obj, e, cf);
-    return;
-  }
-  if (cf->mode == 2 && (!bcx_dm_ok(c) || !bcx_start_write(c, base, obj))) {   // (its words not as known: its own AI)
-    if (e->g_mul != 0) bcx_grav_own(base, obj, *e);
-    g_bcx.o_think[c](ctx, base);
-    bcx_ok_drop();
-    if (e->g_mul != 0) bcx_grav_after(c, base, obj, *e);
-    return bcx_axe_paths(ctx, base, c, obj, e, cf);
-  }
-  if (!g_bcx.logged_think[c]) {
-    g_bcx.logged_think[c] = true;
-    logf("bcx: %s's AI runs (%s, mode %d)", cf->name, bcx_base_name(c), cf->mode);
-  }
-  double dt;
-  memcpy(&dt, (uint8_t*)ctx + HOD_CTX_F1, 8);
-  uint8_t save[kCtxSaved];
-  memcpy(save, ctx, kCtxSaved);
-  auto own = [&]() {
-    if (e->g_mul != 0) bcx_grav_own(base, obj, *e);
-    g_bcx.o_think[c](ctx, base);
-    bcx_ok_drop();   // (its own code may have freed memory)
-    if (e->g_mul != 0) bcx_grav_after(c, base, obj, *e);
-    uint8_t fpcache[4];
-    memcpy(fpcache, (uint8_t*)ctx + HOD_CTX_FPSCR, 4);
-    memcpy(ctx, save, kCtxSaved);
-    memcpy((uint8_t*)ctx + HOD_CTX_FPSCR, fpcache, 4);
-    bcx_axe_paths(ctx, base, c, obj, e, cf);   // (the axes this call threw: before their first update)
-  };
-  hodexe::Services sv = bcx_services();
-  bcx_turn_services(sv, c);
-  bcx_ok_drop();
-  hodexe::Senses view;   // (the AI view: only while a script asks, bhav::armed)
-#ifdef HOD_FEATURE_BEHAVIOUR
-  if (bhav::armed(GetTickCount64())) sv.view = &view;
-#endif
-  t_okc.on = true;   // (the region cache for this think's checks)
-  hodexe::think(ctx, base, obj, dt, cf->mode, *cf->prg, e->ai, sv, bcx_info(c), own);
-  t_okc.on = false;
-  if (sv.view) bcx_ai_view(base, obj, c, view);
-  if (g_ep_ai_moved && e->ai.move >= 0) g_ep_ai_moved(obj);
-  bcx_ok_drop();
-  uint8_t fpcache[4];
-  memcpy(fpcache, (uint8_t*)ctx + HOD_CTX_FPSCR, 4);
-  memcpy(ctx, save, kCtxSaved);
-  memcpy((uint8_t*)ctx + HOD_CTX_FPSCR, fpcache, 4);
-}
-
-// The clone's own main sprite, as sub_82242170 makes the class's (same exe functions, our path):
-// "<drive>:data/opd/enemy/<name with _ for .>/p_<stem>.opd" (or that folder's file its "opd" line names: bcx_read_opd;
-// the class's extra parts, sub_82242600 / sub_82242C88, load the same obj+0x34 path), the drive of the clone's package (its record name's +92
-// entry, else the package in its name), the stem the class's constant name at obj+0x30 (the opd's own file names).
-// All or nothing: when the sprite can't be made, loaded (no readable inner object at +4 afterwards) or listed,
-// obj+0x34 gets its text from before back and nothing is listed, so the class draws its stock look, never half of
-// our folder (its extra parts load from obj+0x34).
-static bool bcx_own_sprite(void* ctx, uint8_t* base, uint32_t obj, const BcxCfg& cf) {
-  uint32_t sp;
-  if (!g_bcx.spr_load || !bcx_frame(ctx, base, &sp)) return false;
-  char stem[16], drive[16];
-  if (!bcx_cstr(base, ld32(base, obj + 0x30), stem, sizeof stem, "_")) return false;
-  uint32_t mgr = ld32(base, kMgrGlobal);
-  if (!gok(base, mgr, 0x80)) return false;
-  int64_t node = tree_find(base, ld32(base, mgr + 0x60), cf.hash);
-  const char* dot = strrchr(cf.name, '.');
-  uint32_t pkg = node > 0 ? ld32(base, (uint32_t)node + 0x10) : (uint32_t)((dot[1] - '0') * 10 + (dot[2] - '0'));
-  uint32_t table = ld32(base, kPkgTable);
-  uint64_t r = 0;
-  uint64_t a2[2] = {table, pkg};
-  if (!table || !bcx_call(ctx, base, g_bcx.pkg_entry, a2, 2, nullptr, &r) || !bcx_cstr(base, (uint32_t)r, drive, sizeof drive, ""))
-    return false;
-  char folder[17] = {};
-  memcpy(folder, cf.name, strlen(cf.name));
-  folder[dot - cf.name] = '_';
-  char path[160];
-  // (its "opd" line: the file under the copy's own name, so the game's bare-name key is its own; else as before)
-  int n = cf.opd[0] ? snprintf(path, sizeof path, "%s:data/opd/enemy/%s/%s", drive, folder, cf.opd)
-                    : snprintf(path, sizeof path, "%s:data/opd/enemy/%s/p_%s.opd", drive, folder, stem);
-  if (n <= 0 || n >= (int)sizeof path) return false;
-  // obj+0x34 as it was (a std::string: its text, put back when this fails midway); not readable: no own sprite
-  uint32_t s34 = obj + 0x34;
-  if (!gok(base, s34, 0x1C)) return false;
-  uint32_t old_len = ld32(base, s34 + 0x14), old_ptr = ld32(base, s34 + 0x18) >= 0x10 ? ld32(base, s34 + 4) : s34 + 4;
-  if (old_len >= 0x100 || (old_len && !gok(base, old_ptr, old_len, 1))) return false;
-  // our data in the frame: the temporary std::string at +0x100 (0x1C bytes), the sprite pointer at +0x120, the path at
-  // +0x140 (up to 160 bytes), a second temporary std::string at +0x1E0, obj+0x34's old text at +0x200 (up to 0x100)
-  uint32_t tmp = sp + kFrameData, slot = sp + kFrameData + 0x20, cpath = sp + kFrameData + 0x40,
-           tmp2 = sp + kFrameData + 0xE0, cold = sp + kFrameData + 0x100;
-  memcpy(base + cpath, path, n + 1);
-  memmove(base + cold, base + old_ptr, old_len);
-  base[cold + old_len] = 0;
-  uint64_t a[4] = {tmp, cpath};
-  if (!bcx_call(ctx, base, g_bcx.str_make, a, 2, nullptr, &r)) return false;
-  uint64_t af[3] = {tmp, 1, 0};
-  uint64_t as[4] = {s34, tmp, 0, 0xFFFFFFFFull};
-  bcx_call(ctx, base, g_bcx.str_assign, as, 4, nullptr, &r);
-  auto undo = [&]() {   // obj+0x34 back to its old text; the temporary freed
-    uint64_t m2[2] = {tmp2, cold}, r2 = 0;
-    if (bcx_call(ctx, base, g_bcx.str_make, m2, 2, nullptr, &r2)) {
-      uint64_t as2[4] = {s34, tmp2, 0, 0xFFFFFFFFull}, af2[3] = {tmp2, 1, 0};
-      bcx_call(ctx, base, g_bcx.str_assign, as2, 4, nullptr, &r2);
-      bcx_call(ctx, base, g_bcx.str_free, af2, 3, nullptr, &r2);
-    }
-    bcx_call(ctx, base, g_bcx.str_free, af, 3, nullptr, &r);
-    return false;
-  };
-  uint64_t aa[3] = {gok(base, kHeapHolder, 0x30) ? ld32(base, kHeapHolder + 0x2C) : 0, 0x54, 0};
-  uint64_t spr = 0;
-  bool made = aa[0] && bcx_call(ctx, base, g_bcx.alloc, aa, 3, nullptr, &spr) && spr && gok(base, (uint32_t)spr, 0x54);
-  if (made) {
-    uint64_t am[1] = {spr};
-    made = bcx_call(ctx, base, g_bcx.spr_make, am, 1, nullptr, &spr) && spr && gok(base, (uint32_t)spr, 0x54) &&
-           ld32(base, (uint32_t)spr) == kSpriteVtable;
-  }
-  if (!made) return undo();
-  // its load (vt+0x34 = sub_8225BF80, resolved at the first stage) with the path as obj+0x34 holds it now
-  uint32_t ptr = ld32(base, s34 + 0x18) >= 0x10 ? ld32(base, s34 + 4) : s34 + 4;
-  uint64_t al[3] = {spr, ptr, 0};
-  if (!bcx_call(ctx, base, g_bcx.spr_load, al, 3, nullptr, &r)) return undo();
-  uint32_t inner = ld32(base, (uint32_t)spr + 4);   // (what a loaded sprite has: the opd's data)
-  if (!inner || !gok(base, inner, hodexe::kInnerMin, 4)) return undo();
-  // into the sprite list at +0x104 (push_back, or the exe's insert when full)
-  uint32_t v = obj + 0x104, beg = ld32(base, v + 4), end = ld32(base, v + 8), cap = ld32(base, v + 0xC);
-  if (beg && end >= beg && cap > end && gok(base, end, 4)) {
-    st32(base, end, (uint32_t)spr);
-    st32(base, v + 8, end + 4);
-  } else {
-    st32(base, slot, (uint32_t)spr);
-    uint64_t ai[3] = {v, end, slot};
-    if (!bcx_call(ctx, base, g_bcx.vec_insert, ai, 3, nullptr, &r)) return undo();
-  }
-  base[obj + 0x119] = 1;
-  bcx_call(ctx, base, g_bcx.str_free, af, 3, nullptr, &r);
-  if (!g_bcx.logged_draw[cf.cls]) {   // (once per class: every spawned clone would fill the log)
-    g_bcx.logged_draw[cf.cls] = true;
-    logf("bcx: %s draws from %s (further %s clones are not logged)", cf.name, path, bcx_base_name(cf.cls));
-  }
-  return true;
-}
-
-static void bcx_vt8_body(int c, void* ctx, uint8_t* base, uint32_t obj, BcxEnemy* e) {
-  const BcxCfg* cf = e && e->cfg >= 0 ? &g_bcx.cfg[e->cfg] : nullptr;
-  if (!cf || !cf->sprites || !g_bcx.sprites_ok || !bcx_sprite_class(c)) return g_bcx.o_vt8[c](ctx, base);
-  uint8_t save[kCtxSaved];
-  memcpy(save, ctx, kCtxSaved);
-  uint32_t name = ld32(base, obj + 0x30);
-  uint8_t b17 = base[obj + 0x17];
-  if (e) e->own_spr = false;
-  if (!bcx_own_sprite(ctx, base, obj, *cf)) {
-    if (!g_bcx.logged_vt8[c]) {
-      g_bcx.logged_vt8[c] = true;
-      logf("bcx: %s: its own sprites could not be made: drawn as %s", cf->name, bcx_base_name(c));
-    }
-    return g_bcx.o_vt8[c](ctx, base);
-  }
-  if (e) e->own_spr = true;
-  // the class's own first update with "no name": sub_82240B88 skips its main load (and marks +0x17, put back), the
-  // extra parts load from obj+0x34, our path
-  st32(base, obj + 0x30, 0);
-  g_bcx.o_vt8[c](ctx, base);
-  st32(base, obj + 0x30, name);
-  base[obj + 0x17] = b17;
-  uint8_t fpcache[4];
-  memcpy(fpcache, (uint8_t*)ctx + HOD_CTX_FPSCR, 4);
-  memcpy(ctx, save, kCtxSaved);
-  memcpy((uint8_t*)ctx + HOD_CTX_FPSCR, fpcache, 4);
-}
-// The class's first update (vt+8; Persephone's multiplies +232 by 0.5, 0x82342F7C). The game calls it once, before the
-// object's first think (G1 review, read in the binary: the object manager's step handler sub_825BF680 calls vt+8 on
-// each object whose +0x14 is still 0 (0x825BF74C..0x825BF76C), on scheduler channel +0x20 (registered at
-// 0x825BE184..0x825BE1A4); the think, vt+0x1C -> sub_822417E0 -> vt+0x70 at 0x82241978, runs from the object's handler
-// sub_825BD7D0 on channel +0x24 (registered at 0x825BF308..0x825BF328); and the scheduler's setup sub_825C2280 orders
-// channel +0x20 before +0x24, 0x825C2598..0x825C25B4). So our think finds her 0.5 already there. Should a first update
-// ever run after a think wrote the product (g_set set), the class's own value goes back around it as around its think
-// (bcx_grav_own / bcx_grav_after), so she still gets 0.5 x k, never 0.5 x k x k.
-static void bcx_vt8(int c, void* ctx, uint8_t* base) {
-  uint32_t obj = (uint32_t)reg(ctx, 3);
-  BcxEnemy* e = bcx_enemy(c, obj, base);
-  const bool grav = e && e->g_mul != 0 && e->g_set != 0;
-  if (grav) bcx_grav_own(base, obj, *e);
-  bcx_vt8_body(c, ctx, base, obj, e);
-  if (grav) {
-    bcx_ok_drop();   // (its own code may have freed memory: the check below reads again)
-    bcx_grav_after(c, base, obj, *e);
-  }
-}
-
-// Turning with the game's own code (hodai_exe.h ExeHost::turn_to), checked at the first stage, each part fail closed:
-// - the flip read-back: the sprite vtable's vt+0x74 holds sub_8223F9C8 (lwz r3,0x30(r3); blr)
-// - the face helper sub_82242A88: lwz r11,0x10C(r3) / lwz r10,0x108(r3) (its +260 list), the vt+0x70 load
-//   0x82242BBC and std r11,0x78(r31) 0x82242C70 (+120/+124), and the constants it compares with (+-1e-5); without it
-//   every turn writes +120 alone (the last resort, nothing drawn differently)
-// - each class's sites (kTurn); a class whose sites differ is turned with the face helper
-// - frank's sub_82316D90 and the dm classes' sub_8234EEB8: their +260 / +244 loads, the field stores, the constants
-//   (0.0 compared, 1.0 / -1.0 stored at 0x82102FDC / 0x821030C8); else their flips alone
-// - the sprite place calls (place_ok): sub_822400E0's validity call (0x82240108), sub_82271ED0's call of
-//   sub_82240070 (0x82271F8C) and the sprite vtable's vt+0x38 sub_8223F8C8 (its two stores); the axe knight's and
-//   maze's preambles need them (else nothing of those preambles is done)
-// - the axe knight's preamble (0x822F3324 vt+0x74, 0x822F333C its side +0xF3F0, 0x822F34A0 +0xF3E8, 0x822F34AC
-//   +0xF3B8, 0x822F3580 bl sub_82271ED0, 0x822F35A8 vt+0x70; the constants 1.0 / -1.0 / 10.0 it reads)
-// - pros's turn (pros_ok, part of its turn_ok; its own words are its kTurn sites): the angles 10.0 / -10.0 it reads
-//   (lfs f31,0xA3C(r26) / lfs f31,0x123C(r7)) with li r28,0 / li r28,2, the vectors -1 / 1 / 0 (0x821F8A50 /
-//   0x821F8AB0 / 0x821F8AD0) it builds +0x127E8 from; sub_82281500 (stfs f2 / f1 into its point, mr r5,r6, li r6,0,
-//   bl sub_82240070) and sub_82240070's index check (bl sub_82240C18) and vt+0x38 call; sub_82232BA0's manager load
-//   and result; the object its activation builds (bl sub_82250A78 0x823432E8, li r11,0x10 / stw r11,0x70(r30),
-//   addi r10,r10,0x281C) and sub_82250A78's vtable stores (0x821E1A18 at +0, 0x821E1A54 at +0x3C)
-// - the sprite's visibility store sub_8225BF70 (stb r4,0xC(r3); blr: show_ok)
-// - a class whose turn writes a side field as +-1.0: the constants 1.0 / -1.0 / 0.0; maze: 3.0 (0x821BE748)
-template <typename CodeIs>
-static void bcx_check_turns(CodeIs code_is) {
-  auto f32 = [&](uint32_t a, uint32_t bits) { return code_is(a, bits); };
-  g_bcx.get_ok = code_is(kSpriteVtable + 0x74, kFnSprGetFlip) && code_is(kFnSprGetFlip, 0x80630030u) &&
-                 code_is(kFnSprGetFlip + 4, 0x4E800020u);
-  bool consts = f32(0x82102FDC, 0x3F800000u) && f32(0x821030C4, 0) && f32(0x821030C8, 0xBF800000u);
-  g_bcx.face_ok = g_bcx.face_to && code_is(kFnFaceTo + 0x10, 0x8163010Cu) && code_is(kFnFaceTo + 0x18, 0x81430108u) &&
-                  code_is(0x82242BBC, kLwzVt70) && code_is(0x82242C70, 0xF97F0078u) &&
-                  f32(0x8210378C, 0x3727C5ACu) && f32(0x821DFAF4, 0xB727C5ACu);
-  if (!g_bcx.face_ok) logf("bcx: the face helper is not the one the tools know (or its code can't be read): turning writes +120 only");
-  g_bcx.frank_ok = g_bcx.frank_turn && consts && code_is(kFnFrankTurn + 0x1C, 0x3BCB2FDCu) &&
-                   code_is(kFnFrankTurn + 0x20, 0x81630108u) && code_is(kFnFrankTurn + 0x64, 0x817F00F8u) &&
-                   code_is(kFnFrankTurn + 0xD0, 0x616BF3F0u) && code_is(kFnFrankTurn + 0xD4, 0x7C1F5D2Eu);
-  g_bcx.dm_ok = g_bcx.dm_turn && consts && code_is(kFnDmTurn + 0x1C, 0x3BCB2FDCu) && code_is(kFnDmTurn + 0x20, 0x81630108u) &&
-                code_is(kFnDmTurn + 0x48, 0x817F00F8u) && code_is(kFnDmTurn + 0x70, 0x616BF3A8u) &&
-                code_is(kFnDmTurn + 0x78, 0x6148F3C0u) && code_is(kFnDmTurn + 0x84, 0x912B0028u) &&
-                code_is(kFnDmTurn + 0xE4, 0x914B0010u) && code_is(kFnDmTurn + 0xE8, 0x7C1F452Eu);
-  g_bcx.place_ok = g_bcx.spr_pos && g_bcx.spr_place && code_is(kFnSprPos + 0x28, bl_word(kFnSprPos + 0x28, 0x82240C18)) &&
-                   code_is(0x82271F8C, bl_word(0x82271F8C, kFnSprOffSet)) && code_is(kSpriteVtable + 0x38, hodexe::kFnSprOffBox) &&
-                   code_is(0x8223F8C8, 0x81640000u) && code_is(0x8223F8CC, 0x91630010u);
-  g_bcx.axe_ok = g_bcx.place_ok && consts && f32(0x82103B00, 0x41200000u) &&
-                 code_is(0x822F3324, 0x816B0074u) && code_is(0x822F333C, 0x3B5AF3F0u) && code_is(0x822F34A0, 0x3A52F3E8u) &&
-                 code_is(0x822F34AC, 0x617DF3B8u) && code_is(0x822F3580, bl_word(0x822F3580, kFnSprPlace)) &&
-                 code_is(0x822F35A8, kLwzVt70);
-  g_bcx.pros_ok = g_bcx.handle_obj && g_bcx.spr_off && consts && f32(0x82103B00, 0x41200000u) &&
-                  f32(0x821C123C, 0xC1200000u) && f32(0x821F8A50, 0xBF800000u) && f32(0x821F8AB0, 0x3F800000u) &&
-                  f32(0x821F8AD0, 0) && code_is(0x823466C8, 0xC3FA0A3Cu) && code_is(0x82346724, 0xC3E7123Cu) &&
-                  code_is(0x823466D8, 0x3B800000u) && code_is(0x82346714, 0x3B800002u) &&
-                  code_is(kFnSprOff + 0x14, 0xD0410060u) && code_is(kFnSprOff + 0x2C, 0x7CC53378u) &&
-                  code_is(kFnSprOff + 0x34, 0x38C00000u) && code_is(kFnSprOff + 0x38, 0xD0210050u) &&
-                  code_is(kFnSprOff + 0x68, bl_word(kFnSprOff + 0x68, kFnSprOffSet)) &&
-                  code_is(kFnSprOffSet + 0x24, bl_word(kFnSprOffSet + 0x24, 0x82240C18)) && code_is(kFnSprOffSet + 0x5C, 0x816B0038u) &&
-                  code_is(kFnHandleObj + 0x14, 0x816BD8F0u) && code_is(kFnHandleObj + 0xC8, 0x7FE3FB78u) &&
-                  code_is(0x823432E8, bl_word(0x823432E8, kFnProsPart)) && code_is(0x82343300, 0x39600010u) &&
-                  code_is(0x82343308, 0x917E0070u) && code_is(0x8234331C, 0x394A281Cu) &&
-                  code_is(kFnProsPart + 0x28, 0x39291A18u) && code_is(kFnProsPart + 0x2C, 0x39081A54u) &&
-                  code_is(kFnProsPart + 0x38, 0x913F0000u) && code_is(kFnProsPart + 0x3C, 0x911F003Cu);
-  g_bcx.show_ok = g_bcx.spr_show && code_is(kFnSprShow, 0x9883000Cu) && code_is(kFnSprShow + 4, 0x4E800020u);
-  int bad = 0;
-  for (int c = 0; c < kNumBase; c++) {
-    const TurnClass* t = bcx_turn(c);
-    if (!t) continue;
-    bool ok = t->kind == CI::TURN_FACE ? g_bcx.face_ok : true;
-    for (const TurnSite& st : t->site) {
-      if (!st.at) continue;
-      ok = ok && code_is(st.at, st.word ? st.word : bl_word(st.at, t->fn));
-    }
-    for (const CI::Side& sd : t->side)
-      if (sd.kind == CI::SIDE_F32) ok = ok && consts;
-    if (t->extra & CI::EXTRA_PROS) ok = ok && g_bcx.pros_ok;
-    if (t->flags & TF_MAZE) ok = ok && consts && f32(0x821BE748, 0x40400000u);
-    g_bcx.turn_ok[c] = ok;
-    if (!ok) {
-      bad++;
-      logf("bcx: %s's own turn code is not as the tools know it (or can't be read): its clones turn with the face helper", t->name);
-    }
-  }
-  (void)bad;
-  bool pos_ok = true;   // (each class's own wall / ledge check: the sprite position words, then its own)
-  for (const TurnSite& st : kOwnPos) pos_ok = pos_ok && code_is(st.at, st.word);
-  bool box_ok = true;   // (the frame's hitbox count, for the checks that read a box: fm68's, evil's)
-  for (const TurnSite& st : kOwnBox) box_ok = box_ok && code_is(st.at, st.word);
-  g_bcx.box_frame = box_ok ? bcx_host_fn(kFnBoxFrame) : nullptr;
-  g_bcx.box_count = box_ok ? bcx_host_fn(kFnBoxCount) : nullptr;
-  box_ok = box_ok && g_bcx.box_frame && g_bcx.box_count;
-  for (const OwnCheck& oc : kOwnCheck) {
-    int c = bcx_class(oc.name);
-    if (c < 0) continue;
-    bool ok = pos_ok && (oc.kind == hodexe::OWN_AXE || box_ok);
-    for (size_t k = 0; k < oc.n; k++) ok = ok && code_is(oc.site[k].at, oc.site[k].word);
-    g_bcx.own_fn[c] = ok ? bcx_host_fn(oc.fn) : nullptr;
-    g_bcx.own_kind[c] = g_bcx.own_fn[c] ? oc.kind : uint8_t(hodexe::OWN_NONE);
-    if (!g_bcx.own_fn[c])
-      logf("bcx: %s's own wall / ledge check is not as the tools know it: its own turns are seen with the engine's probes", oc.name);
-  }
-  for (const AirClass& ac : kAirG) {   // (the gravity its think adds while airborne: its words, then the constant)
-    int c = bcx_class(ac.name);
-    if (c < 0) continue;
-    bool ok = f32(ac.at, ac.bits);
-    for (const TurnSite& st : ac.site) ok = ok && (!st.at || code_is(st.at, st.word));
-    float g;
-    memcpy(&g, &ac.bits, 4);
-    if (ac.per_frame) g_bcx.air_f[c] = ok && g > 0 && g <= float(hodgame::kAirFMax) ? g : 0.0f;
-    else g_bcx.air_g[c] = ok && g > 0 && g <= float(hodgame::kAirGMax) ? g : 0.0f;
-    g_bcx.air_g2[c] = ok && ac.add2_off ? g_bcx.air_g[c] : 0.0f;   // (the same constant again: f30 at 0x822F3C68)
-    if (!ok) logf("bcx: %s's airborne gravity is not as the tools know it: its jumps beside its own AI are solved without it", ac.name);
-  }
-  if (int c = bcx_class("halfh"); c >= 0) {   // (halfh's skid writes vy: kVyKeepHalfh's words)
-    bool ok = true;
-    for (const TurnSite& st : kVyKeepHalfh) ok = ok && code_is(st.at, st.word);
-    g_bcx.vy_keep_ok[c] = ok;
-    if (!ok) logf("bcx: halfh's skid is not as the tools know it: its AI jumps are not kept through the skid");
-  }
-  for (size_t i = 0; i < sizeof kStartWrite / sizeof kStartWrite[0]; i++) {   // ("only my AI"'s start state: its words)
-    const StartWrite& sw = kStartWrite[i];
-    int c = bcx_class(sw.name);
-    if (c < 0) continue;
-    bool ok = true;
-    for (const TurnSite& st : sw.site) ok = ok && (!st.at || code_is(st.at, st.word));
-    g_bcx.start_wr[c] = ok ? uint8_t(i + 1) : 0;
-    if (!ok) logf("bcx: %s's start state is not as the tools know it: its \"only my AI\" copies run its own AI", sw.name);
-  }
-  bool dm_shared = g_bcx.dm_latch && g_bcx.dm_step;   // (the demons' part: kDmSync, kDmShared)
-  for (const TurnSite& st : kDmShared) dm_shared = dm_shared && code_is(st.at, st.word);
-  g_bcx.dm_look_ok = dm_shared;
-  for (const TurnSite& st : kDmLook) g_bcx.dm_look_ok = g_bcx.dm_look_ok && code_is(st.at, st.word);
-  if (dm_shared && !g_bcx.dm_look_ok) logf("bcx: the demons' part look code is not as the tools know it: opacity / scale / rotate leave their part alone");
-  for (const DmClass& dc : kDmSync) {
-    int c = bcx_class(dc.name);
-    if (c < 0) continue;
-    bool ok = dm_shared;
-    for (const TurnSite& st : dc.site) ok = ok && code_is(st.at, st.word);
-    g_bcx.dm_sync_ok[c] = ok;
-    if (!ok) logf("bcx: %s's part code is not as the tools know it: its \"only my AI\" copies run its own AI", dc.name);
-  }
-  for (const AirTimerClass& at : kAirTimer) {   // (its own timer turn in an air-noise state: its words)
-    int c = bcx_class(at.name);
-    if (c < 0) continue;
-    bool ok = true;
-    for (const TurnSite& st : at.site) ok = ok && (!st.at || code_is(st.at, st.word));
-    g_bcx.air_tmr_ok[c] = ok;
-    if (!ok) logf("bcx: %s's own walk timer is not as the tools know it: a timer turn in the air is turned back on landing", at.name);
-  }
-}
-
-// at boot (the proxy's bcx_boot, before any guest thread): the exe functions bcx's code calls (null where the host
-// has none; each is checked again where it is used)
-static void bcx_resolve_fns() {
-  g_bcx.alloc = bcx_host_fn(kFnAlloc);
-  g_bcx.str_make = bcx_host_fn(kFnStrMake);
-  g_bcx.str_assign = bcx_host_fn(kFnStrAssign);
-  g_bcx.str_free = bcx_host_fn(kFnStrFree);
-  g_bcx.spr_make = bcx_host_fn(kFnSprMake);
-  g_bcx.vec_insert = bcx_host_fn(kFnVecInsert);
-  g_bcx.pkg_entry = bcx_host_fn(kFnPkgEntry);
-  g_bcx.set_anim = bcx_host_fn(kFnSetAnim);
-  g_bcx.on_ground = bcx_host_fn(kFnOnGround);
-  g_bcx.online = bcx_host_fn(kFnNetOnline);
-  g_bcx.wall_l = bcx_host_fn(kFnWallL);
-  g_bcx.wall_r = bcx_host_fn(kFnWallR);
-  g_bcx.floor_q = bcx_host_fn(kFnFloor);
-  g_bcx.cell = bcx_host_fn(kFnCell);
-  g_bcx.floor_flag = bcx_host_fn(kFnFloorQ);
-  g_bcx.face_to = bcx_host_fn(kFnFaceTo);
-  g_bcx.spr_flip = bcx_host_fn(kFnSprFlip);
-  g_bcx.spr_pos = bcx_host_fn(kFnSprPos);
-  g_bcx.spr_place = bcx_host_fn(kFnSprPlace);
-  g_bcx.frank_turn = bcx_host_fn(kFnFrankTurn);
-  g_bcx.dm_turn = bcx_host_fn(kFnDmTurn);
-  g_bcx.dm_latch = bcx_host_fn(kFnDmLatch);
-  g_bcx.dm_step = bcx_host_fn(kFnDmStep);
-  g_bcx.handle_obj = bcx_host_fn(kFnHandleObj);
-  g_bcx.spr_off = bcx_host_fn(kFnSprOff);
-  g_bcx.spr_show = bcx_host_fn(kFnSprShow);
-  g_bcx.shot_index = bcx_host_fn(kFnShotIndex);
-  g_bcx.shot_make = bcx_host_fn(kFnShotMake);
-  g_bcx.sound = bcx_host_fn(kFnSound);
-  g_bcx.snd_load = bcx_host_fn(hodsnd::kLoad);
-  g_bcx.snd_play = bcx_host_fn(hodsnd::kPlay);
-  g_bcx.spr_scale = bcx_host_fn(kFnSprScale);
-  g_bcx.water = bcx_host_fn(kFnWater);
-  g_bcx.sight = bcx_host_fn(kFnSight);
-  g_bcx.fx_make = bcx_host_fn(kFnFxMake);
-  g_bcx.fx_reg = bcx_host_fn(kFnFxReg);
-}
-
-// at the first ready stage (the proxy's bcx_make_copies, before its copies): the code checks of everything bcx's code
-// calls or reads, each part fail closed (a mismatch turns only that part off)
-static void bcx_first_checks(uint8_t* base) {
-  // the sprite loader as read: its four strings, and sub_82240B88 passing obj+0x30 to it
-  static const struct { uint32_t a; const char* s; } kStr[] = {
-      {0x821DDF14, "data/opd/"}, {0x821E131C, "enemy/"}, {0x821E1324, "/p_"}, {0x821E1328, ".opd"}};
-  bool strs = true;
-  for (auto& k : kStr) strs = strs && gok(base, k.a, (uint32_t)strlen(k.s) + 1, 1) && !memcmp(base + k.a, k.s, strlen(k.s) + 1);
-  bool code = !gok(base, kFnLoadMain + 0x10, 8) ||   // (the code where the guest image can be read: lwz r4,0x30(r3); mr r31,r3)
-              (ld32(base, kFnLoadMain + 0x10) == 0x80830030 && ld32(base, kFnLoadMain + 0x14) == 0x7C7F1B78);
-  // (the sprite's load: the slot vt+0x34 of the sprite vtable holds the function the tools know, and it is one here)
-  bool slot = gok(base, kSpriteVtable, 0x38) && ld32(base, kSpriteVtable + 0x34) == kFnSprLoad;
-  g_bcx.spr_load = slot ? bcx_host_fn(kFnSprLoad) : nullptr;
-  g_bcx.sprites_ok = strs && code && g_bcx.str_make && g_bcx.str_assign && g_bcx.str_free && g_bcx.spr_make &&
-                     g_bcx.vec_insert && g_bcx.pkg_entry && g_bcx.spr_load;
-  if (!g_bcx.sprites_ok) logf("bcx: the sprite loader is not the one the tools know: own sprites off");
-  {   // the Axe Knight's thrown axe (bcx_axe_paths; docs/research/ai_copies/axe_am.md "Its thrown axe"): its think's
-      // throw calls sub_822F6DE0; the axe's constructor names it "axe_am" (0x821E1758) on the shot base, which builds
-      // +0x12C's path (sub_82484C30); its vtable's first update (vt+8 0x824990F0) loads +0x12C (li r4,0x1F; bl
-      // 0x824838C8) when +0x192 is set, else the fixed ub01 (0x821EA2EC); the object manager runs vt+8 once while +0x14 is 0
-    auto ok_word = [&](uint32_t a, uint32_t w) { return gok(base, a, 4) && ld32(base, a) == w; };
-    g_bcx.axe_spr_ok = g_bcx.sprites_ok && ok_word(0x822F32B8, bl_word(0x822F32B8, 0x822F6DE0)) &&
-                       ok_word(0x82498EB8, 0x3D60821Eu) && ok_word(0x82498EC8, 0x388B1758u) &&
-                       ok_word(0x82498EDC, bl_word(0x82498EDC, 0x82481D60)) && ok_word(0x82498EF0, 0x3929A310u) &&
-                       ok_word(0x82498F00, 0x913F0000u) && ok_word(0x821EA318, 0x824990F0u) &&
-                       ok_word(0x82499150, 0x897F0192u) && ok_word(0x82499160, 0x41820020u) &&
-                       ok_word(0x82499164, 0x3880001Fu) && ok_word(0x8249916C, bl_word(0x8249916C, 0x824838C8)) &&
-                       ok_word(0x82499180, 0x3D60821Fu) && ok_word(0x82499188, 0x388BA2ECu) &&
-                       ok_word(0x82482060, bl_word(0x82482060, 0x82484C30)) && ok_word(0x825BF74C, 0x89630014u) &&
-                       ok_word(0x825BF754, 0x4082001Cu) && ok_word(0x821E1758, 0x6178655Fu);   // ("axe_")
-    if (g_bcx.sprites_ok && !g_bcx.axe_spr_ok)
-      logf("bcx: the Axe Knight's thrown axe is not as the tools know it: copies' axes draw in the stock colours");
-  }
-  // the AI's probes: each service calls the query the tools know, after the stage pointer's load (where the guest
-  // image can be read); and the shot path: the DLC queue drain's calls of the index, the heap (460 bytes) and the full
-  // shot's constructor. A mismatch turns only that part off (wall_ahead / ledge_ahead read 0; shoot does nothing).
-  // Fail closed: a code word that can't be read turns the part off too (these call into the game on every think;
-  // phase 1's checks above, the loader's and the map insert's, keep passing where the image can't be read: shipped
-  // and tested in the game that way, and each has other gates before anything is written)
-  auto code_is = [&](uint32_t pc, uint32_t word) { return gok(base, pc, 4) && ld32(base, pc) == word; };
-  const uint32_t kStageLoad = 0x814AD918;   // lwz r10,-0x26e8(r10): the stage pointer 0x8291D918
-  g_bcx.probes_ok = g_bcx.wall_l && g_bcx.wall_r && g_bcx.floor_q &&
-                    code_is(kFnWallL + 0x18, kStageLoad) && code_is(kFnWallL + 0x28, bl_word(kFnWallL + 0x28, 0x823C2468)) &&
-                    code_is(kFnWallR + 0x18, kStageLoad) && code_is(kFnWallR + 0x28, bl_word(kFnWallR + 0x28, 0x823C2720)) &&
-                    code_is(kFnFloor + 0x14, kStageLoad) && code_is(kFnFloor + 0x28, bl_word(kFnFloor + 0x28, 0x823C2D80));
-  if (!g_bcx.probes_ok) logf("bcx: the collision probes are not the ones the tools know (or their code can't be read): wall_ahead / ledge_ahead read 0");
-  // the cell type query: the stage pointer's high half in the left probe service (lis r10,0x8292 at +0xC: with the
-  // load checked above, kStageVar), its head (std r31,-8(r1); lwz r6,20(r3); cmplwi cr6,r6,0), the wall loop of sub_82243EA8
-  // calling it and the two slope sets at the places read (0x82244348 / 0x822443CC, 0x82244360 / 0x82244380), and
-  // the sets' first words (clrlwi r11,r3,24; cmplwi cr6,r11,0x41 / 0x43)
-  g_bcx.cells_ok = g_bcx.probes_ok && g_bcx.cell && code_is(kFnWallL + 0xC, 0x3D408292u) && code_is(kFnCell, 0xFBE1FFF8u) && code_is(kFnCell + 4, 0x80C30014u) &&
-                   code_is(kFnCell + 8, 0x2B060000u) && code_is(0x82244348, bl_word(0x82244348, kFnCell)) &&
-                   code_is(0x822443CC, bl_word(0x822443CC, kFnCell)) && code_is(0x82244360, bl_word(0x82244360, kFnSlopeA)) &&
-                   code_is(0x82244380, bl_word(0x82244380, kFnSlopeB)) && code_is(kFnSlopeA, 0x546B063Eu) &&
-                   code_is(kFnSlopeA + 4, 0x2B0B0041u) && code_is(kFnSlopeB, 0x546B063Eu) && code_is(kFnSlopeB + 4, 0x2B0B0043u);
-  if (g_bcx.probes_ok && !g_bcx.cells_ok)
-    logf("bcx: the cell type query is not the one the tools know (or its code can't be read): slopes use the fallback rules");
-  // the floor query with the fall-through flag: its head keeps r6 (mr r25,r6 at +0x1C) and loads the stage pointer
-  // itself (lwz r27,-0x26E8(r11) at +0x20), and sub_82243EA8 calls it with li r6,1 for an object with +300 set
-  // (0x8224408C / 0x82244090; the feet loop's call at 0x82244A30)
-  g_bcx.fall_ok = g_bcx.probes_ok && g_bcx.floor_flag && code_is(kFnFloorQ + 0x1C, 0x7CD93378u) &&
-                  code_is(kFnFloorQ + 0x20, 0x836BD918u) && code_is(0x8224408C, 0x38C00001u) &&
-                  code_is(0x82244090, bl_word(0x82244090, kFnFloorQ)) && code_is(0x82244A30, bl_word(0x82244A30, kFnFloorQ));
-  if (g_bcx.probes_ok && !g_bcx.fall_ok)
-    logf("bcx: the floor query's fall-through flag is not as the tools know it (or its code can't be read): clones that fall through platforms are probed as standing on them");
-  // the sprite's flip store (stw r4,0x30(r3); blr) and the sprite vtable's slot vt+0x70 holding it
-  g_bcx.flip_ok = code_is(kFnSprFlip, 0x90830030u) && code_is(kFnSprFlip + 4, 0x4E800020u) &&
-                  code_is(kSpriteVtable + 0x70, kFnSprFlip);
-  if (!g_bcx.flip_ok) logf("bcx: the sprite's flip store is not the one the tools know (or its code can't be read): turning does not mirror the drawn sprite");
-  bcx_check_turns(code_is);
-  // format 2: the picture's stores (vt+0x20 visible, vt+0x38 offset, vt+0x8C colour stw r4,0x38(r3), vt+0x64 rotation
-  // stfs f1,0x28(r3) / stfs f1,0x38(r11)), the scale (vt+0x50, its first words), the sound's head (extsw r11,r4 /
-  // extsw r10,r5), IsWaterAt's stage load and its collider call, the line test's head (lfs f0,0(r3) / lfs f13,4(r3)),
-  // the dust's particle calls (0x822F5384 / 0x822F53BC), the particle's vtable store in its constructor (addi r11,r11,0x8C8
-  // with lis r11,0x821E at +0x20) and that vtable's slots, the game state's address in sub_82223348 (lis r11,0x8293 /
-  // addi r31,r11,0x3588)
-  g_bcx.pic_ok = g_bcx.show_ok && code_is(kSpriteVtable + 0x20, kFnSprShow) && code_is(kSpriteVtable + 0x38, hodexe::kFnSprOffBox) &&
-                 code_is(0x8223F8C8, 0x81640000u) && code_is(0x8223F8CC, 0x91630010u) &&
-                 code_is(kSpriteVtable + 0x8C, 0x8225C498u) && code_is(0x8225C498, 0x90830038u) && code_is(0x8225C49C, 0x4E800020u) &&
-                 code_is(kSpriteVtable + 0x64, 0x8225C238u) && code_is(0x8225C238, 0x81630004u) &&
-                 code_is(0x8225C23C, 0xD0230028u) && code_is(0x8225C240, 0xD02B0038u) && code_is(0x8225C244, 0x4E800020u);
-  g_bcx.scale_ok = g_bcx.spr_scale && code_is(kSpriteVtable + 0x50, kFnSprScale) && code_is(kFnSprScale, 0x3961FFE0u) &&
-                   code_is(kFnSprScale + 4, 0xD021FFE0u);
-  g_bcx.sound_ok = g_bcx.sound && code_is(kFnSound + 0xC, 0x7C8B07B4u) && code_is(kFnSound + 0x10, 0x7CAA07B4u);
-  g_bcx.snd_ok = g_bcx.snd_load && g_bcx.snd_play && hodsnd::code_ok(code_is);
-  if (!g_bcx.snd_ok) logf("bcx: the game's bank load / cue play are not as the tools know them: no own sounds");
-  g_bcx.voice_ok = g_bcx.snd_ok && hodsnd::table_ok(code_is);   // (`voice "VX_NAME"`: the sound table's entry by name)
-  g_bcx.water_ok = g_bcx.water && code_is(kFnWater + 0x20, 0x83EBD918u) && code_is(kFnWater + 0x34, bl_word(kFnWater + 0x34, 0x823C3F30));
-  g_bcx.sight_ok = g_bcx.sight && code_is(kFnSight + 0xC, 0xC0030000u) && code_is(kFnSight + 0x14, 0xC1A30004u);
-  g_bcx.hard_ok = code_is(0x82223358, 0x3D008294u) && code_is(0x8222335C, 0x3D608293u) && code_is(0x82223360, 0x3BEB3588u) &&
-                  gok(base, kHardVar, 1);
-  if (g_bcx.fx_make && g_bcx.fx_reg && code_is(0x822F5384, bl_word(0x822F5384, kFnFxMake)) &&
-      code_is(0x822F53BC, bl_word(0x822F53BC, kFnFxReg)) && code_is(0x822F5340, 0x38800090u) &&
-      code_is(kFnFxMake + 0x20, 0x3D60821Eu) && code_is(kFnFxMake + 0x28, 0x396B08C8u) && gok(base, kFxVtable, 0x1C)) {
-    uint32_t pos = ld32(base, kFxVtable + 0x18), del = ld32(base, kFxVtable);
-    if (pos >= kCodeLo && pos < kCodeHi && del >= kCodeLo && del < kCodeHi) {
-      g_bcx.fx_pos = bcx_host_fn(pos);
-      g_bcx.fx_del = bcx_host_fn(del);
-    }
-    g_bcx.fx_ok = g_bcx.fx_pos && g_bcx.fx_del;
-  }
-  logf("bcx: format 2: picture %d, scale %d, sound %d, water %d, sight %d, effect %d, hard %d", g_bcx.pic_ok,
-       g_bcx.scale_ok, g_bcx.sound_ok, g_bcx.water_ok, g_bcx.sight_ok, g_bcx.fx_ok, g_bcx.hard_ok);
-  // SetAnimation (lhz r10,8(r3); clrlwi r11,r4,16; fmr f13,f1; cmplw cr6,r10,r11) and the airborne query
-  // sub_82240348 (clrlwi. r11,r5,24 at +0x10; lbz r3,0x126(r3) at +0x24)
-  g_bcx.anim_ok = g_bcx.set_anim && code_is(kFnSetAnim, 0xA1430008u) && code_is(kFnSetAnim + 4, 0x548B043Eu) &&
-                  code_is(kFnSetAnim + 8, 0xFDA00890u) && code_is(kFnSetAnim + 12, 0x7F0A5840u);
-  if (!g_bcx.anim_ok) logf("bcx: SetAnimation is not the one the tools know (or its code can't be read): anim / attack play nothing");
-  bcx_check_attacks(code_is);   // (after anim_ok: an attack that plays an animation needs it)
-  // its repeat rule: the same animation with force 0 (clrlwi. r11,r6,24; bne) returns while it loops (+0x48) or its
-  // first run is not over (+0x49), 0x8225CED0..0x8225CEF0
-  g_bcx.anim_keep = g_bcx.anim_ok && code_is(kFnSetAnim + 0x10, 0x409A0024u) && code_is(kFnSetAnim + 0x14, 0x54CB063Fu) &&
-                    code_is(kFnSetAnim + 0x18, 0x4082001Cu) && code_is(kFnSetAnim + 0x1C, 0x89630048u) &&
-                    code_is(kFnSetAnim + 0x24, 0x4C820020u) && code_is(kFnSetAnim + 0x28, 0x89630049u) &&
-                    code_is(kFnSetAnim + 0x30, 0x4C820020u);
-  if (!g_bcx.anim_keep) logf("bcx: SetAnimation's repeat rule is not the one the tools know: anim restarts the animation it is playing");
-  bcx_check_waits(code_is);
-  g_bcx.ground_ok = g_bcx.on_ground && code_is(kFnOnGround + 0x10, 0x54AB063Fu) && code_is(kFnOnGround + 0x24, 0x88630126u);
-  if (!g_bcx.ground_ok) logf("bcx: the airborne query is not the one the tools know (or its code can't be read): on_ground reads 0");
-  g_bcx.shots_ok = g_bcx.shot_index && g_bcx.shot_make && g_bcx.alloc &&
-                   code_is(0x82252C7C, bl_word(0x82252C7C, kFnShotIndex)) && code_is(0x82252C90, 0x38800000u | kShotSize) &&
-                   code_is(0x82252C94, bl_word(0x82252C94, kFnAlloc)) && code_is(0x82252CA8, bl_word(0x82252CA8, kFnShotMake));
-  if (!g_bcx.shots_ok) logf("bcx: the shot path is not the one the tools know (or its code can't be read): shoot does nothing");
-}
+//@game-copies 57c06b17a1bf306bbeeea8dc20f200ce1de8650a8e1905e1c098c43dea0345fd
+//@game-file default sub_823F82A0
+// (1797 lines that follow the game's function closely: packed, your own game opens them)
+//@game-like 1Y1dWdZHutSC7IWG8j7+55QWkrCOYRRYybErkMkIqysTKwLFcZBbFZbk7xcNH9RxmVnQQwAaZNuuKWdKoqKIh5GbbxBu06r3Mzuytw8K4lgKwnDYor8Blc+f
+//@game-like j7TLrdaez4nqG4Ktg9EomkvLOJjRuhs0Jum79IXi+fekj3vJODRjmZWeiiXyA9I9F21mcvbbLyefmi7USgLn277RjYw4GJDGYdg0+uSvt8yeFlojRpOMwex5
+//@game-like IbfDhGubdyI9UcU3QTF8FZJjbEPq6PNhQZzTvZRKxK5fdOe5vs2tl6OmqgTzp72MnSz0at2L7ZfsN7GZMDJKqNlZSDjR2JOHYjeiI7EUbZOEZ3hT0PkGlH2Y
+//@game-like I9fiJHV8nLRytPFOzQXG1KU2f75r9/y21UzO5QIVU304Igm/AR8bw3+soszeiSPF9KqAcd4GLP283qr3gThJN/MX2bQ8UjipZmh7aBPTrzWTfDKNVyv5KZNM
+//@game-like jCV/EAxFeoYfcxca3qLxUo7COt9D27q3r/mNs3IFJ0p5rD6EBm8fmvm4jcw8nc/EzWpmjPZXZxhBctBk+i0B0yGfiGM2jPuPZsM/BrjgGOaJ2AVi2EOxbepO
+//@game-like wUi7orpByyt9zTJ4AufPr6jFDdpDJdwlIPH5ThjHJNS3Nodm1qbnqZxCwGeBH9LsVbgd/h5Rv0HbrrE4YqhRLNCFe5ovogg8ifxBZGfVmtkNl1XB4L37EjIs
+//@game-like EgV2/EKgGBrOXbB9jtqhIOqflvxjtxTA0r5ZUWzQYoIj2ISO2j6CqHCGA7NcZsLe0Yr/2cQ4XljJEKV91fmYtPXj+B7DUDdV+Tf78qZNe8IBnf9fX0dyJEDW
+//@game-like RQAutSRZCXULfWCGMxJtBnHAiyCNzIeSlus4/yD7HB2EDAoMHgOU1kSXtxRhZn7EIAdCRyfWt8EstgGdz8Au6LZK8Y6PpOQiOZzK2eMfgNF4L2LhwUnK8k7G
+//@game-like 4pzm4t9e6cXbbpt5kn2wBmG9OLYo+JkYxi7UOPMlCQ30W+3TMujo5pnVf1kzZgKugucpq70W2HNUVRzo2fKkWiZaB8Y/wVCgxQJlT0kBrg3W69Rkfr1v1z6W
+//@game-like nyNHRMwdk+nJNXFSjue3Ga6hHkW5zftDcCBvcv+12Mea9peYLnIofNQHLz53E4H+TinE04/Av8Gn0aR5Bieic3FpXGpD2XOzkpY6zBrzxf9YmmUz/0R/AbOd
+//@game-like I8x8PaaNLnx/vavUymEXIReM3d4kb0/6FTd3ZuXO3qCAIlm+IqPba1sQenewbNvCfzKVxYmUU/oxn91+M9RrDRjPl1hDtW4xmWJoXntSRT6coKVdNInAxgsf
+//@game-like aIJ2oQ0rr6zW1MpMjMOdBs0rUeIJOzzuyhgLgfEmQJPA8JxPM8ACIu/W5MC5fUL5szRRmb3R744ATme6aZAVBH2geyMxi/KWfdzKguTV9/bwGBxT9l2Gn/j+
+//@game-like v7qgf4eILr62QKz3J2hHCavx3psfNyL6H/VPeMtCrQBzqtGGdbl62fUrbQ8gC10VM/V8GWUyttdvs/Hb4Ad81mNI4eMXo47C9n/x39QwActyp8sCnTrN3ujb
+//@game-like sMsS19a3RR5LhZKdmOcZIbo1wo6TkBDPX29seuRk0bTLrduIMgOGKSeItkfqVUXS4xOsT9bEp3eMcBKMqpvTR8r0pWRVKTtvavyRN1SuPjGS35bLrKW5gCGt
+//@game-like qgnCthbhlmZRJ4WoPBI5ym3pnO2sniW+aCu8XukVaUcL+xfPfAd10a0O9drVwiZLGc7N5IJ0NSLvitMt+a2Efhz1cLORDYFSKGM2z78CjrZXBVOiAh47LaCI
+//@game-like LsShWUqrPTGO/xSTmcBc42FxQU2FFXxLn6UFLMa9qjDh1KOjAOrzlXPnWcuTjUloiDdWXzfOC95Rb/XqEmqfONPwoTx6WcFswJ1DPG1bu4+Hj4qHE6/JV2W9
+//@game-like YWP1lL9YACy7Pgj03XVt5b/SNMemfTPqYTOoBPLKug2VQUjzO+HYSXqcfYw3DkaeG1UcmIdwF0Cgc+TIwN/qJw7ZWa5pCbA7doDizah0yIihvnt5WzcyaVBU
+//@game-like YT6w/hg2QpP7Bv4HxSoaLVp7Zq+kqFwN8ugiQca9Y1sSSb/1i3a59KhbY77pVJVU1OdLElC1DD3Ohoeu/X2z5ftUDvA0d0FCYpzMwojFolzd5Waa9Gy9XA+5
+//@game-like L9bjlKf4VMibYFoOG94c7yL2CrS7IdvZ9z7E2mvreppYLuv8Y1+SAYybnJER/HIaecZ1qPuC50U4gdLvKU2BdyYsis0ojRouOZTpjHvmxNAWx8oOgRg0O0n4
+//@game-like 3MYg5vDOqqoYydc+zvMsFL9VYWMbNQT+vtZLRa3DlE2ja2JkejuAhvDuN7nsitem9/IsrN5ccfmzMA9/rtwlndoPojU078lE7wnNgekjIGFqZ1CcI5py80M/
+//@game-like IzYdnFni41P0lUHdi9rM/D7o85eRfrxio9XpKTIK6TAxlaTeiz4wVHHNhisyQWk9MNn9V3H2Qpux6WF7VNiXSp1YlxrZxacBkBe/FwBFCYFHrhNLONofK/Zk
+//@game-like hEkWICyWvpoqK7W7m0HaJsN9T3mt+cF+o1vYrYzLO0ksee/i2GMXeXAtvxgj9hUQN7fvpOg6E5mxZDqGOQVPrfBircEcKjDqrNyhecsLZjcWLRcZeGnptboW
+//@game-like zS5w5S0JW445KkKddNMCvHBx1mffEoYrkLrKQEZ4eErkXWYwcFHQNa/0zbo0fjWDr65joUkaAOrJ3r48bKUljjg6cTQA/IyHmjgK+HBJ0udbovijAc2XzDhn
+//@game-like QF8mZQPsDDotimt3AvCN+L8kDIAizGSebiwxxA9nh52XSp9CusZVPill6LeEPAoBeyXbOuxUGL0jdYJ4CWYeL58AnyJ4xsisTzhRfY7fm/k/YDTEXcWkIcBV
+//@game-like kHxHs63ijVB96lkHtgi6OvIYQlLECBnqwsuewA2nvbVi7fToSOs5IFNNs7TBxXNb5GrVpQmPt1yV/7RE0Fz4NSUX78xzhspwHaI2FvV3dC3gIWHWJyP/D4os
+//@game-like sYXA0FXSs3HrWMpZ4vI/z+XP6tFHS+D1e3sJKu2bIu/olOHmV6VdyoYLcOAiOqkwbVvXTum0FtVvjMCRTQmJppLCyz0dNMF1V8R2adhvfhZgS9iQHDG5l3Fg
+//@game-like WeULtY4JKgosTilTkmXeOSzPNCn7pIEwrGuPLId9NH3PXXec+XnarSEHGcyQWvi8C3TvvCMQe+9UncMyBpGn2S3nDnKC0Pg869beVgfMgwRiTxMPjnpzVVbu
+//@game-like PRApovMJBUwSPVb03TfTW6AI1sci3w4UFCTJcUKIHMYp0L1p6hYj1w12TzU3kXBCMy3WeZGU7L721A/bxCE3wGUTl+nemAo1lcg1EYEL2rRFHuEnBi9qQuGg
+//@game-like DPjz4Ga72sPMe40BhvZKA5E7qNRTzuMupT+LNQg3y8ZjirWUKjy2jDggZCfb8kmr2inoT0nJf5VoLbD/PPBLScZ7ZT9e93gMnvON03oEu+uumGZDVh9gzquw
+//@game-like K58dRbLqxzuuNMmMy3XyoxYzeJafBnr16Uh7rbZrT8h8Fr0vlymjYCP0LUuPekytAJ2Q/ydK4ee9z5LYLv9mc1OCVTZcBi6jCk6439VC1iU8o0NvJM1Xii6h
+//@game-like 46E5POJHi0OAadeONMvLlAi/nULTRmv+wjP4wdeEpDoZ1cJzkXGfbt1evefmAL6WmoHsBX9v+j1MunafCmQTBT78N2BUIT8Dck0wcSS7ON+huBvt0TNxymnh
+//@game-like 5OK4iIeaofa7jjIn7qa0qMoVeyLXxzzba7mG4hEmGxBKYhACRyc29rQz+Udv59Agj5zdfFHpJ46eVx83nYujCEy+STXTJqk4io03fXFnNuVyJajDWTETrBTs
+//@game-like KGZdpozyHAEosq1vc9hubs+50o3tfY6RvXlgR2Lhw9S5bKhfXQQ/n97yZO3BA7crDf6aeH9dT/av6wKjcN/sAn79XD9SjCs1yV5iSo5qgX2CWwxgfKO1D/q1
+//@game-like IJviTLD6RXgsCT5ENKZ4SmEREkSFKqBuThSD6eOaeJ32E7z4LCCk1XbwKSGe59cRRs0mSRZoiWjvnpIVkEeBmyU2Fm7UVTLzRObxPymfYOkBrhMsxCBFt22Z
+//@game-like T8ARRjfa4uU4v3drEhl7sZqZ32tJQlBw72QHxMuo1S8O1sX8yNaoBUmpZP+ZGLWOfe07LW8Ty4ibppLqYjZMA2oBPUi/KuBFNUVGyXQSGbpiCLTaidsdz+0r
+//@game-like K12f/dL4blc70qoUske7eXYTvQNxRGlgZXOGRTaHrYXgZSnJEsDvWsZbMJLBuCqMwW7FsDpQtLtY4bcsVNYZVKx+okJWT8n6RA4mwRXGqL6swHV+ONKAYhD6
+//@game-like d6Qd7mRoqyZX4sAkcNr1AP1aOdZjQ/DRmevoAzIcw8Sci32msAsMXWhs+XsJggkjU++3QiXE9Npc5Br66JnudFAPx1p0Y9jYAbE/h2/7WVnvW394Z+iiGvmi
+//@game-like uEvmJVI5LPq76BiUT5ob/GetTuL71s4giPM0kFQ1fQ1ajL2EKlCxTUjAlhlK7yyiBIAG03GgClfgMycCpZSNpoT6SNE6vNk7FNADDu9Iall6z/suxsXGdtM3
+//@game-like /0eSrutyACnXf9qVSuF1Gs6CpIY/+bFJZZGk8zOeJy9X725wjSz8SOb7pFRxk0dbFe/m5yzp7CrAzBDCWZDNcJ9eUweHnFzc9AU/8EmbnUfqDAE+LY9z4rrM
+//@game-like IceVo7eRYnbCqNduoWdwcdsIIyQlCBgDfAkFfX0aQQROUmlUpcthKEvHMDlJ1O8u9f4Gs+piiapT8g0V/dLXvn2rkz9fWbNl9QNqGHHWvqmF52Ekt2dF5GTs
+//@game-like JpTH68Sm4Lk1BSyLXj/0F5QTSPPYqzU2hHrsakESnBmEXjkY9SNg8COr+zlmeGir+7bkrHYohAYyetni4S2skmnyPtZbfrumAPF09h50QwL8qo97zSr6ALw0
+//@game-like X4KHEEL/ySAM9rCa0HeKGqsVwuwramxlSGIUJ2RBfoOIM0qQie8H0oIcghn2xqGOWvL50CIOvCXrEgHXJWectk66aNa/uDmxkfGOJJ1oUarVOJX5OL7OcCqw
+//@game-like ItcdgMK/e7yVF+FFZ9NKbuRZl2yHv2MmPekcXgNPp25veuLdtXE3zfQM/qNa6jsDTptewyl6aFb9fRygeepraco0zqrxnz10mBGP2FHXwN0dkEd5E7sV6Xuu
+//@game-like ipgvHtwB264TKmbRB0UfNKVpwtAsPmEAS9eA9i/HxZYh53n0ZbDOK9YjkrYSlMYH17GXinG71dOVDAgembgEBAMtjXCsCD2RDVrnefcOdk7POJXWmmm9ntk9
+//@game-like VwAtrbKxF9S7juol8bPJQJZPZzi4D0LADjEjPSrWpdWb1625FmBuPKwDTxfNmOpQnmguKPfYMUPh7e8b8nH2B4jIX227el3zmWs4dRQNEqmvsuUbNVss7Be0
+//@game-like DZyW9sTmUlL0SiZy7eEVmf7ptHxBepJhCbENeL9yeuq2KewBSi767zauKHCqi7PraNcV/ziSh7AhFEN0SfgXQ9w3iv5Q662Ncbs0heS+7qmn93XyCcziGISM
+//@game-like Bg9YKE8/tsrzqeNGPEHnwIkm3VuoyybsbJqyvcwdURy9Y0BOsfMJRB5UvNMmvO6GBz/3V0ciU65KyV/K0Oa1x87LFW+dW3My6tn+wL5Db8k3AB8MG8/DNm6m
+//@game-like RyF9hEGAopZtKLSFEyCMwVknYyb/deDpOX4abm7gH0G33aMDH6LWfs/wzcFtTMVVrhZzx6dJ8VFgirvVN/TEZ5KFbtw7sRxmniUxXjy6i8BT+VC29LrLI05/
+//@game-like GTkJaeRF92/yil9C6t4pszw72gnWfhvKYzmVOrKC6Po5tXZK3oCrCYvl98OY0hcXpC02wvB+WYRfp1RFnmrRNW9qqwo8hkntuyFJkRAOHbYuEfzsCHbJt9gJ
+//@game-like 52C7qZcvUx4bCJdcjG8nVoLVDsPfLvsMIite3d3K/ZCyshe7ci57Ynu4/abxY41siRbU3aEp7YLLzyi8xpTz4gDd1cYuUgo9DzBIbWmxh/gl2SqJqWhHyewY
+//@game-like e/wUfQ8r8AWSxNcmvx301LWnUaYZ/LXsLBXvTK/GHuJZVHrxk1r61ONYnt0uL4lgxdq911GGCMpPBxEvhGwDYol4NGvrHVdmp7vn7P/OHsxQXhDwcnjbrSUg
+//@game-like 8FcSU2zWHW87eZ1Y+IJplNNGShBU/xlOEfTUVmXdSIzaSYiZmppZZg+PDX2p1lcAQ2qYZrluKtVvzXcIB28e8xk+6ucm/P0xvxSGQCD61DX4SCNNiu9AOHGd
+//@game-like p2ACs23d0onuogR6hKZGq1oEKY/lc0sjBO/ux69TSUQkGnjVdXoJeDwtX9xgCcMd9ngGFa6AYXXIu6nC25mVsqBymRuT2bNdhuaUPW2adzn/sr/CB+U9s1am
+//@game-like Rey9r6WlQMN8sspiUeMt2zRBmYeo96Eade1R8gkqTPhueSwOT87usSbpWThgHSs2PP+A4KdgwSTuW0GdZb9v8Z9ocGSnghq3rMG3wXgVWfUo9Y2FMUEFaRiX
+//@game-like fIiYqAhwuAVdH+7uaYnrfO4pqhlvok7QMgF81Dgelhu+kKmpOMpZnFwbps2ryvU0ALV4DW6q/X0JXodJCZamUBY7CpJFbYdwjxAtRsbIahG3H80CxpLAIC+X
+//@game-like 1ZfvMEh1/ZA6TRrYxXNNwR+gRte96maKduL49n/91WrX+NRYJyJKFM5s40695F4YAGXhOqaOaTkrYFAc+MI8/+nqbQDNyHxWryrFMLGWQlaBJqlfiPpw7j5u
+//@game-like jh72SpTVfX9mbwcU953uM7b/VibBGJjQySLRkGHjAR8TQUmj2q2Dc1wy0d+2Bc0OTRkBBkLd60TaqmHtIPMC5oo7rBQLGSMlC3SeEtnT2fSKWmvI+dXkyqZ2
+//@game-like +dMy/CjD8aZPw0fUJ1hocLpaqH2J5XTkxAtEGcCyZDiqZVz9piBzPBhZxY80G5b8O416fXJuc9c1KhPj0N7aQthmu9N1CuxSBmtUSQd4ThChN7zlOxgQchNt
+//@game-like WJUIQurcwvd2qRgG0/n5bGwSOw6FcIk5rfztU2SgBLfM5x8RzBqlEyjsd5s6gWi9C1zKFz7EQEKLZmeWc1JiwAlsJDidp8IzVJ1lGJkmhb97xBSoUBeBZZVs
+//@game-like SNxHE5oS30IgYpFpxH3b6sunKrmNHgfle+qQd1q0zETRvM8bn3la6Wyqsx35x+ezqSRLc+Lc5t/4wObRzVBZmil4i+1AIIE4W8xMQ9+jCDGAlgfb3UHwhECZ
+//@game-like a1z8MK/UsIlGGvK2jpz76Dr/KIInp3Xidour19b54JT2tsYWjPbro/lgL46aV7wsBjFDrHFz8PgKhPhTY5JB/tinSiLmgt6BMSalgzX+9XugBDTe4HTKj3Vn
+//@game-like dJMMX3QHfdwb5i18HUubhmSPzoaE3Ak2trElV0NTewwzA+T7tOq7coSzlL6/ZPk8eBwk4bW6JwryC6EaG07pcsUGYQzu5jOk54kVz668tUj0SHWDVT08c52i
+//@game-like mp27HSbUnvDPf+XHuyailHGWGYIOZIKRcfjN++LvqS/0vF2vYbuaefOeEC76j+AwjKi+HyOCkvfnWhPuEYHQ/9FeoBbzVh0y1bnjVomtWr9P9MO0lSbwpsEN
+//@game-like q6u09p64EFkWJWJyYl9AoBzzWvWRzN6ra56I1N5mJI2Z5gzbKk2KKMbuLa0fBwyhY6C3GiKtvS4oD/oF6snbB/k17lH67jBUwhRZUzDmrSLs43pQP1m9zDTs
+//@game-like 4a2nB4438YBpiHQH3S5Z+QyB1Uj1wzHBbne4+teGpZZYUWFWCDCEPhuGB5bjPX16ILOrJzofWq43An+VU1DHf4OiUN+ad8ucJF5Mug9lw7p+MU68soFpm81p
+//@game-like AcwLkzS6Qnk5sjuCNB1VyKK/UFmV7q9NZTWeL9ExoHTyksszV3pz6hhIOs+IEwkKk0XC0Hp32J0n0/cdhHH17H6pjgtlJY2JbLifLhhZdrU25+gvEV+unR0O
+//@game-like odrAKiF9UteWyA3wstrsk1S2VCpfsOPoYFM9BYCdrctedrZ8Uldsv5pSpoM4lUqA50No1Tiq5bCA45Lju6YRVs8Y/LnSL3kKbZnoP7xIcYTn4GJcndHTpTfj
+//@game-like cppEFMEM4PByE4AZgyCHGlj/Pj2KWsPf5HbzhbfE4NzPUGb0FnuDXtpcr9kf19VCfgl+4qwFtrtuzK7HsENtPWDLR31gD36au7vt6EEN0HokRWBeu1xPsJSj
+//@game-like TnJQYvXf0NvfVauGoNEeAeDINXFFIAFHgAjQGdk7aWBXu7ofVbacLGirsbY7kqpfkgwFBvF2ScfetNSClclMUBc0DBTj4gXejN84HqJ6zEmY9KQGnWxFuxfi
+//@game-like Mv2jJbT1rTgTw/qx5NrqzsfSRpMNtSZ94q90gMDvV6fdwTy0aClX/wywz0sHm0Dt+Q1yGMbIooGRqhv95PpXzOrIiiUg18YKdvdwxGh6HvRU29Ig/xDKVfyN
+//@game-like F0J8dpaMtEsDWe4mD9GaHQ/e7rpg+agPlQH/WA1tfsMFNOycD4dAZ2vhpI6sT9WhUXD+XCFarYtZ+r1dcRiyaXBhWQNA5C9kOXgNP/ZbVZ4yJ6/q2Jmo9rop
+//@game-like x1tuHvSvLC8ATW/ETOZuDkipnWkiP4bT+CMbI1euvkShrvhws0YBldzg8py7tw3NtoDaV7c3fXHnS6W0PubcyHs//jmuZ3Bp7ieLZwIOIf2OX/uRJGRMoWFx
+//@game-like DWpYMNpgoX6oL5itDSP9XaHFQ9hif/JQsH0An4SCTfBS2GxQo8q2Kab36jVzo5+3xoPgz1iBVX3yZ4kHNKLpBANb1R7kI2oviCFIOzfWPW0iWYyzykYCmfCa
+//@game-like qTFlw3X8Ces8ytXwoLugBcodBv/htdoc7k0k+IKAePFf8jROZHBXEe6Xv30Ry3blL6WraADJhDJu1tU1wA+2Cn+mwTxysmrNEfhZ4YYFGpCjhrMJkn40ofQ1
+//@game-like FPglO2ONstsQb5/53khBTBgOi40KammTniaivGzb4Ya7KCTkRPgVQSM6wpsSeYKJ03cuFE2VVzaAcENUJmvhHfQYl5ZmRaNHu2x6/xphphsJVy+nG3qLuxSB
+//@game-like sz//BXFzC2NsYxRKqplrN/AXSkg5gPFBcFrKD2DFVjcm75/3aeQ4i3PW+9pvybi11hrRwpgTIgFnekrJBPQXm+jH+RWf3zx2aS2n3ICxJF0YDay3Wk1XDRIU
+//@game-like mOi5JVN+vPj5EyslLZcHYRZslTmGrrg1/7F0Ek18E4WuJ1//+i5/J6uV2w4SG1lJI8Nb4G+0YZapmyQ8+qjVDAiKb/yZKow4vEWt3f92lofquqOkiBLwUbvZ
+//@game-like jC87qc/azrIqc7GU29wleA9m6MYKhDxBUg53QEy/6NiSc+Ks38Wndd0NLes2n0h6pdp2hvt6+xjWp1oVfKQVK4UkoqYgZ1vBjqFT0r5QA5VOCsTIR3ARfS+9
+//@game-like tq5P3XfW5Wd/Bit+NcZIz8OXetUpgyvsJf2dXtYTPaKY7cWIAeoCtLeB1jS086BskDD8gPB/lyYvClPhhQm6q6lcl6DFKM+ZnVtddaG8yjwzSYmH61c31Q2J
+//@game-like 1yyFbFXp5y6omlZ7QkSs3Dgt4IHAhc0roFR1kWORVGUud9R7MMjdJ/Prz0hutFgLu3blv+OXh7Wh3jMe3cklaJROHv2tBW7+fu2LKIw02lJdFMcSGxh3QcxO
+//@game-like 0xiY7ixYdBf//AYdjrasM5bdbk8q4O5yWBpIkc3PkHpaj6UDYtPeKtNl3DQktIC9Q7A1R1DYbZoovRxyeEXwT5CHu3HqKrmmG5xOkFrQulinmkNT850upF3e
+//@game-like 0Aepqrdy1ekfbwSGDZ645otyvWNX+nR2ds8bEhiWTh92wXxDrqumNKHU2HEGfaIcR3/ZlrL/prdWpJVDlpiZHhbEt71wUF7lfGYhFsabkEnSTVu5z9FdV3Ic
+//@game-like Ms6XU9N2CuWIerZnbgMLlv4ATY9dFBPFOJmQOiXdJwLq4REoDfZHdhk45NiUFf75TV2gw5SIbcsFlQtE2Nto5y8AefIEIV9pR5mTyB6rca3PKXk+PTlrUse4
+//@game-like 5HTr3lM8ITmccIti/FSL8ZUJJ1O9o1wxKzjrUixzFJCpBnJ7weBW66EpYDwqcw+UYDXal8yr1XlnNa/F+syqyJn8TgZg7Vp4YxcaigEcUpoasLGY7ccserG4
+//@game-like O1aD7WSakIA/rz7oVZL3IEAkHH71E0Y73AM8S/g+GsgMm/+gc59bDUKfTttufhcN0kB8GvxjHf7N/L7W9oy6ECN6I5yJxtkPnkfGtZELOFDjr95MxV2DIh0u
+//@game-like HvL2u2pmH4pSfaPL8khIot2Vrpmq1+t9K1ZdSRJxr1dR3U6m6+b5tMHmX83eeR7ccvVfVevgLo/vc92QzVuWznlS7gdTV2IWwoWAeID+CnpOwqujhC3U5JDM
+//@game-like 7W6N20YFhXaAgSXYsPwhquKVbdFJRAnuWBb9Y5K4nhTIFldrX32KqATWUOicPpTbSMUezXSxcHzPUVQsU7ltgPGvlFdX33KdKnzDdROwifnFZZSCwgQiaXqt
+//@game-like lbiyBz1JnhsJmXQJqEgR1WDPYdfA+eJYx4Z5o1eDYAohzufqRp6BaLPLBFMyAskSdK1QPfZ5tbgbKYtMjtv9foiI5n15pzJAkoY1kkMx7pROh7LGNtlt59eA
+//@game-like SKVMmt0SdKi7YXIPskGnvkw8SNW6tQ8WATuq25qMwNafHr9UZ3XcbCn7Ldac99KM49+K/RlGXwIMha1IcxU47qj3HGLHQN5iQADJGYV8ElXbCpP3PIfYxHeG
+//@game-like Fa//atZ6mg6dLoMjcduwfvsjaTbRftuzomKx9mCBb/3mImBW1eTBN0I6hQufwOW5its5s2Yjevr+TWnN7xTOBAOhucXZHpgqNxcRO6xblA+cqFOf2jJrfFD9
+//@game-like txluTtx9Q8rYQwZMo0ZaA/rdA8h2fpn4gB/DhjbHKoKUVS0It6m6qgdQZcH2hN/AipJIuxEE+/g02JqLtL1G9q+ekL5FDH576feC42k6fh56odWIr3/dJeMh
+//@game-like q3CtKF66XPF+M4LU0Ob8XWoeiRybX+rkvv4XG7K6pZxdWma1gsAVOuG+7gEJR3utDBz4zgfLEnlchbBufSJr0jZDRMYNkldxjJHwEUEoNl3Y/9BdQblcoubX
+//@game-like SNBuzbyvaiUKQCbUR+e/V6fkly0P9BPP4AMG0GAqkr2bZRLeY4u2jyJiYzNk5Rg2McKpHcNw1FWkvmMeqoN71MXCTkTbZqp0Gf9Ddt5l+lmg2QUQknEpAcsJ
+//@game-like 7q7IJXZpYt0SqGmwfSS/fAfZ4JcGLIf/kGc6NJHD+ij7tNP+SUTVEZfX/8OymyOe2H87YJej/0FaAD6FOoGK5vlMaSUZlzZ00kvvaL5lnUwwStLcIKl9/Ltz
+//@game-like iR/Pz+m9cvXWqdIXjPyQMb800/Gie3ELamzHDYogDMnbwCxYgtGVbsjVaFOgw3pvGA2MWqtRGVq5dvroHLOFx/q6gTSRdbhHls1S7xdAq8pEh+B/GFUk5tfy
+//@game-like E4UclosEokKYWFatUcS5OyO2Iwkw52/8ThkysvcLJSAXN3bWPmWizZVBMaw5w+r1ZfAyhGRptOgnS2Mrq1olyFDFWy6P0dLK2O2MmXqSaJS2o+9l9/5pgWoG
+//@game-like H3tj6b1VDwv04DFOAH3i84g17Al7+b0iFodZcafHgVVyqUJkT0gHcR3yNgNzkfnlqwMtiCvPWsKjDFcATUZ3R5FIxAebaDTaMaMUeB5/KVuZ87QJeYhVoXBN
+//@game-like j9CnX9qH9ep/UdLkhTcHO0thg9Wm3LReOH8ZEgdSrUM3RroD97qId3fo9NbxMNGfKfgn04T7GGJIdI/1yakvpmBtuLzrqwrvIwmOv0VsvPlFmwpJuWwOivlN
+//@game-like YbgUaKjQkww7cTX+OE+0+qOUcgBDO2bIKeeDL/H+nUKJZ/NjR2FwwwE9XJo4XcQAXsHsZIFHkOhBg2Uw4G/QKy1sbsyyxvFH5AdLT5LUwE6eYusVGjHUIokb
+//@game-like bjD9WbU70+3ptQWLqSHcWGk/+hSkyeR+jo8MAXc0avG+xqE6BFXjOQ3gDxarxXZ+T3ymUUsS+m1DK8jMb+hXaaUfWfq5TKXzoJ3efbTSw6DT1SN+7RMTkrgf
+//@game-like xcbsibsmSKD99h266M4UHr+TXmMrsLJdzf58VRjfQtigHtIL8ajUhBt9TQkOcXkie7CKUr1PG3yhZeegJ8oP0cBku81LJ9x7jiyehCCM+hWDAJY/NJBsOKrR
+//@game-like WA9yAYO2R2aete4zZRo54hok4bnNHX+kF7zupQCw4wtEPiDQyC1kb6sgyorgt3S3CzPk3MSbLSukkXU5Wk2labgLIFHfJA8Y9333SuB0jjsvRXkRzye99Yo+
+//@game-like wsoTfo3UVl1EQKVa6tCgoNhDQqbnV4EJyb44fqLle0RSZ5lDPB1QTyX4QBc3UqqutZKnxG8jcoGTFaRkPCGLqkXAc14lTjWFBXj4WyWGYFl+5POyzkbjccNR
+//@game-like O6KPKvC/pMBOwxB9Zcfgxwu1ynI90ceZWRpiAUvhNMjcqw1dtH4WQ66B8PxLNuVkBvvP/RauEIAUTrm5dqPnDaL7MK3kl2k6Z5pbPmM/c5eSRQs81s5yridu
+//@game-like MS1QIeSjRYcsrFuKSQX9DizTN1ShPH7wgqQLeXnpskeRNIBi3wcza7vR3hMu/H82RkTfTXzlGrrfaCe6K0rJizLMfRgMbggCZ9E6MG2l9vHH1GtkG1U0Y44R
+//@game-like Xpl9XfdrbsYeOjq/ugYezaszhHEy6L2MvyaZpahk/qKqQhAm6yya3J/EXiT6gz7G0LaThkglwHffqTXJflkphSnds60IxZ5j/LUH26EJJ/ryp0nExrjzDdM0
+//@game-like 5ki6wCyCLodOWdhjoKWa0FCItcXGvqWzgsQzD7jlQw+ONsUR3xluH2ySTCwtVtcZs4KVRJvqBuUv5rPJGs1BskgV+f7o7lJBexQvWd47DNqRq2rhUSusv/wG
+//@game-like HFlJdKtU3XZpWul8oFXeGB4j1UvOoMYfyCJas5tfolNUB8UvhSj4nAGfMvsZOuvhCYLT+D33ZfBKeL7HghM+sVOmfTJ8S4+A8ZkamRWZ+divvyhegZE3Tm/M
+//@game-like gKlEsHQDxHERI9T1IyL4rre5uN0Hm2+Ac80rh9hF8WznB0WGQNtioYlAEsimc1XbZcvQ4sNsItidNiQRv7yt/S2ZyKH6KhImcRt2AJOUOYuG0vftwYgQzyzb
+//@game-like yke3eaufA5bG6VaZh2yiKqGm5zicrwD+o0dFS2Rd1XYC54ShSxlIIlXJ2Ckt9OGwJK2W6XGZrqHlmjy5F3KG6+zY+CxvwtMUJMtfscoq3n9AoK6xXSvpd/Iu
+//@game-like vXdUb/x4cMCCRu/GgF+5lAMVUJhULo/lR2yNkpzN4SGAtShDXSWMiInWAEjs+VmGongA3dBDdLNiGJWFWcFF154B59TByrX68t31DNXAK/3qs2u8E6yXZwQn
+//@game-like SQbwO5ftnbnaMAUM6kiC+z396TZQDtO9jYLO/R1iqrfla8DVRGPRs1CBY5PjQONNlfxci6gaL+WryML+kx3d0DVwDohcoRBNEodi5BulsYWz8k57wm1/e+pT
+//@game-like mXWRYClGtLZP6xANmDXfpMtQhck96Dt3XjzctJpiDTmN507+ZdRMIyRnvdL88yv+3Zk5TRMwVoM6EJoT6wzu5nNkhJeBhY5Ngtk59VSXuGTXsgcr4IG0Vmdh
+//@game-like hUrJZQ2HSI3IMHfR4c3O3RJrC98hsIFMV1vGG+dPDzXo2V42mVoPG6m/TXrFzMSNWaYkW+RQqg06sPFf3/4D1AK9hQaDZUHzyxreVlSZ9WroDsF+sUWzBwS+
+//@game-like Rs8QwKQ4I3dm6yy1/DURVLnwcdeADeY/kQlt1BDPQOxCGnZcRn462dxzAK7/9av7whI/Brex0jLaU0JBH7wfs8XTJHWvTNDxNkefjgmbVYkigazGhOGd/C0y
+//@game-like 63GJSYjUdncicWN+jHDvHVbWT39RSVivkYusrA5bxZ+H+nhYHAd175QXTEIYFWLVVLqnkwjIW4dNQeVW80UfsVtqqwt53I8AYz0doFKO4nmc5GnWNNQNiFof
+//@game-like Dlt4dU6RYoG/UbNN00ccbbrXXJ8+rnlcWfSpM+UB1I7jPHjEUWVGYMWlM11tkeGzjcuOtO72dyAaOnMNsKUzGZm5/ZsqJuzm2kMsZ94j96LHeeaA05ucfwBr
+//@game-like KIiOmQYxL7q+kXZ8lH0LYg/ClLjFUCvF7g7XFcyw+tHD28Hw148B7+mg++LowFQ1e4ZOQPDAo9vFb9H+FZThwhOzWu+23DoFRz184NCLDCfCon09+zZfwScI
+//@game-like yNY9bWjSWmKxs8oI6qB9dzO6jniDJyg1OpCk+6Qi91EPiBHNApGVPTnhAsThr0dcaQKy96q5iw4mSLDylvsDQzGDUKtjfqnUg1L+dM6bTpYPvjo0MDuHjlEb
+//@game-like KnV+pkDzirqvrpWAU1vQiMIjkr80/5KhgUaYmK7XXx06vn/t6WC8tl+pFQ+IOSILaQi7pOcfk8GP88qaVs9lRTrAWCXJ5meG5sqEmOIy4xq3XX5WCeEJxQ0q
+//@game-like GhfZ/UsBQwuwEJgjoC7YBszmVsoLz6aobnTS3N8WkVunFrCAOqpA5EHh5TlKUFdeJbH/61lovMviDS1in1UZ05dwwkDMmytMeAUTCGpiOlUazNycmZqEYjeX
+//@game-like bvuRfy0/TNgw/TR1taxLiYaHA3Vcmaz0K/h26z1v5BfEzNTzKw+oYrKEYKQU8pGuRCNEbzqBvYJ9o7DhxVXBhFdIOr5YjfNOg46GjjmbyWw2VbYKFkcHXVsi
+//@game-like io8caMgZp4YvyCPHRqAO3QmHR94Rrr0OGWDGq5MUilN/MajyRKVu6tFNLMXfHd8IMROUyfPVeeNBK9JKAlubcVhNj2ccpiKIQyI4+M5tyiIo4N+8TfjqA1uT
+//@game-like MqC6ck7JUInRsgn6TIPhCDZobilyGGnmZZ5J5mZg69hdN4g/A/kaxHKL4fhG2k1KXqjQlzLo/1DjdIUPGICYP3r3WTSvOirHyqvxVVmMOW1MLGe02RDeAbq1
+//@game-like gW+C2i/wVevcf6SDi+nScoa16i7pwTxrgDW/+T5i95vFA1zb7EZyhKnyOsYBEyBNGKAn1MTV3E80L+lf0u7u2yDPhIPfMBoDQUZXrzwDPfR6rHZiiBA1bH0i
+//@game-like oHpKWAtOz5MBcm0EDiIf59X01ZytfjF8Yy8OoQgLg6MqTmSbI2WNm6rj+Pfe4JuT6ruoqRZ698kP3rSZ2Z3DP2ioGgeE48IEtclVptCywOHrPYmilekWHGua
+//@game-like IWTIpAwJGSY5BHDmvWzGlq8/UM3kDEyhRhyTwrt1f73qlXbnEAI4Z/xzTuIx22euTeWM8R44rjTSijN9yiS8VtsWI4xe/619XlyLawbS7llLc3fS5lUpToKJ
+//@game-like V33bC1kOKQ141AT0lrS5jhd045tt0QbqUyGsxHp14H+Zvvl1V6uanFlUBnjFxDQn8iJJQeVwPFtB2dvPBP+WAhfGImKnZyJIWG9rAgQvgWqdC1lMxPeK4uNb
+//@game-like o1typ98pL7PSUltGIcJMpV9FEqIaLmfFCSPSptZLaHQI2wZvoZMUSyhVE1+o+/wOSnAC+GcaSoj9jMLZW0FmfoVvmBR0vLAOjZ2ezqlIUN/XhyQ7G8gD4Y7B
+//@game-like 3+u1WiQCdFDWd+/AgUd3SVN56N9rqaVWeG0DH/ky35HPek8vssMKghf+DYKOxs17UQ/gzZtnMleygf2+JBQduo5g6GyoIrRxA2tWE5Gr+tUN6MFNkqaf1DEi
+//@game-like J25NzNdw9J0WAxfHsxEnt6BSCeT5NXXLpDcbx5I9GpemcFHePr45w0VopNMxhj9sUl/y8oMMrnTLmsijeiRQBTFsBmseeOGng2PWLIYb6nOcHNmxpsiHhV5f
+//@game-like 5j3DMIzWLLgHbQaICaesbAEQ4GxPHrFwP2EZHxJ9MShzpCzM0OI67UnUJY2WHBvxPDjPaOaXEM7ZICCba1a2p6gcMHafTbFnoKqt1iLeWuNTJI7tdZXUNVRd
+//@game-like cBFCbESzQp9Eea2hKGly10Mb8T1lBA1V9qYQEOfPnDfI+1lkAm4HgQoXo2R++FioYNFXcwTW5nMYMcWxilZy3wcO/qk1t7QaTaoDtSs+JID0I0UUQAFWW7Tn
+//@game-like iSYSFWkhqVoDmkG3KXZ/s9AJvEQvzJncRFypY8TQo5v3aw9bHGmraBP2mRgJKNOQLFDeDIgpcMXmtAvDbNYtJUUoIpqRRcgk/+DL/O5wBcGc/VSls8NTpKTM
+//@game-like p4RYW+gv0KaNETKCBFKlAdIm7xvXwgAjoWUzhgME5gFB9SdYg1Ju1SrOm6bdBDC7wc6zxerXt0/qU4hXdKRIiDjR7OFj9qIrnz2Skb4b+B5d6lbhx+lE8Pc4
+//@game-like OOKW3tbBCokJsvQvrv0+q5v7ONbRb8ka14Jr3a3eY2fukqJcmhXKooqy/XxIGKAplbyVnvdFa3WlJV0ISbhEzWX7DwU0CZTBT6rdu1cZil+Z3ofc8lB9jtfd
+//@game-like 4QVvIFnMjbwiYuXvTCut8/wE4L3A/VYX4ADErP97p5UHwD8FVzpIroq54Lh8t2PLGn0vIRv5eR4WTxY3QO6RTe36JRVpveQpB8KSUESwoIZlq03OVtS/FPW5
+//@game-like NokKSC74rXZjvE3uKYb32Nl1Ps3egifQXhJatS0h7aEFIDkrQTWSUsvH9VkI4X29jeRtCVtIbbfz321XfB9k+zJ+ua0yR0gX2rSgJxIfVBXaXYEq4KX5zXTX
+//@game-like t2/SWmWDju0D1sgEO7l/s2UNImuwUIhvKr2U/fljzKTDPutMRCyymQ1sTdGCJ85zn04hL3yTl+DGu/7WS3NR8y26GyN0Ii/LQxoGkTx0bwcUg0GZGvS2AxnR
+//@game-like 0Xg7wvmGUL4cFpME7BfX8PdWylWp9v8/tflrVfbNgxJ2eaT42Tzha2uJatW/JlDrNNqjbMBCET0L56EslKv7SKUO1g+YkyPn32LSIjAmNzVg65gXZoSc/ja2
+//@game-like Emy0edUkQuLFr8Fj7YvWZXI6VKN5m3T7Xcbvh/BDgPDGn+DwFHGfhu+cBEj1gwiVWzbM1aTpnIaPOecq/URIWcP7gssy0f1GAmfpBCs7wWjf64XwBx0rY66l
+//@game-like SukAQBPiRa85e3OcQMzv40NVYJEkmiDB2dxHdnRa4+x6ki0HwScztQRZ3owXdB+gWSBiA2XSVtm6G8GJgUSxx9VASPuoRX7GYFqcaq5B+Gz/1QDZwTzTywCa
+//@game-like vbCHdrs6uHDekGlb20Rc6sEDVNLCf0uWT7pPlsyj5Natlf1Ey8yQ93/8jTx8Pt786aDXm13BEhqNgL4R5utG1IrQwQHPBLTtHW4bH3Kpg8Y9+H1duCOXMa1i
+//@game-like lHK1mWiID6/LGd3eKyWfgHayIXJkoZooKGGvo2h4Ek/NJGM0XZCp88d7xvKif9VMqpDSO8A84fWqzNztyOizeufVNk9Y0y5dMjcFvF4daIVm2JxXGrtEoqGv
+//@game-like 1ueweAXiEHkC/fI+h9xdEf8EYhp6ELGDFG3k4x3xHyKcE/qoaAoDA4fbn9XDwOmSDOLEf78hkVBE0Gxq+p8l6u/z7kVERQcCpQavyLskp8xh0qOmGhYwcxNn
+//@game-like +5AqvyPCfE70z1HOk7y7ONrEeAf9O4lneyxegkr9UZlxHSfOtHW+hErAFKSz0A0MvW5YXIunU9VoPfsZntc32ysch8wy1wubqolM4AVkkDrsvAAgnYs2VorH
+//@game-like 7PxYsguGvZ+ica6J8nfB64rwfOJbvX+5iurVcSCkZLYB/ewJD1036gttxdQRuGc3aitaBMnC+dJDiAOJpx2RiUSNh1UQAfoNKcexIHy6eM0zU7ZqDKr6nR4D
+//@game-like CCcEIPUiTvYnrUCnuaQRjeeY1fxN4LbS5hp9sJZqfkMsE0EzW6zrKHlW9iXdInOp0bLSn+FvTEdlVXPblu7EEKuWUHVO89sYQReQYtmyY0yNRvH8NAV0chbE
+//@game-like swb8AvsLMVueypG+OVWF1r/tCDL1vPke+cTJkifh+KoXvrQ078FSLaUVIUXV9fs5K2mRJnNI5qLDt/B+NjhxjHgCBdQINaLKPmJJrYaGnvRcMC97wiJR0iwz
+//@game-like jiDQZbD3c4GoWwRBBI7/63Uz5trqKcZxZEHJ+ZdVrbwd8QtQD/+Xzc0U5dOA5LXjg70Ifw03ru0OlxeNqyusVpEWaITe72E9seMNV3O2QqZIECK9gwpdYK/v
+//@game-like akXDv6E4HVCHjiS2s+qLJJ/LPERRvy2VnCgyty9yTvGMb0FEab7yKrBDobf6x1X3Lox57nZEOoEgwbiXbeWKoIskpOOGAk4xDFeiW5WA0NEEpPBSFqQ2Y2Zt
+//@game-like tk+Y40252YJ1FOlQtvpDnqZGMQs0on8IJ4CFavShbLEiXI7o8eWFRhP3UxFwIWhx8EelryomYwxjzC+73U8Vx+fFJAkevwtyRulBxSC4OPHRNKeSqpLm/+sY
+//@game-like mYh9HZiRg+nxPxq6d6D6pYtBS4AsA7oatkOD2n+1/YcqQhrHwf3PxIhnW6YJCQmRv6mmjLgGP3hDChG8Okd7eZWSTvUxhQwXLyU53lCg/k0LlcTWCQzmmcSe
+//@game-like FMPIXvFhp9bAMBSybcbeh0IB333pu/e0r1Rp5zmx5CwixjH8Q1sQcVYeGJJs1JHBOGp/wnVCiiDZt2UFQmSX47Uf0Y7jkSjQwcTBx9qCKCUkxSsKcMyW/k9q
+//@game-like hYFaJUCw07xFY0MD5yDEIVQdfbm4WGjnsNHoucZtw8JTRVumt9lgkiFlWpisDuvEZ55vfZSEpmdqKmQeuLti7TFW4WAeScSAn+h999bEHSNmPrL3aE96eRuY
+//@game-like IAztDzZ7XxUhCiXN89aEks+T0XO0RAIHlKb9rrUYGQATAUCR9ZQDIrTjtpkb59nIGsYDx7FQ8VkwXutnEb62KyVMCm2XEq/UCL/YtE8rK59IL4heKzApCQ0q
+//@game-like XMerl4PbAAzelkmgmnANCP6lEm2xAm2TM1Cmyqw0WZtzpJ2jBYJb6i+waov5ISgHL7M3a1JqHoWR8jE1ue0sRjwUWAE7/xp2isyD7/hwFO3sNNHSkN491XtB
+//@game-like iWrCk+t/rqQhhiSn4ggFqEdjuPVJ0YniTtDmIcubsh0FIIOxV04+jYzv2QOnAvqJd1hKhLmLQfPrdm6onj1yseXysOnIfQ/xr70/cczm+pl58MnY013qDtS+
+//@game-like sP9TGMjY/zrN85cLneQjEAftE5ne4ehRnaMEBOnv3lnniARlGrLzHhwtg2+6Uw5+MGlNvSZ+QsLVWTRAHylD2j9fWdOMOIPB3Iwz2gIfuHlEHBfnhIDMLxhz
+//@game-like /Xy3MUs9kB7tfyF8pnUVj+BE4C4bT2Y5s4blH011PhJ1Yq0pdbV5/u5WjXs7vyaRz6Rkbzw5KJnutEXe4Rk2XrAKEU8Xtp+V5A3et73woaDz3faejwuMVycJ
+//@game-like ZM1hVd1CuplM8pva/aOM59X2LyIs+NpullGMUYp2j9g8Z8y+5AimkTt6es316pYq/9L4GDc5Y93TSe297T2MNift3YYqqhQkY/HcyKJ87Mbz/dfNwUaGJTfq
+//@game-like AIrUHk7X6BiqSmMkGC/dQmUTQ/jq09Whq89iograsDAXZOPC2n6xXF8wYcxyf5VKBof0xwEl6EyKZ78I6b2erPDWtZryl8VY0QemrGdK7U186ytvsOZhELgy
+//@game-like UztH3NVNoPqibGI9CoAoRFoAlA856UKVL4jxwMRzkbnRKTO3Fxn3Iv4X2O3HDTyaO+k8qHG9nJ3ZR2W6Euy94ABOXLXbo6IVpJhv8soKxRT7Wd0H+75CzCZ4
+//@game-like XtsL/8XXtG8LVAbsDqia5aTDeRNEoNgMT6XOSxcpY2OyMu5wScGfIqVxr5R+a4cJ+mCY7Pl6FGX7pZxPRZEIIzBjq/4y4+ojAMK5hcqPmCs6j6un6yyAkNK2
+//@game-like tMCKB2cGLhr++wATnSHSQ9hLiMqRSRx3aSWO2Xz1UyJrldirKlaxyytSiZbU4UNjnPKdZMiaiKSubJkr3VttGjmiVO0xJ5I18hEZDFu2h3WMQ6agbaOKOFBt
+//@game-like Hc1VQortR43HaaPBikxddeDr2Ys9TRTAcSMQ6n0kTo6/3vf84LqBD6mFcYs8dKjwfMq15JHue/DKPgf8H00osuA4adtTE3eIgYFAAKg82BQNK0qMesVTA6LZ
+//@game-like r+L6akgwlHjMqyJryqnLl5kJwyp4CXxCD4iPeKDdppAOyXw5+dqX13W5Bo/ThkWolywBBxAjA/oo1ODcv3cJfCg+OR2RneroU8L8jD6U0XYLvkYD6E9oqcPj
+//@game-like sRbtJWUcYsKK+5Hc3aJZuc+Wl2Q8hkeTc5GV7xFvCJgGf6bT28CBGaPfHBaGoQbOtBL8hJUQUUE10NpJAGgOSBQbaHda+hbRUB15jUFeZvmXhI6jOOlQZq7N
+//@game-like 19a4cU7c+qNxr4js2Xr6tjM7Mvnov7q/PrqH6mKcUYeq2OUDr+Bjtjg/HeYw5tiGn99g5806hUIFaJ+3YsPd5X08XhqzJD99xsPxPtQa6xgooNYw5midZeuW
+//@game-like 4QltJFH5ZYHzyE7TTkFLOisB4NuvJXDIPcL9OcJMRI/AjzUpS4eVngwvJ7znd71P3/8xR4IecTTlneml26y5f3TbabwIB3h5p5Cl0oUO5SMBwg+rHGJUu74s
+//@game-like OWA3uso+UWcqCIWvsyxIMuGxt1DRHlMygWpMZXlZ6Z4VJJPRe0R7+hPU19IGrM0uFY2t5zchc6zyFCgmDRiB+ZwnQ25qaUOaP8irk8h3nfzTyID9HwNL/GPE
+//@game-like 10hJ8ombdseavB0QYgMITq5NRZHpZMyAPwAyvjiXuA6jw9sSYAqmY3iCLbGUx7+rFN9eTRSyyCEp7P47oBqnqaowE7Pmo/+pUxMv7uDLHh/IrW+0LNQ5ehaF
+//@game-like +TqGuUDUeVF45WZSH/2M5u/FL3enCydR6JQXbkXsMma97L96FVkJ+3WaNYgr8mCxkQbaHOZ8Rp+KtsuxCxNohd+ppHkTY5+fai91h/9aqmPFIFWok18ETplS
+//@game-like NqXygbBiJbGULAFPZudv46e5rvz+/Fs4oA4TD6rXBBsj7fXCruN41IHqvxes2Yty8z5VxgiKdA73ATVsz1wHkRT418LMPHmabEszjA9kKOKy4bTRRIurLyVN
+//@game-like trCXytxeHeihXDrMgKcMIF4Yhfk13fNWm4MRSPrdN7h7IdxdD/nw7UIjnia0Fn7fdUdw45FMtr1Iqbe2OZqJCr8HNMR+LiOv2Z9ma+AtzYs5UVdGDvaR3J8q
+//@game-like bnIbIn7TzMoXDcgkryibGz2QIRIj+yHhhRo935Bdi5o/De1L0k3GT3gAYbniRU+JLsLkE4N9w1cR+M0U3kNYq0cZnjTLgd4Hj4UzT0qmUzoyP9xZOGWPzqwc
+//@game-like G0VjBt56ebVJjaHFO6JtLw18liZS2wdJgUBbYHvrXflVIunXu4DbR0TymccKlSkT6IyfBOO+rRnHu/HNOrP4V+kcRXAnXE4jUDK7kD8aE1p8y1PpmP9zah+V
+//@game-like mrkkk6opt6OeR7x8r2xJq9LolF7WsRxczbmNI1+tUcilqid20wpPz08J592KZ/U2NJhR+K33xGOwyC6vuW3FRHdlJP7iRcgIQ0H7jsdVkBWMZz0LK1cA/Hz4
+//@game-like C5hLfNb3kOixPHj3f1dB8/uIF/5CJYeZ2LSrb2qenqUob83XLgzOjfYGpQi7AuDen02j1C11MGX+nlbeAJgc7yewQn/rAtkUtXAUppsG3cJXzzwotYMHivse
+//@game-like zDA3dW7d3d2a3aWwr3PuW9okqEj52XXR4HeBtvb7uxvhoptVor/IcTDod6FFc3rWSaqy1PVZ24p7ahOawl95Cr+/VaSxlRUjns3u9LQ77CAKkM5IBo1oOtbr
+//@game-like HRZ9A9FDhlwPfNtpiRxnkRyXz2T/XJ2JiSaoCxXxV3NHBqHCfVv7jmFPgH8XjVBWqNIboBiOO48N+O5fJ3y2IJa+j3AfZ3o0Yk5t5wNk4u+WvZ7N8J4Qaq75
+//@game-like As4BwvuHatppjPElutxvP3YL7o1EoeCPEY1wBZvEd4dD4oCAyXhc2AUCCsUodlIO7BDj8yq4+SSgNkpJqBZonA0OSo36b1nR+EHv83WaLPeHXKujEFhI9Ref
+//@game-like BjvBe1w1nI8DpOjii5saM3Li5aY7nZueKc4cT015K+OuTj8AeTRso9cG03Of+bEl82ODU6C8LwrUGSQVTDzCbemp/tkDOlrvJgjdL0FHNjyZDb+K7Q3Z4dIR
+//@game-like 29Wzr17++ew8Vla5wxeHPltg45RmX6jXWhzgMpcgD4kbTELtWZSL3GYeP9/RY8BS+O7nJyxkfEkcM3LuwepbGvxrK7pIc6duDTn9KEPqN2PohoGnyQgzd/xF
+//@game-like XUUjljCTj1QXCEebLnSdIg+IUCu2nWwuK6w1Tu5tSnG1dIxJvVV0kxR48JswHiTuoa1cKLwMd9jfCZWRoR8s/ix7QKIHkU4fBRjxniA7nXp9L3wkupfjB+VB
+//@game-like XVIJpaPtokj6Ukt2yoxmfYBAMtFZAhm15Oe6Swl5Y0SUYQcNA6TaqPVY9/HExB2FD4sB8Zd97YHTle3+joRuYViyS8aWYtlXB8GP9JjKtRJYER4RoXv6Bh77
+//@game-like 5GWPOLVXA0bKYS375+ZB5I7DFLFi3mirxqu4RDE/gKZMaNzIbk3L7kD0uVR83ft35S2Rfob/WBx7EKPKJbJH51UpLQbRPeBlKS0OLLPq0EOdaBuk2oHNvf3L
+//@game-like HpjS6rCv9JV918bAufzdRr5V+5sWyqzll9yPi2r2BdW2yH4zY7+0V+7EM9CRP7Y1dlYScJEIaSC4u0s7hM9D7gBe6izzkKKlua6CW3gddobeRqK9iHgjulGe
+//@game-like JQwZu/9+t7EmdBkLs8tQlXJ0Qew556/WduKMCx5Gdt0mCYAcwXs47deG3nWG+r1p9kqXcJNrHqir8LnAIBZiCqSuQW+M55MLduQtP9NDc5rv9NY7Bhs1SOhi
+//@game-like a4Y4ob7HjKSD1ksu/jrPD315t9SJnOAB+7p4VcPL/UVAV1ixQ0/LX7HCs2DabZoxz5I1R0kchhiLnJhPZ1cbg1aGcUcxa3BueDcIr1xap5Fm2J3n0tTz176O
+//@game-like YAe/F/uYEfpCZnYovjp1UNZsa/fmpHCimDKC4QrT+M5HIF3e2JveuHawttpmWdYXxzdQeNtbexv2ID3dOu2QfJk33aDUn/zz7Gj9B+Seli0zhamfGb8a5t0B
+//@game-like 1EksIGGpn6pkkWK4E751qiTua6cmEYQ8tjbqeD7RSGAMZqebFFIb7IHrB/GyYkYVDUul42K5s7lZqOwOinEGjn6XXma6r6E2eqhwMrYQzg6VnB6Y055ZZ7wQ
+//@game-like PdzFuQrDSf7foLaq8XfT0cgJRnInKTscQphy2IjsbTvI01DUNKuJ2t1XMKgubVaCn2OFTgQplXvIS2/BYbKuvo9hCz+E1b6QMH/Ll6wwpZC9KXI/GYvWB453
+//@game-like cnEPO/qdpMSc0Am2MdJB70AZjCACCj6g69d055fOSvIPyDzMrK/CpJULUOjsgcxRG05mJhd8kiduLclroeYoLLAfHW9RB9pBWFqYfLBpuD0V/A0Tn5pWkB/K
+//@game-like MPW9WLHbaiU/cSYyo/18dK5vFHwbDvPKOoa26LI2hxA9WtO+bY97u99+sHUJvDUKkJq2XezHmP4pLYi1E3azkDB+w2+DYHDpaRqMk7Gn9Ri1RFYUtbTRx2Qf
+//@game-like oqtJOBOPy6MewDCsq6hl8z5GlRjTQr3Y9JfcNiRhCSG7YBqIRHadDAIyDjGpWWct60L9p47XSo4mGaeJPggyhVztjoLSxlm0xcKw4c0WRd6G+JvRc015HzT2
+//@game-like CociIhtGA67tDPuodlaoObfZ4iKTUbJo8qPaq7R9XXvJF1gV1/ztIuwr5Usoavda5NeGDssxJUj+RkELFkP5gO2ZIjY0+HspfjQMrUjx4L2w0t2YcuMS82Q9
+//@game-like ZPWdHDmJRI/Gqx214wir255jKjIvVN4o1il6JnZ9So2r2bntj1j67KgzMaHKoJBxQWLMIpC3hE0zgfyFgUg4xruN/v1iyvjdA28a572zpT934izfrB2qjUJA
+//@game-like gS9jLnHgTbuhQwiRVFpGTySqL0vGgxKOCa3n7hUrG2P3a0a8bum9JnMeMAlKX4b3rFONqEH56le4AtV7inxT04SUI6vqgY4/heqPCUR607gUFA5+ABProaGm
+//@game-like 3o1w1CGiaXmFm1UGo2ss+aL6QLqa1T3hdRIN9Ky13z3E/EJ90FvAabE5S0mATrXr2Yl1cV98OPGwexOrwAyOKMLrcREVKQ74Zs0OqIDZchjhre7+iSzcK29q
+//@game-like ukq75yOpBXaxLhXirZhGvDGpsRj1hokFisvvp2mk/Dk6kPjDBsnKciqw9olhoqfK7NY1aTqfdUnKRYt+P/Whi7VtHYqzbkdTWkVO0/4A517ZU/msY9cwPG8O
+//@game-like q9/dUdg16V+ET3aSlJqbWIaQXkh5DAXGWCuxXr5LXjurt3cG1M/E54xv999yVGmG4KR7Nl/6X5kYzrkJZb7Xp5mk32CnvmXVPM4S8Lb99K3RA5HaIdXa4VqK
+//@game-like 2X1o9nbmc3Qr82gQ3QQkZL5cXDRzkgG1yGTr+Uu58lhIZzXvlo4jV21kA29hz8cGIbUcs8YLbn6IuxLxAOsmLy74Aea/pYLmZKNyWiGeVblQb0QBe6JP5/e2
+//@game-like BPM6PKhRC/EBl2VGh3d+A6VGrZbd324iNIZqcwCy+EzSOsMmp5aTBCsEaO+puYb3NwqM+TNty8kIEDaNFs1XtkLJzHgfusCAapR+Sx81HgBz3sjC80wi6t5g
+//@game-like o/VGXEmTv9XPjLYqDwJ/fSZJdk9sQCvGc0TF2Y7QyfaqAimScYuJ4vXg+NgJlxo9Tm+2NXPYSeyZxknPlcVxHndrQAOBUDv7/20BdonETgprloDaarUhAFlH
+//@game-like QFYrbuOarA9cAdKlLBdqwnVbvFwhaRanNcW/sf+jqRls/JiD/Cd551BOgnRVGPykVw6Wy9+o7gLeWWcMu7io1XE+tsTa/F2r9gtaRurxiMO7ry/CIVmkeRgX
+//@game-like I1Vt4/1tCXRMH/Ykvf0WA6PZN7c4vLzLaS7EJzkT+AtT5oJWDmCeb+s3Jp2u4a9oB/vBdwXGY23yXZTfBXxM41o8VEgw8RXBPFzqccSUfJsBw38q+b9oFgYa
+//@game-like 0+H2v08RiaIsnuV8TjHRgfAw/VbSmSMz77ZXfmj8HULVzgv0DhteVUjH0lmNwDF0V+9wS+mT1r8dDeLbMJncIvcrWB1qDAf2GpZxsUh/y8LeJbFhr/H8rT3r
+//@game-like 4NTiRnU0QHLtENwRsX1bhbvVCmP4RWRTYJxDbicDjMu8c3j0BXDA/JxwJHUtNu3xsNCH8mhZRvW6SDwWd3hCJdAZvzj/7/PPvAjEzLqRcY1JPiJukR5UcVbs
+//@game-like /gxz+XMT8j+G//AWyX9XZvzS2A+IVG6wCAZVnmeEzoLV2wW6sqlmdvH3kpE144S7/LGUyUax3lno++abzbd5p0vezwzgW7NpMnSk0dLHPICJ2R4KI6+mwdSM
+//@game-like mD13AgHzwLNk4heuc0vqhBIDKCHlJEggwPlAyeJJz6Dqpo0l4+y2k1CZ/FeVZqIkmt6A4dKkyfqK4jt8E/Q2msLiz5OccO6lwg7bdji2vv/cETHbbKNi3WIT
+//@game-like fr+KLW9DQ+AlH9N+Vlm6Pqf85jyOE9sH8UnmHPRHdhnjJkyx9m0+S7jL+bYExKB4O8QG4R0wdfiAOGVizLBpUheEAM7TGInj9l6ok+rZc+/9WdxCmFw3FDk9
+//@game-like ues8tIi4rElpmg75y0F8LtsCy1GR/gLhULmBKPC/CjYcgZe/xJQ/XUexIuGOq7RcsgmTJidfoVXYOGA38vDYj24gKgGQ0Db/yokgNwd4CmmZ4q21URCP6e0M
+//@game-like 58TKYXofptkbcL3yjAs1QMavetw8Z25gfvdCLYyuL+SQ8CUeBYhD2FS+p0eWX51SR6fHbEIFP3Wbg3A6O4bUzZq8zhXFG6JgxLPBJPnapNCEF1McEWUicAmS
+//@game-like Dc9r+mGR9zuJKE7b5pahFJo01AxcoOXDRPMw5vAWOKD3jQbwQNkfsuPBpTSlHH3x/BOHVDaEraho4LbOI11SA0jQzwquJsH403zA+be4IwgIQQIzPzd+jPV4
+//@game-like QOnnijr/l+MA0sVf1ta3vq2XLnr3jQIdKUbJH40dLMcXM/Ffx1coha5jjXO7FeSQRzlK1WoW+weM57c5nIjFDl6JlbuMz1b7EvEc8VXneaKmoJLe3gBQ4QRR
+//@game-like dTg2tA+Qog0iU7n/tkZ9PRNoYXVowSkzTpa9mJvzYwSR2JtzHwFQFXJZ7Est3gqimLq1g/iqdHOnOP9syhmf2xWyxP+mCy0+Haj1vx9edJbEr3Xe4zzpDvyb
+//@game-like JjPaahi64I2NDmxCp7dn93AUi7resFC2dPbXjKDoNcgS1uifgOtlhtRujPjvPz0C/HcYycj+FU/KGU6jUL/qvA7kMKPiQ+wmdjzKQcsvQC99IwT3uGe5lqnr
+//@game-like 7gsduOjOPnd5IzDZB6Oj+Zq6hpK0SgNw9Yf6YAoPt4CtbfMOC9AZf1RNhKGal8upqOtmBx2TI3xX6FBAIqZurS2lX1PJfuK0FCjySQY8pByyoD7bH6540Vuh
+//@game-like xFaF3KLQBz0JY0AG6bhyM4mq30Es0nL9I7iJBSXtfow+ugy/cYh+SXdN6j75PWWGBJjRncG5kA5IJ6xD1YLfiqopSi6wKP7Ys5J6wil2XAgBc5HyAPy30pj4
+//@game-like g/5hm4Na76WtgX7MxMXlWvtElpF0TwqwD4ae/EJQ2sQ/tIOEA1oMSKH0dg38EzcD8IvxWWlxQhJRo6BDsBxPO38bly3dqj+ZOVc6T6tvftFKOaYHwp3R6UfK
+//@game-like 6dkAk6V8i1ys4xCAcQNLAfjiA7qqh3n2DAY8sSMA++m19J7MHCDHfqrhSKRP9bIUnVeFzAPojIweObGjxec7eXCt468e7cq7M7Rmr0gBgsROuTagvj3cSvp1
+//@game-like XQ5nhdBopuuBSOZ6oGHgSEc5HDKelWxZkL21PySZ0ITNOX9hq+VnUvkafrajD0NlDKrIaN4HvNgcpJzY4THh28P9AnVUVHsJMlxUGwtaMzCdLOhO6T+w4tvz
+//@game-like ZjSjKRrMCZX03iTTcL2c8cMLS+Tp2EmjfmNa8pkvpOtR2nmZeCrneAv/A3ZwTl6cpscWcx0UzT8NFgP9bej5S8QrRebPk9MJVLYQx99AWXmrrWFSelnZ2rUL
+//@game-like szGJBddeIeqBgH6DrOLNz66GqJKW7pKMRuHLM3ZHl6xi9pthbjbTEbc/R5EpN/iOLUJ45Ce+HvE6kpHRB7mNkUvIN/vsb6py1za1yaKL2tZdKxCdNFmX54RW
+//@game-like o1to2p3Xdw+XeRkKzSnTKN53XhNSLAX9+uGDYYaoLD/ElNYCtQc45CZ7rHBFyKn0xH8Ju4qk6xmNN1ljc8kPx2joBJpRenoWAeBSss1MIjTZglQDZlsdLGBa
+//@game-like ejVURhxpwlR9bCeaew6wxFAfB1L8Y2H9uDUmZT3Bc6txgLko9hel9EQa70IGpKD2V8k6l0DFoOUcVsQO/VFk3cKksh8ZZfK0v/kHvkPq/yi7yDmSHWm6keVs
+//@game-like 27DUvXB0HXAkGnlmfS8/0o64iXCqMPcNfebyFh+2KNQGhnWfZhxFuX0K0JoCnK8hsi+x1OGr7v4Vo+xioN58WYjfDGqSych2YNSM+PEA2+V51SkXtzub8g/m
+//@game-like f5LzJUfyossvy3Hou70/F0m60uCqKta++/K5ON2vXSWaNAeuLOoGQPlHIPWH4Z7KvMnRhTLMUvR4sdOU3i8XEPG9ykgxPqthk0Fq5oal0HNwgzIK2qHGn3rA
+//@game-like ZiglBKC1m+jsDEaf1KoAEC3ylMQNRrkK7hVU+ZWygtpRJkQ5ouxH4pTdTgJzvEbyVxHgMCleGptnLtufRslQ8Lsk4o2djnW5c995IJOYoVwB33e3L/lyCgbd
+//@game-like 1ZyC8QqNscvYRWYUVWbZk9wgGS7k+LzCiJGliMEF+R9CzY4AUv+QATeT5q9I/SG1P8npnE0D07HhSHFfPPmoybBAy/e1r1GrPwHz1HWX6Q0lLn/NxNhkxwRq
+//@game-like zamVj7aNSSgawxrENQoOUVYPSXvMd5eeP3Bj8v2hETR9P9jX6qBkCj1uF/XXvzkm4R8emB7PhsKxmlIV65ESuTn3+RpTvWO/Lfv+NcND8KkiDhwYm6kCfU2K
+//@game-like xHys4dvrTbzGt4I6MRJz/6S9OCL7BxHCqYDq8UhwNFZf/Khyya4YtazYFa+d+NvUN+9X5vZUuY2+XIoJYq9/h+15ebXZEKCayXB6KkDMwn4+yIItqZh23Wz9
+//@game-like Q6tmPYXSrpCWHWjipSQNyeal3DHiW/cQuHgnquhSS4nHLIxtboS+q98AYyNJlM2Wl+Lln3iTYgtqwIdDmLZvNxq0BL6nVaE9oNtxeUbewnNcV5zO4/BuAWrI
+//@game-like MWQgqQJlRHQ6SRMROUuQqLBh+izg6QfEXE9wKD08KGPOV240EDzeb3stKW2o9PVpxnzv9ZNyapvDgD/lavRcszyU2cHyMBcoToKnqBsRTVIJugAVp6J3O8G/
+//@game-like WSnc5DAlQQ54IIYSryjSOVjKB55XyF0/9SxxLqSBa4jZNhKS7FcnmjLzacpjsN6LzK/eBMYzfwfL/BEAGSyJIT3r9wWCSS9RCn993mPMeH2VChFAD4N6iy2k
+//@game-like rwsqnUVjrQwFpEfpN+huX6c33UnuBls8KO6wQHx+bZoch0wyyx055laLyTQ4AlqtdBR0JMtjpGCSUSpEdBc5vA3CFnt/IzAe9llMOU9ZX/JL4C61sWCLVzxk
+//@game-like 2mtHYNEKA09C5vP6iji045fLceR3dDP8Rl3MPRE2fEKGEcV5HYFUemVrHJjcbgarx5BXplk/xQ08rbWlaLeIicUmUi0w/lVHdGlAQKihOvHScdS7UAb7qihI
+//@game-like 7fUqwTj9MrkIFoH41EC1DtLwmwWaMPlnGweEZN9I2Kbjlg0rzNuNdebQs+AbNhF1nH8/19KWxB1iYk3iXNc2zUROlECYKZbXG2jfrWJWOs4fvOTlBoabbrlX
+//@game-like HBLgrlRQJ6ThKjB7CRTNNb+wPMZHCTDXEI7tbaRgWn+bCWr11/Q8kK3kcTWCavD6bVYmwTbEIw8lS0eF15TZgHXlYEGux7KecNjrtqQynIeDTP8WG1HB69dG
+//@game-like 3/S8NYwg2WqX4JkNa66ZavfsGFhZ8wntIoPmbqOEa1O2gGzHrfrh5Q7DjXpNs/e7a/7miFolLdUK/Wxu696FS2ls2gTsH5TIPSEVtqcc3wjZPoKYE/4hyS8g
+//@game-like KB3MfaiYH2EGujjtarOOaTAKaeJM7KmaBHNrv/cohfWIFUyP1s+gZhSWJ/ev78Yor0CdBSU04DyJq6VRUMVEDnJuVBbDcGvnPTaKnjXlGL9iGHziFQn/J+Ci
+//@game-like kEcQFv0xT7uk1P7yY8yLYNe9u/gPEAWNVUAtoLLv4l8QionaSpTVULs5l0xMgyDGDeOYPlmm2/ikZ4ao91/vxuiVg1ejekpS/vDbk580mp9QCTSElpzuz6On
+//@game-like VtX80Kt00sBeaj7cgjZIUBjwezK64UsosjFlQgA0i6xx3RoJR3AbPK9XylgrrPW7WCVXK9t0i3sunkH6zXsbz+jJyLVuLni1X+SRA3YbTSUHfWtygmgwI34b
+//@game-like AB7h6jh3sDWt0TUaYtGjH+veP4YIYGqVCMfd0o4aay6WYja6SY0IbpWlQ0Cs/ZHuCj8KVRcJU7c0/Cik1iAhsXX9l0JHAyOM9uYzwpeGMa6X+6lPuMNtTXqf
+//@game-like cqG9vJUGsVZyoG5nMlaQlFbxq0ljhxb6/WkQvgU0Fk6n1DkK7vYcbwMlNfHjUxTkXVGeaac8cvKT+A/6zKn0qvceT1u266ZbNKX13s/IsYDcFB88R8z2Ow1z
+//@game-like Ts78EIUZPhjG55Q7rdDYG7rAzuZyYS8cWgnc2HdVoITbCvivmbZRWMD2s2IauhNTFF38y9oAQLgTNfdpt/0Ulck9SuxYflPo8sL66O8V6nmj1sjUWvqEHF2u
+//@game-like XJMoLp1iD1DFDqWFmHlGBE8//oJAmYQkIvbEXcDSfLf1/wL1lEIXJeF+BrmBHMBfs3oiBq0+Bd5c+NF2WGvwQG5oOfJWNO+/1eWbyrxojNMEe2CpgQVc0KxT
+//@game-like tKsjmQMipmQNnsZQKenGOYHhYTh2QBh47VBwRY3YFEs6BAeRLBE/FeA1lVLN0a2C3cO7Efq1AR1+Ugtc56ymjDWx1n5BBqJAdrzHh+ob6WJVM8FEd/pDRRQS
+//@game-like dT4t7pQhbG3k7UC5D9G8ZPZHIclK5/vmHoS0nKUi49YsDGIZMocqSGb5tmnV9dxRK+vD94vlw+hFjUdP/tQe+yOyjYaGV0470IjuAB/r+vNENcGoFNww0Cn6
+//@game-like SOML7Hh62Aw71GS+UaBKauoPFhqKlj5r9w5zFokNETLWAOWiia/Xma6f1YtTeWYYwyzrD7Eu4gBVfMaS/uf/PRw0T4oG+GKKRs6gHP9l0beHQw7K9zQoxL3Y
+//@game-like dWEgQ6rfUTQw9/UoS/dgmGxbLHovdimZ6OewNBo5VmF5QAyl1T0iE7KNtIk25ymIOZ1DCIdIqyaH1HFsXoCbFu3B4n2xOMwDedUYEZxPJWlKi3KnQc6Q2oPB
+//@game-like +woN7yO2wfSPtxk5Z7l9V3Kitrm3JRsuhwJzgeEVFPL84LB7SQX69JcqK3cwDkZ3FA37s1n5oVchAZvxAiY86T1ryIQPhUnkDsiiK640uH1agwOTD3fex+Hh
+//@game-like OpHvfWDTKOTDI9VUZWqgSvTmijdSwgzoVN1xnicS0Z8pheuIHxGoegJsar8cfQ8jSVevIq7xF3kUaWpBCI3XwkPxXKEofjWCP0DgBrq63iK7CDdPMPx6vdZp
+//@game-like XngHlxHCWXPF+OglRrAZDg+PlYC7QHGMQRBQUP29SDjaUJEC2nFiYYPmmPsrDB/Fm5vy6fBR05o7doEHAuyDdyUW1mmL1aWjJgnNXu2IvvpLimrcx/0F4V2X
+//@game-like /jfb7fDoSRUVQKgTrymkCK+f0krSHjm2LwxvqUfr/WN6mDW+Q59iQ1MCLc96ziJYllGkFjx5KoSb8GAShv1dIF7qt8lub7Ckd2iYFj5tpiIR2TgrBtF3+amw
+//@game-like PiRokqSh0tchw9kS/bSuYT2dWS7t/WgTmg71zrvxbWAewXyogc+7gXwIKYQwAjA4S6v8+Pm5UGwoXlLqMoGmxMhNLVaYhzQHvt833ygmgK3BFvFYfq9b9zai
+//@game-like Tg0dfcjWLoZQw9SggZ8b+IYt+iaFVBUPJcLR8v78YvCRUxKM0aQpNqTM9KDjrj4h3he0gXH0ePp49jqzas07smWxmpWtmk+4lNwO7WwJSZlBV+txHpMQkfh4
+//@game-like MpDBBuyA+eY5ps5Jxtnm9DWRBCUFlKxYzEw5tnVY/0xHyxvBX5vnJhw3obgqGjMI6lSMDcqzzFFmrFOaEM8d3QGPRQSyz5HI358g0SUCercv4VUyrJoSWh39
+//@game-like H++pg7olhxfvgYyfcJj2NLBFoEbw5ng5zZDZCr52ztuLUFFmXOThggIrPNS895d3nJR6XD8WvY7XsQ9zFiRx2sMhrYdNWII5HJ2QUyi3pgcvzF+gBAxT3TPI
+//@game-like hYsPS4CRbW4PUFnXxS9+sEULFAmlgDjCrc14YrKXePhl5gD7cWmut7el2NAxqDFy462VDUYJ43mNpm+neoKel3qYInumih7dGFbhzF6N+Ey2yPuzWpp8tPFW
+//@game-like C0RL5tyANNT2+y79KoasXUy8dZk3Rbt0+7HDb9wWIapaqu8utzoNxW7BNIzC5W+rE2sn1+lpFyowygD8t+7V70W+e2YQyuqeT9sR3Iy99DCvXorQWJQzLuW1
+//@game-like TnjJxkmhZqLCca89HXePCgobmURlMiXSz1bHlQicb7WV52WDF5fr1AtP9n2OeRpUSZ4tnaH4yFycsENSJh0zES/ulgE45azfffa3dSZQVS8lwQMyAARSeIQG
+//@game-like OsBlPND9JDI+F2vkglTREeTKtOlZ/3Piw1pnLDORSOUjOjRpra/Gnv60nOl7mxqndMtb8WxT4uyOH/cDKAddZ0yLQRL8buI0MbDPpGsRVR7GXcp0KQvecq8W
+//@game-like bh1c5OvD9OiaOmUNU8YONHpN9BnYWbbin05Upl/PqRX/CP4wmJ1YYGG5Agle5k7k9lgatvM24QPEkHCd2x7+xbcZjPQfEYxUb0xCHUYwY2ATkvhMEdo2i5Ji
+//@game-like JgF/x6IRNu66jouUbTnkKXBThWRxdC/3rQx14diC7/sx0r5WYZk8ij1+vjQYpDBTpy8gysy09LR+NXcvvnkALf7cX9bUCQrnMKwS7R7G+buLKuBexweGMkj4
+//@game-like JdN3IwcG3o9DOWU6B/fk8xbuJEicaEReOZivdkFf7OGqsBGRrqzcoEnGIXQWp8dkvNNHAgBTupex9qr7BYUtsS23eNVJF3JMaNPYOUU/eyxrtMGv7ZOqPSI6
+//@game-like rIS07WNLpYSnApOyChTDAF+R87AlUpcoq2iQweoZRG1ESvmgz1UdjCKsUTKAo01xnUGjhCLKu5cCho4/t+T39w8BKt6pZRc1zx0Q+DTRNbFLrjqybhqJ/GSh
+//@game-like FmnPS05GC6JE+Pjg2u4YcTUkqrMYiT/lax2zcFfndceI/QKhDn07OJUfDZmY7XqqPOlSMQHS9e3TtuAyJbFu8AvOT/MzGknKm10HAZILqXnrmv8lSgJHvGFv
+//@game-like 6AKgNGZnNk5ZNUZZiQHu6DbK8O6mEa0ULmEaIHCkQhSX0j0ZtWA7C0gT06tMX3aLsWlX7/jPYnoTB2QWpvM1oWXc6Un7mSdOcZxzJUyuuWyC53fZH9PGphj+
+//@game-like xkRnU7LCE5KV3qWRODtJhocHbEddos2wz622iZ/k/WSuI3e95xoL2XTNk0OnZDPaBoVJILrBLrGH5yfLWGJs1eGHM3h+cyDakhDwHtcznwCjwtGSigqL8CMc
+//@game-like ugHCQr7B0F+J0N4Pp1QLmxSV/mKJlDaatMYC0K3YljSmg50gazi4eKrCq8OvQOE321AS4fcvDl4274eFJ/CDreNeIBAVJnzR4WQggGAkUeD143JJCwVaMlp9
+//@game-like SKojsIppKdWq2EtqnPY7Xl7C4Vp/D5/bjA0DzvYzz6GwX/i5S12MUHvJN2vI37PXFkkGJpzKP0yzpDp5jJDmX4lP1TFanNJXsotHMxF2UYmGyXYFZC81gM/h
+//@game-like +2FbQc1DZKmPeOUEG1BwlVIUFQHmlkS7p764S/qO6b+YQ+QmPdbYzl3mEofuKMzZptruomcGnmUmp0gvFQpMhuLEU/am5fnXiPv4IZaIpAgyFyyPxs4Vy4w8
+//@game-like o9TNK5A6+mtYggbSUp3QLMUZ2mQP7lAE+oF2nL5lIIcGu3fFI2FCg0EhKNLNBjybM3SPZmzm5kaoPlUf9wvevVg+w0ZxwosywRsc/dZKu4wicMEr77hoNXSl
+//@game-like EkHAZS/CsZV5mqsySQAkymg+h75jS5KCvSxNm9swrv5jKbkiEJd8k1GTFmCl0g1kOk8fSaSWt4ZjamEg6GypV45sVEwRRQMLoE8Ifaz3g9euORl5ARUmM/8k
+//@game-like P68HImxM3Vy63FYF5fvcEB1ArUaMW5MH7FBgSrlmnpyX9PEq3q3242aWLyQkOHx91XNUOilzoZBG3WwVZEqzo4F9pav32nbtYtyeeacJiAKI8mz68yz5VBtb
+//@game-like t3UqE6Jq9ReJ0rpCc+JDUrt8tnT/7qlC+ZpxUft2+sUwrLNUKqTSTt/Tp+C/vgE3JJZNyvF6w4xDfBEnTrKX6mlaM5o6SDAM0Uv0fjEp6tvCamK4hI2I6634
+//@game-like qI7vZfsJW3ZwIZsHhSxeW4iITlkWc7vZo+Wxqd+0H6kkeDvrXazDAp2j9hmbCiZiBpd1xFLa04B/6Eo2vdmTmBdjeETYoZ2an/pPt2r9gsZTyqh0g1MuEM+H
+//@game-like pApXe1wqM9WcwaG13dxWBrTEmscD/QTXErDMRMqGw1Wg+taX3WmjOa8HyTCedQHXNgCUDEidfDi2eYDwNMG5dr+MOEmwmjs8hw84gWO7ciLf/rzyibQpzcR9
+//@game-like s1qdJmAXwQv1GJ1xooAI+R8cxEUa3Kz0mO+zh52EYZuEehurhLgLFEzuiak3CuowIKzsN3UXUawg+1j9h8QLp0pSbASGFFGDAgd3ltalk8/qcZn/5bwCUWEM
+//@game-like 0b4WzpnMVzo+F0rCRSwhw+gzmeu9QQFBVysCQyZJrc/QcehKxqF4w7ZI3QN/GOa4J4wytl7CF1nc53AY66Zcrnwb1lTNEoN/1DnBWZxpc3P4pPWtfOF6V0BL
+//@game-like iubHM7sfD4k5nHQqBZGrBM689aRwybiFBSw6EGb/9gQED1QKkU3lxPZ/JutA8snAcZ0av206zmOYBafiFmv/l+EQKGbF3zdYNERQGMJUrt9weeMCkTY5gk7N
+//@game-like ahhbp9xhO1PBY71VqYoWJk90/Qo31fs58QNHy0HzFy0x7BNRbbkp6d94MoUOvR75tQRv8P+GO8cp3dV788kTaHkvspbh1zp9626BFKNJ2F4pTZGRSidZMDDF
+//@game-like VagSwd0d5NxIOWuowzIsiR8pp39cpF4Uu95LKm7ZrrHqP7rPtG+9UfbVcYZfzDpAPKlFVrXSb8I98ky1M+7UORISuz/c4mdjIntQovqzrUCPIRayPdJRyJlw
+//@game-like eiaB/l9Jgadad94Wedazvg5E0nkTGn01oSzjLa6JG5MeeEzblvRyToSFGQuQxX1qE4nWagMwMtJm8leD5eiQb7CYcuXJ5vBgHM1HjgSC/d9tKxCoUXyDXKNY
+//@game-like L3XMoEkdThT63dZEENzJauAUVmTmqLj+VYmK/wX81beDahdEZTOuCD9bSasM6pHwDxQd/8o7NQV1oNJqjInZqGPskVezVTaSugi9QkNDIuQOQqbFjsWsdaPU
+//@game-like xGX3CbRGdUy/6lmSfwjvJ5O1qswu2mKT8Z0dpgy1H1PPeASco/ztupTTlxDcqQahHjw874hlX7Iq3egilhxfaCwEbLbHdxzk/7DqlwsZbFqLAlyZlhfzDj9p
+//@game-like nDBOiyb2xzl3kHbm194vLfN+miYUGqbZuWiQ23u/Ndk+t1AEf9Iaam10yNpFVMsFgYkqPEfvpiPOm5ws/fLUzBfko2dYxm/17p7VRvh9636T5aoSaczZ8pdS
+//@game-like pEj/wDhQoTtmMmDmmuCBAqe+J6SZUtVDueYnQSIOu9wXfJPCAiCyion1b3P1cHpnZiQorS3cGjpq5sx82lOSB94Hwelcgwhu4MNf25Jxk1t3TvsyNstrtzm4
+//@game-like R53F/i7fpAvkb43yOCqMPqNFASmD/MvRYLCjsus+bx4tHKWUcK6/Hj8m6lLW0Mz8N5uKQoWRa/JYW8spYHBnecSWkbJ33EaLvzQZ9IqnZmlvm1q4YE+VT8ci
+//@game-like ubgGkyH9K9fHf4Tx7xBMBRjpcP4ZcyHJLvBo2ZTdRGW3/DgemuvIky1HfplC1lsVUT0//uvbhnri5mXrto2ZAUJoNwfC9HlphXvEFbiwEXmQuJtO1nr23f42
+//@game-like uuTKJ6mleCAm+EpAljFUM1ILXeTQWCINI5Qrkn/YqoGsw+kNl3TnndQTvmPLJWaneOlrB+TZEiRa//1kVZHYt3NPP6G1uzxhJLp1wuWg0VULNkOdznxd3eqC
+//@game-like tbrUboTuviW0JGbQZxsSrt+sQstHjvTzg2GYHuLSdErvpkasMRSzgb0AEeRVDsMq52qBRO6WQyeg2awWyVyK2M8KxA99jmzdbeocjZOtHwkGYtI83ixcMmTv
+//@game-like ZkgvWll7Jdpf9yb1xb9wRtlDAyQvcGXJYVYdXQ+JLcX05pTwdMrjQO3S0HX7XfgFnQYnhx6TWxobB+/je3N2aBMPseA4UvBMUJ4MvStCC+s+l75z3IY5ZFtf
+//@game-like T/6JHkZxMj+I8WgcLEdy1CZ5qaTbroBqm0A7e5IG+xsAJ6R5V/qe5DoH3MZ6Hv8cAPR5fd+3UQab2jofSgPOSNwpR8B8Fw0kmVlT3VF9v0TTFczV6ei4PpGt
+//@game-like 6wyW/4406igdjH9+a/lQHsMlFFEI2FzxmaI9lGLxKtC+FoDdh+xNEOfftwaVfK4urY4WybUcEtqDn1ncvl4YdjwC8eiGwIn0r4ZsG5+jxKIv7EckkW3uEaLZ
+//@game-like kTaz4bDr+QnkrJsjagd/79Icoy/6Y0ZuEytk+nm/8TOlFb+4No+JllapzqYWTsfiAekALmRVnXEZ1XKLpvBn2mwETji0C38dJcR9eLvBiXJhZh3/uzgx1crV
+//@game-like a+kzEJiujFKKraCvdp0qBRpKsVhWvrhhjc0FW+md5lE5iZ6HgY1Yayvb+O8Ah05qwlDIZtn8n0pOuKqMLrtiKxlkmMemPqXzV/6qn55DMOiNw3tkqJ+25JGU
+//@game-like PExzFZTOAfvoQ1PbP7SjzSuw3UfrDt0O8G6L6q6P3JG0taB6URxTR1of2L1w+4fR/A6XWRz03IkM3UTBQhI/PglSB8XURhB/6DgFrvqptAdm+mofTlVlendx
+//@game-like n3m+dRQLSzUpEr/Xv1KIHO1Ya2UEn1+QZdT0wUlT6tOZaLGWnG0OlVv8ooccxDCSWpSxi280wLBgrZHIpvQTUnLpSU6WF1dfTw9VhWF8DlcnDNn89PVJOeSF
+//@game-like ir+KL2zsNARIFgrCKcLEy1iJ1C9CqyMaWEc5vz8cA/SzXfXYq2Q0BNMGdKEGkWExoEulksooLyZSeVr26KqLI4G2SlkoPt8vk0NpNGmMfWjALnQ+3PaOSiUZ
+//@game-like 34ETznob85P0O/k5wsd2C15ycVTZOcZqysibs84y6GLItRv+wB3+uiwShx1GTZ4hs18YqWiwe7aXQlIQ7QL/eddvMfHwpSnGrIr9J4L9lF2/rsbwxnXeYiHJ
+//@game-like mEuHQAtxm5KGEp+eGH8K773f5Tk8GOI0yf2iDJbjZJqIUikrArHAPfFr+A2ZAxwXuY1VuQsXNhQefYWhxWTok5KXquqo97GQIRlWSzlR5a/rFgf/2rrCLejw
+//@game-like quwuUt/eHcefpQDdXYjRDPclJseHKd7OvVLyqzMH5WB/IEDY2pV6jkTRzp4ZgOn7NkQ8bWODJK0ylDiaxVQgb4cdSFCans09Y+27Ww2SsUmygZs9K0s8mj6Z
+//@game-like fG3ZswyqP58lvuYV/NRKmkGIf03NYVdA3SsSNRgGOXg4m08eRXgZN8BfO8IAqM1UvujiziY+WX+SGwkZUNWwze/14a4GGuK8oDwxNuBds/G1X4Q8PWzb5gJ/
+//@game-like rbzbM72Fwylq2YzdhsOhIYc5RnctH9tPhNfGsJt0rSxn3V8ir2SbIROdiCExKqjxQqtgg6qvYMFLRxemsDdlrS3rG43L66LjXCN15gqAfldxnzEV55vdrgmQ
+//@game-like ZxgfZUYvNAh5vE0n+13BkFQayyNbuGjQG/vSVy9arADuWA5MQbB3fiWZwySULtkHLQqMFok/2QjaNfhPPyYK/1zkW1c4UILrkUgv9X/MO7onLSKX1tb8soFl
+//@game-like G8fJXP5FjH++8OeNYd5fwLGPvaozJTrWhRkKKFlqlqLA7i5IrNkYgJr7EhIDcQ16q3qOYAMe1QdFh21NCJAvw/38DXbcJh7aZHKIKxfCMDkFvo69FQYW5pA4
+//@game-like NAFEgsmK5L8keEbNobkCyEeEV7zS+QuimhCdZfk84WlK+H1fAQPao6B7YqX2oIa5z/BzXHXPb+gMeDD8UIAtMiLfGWDRzN9Bcf/8IIR9AFr8stnAkxd2Yrgj
+//@game-like RG7D1I9xH8TLqD962SPvxggVptUelb/ZqNe98uMuFfr6OFk1jg6uVL/oDj8qjfEr1R0ezyDud+wzsirZHPDutw4S1THutQYA9jLrocmKSbCVMOYdTC5Xtxws
+//@game-like W15ZwcKntfjQmEMwEHE2f/8Ej/5XQg0xtzK+cWkCgKOkUifAl67QMie8015/rl9ayc6aFqXR/sC0y0Sm513+ImbO643rDRSvqCp3hvujPqHjEvOzaoV3M+40
+//@game-like olV5QZy8bgjupwuGLDrRZtb6kRtd0otRtyUyrjFImsDA0btpFRJekTqYyXKerZofbl936xhp77GDtSyoU52N/2iGqzUQrVhO7q70Q8w6lhR1IYm+QH/2McjO
+//@game-like 0N5JcPSnua7TXVNdTV3TforEuzinR8vXSNZiGzio3N+8juVfgCLfIxE3RxdDclYH3CZlRKp0BOX1HWYGBpmJOp7GIn6kWiyOeRSk5pOuZ7i/QVCXiw4kUMOp
+//@game-like NdJIF5rNNko9LQU6/YLBuaLeLruwvC28q+xTBrX/b+O/pF7tdBXTSQ3+74g+NJL9TIdpWh/xwXtb9oPVqPHNDR2kRPA6dIigEKfKByeQR9pxn7FD7eZHldlw
+//@game-like X6SqC3gCFYwofJW24G7OyYp6vixSxrP2TObNWVsXfOv6hQShZh68iU1+9PnkEVGTPbiMQLabsOUpFP55KtKi1tXD3SHaZOiTfC+KgWVB/4TPtuBZUNkv3xGl
+//@game-like wvhDeb9etUt3odFOylCT1ZcVQg/+Tfu6/KxVpCwPaMU/BGEQiKUJSk8xhNCpEpZHdBt/Y/jvLQJXG5FM2JlvLYCfGoJewafJ3Vj9fahyDYEtmISw4WM2PsEp
+//@game-like v0KQXUSzO+nwlGWTSkjqyaVIiceyS+J/tFZq7OvBEyqSuR2jL/YntbiseNBiPivgIZUjBKxJl8XsxnLptuKVw2quPyofvekAEWjx85BeCbd9akCgEisON6zF
+//@game-like rxmHOnWXQcWmCpnU0tedGxDAjhYgJoDXBu+5oYlNJ9ZOLuKCbkKOzucjQARd+j0poagN9xhMKoaZoURVKaaosTN63otDij76eEfq712N05skRkzSmADBKUI9
+//@game-like O+PW2Owg7/DzxDgXu5BIiN+6adcXE2rWmmLXSxMVOmhdsjc8t20Jfji8qULe9fNpDG30sK5LpkusIDSD82sHrighO5OxL24QpP4VsFIAtHiWxOgechTfMXA2
+//@game-like SqP4fP18qLKxSKltUu23LdLD8TXD2kSF6o7T3FTi8JOcuk8t7w03DHq8KDxoDvzLWLwDYUvsb/rLGfBm0KfP+1140H4q6gESE26rMie6Ia3TnZXJar3dFhR+
+//@game-like +03O4ldAkVFAxhiXXvT4fJcu5AtxbbaE/ceDhJjDHUIio4P4PkzRBa9+BATvC6oAEFcRKsIF2MLH29UiWxVnlDWcFnckkOCZLPPsj/iORxRlEViS1Ffu5UF9
+//@game-like FgeCgXFysejIo1kkVTFRE34cuFbGxM7ez1M7SYBBAMWqi4Dn/WEIAx6rNSFmTfsKT1c+w51IeM2RdV61b2cxeiDI4bMQ3r/51kBcDEZVbRpET9v0AhPRjvjc
+//@game-like cIh9S60e+OyIw4RllIqfZ1E1DBsjCb1/CU/NMcgMMxq+re/0fHoZT5kGpqj+Or2ZBQBsFUWxQlmctNmQn8tG0x6TjY/hdEhaXEVBdzVRhN682WZtvmvhVeGe
+//@game-like F9pyRfJjT+L8s4tT1gL+UGEHSwkI+tfrh/fbaWgufWDcR4aF5xqDV/huxJ4UK07j8tnq39vr/U5mWJEBmEaPw6eegkKAbKyv97aFmGzBe9O6hh5NwOWRT4AX
+//@game-like K96UBHiQ7VNcfOmtQ7NTSSXmdYQiC2K7dzMTzL9cI2bMr0CWCXxdg9ZPx8clW3bdwsUlH5UO61XZnKEQym3p0hVrEHkv0u+6uJ6PcRAvS79gJ2ZnuwRFOGcO
+//@game-like Y76ymhxStc0j9qEWJ8cJlEscn/bHA+iZbq2d/Ak67xAVrDe7FiEU2euxFSkqMy4QAkxBiCRS/+UNoHmFpCkEuWhyVvKZoIEF8a7p95pztSb2nfqYBYfaVaBk
+//@game-like 8CH3MU/a9Xn8+d/9W0QBT8BybpwcqjGx67B6/OYXvf0sSkR/A5NXGoBJdDPtztMPmLc3mouNpHUOXA+AEy0B1IslLINtzaC/iKbr9AS/o77OmnWbvqh/KnNz
+//@game-like EruEYcwaxValqZ2MfBihkkyRv22w/MahwTdprDaNYdZTdxL//JKcSxHcbZoLyn8bCFiz8aCfpgDDcJ8wmVQd5SFEFUE0lCh5s6Jzky78nWIxy39jv2uMjuHH
+//@game-like uIJLZdwoqzKCkUKjX/whpMLk4p4FTET4mjuAm5hBwAZbx5qXoXcW0hOtV2Gdk5qnvSfrgdABnWwU+zWpyJmhRuM3gl8WzWz5jwgIVO+qkcX39KOJQmyBsMeV
+//@game-like oFqFzs3vYNYOAkA42BCr9kV2nEDYovmtkYg/GM7W0LdqG2omZzMWaORJiA+vp11BBhwYlbVPxcthMwM0S5GuuI0UMyxSy19T1QfnSK7sL9xseNbhZw0AEx7k
+//@game-like 7u2g07QymVlCskLJ8zcHojhXnT5uxvmkoXFg4vXS/600VZBTVCBlKlHkpki9S9j7Q1mLIfY6qR8C1Lx3N3JTEyCbVjJEcAH9kU2E6ldOLlkjrDDFDksCP4On
+//@game-like l3QycSlIBoCA4kX4raYtixl08aCmgNxyyY4crtkk6w+s/Dz5Vy8BOc4+CTSInADIoL9Ro4lByyGEp0Bhif3NFnvIhuG+YyZFI0AHQZoDjiW15CGcHFkR45op
+//@game-like 5lDiOA0sQ5xdxs9Ulu7M89Ry6JKMuo5PjhO4PEwICCiUtsTyfG8YYhTZsHxr7Y6eSOE4YSRegUMgnYXIFs2C+TNkEmK3qAVN4FTYD+dtbFLDRvo8ZuxXlG/2
+//@game-like 5AKe/1ol0TuhRp37Kt4rh5w2ok+Vi/BHLC+/lqRXk4uPslBBiK/VEKHwuyasjBp5SHtxC3IRxf4JoFA4IeBgvYmiXVm9XsnNvZegcdV2I6SHHRsRy0ul2sst
+//@game-like IYw9GQhb70p9d6+26lFrNXnkJvrZipou3xQGwIxf93i4WDGz+O+K1nEQ3yeNPXmhvfYK9wdDmKdFktaIbeoSb+vKy4io7COhKxJNfKLkdaCMtNoukdmhloSt
+//@game-like 080MoyWzxLH9W1665I8NMgGFrgH8QfkAq6o5AmKki6ykvLCRBLQsOIAmSABbw3n5OrjGJzpXy2C2BgDtXTLPi/UENS9pBUPdn9E9q9+159yQCFmcjkaTe16v
+//@game-like bpRnLJhuxmGy20EUdLONoPjJlRLVvK/yocNCSWPVT0PoPmxdvHRcHW4W5ef3TcprM+UZr128R+/ACry+5Dn4lXf031tQuSU2LqSlkgOq81F9VxuHYmrMicXb
+//@game-like VwDnFZYLwbYTyVutIGqaSOBUTmlJT8FEQKIuStGjxINcb6k56+nPtziBxf6ZeF7qJo0HMmUQyMn8Dzdiq36DJhbXQwpS2BnoMlLVoDyBHVa0lhSMOXDFMYIH
+//@game-like OoI327JyoU4UpV+Y+PiHFd8nckS+mkL2o/3jpHAthrtjE2FrefQr2y5khDrQsbBjINfLqF5YgWOF+SC7cwPV72EKUnCvhNyAQl+IRnNc/zl5DqucGa3gNPJe
+//@game-like SuKiq04WvRSlPIz8oizWEhtmzW95Aodd94xuKTKkztsmni90XOV6x2xk4x3LQYZD0n2UZtjSeoQNneJNE0F9nW+2AvvoaB2e55BZcVOGDS83dn77ZEaQiIfV
+//@game-like Z28FzyNNU+KkYEvwao1CvnjSEOBFoJWewKK9SlIjwWTzfXF6umAAqXHhPBvf5KAZvF8wOfjLaLpCuZF9OwTRXxFnLmcPBFqYcjcqrwVLvYvduun8GM+QCYOK
+//@game-like s3hgQMZX2B2RMDhASkNYqF87bqtXl1GB8lkMOZUP8q1VqPS5/aPqBioHVcyd3EMeprqDkDkd3oHarTvvvfPsOAJEzev5/KYJU57KLvElVfUFRdWq0A6EsPT8
+//@game-like gWpana2Vdbm1F4pDBuCbU1I+kSD8WCl8nyY+wFKxwZ/fN0KXWbiMU3EpTnurpDF4Gji1SfrI9G3yDE5d7OPfAzg9ENC0dTAdsQMlgiHzYjHX+zmsFvBKzvXv
+//@game-like YDawxMVlvLiYPJnU4hWpmmG1hRf498r60MUeKGE4bZKgfZ2Lrpk7Eef7AhnZudgzT3O+UxiygaHZ4O1XvuSOe8hAVFH9N2fEXROUalaw9lfgBHtDWNZUra25
+//@game-like TWEynfJJRBMp3DZ7bsMCKpxHz82G8OzVpTLdZC6IX88VglZwbXcInu7tOpzfksJvVvRr8JODe19Qym2d5nrHJf3eGmzj50zAR4H+i1DcYhy8Ze6O+WYbF/v5
+//@game-like IapLN7Lhz6kV8dASyaNYXrdMH4c96otfHWev/ilp8B7TVyISE8tdrvE/N4p2qwytYtFw2V5UrgqFHjU2WVN+fNvsbNuuYQjIstqODzOzRtrnIJn6gZO6J58Z
+//@game-like 870HHRZmJu5vQ3NcNHuFjJjPHDjb2J5szjUuMLZV2KJsm7e/cfPA95vvvYVm6H/jHXdJHq+1Zg1e09XMbPeXZPe674ptysl77Xljh9EhXUDh6HIVuythrJgO
+//@game-like VeROR9D/lCj79e+gJib6AJNFYIiHEYdvZ3xJXZGk0GYY1tJ3501gEGqTZ5WNyYzWNhr4A7E/xtYIRq1YaeRYSuuJFt2nngLk2Dm6lvLM8+3mOBkPe66y65Dz
+//@game-like cVXCJsnXXKj0Dh+1WD+EhT0rLMdZursAnMCCwAJPLrioBmQ2eTCBRsG6gKVR/bv5QqRxBi1Upf7Es0wBtwtLkyAbg6TYmmlZddJJeSNa/kU8xDCHBX06wnYn
+//@game-like hqbWxHsn7oiGdiOx8yz4JKkTYe4zywR8AydakCStQE0hDPR/qHbJxVN2Tp2WFH3E9sVEYuogXrZPi9FCVXaE5acin4ht6Y18vqX4UVxpyadONJLKQte9XYbc
+//@game-like yQ9hoqJaI8+CHfMDrHhgLtWgV+BSnTBNbqVAYRZmC0PrlIbKEw/w71w1h3INAdEnBaBNBE5x8gLCd87tUdvaPjHI5BBz91aLCXQ3ECuF9W4FQTXSPhv+6AfF
+//@game-like /Ypnm/lUcrcH4EsYS3OG7WxsdCxju/4aqUJF7Evc4B3DKdikAFI4zphFFDVi3AduYw3GBMj3OCjJ7WyRF1kf3erxKw0fchn35xGocfrNXODslzQOW1Dm/ifd
+//@game-like P+x/HKSuwKbCmH03BnU1AWy56fcDtBT96HJoCJhsi46GoyaBRiXkyQ9ixz1wwc/+Mu3BP7WFCzgKXcekbiehi53xaIap8XuWiU9mzfuk/6RL6aRl97/hBnUu
+//@game-like nM4+ngIq2F58X8PsO4AOjFZnr6m0LYebYP7wykhseVrMn5jZW/7+6YNdH7WYlRJ9yMijkeWWDNMlPNXtHWoOQbAICpPl3NjADdtqPkZtYBe+EI1zsVunML85
+//@game-like L+rGXjRLif7UlrJYO15mO/fR6qv6LGUTqVdzYEkIkeu14TiwnkY7keHNRF9V5lmglozwLDosNVwWghBf7xO3PTrIyUs/4K2zcIDtruNyspwPPSFOpvrq0KXR
+//@game-like JtFLudknHJPndhnL/AFWDwHsvGFuSLjfFEPTQZrZ7AKKDeOnf/gFIBL6QKX0Snap4Yp1zJgRHqJSTjcuJz4Zz8QQW41XRdKWVj1o3rUaMtliWIROJDt2giOH
+//@game-like nOaNRoUZVJf//UTg2LmuVI9Af/RmDxqVFCEgxN70C1zsJRHhJPrXm4KPifQdQIGBfc48G79AnFVbJOXVStisIinvVvTSpqX5a9PGXlVNF9QX52rdlZz1WvN3
+//@game-like jwnZSwPMO06Sm3uq/jZiq/twAvdTq9/RQyN1T+YDIrZ26SK0mcrvSnw0kPH5OWjAiwa2VAamyf2aGzHYHwzXoU1HUYW3BszSJNMm5ULZ4brpetmoBQZ8/uZ8
+//@game-like foLkFywAPigl38ssq4c+ZtGSGKAzVuef+nIRiZAXxAOuPVED17fe/c6tRF6R1ph1sMJFsUsx6xTbgHU8z9ydAtHh0+JI3ygwQ3dVKoHelAclwzqztUXImTTN
+//@game-like qt7ZgxozEpz8Y8WRrbY1blTmnV/YzH4u7Y09IZrUUTIHFCytE+4LEsNrJOuMQf7oSF3f3s4GhwSksEVPqIHx1h/cISS9J/joJdUrY137yjJ2pdWRRb7//7jj
+//@game-like KTcXV2+Zl8eYg1In9H88I9guDVzii3mrhQtL1MYtXMBRn42r+ZVr0i9cOfRDmuu2L1Vi5u/q5NK0NboXDPANeKfmL/e7n5RXdl+gKMWXigbmtID/Vq/HPg23
+//@game-like eOYOHWePP6nVszfSdf84oyj5nHGn9tCcnfmmAiS7OEQ9Y/A1iyTscCLXf6qrbRwH0NesfU6nNXWtMNFCxNclOnlcEiJF2qC0oi+QbvxOkBAtCEy34yF1mQlx
+//@game-like dOpkcVKzSwC2tqW7nJcKZeuyE3UX37Bis5uNawOmcZ3rCQPlAPLpAoZfkhSiJwm/qlgFdJOdRMLs2oYLeIWmWuujAF6VxLOuVDzZK8LyeLz8XiH9Ow64vCxf
+//@game-like Z8RF2e0JQSWgaZSV+PGWpOIUgT44Px3K3iMDyxAQY/HDCj478vQpSnIOTZeWgkEoRRtsd933govHfjgGRBV+KS5xTUSOSKGbZeLBZpK+P69G1JdwttHBLJMr
+//@game-like F0hedwDf0RN02UOUIN6tb9z2V77zcsNP6eHtXSrHIvZ0dC2ihWsAKCod

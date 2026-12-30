@@ -67,7 +67,7 @@ def build():
             "shots": {SHOT: SHOT_SLOT}, "items": [], "templates": [2, 4],
             "files": {"%s/portrait.png" % ENEMY: "files/kit/portrait.png"}},
         "behaviour": {
-            "api": 1, "families": m.get("behaviour", {}).get("families", ["wrexxial"]),
+            "api": 1, "families": m.get("behaviour", {}).get("families", ["harmonyrecomp"]),
             "scripts": [{"id": "main", "wasm": "files/behaviour/main.wasm"}],
             "enemies": [{"id": "wbat", "slot": "auto", "module": ENEMY, "think": "instead", "base": "bat",
                          "preload_shots": [{"category": 11, "id": SHOT_ID}]}],

@@ -6,13 +6,15 @@ It can also drive one virtual pad in the background to walk, attack and pick men
 one `PASS ...` or `FAIL ...` line. A whole test can be written down as a **kit file** (JSON) and run end to end:
 `hodsense.py run`. Results come from reads and log lines, so they don't depend on someone looking at a picture.
 
-Status (2026-12-06): every command in "What was checked in the game" below was confirmed in one live run of the game
-(Wrexxial build, offline, Soma, a plain test level). The kit runner (`run`) has passed its offline tests but has not
-yet run a kit against the game. "Known gaps" lists what isn't covered.
+The commands, the kit runner (`run`) and autoplay (`play`) are used for the tools' own game tests, on the older PC
+build (HarmonyRecomp) and on OpenHoD. "What was checked in the game" and "Known gaps" below say what is confirmed and what isn't
+covered.
 
 ## What you need
 
-- Windows, and the game as HarmonyRecomp (Wrexxial) with the HoD proxy, as the tools set it up.
+- Windows, and the game as HarmonyRecomp (the older PC build) with the HoD proxy, as the tools set it up, or as OpenHoD (no
+  proxy; a kit reads it through OpenHoD's own game API with `"api_access"` in its `"setup"`, see
+  `tools/hodsense/KITS.md`).
 - **In the release package:** Game-sense is the `hodsense` command of the tools program: `hodtools hodsense COMMAND ...`
   (run it from the `tools` folder in "HoD Editor Files"; the command names below are the same, `hodtools hodsense`
   instead of `py -3.12 -I tools/hodsense/hodsense.py`). It needs no Python. The pad daemon is `hodtools hodsense-pad`.
@@ -23,7 +25,10 @@ yet run a kit against the game. "Known gaps" lists what isn't covered.
   yourself first, and cancel that installer if you don't want it. The `audio` selftest also needs `numpy`; the
   `record` command needs Build Tools for Visual Studio and `tools/ffmpeg/ffmpeg.exe` (both are left out of the
   release package, where `record` is refused). `--selftest all` reports each part as PASS, SKIP or FAIL.
-- For pad input (either way) the **ViGEmBus** driver must be installed (it provides the virtual pad; install it
+- **OpenHoD needs no virtual controller:** `hodsense.py run` gives each game pads of its own
+  (`tools/hodsense/softpad.py`), so `vgamepad` and the driver can stay away. The next two points are for the older PC build, and
+  for driving a game you started yourself.
+- For that pad input the **ViGEmBus** driver must be installed (it provides the virtual pad; install it
   yourself from its own project page. Reading the game needs no driver).
 - For pad input, the pad daemon must be running (`hodtools hodsense-pad`, or from the source folder
   `py -3.12 tools/hodsense/paddaemon.py`, without `-I`: vgamepad is in your user site-packages). It serves one pad on 127.0.0.1:47615. The game reads it even when its window is in the
@@ -34,8 +39,8 @@ yet run a kit against the game. "Known gaps" lists what isn't covered.
   included.
 
 Run every command as `py -3.12 -I tools/hodsense/hodsense.py [--pid N] COMMAND ...`. With no `--pid` it uses the one
-running `harmonyrecomp.exe`. Options that apply to every command (`--pid`, `--player N`, `--pad HOST:PORT`) go before
-the command name. `hodsense.py --selftest all` checks the tool offline.
+running `OpenHoD.exe`. Options that apply to every command (`--pid`, `--player N`, `--pad HOST:PORT`, and on OpenHoD `--api-access FILE`: read through the game's
+own API) go before the command name. `hodsense.py --selftest all` checks the tool offline.
 
 ## The main commands
 
@@ -53,7 +58,8 @@ the command name. `hodsense.py --selftest all` checks the tool offline.
 | `map`, `overlay NAME` | the room grid and camera; a background window capture with cells and boxes drawn on it |
 | `sound --seconds S` | the game's own audio peak (is a sound playing?) |
 
-SEL is an enemy tag (`E12`), part of its kind name (`zombi`), or `nearest`. Moves: `x`, `y`, `b`, `rb`, `up-x`, or
+SEL is an enemy tag (`E12`), part of its kind name (`zombi`), or `nearest`. Moves: `x`, `y`, `b`, `rb`, `up-x`,
+`simon`, `charlotte`, `axe`, or
 `--seq "U+X:120,_:40,X:100"` (buttons held for milliseconds; `_` = nothing held). Menu presses are kept at least 1 s
 apart: faster presses get dropped by the game. `select` and `goto` retry a dropped press once.
 
@@ -101,19 +107,20 @@ Items can be named, given as `kind#index` (`weapon#5`, `soul#23`), or given as a
 ## Writing a kit file
 
 A kit names the game copy to set up, your mod, a test level and the cases. Paths are relative to the kit file. The
-runner copies `<games_dir>/game` (or the folder the kit's `"source"` names) to `<games_dir>/<copy>` and never writes
-into the install it copies. `games_dir` is `recomps/wrexxial` beside `tools/` unless `tools/hodsense/hodsense.local.json`
-says `"games_dir": "<folder>"`. The HoD proxy (`dxgi.dll`) comes from `tools/bin/hodproxy` unless the kit's `"proxy"`
-names another. The runner sets up a copy of the tools, installs the level and turns on exactly the mods the kit
+runner copies `<games_dir>/game` (or the folder the kit's `"source"` names) to `work/hodsense_copy/game` in the
+checkout, made fresh for each launch, and never writes into the install it copies. `"copy"` is only a name for the launch. `games_dir` is `recomps/openhod` beside `tools/` unless `tools/hodsense/hodsense.local.json`
+says `"games_dir": "<folder>"`. **On OpenHoD write `"proxy": "none"`:** without it the runner puts the HoD proxy (`dxgi.dll`, for the older
+PC build) from `tools/bin/hodproxy` into the copy, unless `"proxy"` names another. The runner sets up a copy of the tools, installs the level and turns on exactly the mods the kit
 names. It starts the game, runs each case's steps and
 checks, records the results, stops the game by its own process id and removes the copies.
 
 ```json
 {"kit": "my_enemy", "title": "My enemy takes hits and hurts the player",
- "setup": {"copy": "game_myenemy",
+ "setup": {"copy": "game_myenemy", "proxy": "none",
+           "api_access": {"file": "my_enemy_access.json", "levels": ["read", "control"]},
            "level": {"json": "my_test_level.json", "id": "zzmyenemy", "name": "zz_myenemy"},
            "mods": [{"file": "my-enemy.hodmod", "id": "my-enemy"}],
-           "start": {"fast": true, "character": 0}},
+           "start": {"direct": true, "character_id": 1}},
  "launches": [{"id": "L1", "title": "Soma vs my enemy", "cases": [
    {"id": "E1", "title": "an enemy is listed, alive",
     "steps": [{"wait": "stage", "timeout": 60}, {"read": "frame", "as": "f"}],
@@ -124,17 +131,20 @@ checks, records the results, stops the game by its own process id and removes th
     "steps": [{"hits": 15, "as": "h"}],
     "expect": [{"expr": "any(e['kind'] == 'hit' and e['who'].startswith('P1') for e in h)", "what": "P1 was hit"}]},
    {"id": "E4", "title": "the mod logged its start",
-    "expect": [{"log": "proxy", "text": "my-enemy ready", "since": "launch"}]}]}]}
+    "expect": [{"log": "game", "text": "my-enemy ready", "since": "launch"}]}]}]}
 ```
 
 - **Steps:** `hs "<any command above>"` (must end in PASS), `press BTN`, `pad "U+X:120,_:40"`, `wait COND`,
-  `read status|save|ui|frame|scene|drops` (kept under `"as"`), `hits S`, `watch status`, `sleep S`, `shot NAME`.
+  `read status|save|ui|frame|scene|drops` (kept under `"as"`; more kinds in `KITS.md`), `hits S`, `watch status`, `sleep S`, `shot NAME`.
 - **Checks:** `{"log": "proxy", "text": "words"}` (the words as your mod logs them with `hod.log`; any spacing), or
   `"re"` for a regular expression; `{"expr": "..."}` over what the steps read (helpers: `owned(save, "Axe")`,
   `worn(save, "Axe")`, `equipped(save, char, slot)`, `values(watch, "hp")`, `approx(a, b, tol)`); `{"eyes": "what
   to look at", "shot": NAME}` when a picture is the only proof: that case is recorded as LOOK, never PASS.
 - **Results:** PASS, FAIL (with the value that was read), SKIP, LOOK, NEEDS (`"needs": "user"` and a `"note"` for
   a case only a person can do), ERROR (set-up broke; the case never ran).
+
+Every kit should say who made it: `"made_by": [{"model": "...", "date": "...", "what": "written"}]`. Without it
+`run --check` prints a warning, not an error.
 
 `hodsense.py run my_enemy.json --plan` prints what it would do and touches nothing; `run --check my_enemy.json`
 validates the file. `hodsense.py run my_enemy.json --lock-ok` runs it (`--lock-ok` says you are ready for the
@@ -152,7 +162,12 @@ overlay on a real capture; hits, damage, the hit lock, kills and the hit sounds 
 Player, Character Select (with its colour picker), the chapter select, gear and status, and the shop entry pages;
 the START system menu and "Exit Game" back to the title; the stage clock; `save` by item name; the audio meter.
 
-## Navigation (new, not yet checked in the game)
+Kits, `nav`, `act` and `play` have run in the game many times since. PASS results exist for `nav goto`, `warp`,
+`break`, `calibrate`, `hop`, `divekick`, `backdash` and `dodge`; `act open`, `use`, `heal`, `cast` and `intercept`;
+`pickup`; `ui learn-chat`; and `play`. No PASS is recorded for `nav block` and `act dualcrush`, or for a kit made by
+`levelkit.py`.
+
+## Navigation
 
 `nav` moves the player for you, so a test can reach any spot of your level on its own:
 
@@ -181,9 +196,9 @@ the START system menu and "Exit Game" back to the title; the stage clock; `save`
   their dive kick mods and `--dive-mod`).
 
 Give the level file with `--warps my_level.json --walls my_level.json` for the mirrors' tags and walls; without it
-they are read from the game's own objects (not yet checked in the game).
+they are read from the game's own objects.
 
-## Actions (new, not yet checked in the game)
+## Actions
 
 `act` does the things a player does besides walking. Each action ends with `PASS ...` or `FAIL` and the reason.
 
@@ -222,7 +237,7 @@ stopped, so read the first FAIL first. Treat the kit as a start: add your own `e
 should do) and cases, and run `nav plan` to see whether the stock jump can cross your level at all.
 The kit installs your level by its path relative to the kit; its `nav` steps (which run from the checkout root) name the level by a checkout-relative path, or an absolute one when the level is outside the checkout (edit those before sharing the kit). Warp cases come from the normal-difficulty list only. `levelkit.py --selftest` checks the generator offline.
 
-## Autoplay: a stage played by itself (new, not yet checked in the game)
+## Autoplay: a stage played by itself
 
 `play` plays the stage from where your character stands until a goal is met, with no input from you:
 
@@ -232,7 +247,7 @@ py -3.12 -I tools/hodsense/hodsense.py play --until clear --minutes 25 --deaths 
 ```
 
 `--until` is `clear` (the stage's result screen), `boss` (in the boss area), `boss_dead`, `explored` (every room it
-can reach) or `room:N`. In a kit: `{"hs": "play --until clear --minutes 25 --deaths 3"}`. Exit 0 = PASS, 1 = FAIL
+can reach), `room:N` or `time` (plays for `--minutes`, then PASS). In a kit: `{"hs": "play --until clear --minutes 25 --deaths 3"}`. Exit 0 = PASS, 1 = FAIL
 (the stage ended another way), 2 = gave up inside its limits; the report says why, which rooms it reached, the
 deaths, kills, heals and each boss fight.
 
@@ -249,21 +264,21 @@ enemy based on it, for example Astarte with attack 1). The copy keeps the boss's
 copy carries over to the real boss is not checked yet: learning is kept per name the game shows for the enemy. When
 the stage timer runs short it stops exploring and takes the fastest way. What it learns (enemy damage, travel times,
 blocked links, boss attack maps) is kept in `tools/hodsense/data/stages.json`, so later runs are better.
-`play --sim` runs the same agent in a built-in simulator. It does not yet use switches, lifts or hooks to open a way.
+It rides moving floors and lifts, and tries the switches it can reach when nothing else is left. `play --sim` runs the
+same agent in a built-in simulator.
 
 ## Known gaps
 
-- **Chat wheel** (BACK in a stage): `ui` sees it once it has learned the wheel's window: run `hodsense.py ui learn-chat` in a stage once (it saves the word that opens and closes with the wheel in `menus.json`). After that `ui` reports `type chat` while the wheel is open, and B closes it. Without that learn step it stays invisible.
-- **Drops and pickup:** `drops` and `pickup` exist but were not confirmed: the test enemy dropped nothing.
-- **Other menu pages** (Options, Survival, co-op lobby pages, the lobby status page, and the pages below gear and
-  status or the shop entry, such as item lists and the Buy list): `goto` has no route there yet. `hodsense.py ui learn` on such a page finds its cursor and adds the page to
-  `tools/hodsense/data/menus.json`.
+- **Chat wheel** (BACK in a stage): `ui` reports `type chat` while the wheel is open, and B closes it. The word it
+  reads is in the shipped `tools/hodsense/data/menus.json`; if your build's differs, run `hodsense.py ui learn-chat` in a
+  stage once.
+- **Other menu pages:** `goto` knows only the pages whose way is in `menus.json`. On a page whose cursor shows
+  `unknown`, `hodsense.py ui learn` finds the cursor and `ui explore` also learns the pages below it. The co-op lobby
+  has its own command (`lobby create`, `quick`, `chars`, `ready`, `start`).
 - The chapter select's cursor goes back to row 0 after leaving a stage: pick the chapter again each time.
-- Two machines: `multi` compares several game instances on one PC only (two instances not yet tried live); the other
-  PC needs its own copy of the tool.
-- The kit runner (`run`) has not yet run a kit against the game.
-- Reads only, with these exceptions: the kit steps `end_stage`, `boss_hp`, `remove_enemy` and `poison_kill` (each
-  changes only its one checked target); `lobby char` (writes the lobby character bytes, its purpose); and
+- Two machines: `multi` compares several game instances on one PC only; the other PC needs its own copy of the tool.
+- Reads only, with these exceptions: `api NAME` with a call that changes something (`player.equip`, `save.give`); the kit steps `end_stage`, `boss_hp`, `remove_enemy` and `poison_kill` (each
+  changes only its one checked target), and on OpenHoD `player_hp`; the kit setting `"keep_alive"` (heals your player); `lobby char` (writes the lobby character bytes, its purpose); and
   `lobby create` / `lobby quick` with `--difficulty hard`, which set the save's "chapter 6 cleared on Normal" byte
   (`0x82937C66`, what unlocks Hard) only when it reads 0. `lobby quick` puts it back when it returns; `lobby create`
   puts it back on any failure, and on success `lobby start --difficulty hard` puts it back to 0 once the stage is up.

@@ -91,7 +91,7 @@ static void test_hurtbox_lua() {
     lua_pop(m->lua->L, 1);
     return v;
   };
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();   // (A step 1)
   CHECK(truthy(ma, "h1") && truthy(ma, "g1"), "hurtbox: replace and grow boxes made");
   uint8_t mode = 9;
@@ -113,7 +113,11 @@ static void test_hurtbox_lua() {
         "hurtbox: an unknown mode or field raises");
   frame();   // (A step 2: the remote copy's box, seven more for p0)
   CHECK(truthy(ma, "h_remote") && hb_left(1, nullptr, &crouch) == -4 && crouch, "hurtbox: a remote player's box (any player)");
+#ifdef HOD_FORK_HOST
+  CHECK(num(ma, "n_ok") == 7 && gstr(ma, "last") != "nil", "hurtbox: a 9th of one player (OpenHoD)");
+#else
   CHECK(num(ma, "n_ok") == 6 && gstr(ma, "last") == "nil", "hurtbox: 8 a player; the 9th is nil");
+#endif
   frame();   // (A step 3: withdraws)
   CHECK(truthy(ma, "w_g1") == 1 && truthy(ma, "w_again") == 0 && truthy(ma, "w_bad") == 0,
         "hurtbox: hod.withdraw takes a box once; a player handle is not one");
@@ -131,7 +135,7 @@ static void test_hurtbox_lua() {
   CHECK(hb_left(0) == -12 && g_hurtbox_live.load() > 0, "hurtbox: (a mod on again: its boxes count)");
   ev_stage_end();
   CHECK(g_hurtbox_live.load() == 0 && std::isnan(hb_left(0)), "hurtbox: cleared at the stage's end");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   g_mock_hb_site = false, g_hurtbox_said = false;
   frame();   // (A step 4)
   frame();   // (A step 5)
@@ -158,7 +162,7 @@ static void test_hurtbox_wasm() {
   CHECK(run("ghurtw") == 1 && g_wants_hurtbox.load(), "hurtbox wasm: the mod loads; importing hurtbox wants the row");
   LoadedMod* m = find("ghurtw");
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();   // (1: a replace box with a crouch box, then a grow box without one)
   uint8_t mode = 9;
   bool crouch = true;
@@ -167,7 +171,10 @@ static void test_hurtbox_wasm() {
   frame();   // (2: the grow box withdrawn)
   CHECK(has("withdraw: 1 0") && hb_left(0, &mode, &crouch) == -12 && mode == HB_REPLACE && crouch,
         "hurtbox wasm: withdraw: the replace box again; a second withdraw is 0");
-  frame();   // (3: an inverted box traps)
+  ev_stage_end(), ev_stage_enter(), ev_stage_start();
+  frame();   // (3: a call with the player of the stage before: 0, no trap)
+  CHECK(has("gone: 0") && !m->mod.off.load(), "hurtbox wasm: a player who has gone gives 0, the mod stays on");
+  frame();   // (4: an inverted box traps)
   CHECK(m->mod.off.load() && std::isnan(hb_left(0)), "hurtbox wasm: an inverted box traps; its boxes go");
   ev_stage_end();
   run("");
@@ -247,10 +254,16 @@ static void test_hurtbox_touch_lua() {
     lua_pop(L, 1);
     return s;
   };
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   bhcv::reset();
   frame();   // (step 1: the boxes; nothing captured)
+#ifdef HOD_FORK_HOST
+  const int touches = 17;
+  CHECK(g_touch_live.load() == 17 && gstr(ma, "last") == "set", "hurtbox touch: a 17th of one mod (OpenHoD)");
+#else
+  const int touches = 16;
   CHECK(g_touch_live.load() == 16 && gstr(ma, "last") == "nil", "hurtbox touch: 16 a mod; the 17th is nil");
+#endif
   CHECK(gstr(ma, "e_team").find("team must be \"enemy\" or \"player\"") != std::string::npos &&
             gstr(ma, "e_rep").find("repeat must be a number from 0 to 5") != std::string::npos &&
             gstr(ma, "e_crouch").find("crouch is not for mode = \"touch\"") != std::string::npos &&
@@ -274,7 +287,7 @@ static void test_hurtbox_touch_lua() {
   lua_getglobal(ma->lua->L, "w_t1");
   bool w = lua_toboolean(ma->lua->L, -1);
   lua_pop(ma->lua->L, 1);
-  CHECK(w && g_touch_live.load() == 15, "hurtbox touch: hod.withdraw takes a touch box");
+  CHECK(w && g_touch_live.load() == touches - 1, "hurtbox touch: hod.withdraw takes a touch box");
   ma->mod.off.store(true);
   touch_frame_recs();
   frame();
@@ -286,6 +299,35 @@ static void test_hurtbox_touch_lua() {
   bhcv::reset();
   if (g_fail) printf("%s", g_log.c_str());
 }
+
+#ifdef HOD_FORK_HOST
+// 600 sources in one touch box (64 before): each reported once in the box's repeat time, also those behind the 64th
+static void test_hurtbox_touch_many() {
+  players_reset();
+  g_p[0].local = 1, g_p[1].local = 0;
+  std::string a = mod_dir("gtouchm");
+  write_text(a + "\\behaviour.txt", "api 1\nlua main\n");
+  write_text(a + "\\main.lua", "n = 0\nhod.on('hurtbox_touch', function() n = n + 1 end)\nhod.on('after_update', function(p)\n"
+                              "  if p.index == 0 and not t then t = hod.hurtbox{owner = p, box = {-10, -40, 10, 0}, mode = 'touch', ['repeat'] = 5} end\nend)\n");
+  CHECK(run("gtouchm") == 1, "hurtbox touch: the mod with one box loads");
+  LoadedMod* m = find("gtouchm");
+  if (!m || !m->lua) return (void)printf("%s", g_log.c_str());
+  ev_stage_enter(); ev_stage_start();
+  frame();
+  for (int k = 0; k < 4; k++) {
+    bhcv::reset();
+    for (uint32_t i = 0; i < 600; i++) touch_rec(0x20000 + 4 * i, 0x00000001u, 100, 200, 104, 204, 0x20000 + i, bhcv::kClsStrike, g_p[1].guest, 1);
+    frame();
+  }
+  frame();
+  lua_getglobal(m->lua->L, "n");
+  CHECK(lua_tointeger(m->lua->L, -1) == 600, "hurtbox touch: 600 sources in one box, each reported once");
+  lua_pop(m->lua->L, 1);
+  ev_stage_end();
+  run("");
+  bhcv::reset();
+}
+#endif
 
 static void test_hurtbox_touch_wasm() {
   players_reset();
@@ -299,14 +341,17 @@ static void test_hurtbox_touch_wasm() {
   CHECK(run("gtouchw") == 1 && g_wants_colview.load(), "hurtbox touch wasm: loads; importing hurtbox_touch wants the capture");
   LoadedMod* m = find("gtouchw");
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   bhcv::reset();
   frame();   // (1: the box)
   touch_frame_recs();
   frame();   // (2: P1's whip (kind 0) and the strike (2), each with an attacker)
   CHECK(has("touch: 1 0 1") && has("touch: 1 2 1") && !has("touch: 1 3"),
         "hurtbox touch wasm: hurtbox_touch(h, attacker, kind 0-7)");
-  frame();   // (3: a bad team)
+  ev_stage_end(), ev_stage_enter(), ev_stage_start();
+  frame();   // (3: a call with the player of the stage before: 0, no trap)
+  CHECK(has("gone: 0") && !m->mod.off.load(), "hurtbox touch wasm: a player who has gone gives 0, the mod stays on");
+  frame();   // (4: a bad team)
   CHECK(m->mod.off.load(), "hurtbox touch wasm: a bad team traps");
   ev_stage_end();
   run("");

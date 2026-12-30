@@ -1,4 +1,0 @@
-api 1
-wasm main
-data settings
-data items

@@ -15,7 +15,11 @@
 namespace bh {
 
 using FieldLine = bhtmpl::FieldLineGen;   // (spec B's FieldLine: moment, side, field, first, last, op, src, nvals, vals)
-static const int kMaxFieldLines = bhtmpl::kMaxLines;   // per declaration (32)
+#ifdef HOD_FORK_HOST
+static const int kMaxFieldLines = INT32_MAX;   // per declaration
+#else
+static const int kMaxFieldLines = bhtmpl::kMaxLines;   // (32)
+#endif
 // Reads of catalogued fields go through the engine's field codes (bh_game.h game_enemy_field / game_shot_field):
 // code = kTmplFieldCode + row * 64 + element, row a kFields row naming the field (its first row of that name: the
 // proxy finds the declaration's own field of that name) or kNumFields + a kSigns row; element 0-63

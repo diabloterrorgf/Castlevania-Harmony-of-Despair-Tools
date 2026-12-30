@@ -804,7 +804,7 @@ def golden(tmp):
         check(all(rows[y0 + y][x0 + x] == px[y * _w + x] for y in range(_h) for x in range(_w)) and
               sum(1 for r in rows for c in r if c[3]) > 40, "%s: the icon, %dx%d centred" % (exe, _w, _h))
         if read is None:
-            print("skip: the dev Wrexxial game is not here: the rom-sprite run needs its template")
+            print("skip: the older PC build is not here: the rom-sprite run needs its template")
             continue
         for mode in ("sheet", "cell"):
             src = {"format": "pc-frames", "file": sprite, "origin": origin, "palette": mode}

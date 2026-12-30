@@ -39,7 +39,7 @@ async function loadSources(keep) {
   AB.sources = (await api('/api/artbrowse/sources')).sources;
   $('ab-sources').innerHTML = AB.sources.length ? AB.sources.map((s) => `<div class="row${AB.source === s.id ? ' sel' : ''}" data-id="${esc(s.id)}" title="${esc(s.path)}">
       <span class="nm${s.missing ? ' bad' : ''}">${esc(s.label || s.path)}${s.missing ? ' (missing)' : ''}</span>
-      <button type="button" class="x" data-rm="${esc(s.id)}" title="Take it off this list (the file stays where it is)">×</button></div>`).join('')
+      <button type="button" class="x" data-rm="${esc(s.id)}" title="Remove it from Your games: no part of HoD Tools uses it any more (the file stays where it is)">×</button></div>`).join('')
     : '<div class="small muted">None yet: choose a kind and press Add….</div>';
   if (!keep && !AB.source && AB.sources.length) await pickSource(AB.sources[0].id);
 }

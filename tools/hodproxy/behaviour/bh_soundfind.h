@@ -49,22 +49,58 @@ inline bool cue_as_played(const char* cue, bool stage, bool jp, int tag_lang, ch
   return k > 0 && (size_t)k < n;
 }
 
+// A voice name's twin in the other language, as the game names them: "VX_x" <-> "VXJ_x". False: no voice name (neither
+// prefix), or it doesn't fit n.
+inline bool voice_twin(const char* name, char* out, size_t n) {
+  const bool j = !strncmp(name, "VXJ_", 4);
+  if (!j && strncmp(name, "VX_", 3)) return false;
+  const int k = snprintf(out, n, "%s%s", j ? "VX" : "VXJ", name + (j ? 3 : 2));   // (from its '_')
+  return k > 0 && (size_t)k < n;
+}
+
+// Which of a mod's bank's two files a stage needs: the bank as the mod names it, and its twin. name: the bank's ("VX_x",
+// "VXJ_x" or any other); jp: the language its voices are in now; twin: there is a twin to load; both: a cue of the bank
+// is played by its own name whatever the language, so it stays loaded beside the twin. (The game does the same for its
+// own banks, 825912B8: the cue names carry the language, so a bank in the other one is silent.)
+struct BankUse {
+  bool named, twin;
+};
+inline BankUse bank_use(const char* name, bool jp, bool twin, bool both) {
+  const bool j = !strncmp(name, "VXJ_", 4), voice = j || !strncmp(name, "VX_", 3);
+  const bool other = voice && twin && j != jp;
+  return {!other || both, other};
+}
+
 // Is the cue whose name sits at guest address name_at in a loaded bank? G: bool rd32(uint32_t a, uint32_t* v) (false:
 // unreadable), bool call(uint32_t fn, uint32_t a1, uint32_t a2, uint64_t* r3) (false: no call made). 1 yes, 0 in no
 // loaded bank, -1 not known (unreadable memory, a call not made). The caller keeps the banks from being freed meanwhile
-// (the loader's mutex: banks are added and freed only under it, 8258FED8).
+// (the loader's mutex: banks are added and freed only under it, 8258FED8). why (optional): on -1, the step that failed,
+// the address it read or the function it called (a) and the value before it (v), for a log line.
+struct CueFail {
+  const char* step = nullptr;
+  uint32_t a = 0, v = 0;
+};
 template <typename G>
-int cue_in_banks(G& g, uint32_t name_at) {
+int cue_in_banks(G& g, uint32_t name_at, CueFail* why = nullptr) {
+  auto fail = [why](const char* step, uint32_t a, uint32_t v) {
+    if (why) why->step = step, why->a = a, why->v = v;
+    return -1;
+  };
   uint32_t cap = 0, arr = 0;
-  if (!g.rd32(kSbCap, &cap) || !g.rd32(kSbPtr, &arr) || cap > 64) return -1;
+  if (!g.rd32(kSbCap, &cap)) return fail("read the bank list's capacity", kSbCap, 0);
+  if (!g.rd32(kSbPtr, &arr)) return fail("read the bank list's array", kSbPtr, cap);
   if (!arr) return 0;
-  for (uint32_t j = 0; j < cap; j++) {
+  if (cap > (0xFFFFFFFFu - arr) / kEntry) return fail("the bank list ends past guest memory", kSbCap, cap);
+  for (uint32_t j = 0; j < cap; j++) {   // (64 in the game; OpenHoD's list grows)
     uint32_t h = 0, vt = 0, fn = 0;
-    if (!g.rd32(arr + j * kEntry + kEntryHandle, &h)) return -1;
+    const uint32_t ea = arr + j * kEntry + kEntryHandle;
+    if (!g.rd32(ea, &h)) return fail("read an entry's handle", ea, j);
     if (!h) continue;
-    if (!g.rd32(h, &vt) || !g.rd32(vt, &fn) || !fn) return -1;
+    if (!g.rd32(h, &vt)) return fail("read the bank's vtable", h, j);
+    if (!g.rd32(vt, &fn)) return fail("read the bank's method 0", vt, h);
+    if (!fn) return fail("the bank's method 0 is null", vt, h);
     uint64_t r3 = 0;
-    if (!g.call(fn, h, name_at, &r3)) return -1;
+    if (!g.call(fn, h, name_at, &r3)) return fail("call the bank's method 0", fn, h);
     if ((r3 & 0xFFFF) != kNotFound) return 1;
   }
   return 0;
@@ -81,14 +117,20 @@ inline bool bank_name(const char* xsb_path, char* out, size_t n) {
   return true;
 }
 
-// a package folder's number when its name is one of ours (HoDGameMod_NN, HoDMod_NN, HoDEditor_NN, HoDMusic_NN), else -1
+// a package folder's number when its name is one of ours (HoDGameMod_NN, HoDMod_NN, HoDEditor_NN, HoDMusic_NN; two
+// digits, from 100 on as many as it has), else -1
 inline int package_number(const wchar_t* folder) {
   static const wchar_t* const kPre[] = {L"HoDGameMod_", L"HoDMod_", L"HoDEditor_", L"HoDMusic_"};
   for (const wchar_t* p : kPre) {
     size_t pn = wcslen(p);
-    if (_wcsnicmp(folder, p, pn) || wcslen(folder) != pn + 2) continue;
-    wchar_t a = folder[pn], b = folder[pn + 1];
-    if (a >= L'0' && a <= L'9' && b >= L'0' && b <= L'9') return (a - L'0') * 10 + (b - L'0');
+    size_t digits = wcslen(folder);
+    if (_wcsnicmp(folder, p, pn) || digits < pn + 2 || digits > pn + 9) continue;
+    digits -= pn;
+    if (digits > 2 && folder[pn] == L'0') continue;   // (one spelling for a number: "%02d")
+    int n = 0;
+    size_t i = 0;
+    for (; i < digits && folder[pn + i] >= L'0' && folder[pn + i] <= L'9'; i++) n = n * 10 + (folder[pn + i] - L'0');
+    if (i == digits) return n;
   }
   return -1;
 }

@@ -146,10 +146,12 @@ def _f32(v):
 def pair_text_first(package, first=20):
     """The text id of pair (Mercury, Salamander)'s description: text bank (package x 4) << 24 | table 14 << 16 | its
     index (Dana's 20 card texts come first: nathan_cards.py TACKLE_DESCRIPTION_INDEX 120 = 20 + 100). Dana's package
-    17 gives 0x440E0014. A package above 63 names another bank (chapterpack.text_bank), so it is refused."""
-    _need(_is_int(package) and 0 <= package <= 63, "package must be a whole number in 0..63, not %r" % (package,))
+    17 gives 0x440E0014. Above 63 the bank is chapterpack.wide_bank's (only on a game with "wide-text-banks")."""
+    from . import chapterpack
+    top = chapterpack.TEXT_PACKAGES
+    _need(_is_int(package) and 0 <= package <= top, "package must be a whole number in 0..%d, not %r" % (top, package))
     _need(_is_int(first) and 0 <= first <= 0xFFFF - 99, "first must be a whole number in 0..65436")
-    return (package * 4) << 24 | 0x0E << 16 | first
+    return chapterpack.wide_bank(package) | 0x0E << 16 | first
 
 
 def _decimal(v):

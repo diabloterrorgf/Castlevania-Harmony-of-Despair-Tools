@@ -1,0 +1,7 @@
+{
+ "name": "the character's held rules and motions load, and its spawn and updates run",
+ "steps": [
+  {"event": "spawn", "expect": {"no_log": ["warn", "error"]}},
+  {"event": "update", "repeat": 5, "expect": {"no_log": ["warn", "error"]}}
+ ]
+}

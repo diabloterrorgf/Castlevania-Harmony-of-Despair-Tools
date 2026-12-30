@@ -20,6 +20,7 @@
 #include "bh_api.h"
 #include "bh_loader.h"
 #include "bh_events.h"
+#include "bh_afterimage.h"   // (what a body last showed, for its after-images)
 #include "bh_move.h"
 #include "bh_character.h"
 
@@ -80,10 +81,8 @@ static bool self_check() {
 // From the proxy's first-game-call boot (not DllMain). sink: the proxy's log (one line per call).
 static void boot(void (*sink)(const char*)) {
   g_sink = sink;
-  wchar_t v[2048];
-  DWORD n = GetEnvironmentVariableW(L"HOD_BEHAVIOUR", v, 2048);
-  if (!n || n >= 2048) return;   // (no behaviour mods this start: nothing runs)
-  if (!thread_init() || !clock_calibrate() || !handles_init(g_handles, 1u << 16)) {
+  if (mods_value().empty()) return;   // (no behaviour mods this start: nothing runs)
+  if (!thread_init() || !clock_calibrate() || !handles_init(g_handles, kHandlesCap)) {
     sinkf("behaviour: off (no TLS slot, clock or handle table)");
     return;
   }

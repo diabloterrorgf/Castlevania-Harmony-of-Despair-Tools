@@ -25,7 +25,7 @@ import subprocess
 
 from . import library
 
-HODXEX = os.path.join(library.ROOT, "tools", "bin", "hodxex.exe")
+HODXEX = os.path.join(library.ROOT, "tools", "bin", "hodxex.exe" if os.name == "nt" else "hodxex")
 SLOT_SIZE = 0x100000         # image (up to 0x80000), the AI area, then the indirect-call table (code size x 2)
 # 64 clone slots in two runs of 32 (docs/research/ENEMY_DLLS.md §6.4). Slots 0-31 stay where they always were,
 # 0x86000000-0x87F00000 (after the player pool, before the first DLC enemy 0x88080000), so every clone, library entry
@@ -119,9 +119,11 @@ FLY_BOX = {
 FLY_BOX_DEFAULT = (-8, -8, 8, 8)
 
 
-def fly_box(base):
-    """(l, t, r, b) of the body box the engine asks for when `base` gets "walls on" (FLY_BOX, else the default)."""
-    return FLY_BOX.get(base, FLY_BOX_DEFAULT)
+def fly_box(base, scale=1.0):
+    """(l, t, r, b) of the body box the engine asks for when `base` gets "walls on" (FLY_BOX, else the default); scale:
+    a scaled clone's size (art.scale, spritescale.scale_box; 1.0 gives the table's value)."""
+    from .spritescale import scale_box
+    return tuple(scale_box(*FLY_BOX.get(base, FLY_BOX_DEFAULT), s=scale)) if scale != 1 else FLY_BOX.get(base, FLY_BOX_DEFAULT)
 
 
 # A walker's box (the bases with a box of their own, COLLISION 688 / 687), built into its module as HODAI_WALK_L/T/R/B:
@@ -143,9 +145,11 @@ WALK_BOX = {
 }
 
 
-def walk_box(base):
-    """(l, t, r, b) of a walker base's box (WALK_BOX), or None."""
-    return WALK_BOX.get(base)
+def walk_box(base, scale=1.0):
+    """(l, t, r, b) of a walker base's box (WALK_BOX), or None; scale: a scaled clone's size (as fly_box)."""
+    from .spritescale import scale_box
+    box = WALK_BOX.get(base)
+    return tuple(scale_box(*box, s=scale)) if box and scale != 1 else box
 
 THINK = {
     "DLL_PSfishh": 0x88691A30, "DLL_PSkillerf": 0x88711848, "DLL_PSukobach": 0x88791A28, "DLL_Region": 0x8BF12548,
@@ -326,10 +330,26 @@ START_HIDDEN = {"DLL_FcDracula", "DLL_FCghost", "DLL_FCzombi", "DLL_FCdeath", "D
 # 2: Chimyriad (DLL_FuRyukibi_OWN_STATE.md), 3: R. Queen Medusa (DLL_FCmedusa_OWN_STATE.md), 4: Ryukotsuki
 # (DLL_Ryukotsu_OWN_STATE.md; its replace start also blanks his HP gates); 2026-12-09
 OWN_STATE = {"DLL_FcDracula": 1, "DLL_FuRyukibi": 2, "DLL_FCmedusa": 3, "DLL_Ryukotsu": 4}
+# Beside its own AI: the bases with states of an attack or leap that end only where they get to, so the AI's moves wait there
+# (hodai_game.h kDlcTrips has the states; the first number is its kind, HODAI_OWN_TRIPS), what they are (said in the
+# Enemy Maker), and whether only up and down is their own there. Every module read, 2026-12-24
+OWN_TRIPS = {
+    "DLL_FuHannya": (1, "its changes of height and its dive", False), "DLL_FuRyukibi": (2, "its glide, its charge and its stream", False),
+    "DLL_FcDracula": (3, "his dash, hops, leap, back jump and charge", False), "DLL_FCdeath": (4, "his hop", False),
+    "DLL_FuHisyouka": (5, "its hop", True), "DLL_FCfishman": (6, "its leap out of the water", True),
+    "DLL_PSanfauglir": (7, "its lunge", False), "DLL_FuKetsugan": (8, "its way back after an attack", False),
+    "DLL_FCpanther": (9, "its leaps", True), "DLL_FuHiguruma": (10, "its hop", True), "DLL_FCskl": (11, "its hop", True),
+    "DLL_FCnomi": (12, "its hops", True), "DLL_Ryukotsu": (13, "its leap", False),
+}
 HIT_RECORD = {"DLL_FuSimon": (0x400000C1, -1),     # Hellmont's swing 0x88F11D74
               "DLL_FuKetsugan": (0x40000081, -1),  # Peepilliary's attack 0x8909210C
               "DLL_FuHbsr": (None, 0)}             # the Fire Pillar's flame 0x89311A98 (flags: its +476, vt+592)
 
+
+# The attack flags +476 a base's own states set before its body hurts, where its start leaves flags that don't: "Only my AI"
+# never runs those states, so the engine sets them when it shows the enemy (HODAI_TOUCH_FLAGS). R. Grim Reaper: activation
+# 0x88391920 stores 0x40000008, his appear state 0x88391D90 0x40001009. The other bases start with flags that hurt, or 0.
+TOUCH_FLAGS = {"DLL_FCdeath": 0x40001009}
 
 AI_MODES = {"extend": 1, "replace": 2}
 # The clone layout a module is built for (image padded to its AI area, call table at TABLE_OFFSET). A module built for
@@ -424,14 +444,15 @@ def _put32(b, o, v):
 def unpack(xex_path, out_path=None):
     """The flat image of a retail XEX (hodxex.exe decrypts and decompresses it)."""
     if not os.path.exists(HODXEX):
-        raise CloneError("tools/bin/hodxex.exe is missing (build it with tools/hodxex/build.cmd)")
+        raise CloneError("tools/bin/hodxex.exe is missing (build it with tools/hodxex/build.cmd)" if os.name == "nt" else
+                         "tools/bin/hodxex is missing (build it with tools/build_linux_helpers.sh)")
     import tempfile
     fd, tmp = tempfile.mkstemp(suffix=".image") if not out_path else (None, out_path)   # (never next to the DLC's file)
     if fd is not None:
         os.close(fd)
     try:
         try:
-            r = subprocess.run([HODXEX, xex_path, tmp], capture_output=True, text=True, timeout=60,
+            r = subprocess.run([HODXEX, xex_path, tmp], capture_output=True, text=True, errors="replace", timeout=60,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired:
             raise CloneError("%s: unpacking took too long" % os.path.basename(xex_path))
@@ -602,7 +623,7 @@ PART_BREAK = {"DLL_Region": (0x8BF13308, 292, 0x12CB485B8D04A413, 9)}
 # received hop: the copied message's +17720 / +17722 read as halfwords into +17768 / +17772, where his pause then puts
 # him; game run 2026-12-12 15:55, GTC 9: without it the guest's clone stood 6553.6 px left and fell), Decapiclops's wait
 # state 0x89192C68 (a received move, and his host's own move through its send 0x89193070, which unpacks its packed
-# target the same way). Read in the Wrexxial generated code, 2026-12-12.
+# target the same way). Read in the older PC build generated code, 2026-12-12.
 # The official modules of the same bosses are unwrapped by the proxy's late hub hooks instead: the same sites and kinds
 # are listed in wmap::kModSites (tools/hodproxy/features.h, made by tools/hodproxy/gen_modsites.py from this table and
 # checked against it by test_modsites.py), so a change here needs that table regenerated.

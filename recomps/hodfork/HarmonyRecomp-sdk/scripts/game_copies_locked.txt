@@ -1,0 +1,134 @@
+# Files that the public source holds locked (game_copies.py): FILE MODULE FUNCTION   what of the game's is in it.
+# FUNCTION's translated text is the key: whoever builds from their own copy of the game gets the file, nobody else can read it.
+
+# generators that find a place in translated code by quoting lines of it
+src/hod/ports/gen_copyport.py default sub_823F82A0
+src/hod/ports/make_ports.py default sub_823F82A0
+src/hod/items/gen_items_walks.py default sub_823F82A0
+src/hod/items/gen_items_ports.py default sub_823F82A0
+src/hod/chars/wide_sites.py default sub_823F82A0
+src/hod/ports/gen_fs_g.py default sub_823F82A0
+src/hod/ports/gen_fs_f_bosses.py default sub_823F82A0
+
+src/hod/ports/gen_fs_f_parts.py default sub_823F82A0
+src/hod/ports/gen_fs_f_dlls.py default sub_823F82A0
+src/hod/api/model/fields.toml default sub_823F82A0
+
+# written by hand, but after functions of the game step by step, in its order
+src/hod/ports/fs_amalaric.cpp default sub_823F82A0
+src/hod/ports/fs_aliothink.cpp default sub_823F82A0
+src/hod/ports/fs_aliorumnas.cpp default sub_823F82A0
+src/hod/ports/fs_frozenshade.cpp default sub_823F82A0
+src/hod/ports/fs_cavetroll.cpp default sub_823F82A0
+src/hod/ports/fs_peepingeye.cpp default sub_823F82A0
+src/hod/ports/fs_ectoplasm.cpp default sub_823F82A0
+src/hod/ports/fs_dracula.cpp default sub_823F82A0
+src/hod/ports/fs_moldycorpse.cpp default sub_823F82A0
+src/hod/ports/fs_deadwarrior.cpp default sub_823F82A0
+src/hod/ports/fs_deathobj.cpp default sub_823F82A0
+src/hod/ports/bestiary_ports.cpp default sub_823F82A0
+src/hod/ports/soundheap.cpp default sub_823F82A0
+src/hod/ports/effects.cpp default sub_823F82A0
+src/hod/ports/objheap.cpp default sub_823F82A0
+src/hod/scriptenemy/modshots.cpp default sub_823F82A0
+src/hod/net/ports_player.cpp default sub_823F82A0
+src/hod/collision_ports.h default sub_823F82A0
+src/hod/levelrules/levelrules_ports.cpp default sub_823F82A0
+src/hod/net/dlc/dll_fcdeath.cpp default sub_823F82A0
+src/hod/net/dlc/dll_fudokugan.cpp default sub_823F82A0
+src/hod/net/dlc/hop_common.h default sub_823F82A0
+
+# words of the game's machine code, by which the enemies' copies know that they stand before the right game
+src/hod/behaviour/proxy/hodproxy/bcxclasses.h default sub_82242A88
+src/hod/behaviour/proxy/enemyai/hodai_dlc.h default sub_823F82A0
+src/hod/behaviour/proxy/enemyai/hodai_sound.h default sub_823F82A0
+src/hod/behaviour/proxy/hodproxy/bcx.h default sub_823F82A0
+src/hod/behaviour/proxy/hodproxy/features.h default sub_823F82A0
+src/hod/behaviour/proxy/hodproxy/charhost.h default sub_823F82A0
+src/hod/behaviour/proxy/hodproxy/behaviour/bh_enemy_templates.h default sub_823F82A0
+src/hod/chars/charmod_ports_words.inc default sub_823F82A0
+# the game's collision functions, followed step by step where a cell slopes
+src/hod/behaviour/proxy/hodproxy/collshapes.h default sub_823C2468
+
+# tables of the game's numbers, for tests
+src/hod/tests/font_widths.inc default sub_823F82A0   the widths of its letters
+src/hod/tests/fs_g_consts.h default sub_823F82A0   numbers that some of its functions read
+src/hod/tests/mainmenu_consts.inc default sub_823F82A0
+src/hod/tests/sysmenu_consts.inc default sub_823F82A0
+src/hod/tests/test_fs_aliorumnas.cpp default sub_823F82A0
+src/hod/tests/test_fs_amalaric.cpp default sub_823F82A0
+src/hod/tests/test_fs_axeshot.cpp default sub_823F82A0
+src/hod/tests/test_fs_boneshot.cpp default sub_823F82A0
+src/hod/tests/test_fs_brauner.cpp default sub_823F82A0
+src/hod/tests/test_fs_brauner_shots.cpp default sub_823F82A0
+src/hod/tests/test_fs_cavetroll.cpp default sub_823F82A0
+src/hod/tests/test_fs_d_breathemit.cpp default sub_823F82A0
+src/hod/tests/test_fs_d_dwpart.cpp default sub_823F82A0
+src/hod/tests/test_fs_d_feather.cpp default sub_823F82A0
+src/hod/tests/test_fs_d_icebreath.cpp default sub_823F82A0
+src/hod/tests/test_fs_d_shotfriction.cpp default sub_823F82A0
+src/hod/tests/test_fs_d_shotramp.cpp default sub_823F82A0
+src/hod/tests/test_fs_d_spcentre.cpp default sub_823F82A0
+src/hod/tests/test_fs_d_sptrail.cpp default sub_823F82A0
+src/hod/tests/test_fs_d_trollhit.cpp default sub_823F82A0
+src/hod/tests/test_fs_d_ubfade.cpp default sub_823F82A0
+src/hod/tests/test_fs_e_effects.cpp default sub_823F82A0
+src/hod/tests/test_fs_e_magic.cpp default sub_823F82A0
+src/hod/tests/test_fs_e_parts.cpp default sub_823F82A0
+src/hod/tests/test_fs_ectoplasm.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_alioshot.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_amalafire.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_bodyparts.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_braunerbeast.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_braunermove.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_buer.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_deathpart.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_drabob.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_ent.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_grasha.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_harpyshot.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_holylightning.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_menaceroll.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_mg14bottle.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_minopart.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_objmove.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_ram0b.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_scythe.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_sniperarrow.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_sparks.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_succ.cpp default sub_823F82A0
+src/hod/tests/test_fs_f_yorickskull.cpp default sub_823F82A0
+src/hod/tests/test_fs_frozenshade.cpp default sub_823F82A0
+src/hod/tests/test_fs_harpy.cpp default sub_823F82A0
+src/hod/tests/test_fs_homing.cpp default sub_823F82A0
+src/hod/tests/test_fs_menace.cpp default sub_823F82A0
+src/hod/tests/test_fs_mgappear.cpp default sub_823F82A0
+src/hod/tests/test_fs_minoshot.cpp default sub_823F82A0
+src/hod/tests/test_fs_misttrail.cpp default sub_823F82A0
+src/hod/tests/test_fs_moldypart.cpp default sub_823F82A0
+src/hod/tests/test_fs_ram02.cpp default sub_823F82A0
+src/hod/tests/test_fs_sekika.cpp default sub_823F82A0
+src/hod/tests/test_fs_splash.cpp default sub_823F82A0
+src/hod/tests/test_mixedtext.cpp default sub_823F82A0
+src/hod/tests/test_widescreen_ports.cpp default sub_823F82A0
+src/hod/behaviour/proxy/enemyai/hodai_dlc_bases.inc default sub_823F82A0
+src/hod/tests/test_char_modules.cpp default sub_823F82A0
+src/hod/tests/test_dlcnet_death_dokugan.cpp default sub_823F82A0
+
+# the same kinds, found when the public source was read through once more
+src/hod/ports/fs_brauner.cpp default sub_823F82A0
+src/hod/ports/solids.cpp default sub_823F82A0
+src/hod/net/ports_loadout.cpp default sub_823F82A0
+src/hod/ports/char_select.cpp default sub_823F82A0
+src/hod/ports/book_cards.cpp default sub_823F82A0
+src/hod/ports/row_page.cpp default sub_823F82A0
+src/hod/ports/guest_ui.h default sub_823F82A0
+src/hod/scriptenemy/body_slots.inc default sub_823F82A0
+src/hod/scriptenemy/shot_slots.inc default sub_823F82A0
+src/hod/bosscopy.cpp default sub_823F82A0
+src/hod/vendor/drapick.h default sub_823F82A0
+src/hod/vendor/dra3walk.h default sub_823F82A0
+src/hod/behaviour/proxy/enemyai/hodai_game.h default sub_823F82A0
+src/hod/behaviour/proxy/enemyai/hodai_exe.h default sub_823F82A0
+src/hod/behaviour/proxy/hodproxy/charhost_borrow.h default sub_823F82A0
+src/hod/ports/partframe.cpp default sub_823F82A0

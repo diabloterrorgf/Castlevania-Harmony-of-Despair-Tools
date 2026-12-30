@@ -226,6 +226,16 @@ static void test_format() {
   CHECK(bad("{\"format\":true}\n{}", "format"), "decode: a bad format");
   std::string newer = "{\"format\":2}\nanything";
   CHECK(store_decode((const uint8_t*)newer.data(), newer.size(), x, why, sizeof why) == SD_NEWER, "decode: format 2 is newer");
+  // one flipped bit in the format digit of a good file: still that file (its check is format 1's); a newer file's is its own's
+  for (char digit : {'3', '5', '9'}) {
+    std::string flip = file("{\"a\":1}");
+    flip[10] = digit;
+    CHECK(store_decode((const uint8_t*)flip.data(), flip.size(), x, why, sizeof why) == SD_OK && x.n == 1, "decode: a damaged format digit");
+    smap_free(x);
+    x = {};
+    flip[flip.size() - 3] = '2';
+    CHECK(store_decode((const uint8_t*)flip.data(), flip.size(), x, why, sizeof why) == SD_NEWER && x.n == 0, "decode: not good as format 1: newer");
+  }
 }
 
 static void test_lua_and_transactions() {
@@ -380,6 +390,33 @@ static void test_load_states() {
   CHECK(count_prefix(sdir(kU1), L"store.json.bad-") == 1 && count_prefix(sdir(kU1), L"store.json.bak.bad-") == 1 &&
             !store_exists((sdir(kU1) + L"\\store.json").c_str()),
         "lost: the bad files set aside");
+  // held by another program (a sync client) while the game loads: neither damaged nor replaced
+  std::string newer_data = "{\"a\":2}";
+  good = store_encode("m", 0, 5, newer_data.data(), (uint32_t)newer_data.size(), &n);
+  std::string gs2((char*)good, n);
+  free(good);
+  const std::wstring sj = sdir(kU1) + L"\\store.json", sb = sj + L".bak";
+  for (int held = 0; held < 2; held++) {   // (store.json held; store.json broken and the .bak held)
+    wr(sj, held ? "broken" : gs2);
+    wr(sb, gs);
+    HANDLE hold = CreateFileW((held ? sb : sj).c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(hold != INVALID_HANDLE_VALUE, "held: the file is open for writing");
+    store_on_title();
+    g_log.clear();
+    load_and_deliver();
+    CloseHandle(hold);
+    CHECK(store_status_of(t->mod) == SS_IN_USE && !store_writable(t->mod) && logged("held by another program"),
+          "held: in_use, read-only");
+    store_on_request();
+    store_on_written(true, false);
+    CHECK(rd(sj) == (held ? "broken" : gs2) && rd(sb) == gs && count_prefix(sdir(kU1), L"store.json.bad-") == 1,
+          "held: both files as they were");
+    store_on_title();
+    load_and_deliver();
+    CHECK(t->mod.store->status == (held ? SS_BACKUP : SS_OK) && store_writable(t->mod), "held: the next load reads it");
+  }
+  DeleteFileW(sb.c_str());
   wr(sdir(kU1) + L"\\store.json", "{\"format\":2,\"x\":1}\nnewer data");
   store_on_title();
   load_and_deliver();
@@ -388,7 +425,7 @@ static void test_load_states() {
   // store_from: a second mod without files starts from the first's
   DeleteFileW((sdir(kU1) + L"\\store.json").c_str());
   wr(sdir(kU1) + L"\\store.json", gs);
-  T* t2 = mk(kU2, "function s() hod.store.set('b', 2) end", {kU1});
+  T* t2 = mk(kU2, "function s() hod.store.set('b', 2) end function s2() hod.store.set('c', 3) end", {kU1});
   use({t, t2});
   store_on_title();
   load_and_deliver();
@@ -400,8 +437,31 @@ static void test_load_states() {
   store_on_written(true, false);
   CHECK(rd(sdir(kU2) + L"\\store.json.bak") == gs && rd(sdir(kU1) + L"\\store.json") == gs,
         "store_from: copied byte for byte at the first write (now its .bak), the source stays");
-  // a new game save: the live folders set aside, empty stores
+  // a write of the loaded save fails while its file is made: the game forgets the save (+0xE8 0), so the next write looks like
+  // a new one. It is not (B-fork-store-lost-after-failed-save): the stores stay, and the change made meanwhile is written
+  call(t2, "s2");
+  store_on_request();
+  store_on_written(false, false);
+  store_on_request();
+  store_on_written(false, true);   // (fails again, now with no save known)
+  store_on_request();
   store_on_written(true, true);
+  CHECK(count_prefix(std::wstring(g_root) + L"\\hodmods\\" + W(kU1) + L"-SAVES", L"B13EBABEBABEBABE.old-") == 0 &&
+            rd(sdir(kU1) + L"\\store.json") == gs && t->mod.store->live.n > 0,
+        "a failed write of a known save: the next good one sets no store aside");
+  CHECK(rd(sdir(kU2) + L"\\store.json").find("\"c\":3") != std::string::npos, "...and writes the change made meanwhile");
+  // failed, then the title and no save there any more: the next write does make a new one
+  // (the cases below: the title and a load forget the failure)
+  store_on_request();
+  store_on_written(false, false);
+  store_on_title();
+  CHECK(!g_store.write_failed, "the title forgets a failed write");
+  load_and_deliver();
+  // a new game save: the live folders set aside, empty stores; its first write fails, and the game knows the save already
+  // at the next one, which is then the one that makes it
+  store_on_written(false, true);
+  CHECK(store_exists((sdir(kU1) + L"\\store.json").c_str()), "new save: a failed write sets nothing aside");
+  store_on_written(true, false);
   CHECK(count_prefix(std::wstring(g_root) + L"\\hodmods\\" + W(kU1) + L"-SAVES", L"B13EBABEBABEBABE.old-") == 1 &&
             !store_exists(sdir(kU1).c_str()),
         "new save: the old store set aside");
@@ -634,6 +694,7 @@ static void test_event() {
   lm->mod.loading = false;
   g_mods[0] = lm;
   g_nmods = 1;
+  heard_publish(lm);
   g_store_mods[0] = &lm->mod;
   g_store_nmods = 1;
   store_on_loaded();
@@ -889,6 +950,163 @@ static void test_owed_8b9() {
   rm(t);
 }
 
+// A host's answers (OpenHoD's bh_host.cpp): its runtime's save root instead of the command line, and a run whose
+// game save writes are skipped (a refused save) makes no store commit
+static bool g_host_skipped = false;
+static void test_host_hooks() {
+  fresh_root();
+  T* t = mk(kU1, "function setz() hod.store.set('z', 'x') end");
+  use({t});
+  wchar_t other[MAX_PATH];
+  GetFullPathNameW(L"out\\store_tmp", MAX_PATH, other, nullptr);
+  g_store.test_save_root = nullptr;
+  g_store.host_save_root = other;
+  load_and_deliver();
+  CHECK(g_store.late_off && store_status_of(t->mod) == SS_OFF, "host root: another root than stores.txt's: off");
+  fresh_root();
+  g_store.test_save_root = nullptr;
+  g_store.host_save_root = L"";
+  g_store.resolved = false;
+  CHECK(!store_resolve() && g_store.late_off, "host root: empty: the save folder unknown, off");
+  fresh_root();
+  g_store.test_save_root = nullptr;
+  g_store.host_save_root = g_root;   // (Documents\harmonyrecomp, the proxy's fallback, is not this folder)
+  g_store.resolved = false;
+  load_and_deliver();
+  CHECK(!g_store.late_off && !wcscmp(g_store.xuid, L"B13EBABEBABEBABE") && t->mod.store->ready,
+        "host root: stores.txt's root: on, the profile found, ready");
+  g_store.host_save_skipped = [] { return g_host_skipped; };
+  g_host_skipped = true;
+  call(t, "setz");
+  store_on_request();
+  g_log.clear();
+  store_on_written(true, false);
+  CHECK(!store_exists((sdir(kU1) + L"\\store.json").c_str()) && !t->mod.store->snap && logged("save write was skipped"),
+        "host skipped the game's write: no store commit, the snapshot dropped (logged)");
+  CHECK(t->mod.store->gen != t->mod.store->disk_gen, "...the change stays pending");
+  g_host_skipped = false;
+  store_on_request();
+  store_on_written(true, false);
+  CHECK(rd(sdir(kU1) + L"\\store.json").find("\"z\":\"x\"") != std::string::npos &&
+            t->mod.store->gen == t->mod.store->disk_gen,
+        "a written game save again: the commit is made");
+  g_store.host_save_root = nullptr;
+  g_store.host_save_skipped = nullptr;
+  rm(t);
+}
+
+// A replay plays (OpenHoD): the scripts run and write, nothing of it is kept or reaches the disk
+static void test_replay_hold() {
+  fresh_root();
+  T* t = mk(kU1,
+            "function win() hod.store.set('wins', (hod.store.get('wins') or 0) + 1) end\n"
+            "function wipe() hod.store.clear() end\n"
+            "function rd() R = tostring(hod.store.get('wins')) end\n");
+  use({t});
+  load_and_deliver();
+  const std::wstring file = sdir(kU1) + L"\\store.json";
+  auto save = [] {
+    store_on_request();
+    store_on_written(true, false);
+  };
+  auto wins = [&] {
+    call(t, "rd");
+    return gstr(t, "R");
+  };
+  CHECK(call(t, "win"), "hold: win runs");
+  save();
+  const std::string one = rd(file);
+  CHECK(one.find("\"wins\":1") != std::string::npos, "hold: one win on the disk");
+  CHECK(call(t, "win") && wins() == "2", "hold: a second win, not saved yet");
+  store_hold();
+  CHECK(call(t, "win") && call(t, "win") && wins() == "4", "hold: the replay's scripts read what they wrote");
+  save();
+  store_flush(t->mod);
+  CHECK(rd(file) == one, "hold: a save and a flush in the replay write nothing of it");
+  store_hold();
+  CHECK(call(t, "wipe"), "hold: the replay clears the store");
+  bool which[64];
+  store_take_pending(which, 64);
+  store_release();
+  CHECK(wins() == "2", "hold: the player's own state is back");
+  CHECK(store_take_pending(which, 64) == 1, "hold: the mod is told that its store was loaded again");
+  save();
+  CHECK(rd(file).find("\"wins\":2") != std::string::npos, "hold: the change that waited is written by the next save");
+  store_release();
+  CHECK(wins() == "2" && call(t, "win") && wins() == "3", "hold: a release without a hold does nothing");
+  // another save is loaded while it is held: that one's state counts
+  save();
+  store_hold();
+  call(t, "win");
+  load_and_deliver();
+  CHECK(wins() == "3", "hold: a load reads the disk");
+  store_release();
+  CHECK(wins() == "3", "hold: and a release after it brings nothing back");
+  store_hold();
+  store_release();
+  CHECK(store_take_pending(which, 64) == 1 && wins() == "3",
+        "hold: a mod that stored nothing in the replay is told too (it may have counted in memory)");
+  // a new player's store: "new" is said again only while nothing was stored since
+  fresh_root();
+  load_and_deliver();
+  CHECK(store_status_of(t->mod) == SS_NEW, "hold: a new store");
+  store_hold();
+  store_release();
+  CHECK(store_status_of(t->mod) == SS_NEW, "hold: still new after a replay, nothing was stored");
+  CHECK(call(t, "win"), "hold: the first win");
+  store_hold();
+  call(t, "wipe");
+  store_release();
+  CHECK(store_status_of(t->mod) == SS_OK && wins() == "1", "hold: not new any more after a replay: no first-run values over it");
+  rm(t);
+}
+
+// A value ends where its length says: what follows in memory is not part of the number
+static void test_number_end() {
+  fresh_root();
+  T* t = mk(kU1, "x = 1\n");
+  use({t});
+  lua_State* L = t->lm->L;
+  const auto num = [&](const char* s, size_t n) {
+    sl_push(L, s, s + n, nullptr);
+    const lua_Integer v = lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    return v;
+  };
+  CHECK(num("46340", 1) == 4 && num("22", 1) == 2 && num("-17", 2) == -1, "number: digits behind the value are not read");
+  CHECK(num("9223372036854775807", 19) == INT64_MAX && num("-9223372036854775808", 20) == INT64_MIN && num("0", 1) == 0,
+        "number: the largest and smallest whole numbers");
+  rm(t);
+}
+
+// A level script is off (asleep) in the menu, where the save is loaded
+static void test_asleep() {
+  fresh_root();
+  T* t = mk(kU1,
+            "function win() hod.store.set('wins', (hod.store.get('wins') or 0) + 1) end\n"
+            "function rd() R = tostring(hod.store.get('wins')) end\n");
+  use({t});
+  const auto sleep = [&](bool on) { t->mod.asleep.store(on), t->mod.off.store(on); };
+  sleep(true);
+  load_and_deliver();
+  sleep(false);
+  CHECK(call(t, "win"), "asleep: the woken level's script stores a value");
+  sleep(true);
+  store_on_request();   // (the save after the stage: it sleeps again)
+  store_on_written(true, false);
+  CHECK(rd(sdir(kU1) + L"\\store.json").find("\"wins\":1") != std::string::npos, "asleep: written with the save after the stage");
+  load_and_deliver();
+  sleep(false);
+  CHECK(call(t, "rd") && gstr(t, "R") == "1", "asleep: read again by the next load");
+  // a mod that failed stays out
+  t->mod.off.store(true);
+  t->mod.store->loaded = false;
+  load_and_deliver();
+  CHECK(!t->mod.store->loaded, "asleep: a mod that is off for good is not loaded");
+  t->mod.off.store(false);
+  rm(t);
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   thread_init();
@@ -904,6 +1122,10 @@ int main() {
   test_version_guard();
   test_event();
   test_owed_8b9();
+  test_host_hooks();
+  test_replay_hold();
+  test_asleep();
+  test_number_end();
   test_boot_and_lock();
   printf("store tests: %d passed, %d failed\n", g_ok, g_fail);
   return g_fail ? 1 : 0;

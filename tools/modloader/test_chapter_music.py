@@ -38,7 +38,7 @@ try:
     root = os.path.join(tmp, "content")
     game = os.path.join(tmp, "game-data")
     os.makedirs(os.path.join(game, "data", "sound"))
-    for n in ("BGM_3_1", "BGM_5_2"):
+    for n in ("BGM_3_1", "BGM_2_B1", "BGM_001", "BGM_012"):   # (the last two: the menus' music, no stage finds them)
         open(os.path.join(game, "data", "sound", n + ".xsb"), "wb").close()
     state = {"pk": [pk(21, 12), pk(40, 33), pk(41, 50), pk(5, 7, kind="official")], "running": False}
     ml.config = lambda: {"exe": "x", "content_root": root}
@@ -69,7 +69,7 @@ try:
     check([c["chapter"] for c in s["chapters"]] == [33, 50], "lists the installed chapters above 32 only: %s" % [c["chapter"] for c in s["chapters"]])
     check(s["chapters"][0]["picks"] == {"stage": "", "boss": "", "extra": ""} and s["running"] is False and s["problem"] == "", "no picks yet")
     cues = [t["cue"] for t in s["tracks"]]
-    check(cues == ["BGM_3_1", "BGM_5_2", "BGM_P_ONE", "BGM_U_MINE_1"], "tracks: game, packs (a bad cue name left out), the player's own: %s" % cues)
+    check(cues == ["BGM_2_B1", "BGM_3_1", "BGM_P_ONE", "BGM_U_MINE_1"], "tracks: game, packs (a bad cue name left out), the player's own: %s" % cues)
     check([t["group"] for t in s["tracks"]] == ["Game", "Game", "My pack", "Your own tracks"], "track groups")
 
     # ---- set
@@ -94,7 +94,7 @@ try:
         check(code == 400 and "error" in r, "refused: %s (%s)" % (why, r.get("error")))
     check(open(chaptermusic.path(root), "rb").read() == before, "the refusals left the file as it was")
     state["running"] = True
-    code, r = post("/api/chaptermusic/set", {"chapter": 33, "stage": "BGM_5_2"})
+    code, r = post("/api/chaptermusic/set", {"chapter": 33, "stage": "BGM_2_B1"})
     check(code == 400 and "close the game" in r["error"] and chaptermusic.load(root)[33]["boss"] == "BGM_P_ONE", "refused while the game runs: %s" % r.get("error"))
     check(get("/api/chaptermusic")["running"] is True, "GET says the game runs")
     state["running"] = False

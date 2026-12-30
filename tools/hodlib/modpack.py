@@ -8,7 +8,7 @@ examples/mod_enemies/make_example.py (module-clone recipes only, the shot pool).
 nothing is written, the exit code is 1. Files outside files/ (README.md, .luarc.json, luals/) are never packed.
 
 A manifest with a behaviour block and no "builds" list gets one added (the Mod Loader refuses a behaviour mod without
-it), both wrexxial-v0.6.0 builds marked untested; write your own list to say which builds you tested."""
+it), both harmonyrecomp-v0.6.0 builds marked untested; write your own list to say which builds you tested."""
 import argparse
 import io
 import json
@@ -19,13 +19,14 @@ import zipfile
 from hodlib import hodmod, wasmcheck
 
 STAMP = (2026, 12, 12, 0, 0, 0)   # (fixed zip time stamp: the same folder packs to the same bytes)
-DEFAULT_BUILDS = [{"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": False},
-                  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": False}]
-NATIVE_EXTS = (".dll", ".exe", ".so", ".dylib", ".sys", ".msi", ".bat", ".cmd", ".ps1", ".com", ".scr")
+DEFAULT_BUILDS = [{"name": "harmonyrecomp-v0.6.0-2d977c2", "family": "harmonyrecomp", "tested": False},
+                  {"name": "harmonyrecomp-v0.6.0", "family": "harmonyrecomp", "tested": False}]
+NATIVE_EXTS = (".dll", ".exe", ".so", ".dylib", ".sys", ".msi", ".bat", ".cmd", ".ps1", ".com", ".scr", ".xex")
 
 
 def collect(folder):
-    """(manifest, {zip path: bytes}): hodmod.json and every file under files/."""
+    """(manifest, {zip path: bytes}): hodmod.json and every file under files/. A script, data file or bin that the manifest names
+    as files/behaviour/<name> may lie beside hodmod.json instead, as in the examples of examples/script_features."""
     mp = os.path.join(folder, "hodmod.json")
     if not os.path.isfile(mp):
         raise ValueError("%s has no hodmod.json" % folder)
@@ -39,7 +40,30 @@ def collect(folder):
             rel = "files/" + os.path.relpath(p, top).replace(os.sep, "/")
             with open(p, "rb") as fh:
                 files[rel] = fh.read()
+    for name in _named(manifest):
+        flat = name[len(FLAT):] if name.startswith(FLAT) else ""
+        if name not in files and flat and "/" not in flat and "\\" not in flat and os.path.isfile(os.path.join(folder, flat)):
+            with open(os.path.join(folder, flat), "rb") as fh:
+                files[name] = fh.read()
     return manifest, files
+
+
+FLAT = "files/behaviour/"
+
+
+def _named(manifest):
+    """The files a manifest names for its scripts, data, bins and characters' motions (format 2: its own keys; format 1: its behaviour
+    block's). Whatever is no text is left to the reader's own refusal."""
+    if not isinstance(manifest, dict):
+        return []
+    two = manifest.get("format_version") == 2
+    b = manifest if two else manifest.get("behaviour")
+    b = b if isinstance(b, dict) else {}
+    out = [s.get(k) for s in b.get("scripts") or () if isinstance(s, dict) for k in ("lua", "wasm")]
+    for k in ("data", "bins"):
+        out += list(b[k].values()) if isinstance(b.get(k), dict) else []
+    out += [c.get("motions") for c in b.get("characters") or () if two and isinstance(c, dict)]
+    return [n for n in out if isinstance(n, str)]
 
 
 def make_zip(manifest, files):
@@ -60,13 +84,15 @@ def pack(folder):
     notes = []
     if manifest.get("behaviour") and not manifest.get("builds"):
         manifest["builds"] = DEFAULT_BUILDS
-        notes.append("the manifest has no \"builds\": added wrexxial-v0.6.0 (both builds, untested)")
+        notes.append("the manifest has no \"builds\": added harmonyrecomp-v0.6.0 (both builds, untested)")
     bad = [n for n in files if n.lower().endswith(NATIVE_EXTS)]
     if bad:
         raise ValueError("native code is never carried: %s" % ", ".join(bad))
+    enemies = manifest.get("enemies")   # (an enemy's own script has other functions than a mod's)
+    own = {e.get("script") for e in enemies if isinstance(e, dict) and e.get("body") == "own" and isinstance(e.get("script"), str)} if isinstance(enemies, list) else set()
     for name, data in files.items():
-        if name.endswith(".wasm"):
-            wasmcheck.check(data)
+        if name.lower().endswith(".wasm"):
+            wasmcheck.check(data, enemy=name in own)
     kit = manifest.get("enemy_kit")
     if kit:
         p = hodmod.parse_manifest(manifest, set(files))
@@ -78,6 +104,8 @@ def pack(folder):
             raise ValueError(why)
     data = make_zip(manifest, files)
     patch = hodmod.Patch(data)   # (raises PatchError: the Mod Loader's own read of the file)
+    if patch.m.get("mod2_problem"):   # (a format 2 mod that reads, but that no game could turn on)
+        raise ValueError(patch.m["mod2_problem"])
     from hodlib import luacheck, luanames
     scripts = luacheck.lua_scripts(patch)
     bad = luacheck.check(scripts)

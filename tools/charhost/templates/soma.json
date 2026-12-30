@@ -568,6 +568,7 @@
    "group": "guardian",
    "clear_bits": {"object": "ctrl", "offset": 528, "type": "u32", "bits": "0x80", "when": "after_init"},
    "required": "the script states replace state 39 (a guardian pose): with guardians on, a guardian soul would enter it natively",
+   "free_in_openhod": true,
    "tag": "code",
    "check": "S3",
    "note": "the exe's 8244FFF8 runs the guardian path (held 0x100, 824501D0) only while ctrl+528 & 0x80: cleared once after init (the moment the slot objects are made), so no guardian starts and its clean-up never has anything to clean"
@@ -604,6 +605,52 @@
    "tag": "inferred",
    "check": "S8",
    "note": "keeps the buttons, drops state 53 (as Simon's): its enter asks for the idle state (setState 1)"
+  }
+ ],
+ "commands": [
+  {"state": 37, "kind": "weapon_skill", "input": ["0x60", 2, 10, 8]}
+ ],
+ "groups": [
+  {
+   "group": "souls",
+   "title": "Bullet souls",
+   "states": [{"state": 23, "motions": [239, 223]}, {"state": 25, "motions": [240, 223]}],
+   "casts": {"class": 3, "ground": 23, "air": 25, "plays": [
+    {"state": 23, "motion": 239, "not": [28, 34], "shot_at": 0.1835},
+    {"state": 23, "motion": 223, "only": [28, 34]},
+    {"state": 25, "motion": 240, "not": [28, 34], "shot_at": 0.1835},
+    {"state": 25, "motion": 223, "only": [28, 34]}
+   ]},
+   "tag": "code",
+   "note": "souls 0x1C and 0x22 play motion 223 and leave at the enter (0x115C8, 0x11F88); the others play 239 / 240 and leave from the update"
+  },
+  {
+   "group": "guardian",
+   "title": "Guardian souls",
+   "caps": "0x80",
+   "states": [{"state": 38, "motions": [34]}, {"state": 39, "motions": [233, 234]}],
+   "trigger": {
+    "kind": "guardian",
+    "button": "0x100",
+    "from": [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 21],
+    "souls": [
+     {"soul": 36, "place": "ground", "to": "@39", "reset": true},
+     {"soul": 47, "place": "air", "to": "@38", "reset": "attack"},
+     {"soul": 67, "place": "air", "to": "@38", "reset": "attack"}
+    ]
+   },
+   "rows": [12],
+   "tag": "code",
+   "note": "TryGuardian 0x12F98 (title update 2: 0x13060, which these souls follow), held 0x100: ctrl+756 = 6, MP >= max(ctrl+764 x ctrl+564, 1). Only souls 36, 47 and 67 need a pose; the rest run from the exe's 824501D0 alone. 39 goes on to 234 from its vtable word 2 (0x128B0)"
+  },
+  {
+   "group": "soma_skills",
+   "title": "Weapon skills",
+   "caps": "0x1",
+   "states": [{"state": 37, "motions": [28, 133, 139, 145, 147, 157]}],
+   "trigger": {"kind": "command", "skills": {"0": [133], "1": [139], "2": [145], "3": [133, 139], "4": [28, 145, 147], "5": [157], "18": [157]}},
+   "tag": "code",
+   "note": "the shots leave at the enter (0x13300); skill 4 is a swing of its own, 28, 145 and 147 one after the other"
   }
  ],
  "patches": [
@@ -774,7 +821,7 @@
    "check": "S7",
    "answerable": true,
    "side_effects": ["whatever the script state's handlers do (v0.8 owner-update rules)"],
-   "note": "one replacement serves all 13 slots (40-52's objects use state 39's vtable): it reads ctrl+572 to pick the script state. State 39's three functions are referenced only by its vtable (no bl or b to them in the plain module). native_off guardian is required with it, so 39 is never entered natively"
+   "note": "one replacement serves all 13 slots (40-52's objects use state 39's vtable): it reads ctrl+572 to pick the script state. State 39's three functions are referenced only by its vtable (no bl or b to them in the plain module). native_off guardian is required with it, so 39 is never entered natively (not in OpenHoD: there only the engine's own objects in 40-52 answer the scripts, and Soma's 39 keeps its code)"
   },
   {
    "name": "state_53",

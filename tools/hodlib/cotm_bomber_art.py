@@ -75,7 +75,7 @@ SHOT_ANIM = {"bomb": 0, "explosion": 1, "blank": 2}
 SHOT_ANIMS = 128
 BLANK_TICKS = 60
 
-# Templates (relative to their DLC's data/ folder), sha256s recorded from Wrexxial v0.6.0's copy of the official DLC
+# Templates (relative to their DLC's data/ folder), sha256s recorded from HarmonyRecomp v0.6.0's copy of the official DLC
 # (2026-11-24); the report says whether the player's match, other copies are not refused.
 FC_TEMPLATE = (ea.TEMPLATE_FOLDER, ea.TEMPLATE_FILES, ea.TEMPLATE_SHA256)
 LEGION_PACKAGE = "9CF520072EB8FA1F1BFFAE7F2C4CC375043CDA9658"

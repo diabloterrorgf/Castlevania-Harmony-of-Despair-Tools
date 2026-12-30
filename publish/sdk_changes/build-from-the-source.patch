@@ -1,0 +1,63 @@
+diff --git a/cmake/rexglue_third_party.cmake b/cmake/rexglue_third_party.cmake
+index 0e918418..87744be1 100644
+--- a/cmake/rexglue_third_party.cmake
++++ b/cmake/rexglue_third_party.cmake
+@@ -5,7 +5,7 @@ function (rexglue_check_third_party_rows)
+   set_property(
+     DIRECTORY
+     APPEND
+-    PROPERTY CMAKE_CONFIGURE_DEPENDS "${page}" "${PROJECT_SOURCE_DIR}/.gitmodules"
++    PROPERTY CMAKE_CONFIGURE_DEPENDS "${page}"
+   )
+   file(STRINGS "${page}" lines ENCODING UTF-8)
+   set(rows "")
+@@ -33,7 +33,12 @@ function (rexglue_check_third_party_rows)
+       list(APPEND folders "${entry}")
+     endif ()
+   endforeach ()
+-  file(STRINGS "${PROJECT_SOURCE_DIR}/.gitmodules" module_lines REGEX "^[ \t]*path = thirdparty/")
++  # Inside another repository (OpenHoD's public source) the submodules stand in that one's .gitmodules; their folders were found above.
++  set(module_lines "")
++  if (EXISTS "${PROJECT_SOURCE_DIR}/.gitmodules")
++    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/.gitmodules")
++    file(STRINGS "${PROJECT_SOURCE_DIR}/.gitmodules" module_lines REGEX "^[ \t]*path = thirdparty/")
++  endif ()
+   foreach (line IN LISTS module_lines)
+     string(REGEX REPLACE "^[ \t]*path = thirdparty/" "" module "${line}")
+     list(APPEND folders "${module}")
+diff --git a/docs/site/pages/appendix/third-party.md b/docs/site/pages/appendix/third-party.md
+index da54d86e..d112fe90 100644
+--- a/docs/site/pages/appendix/third-party.md
++++ b/docs/site/pages/appendix/third-party.md
+@@ -35,7 +35,7 @@ The license file of a part is in its folder under `thirdparty`. Where the Licens
+ | disasm | vendored | the PowerPC disassembler of [GNU binutils](https://sourceware.org/binutils/), copyright years up to 2007 | GPL-2.0-or-later, text in `docs/licenses` | `rexglue` tool only | GPL source of the tool |
+ | dxbc | vendored | [GPUOpen-Archive/common-src-ShaderUtils](https://github.com/GPUOpen-Archive/common-src-ShaderUtils) `545195d`, `DX10/DXBCChecksum.cpp` | MIT AND RSA-MD, text in `docs/licenses` | `rexgpu-xenos-d3d12`, Windows | attribution, MD5 identification |
+ | dxc | vendored | [microsoft/DirectXShaderCompiler](https://github.com/microsoft/DirectXShaderCompiler) `6b6f402`, two headers | NCSA, text in `docs/licenses` | `rexgpu-xenos-d3d12`, Windows | attribution |
+-| pe | vendored | `pe_image.h` as in Xenia | Microsoft, terms not stated | header only, compiled into `rexfilesystem` | none stated |
++| pe | own | `pe_image.h`, written from Microsoft's published description of the PE format | BSD-3-Clause, as the SDK | header only, compiled into `rexfilesystem` | none |
+ | renderdoc | vendored | [baldurk/renderdoc](https://github.com/baldurk/renderdoc) `renderdoc_app.h`, API 1.0.1 | MIT, text in `docs/licenses` | Xenos graphics driver modules | attribution |
+ | stb | vendored | [nothings/stb](https://github.com/nothings/stb) `stb_image.h` v2.29; `stb_truetype.h` v1.26 as fixed upstream in Dear ImGui's `imstb_truetype.h` | MIT OR Unlicense, text in `docs/licenses` | `rexbase`, `rexui` | none under the Unlicense |
+ | fonts | vendored | `Roboto-Medium.ttf` (Roboto by Christian Robertson, Google), as it was shipped in Dear ImGui's `misc/fonts` | Apache-2.0, see `thirdparty/fonts/README.md` | `rexui` (embedded, the native overlay) | attribution, license text |
+@@ -66,7 +66,6 @@ The license file of a part is in its folder under `thirdparty`. Where the Licens
+ 
+ - tlsf, renderdoc and stb hold their license text in `tlsf.h`, `renderdoc_app.h` and at the end of `stb_image.h`. The files in `docs/licenses` are those lines, unchanged.
+ - `DXBCChecksum.cpp` contains the RSA Data Security, Inc. MD5 Message Digest Algorithm, and its RSA notice stays in the file.
+-- pe carries only the Microsoft copyright line of `pe_image.h`, with no terms.
+ 
+ ## The rexglue Tool and the GPL
+ 
+diff --git a/thirdparty/CMakeLists.txt b/thirdparty/CMakeLists.txt
+index 7053b365..4d22d799 100644
+--- a/thirdparty/CMakeLists.txt
++++ b/thirdparty/CMakeLists.txt
+@@ -55,7 +55,9 @@ if (REXGLUE_BUILD_TESTS)
+ endif ()
+ 
+ foreach (submodule ${REQUIRED_SUBMODULES})
+-  if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${submodule}/.git")
++  # (A source archive has the files without a .git.)
++  file(GLOB submodule_files "${CMAKE_CURRENT_SOURCE_DIR}/${submodule}/*")
++  if (NOT submodule_files)
+     message(
+       FATAL_ERROR
+         "Git submodule '${submodule}' is not initialized.\n"

@@ -26,6 +26,7 @@
 #include "lstring.h"
 #include "ltable.h"
 #include "lzio.h"
+#include "lbh.h"
 
 
 
@@ -250,7 +251,7 @@ static int read_numeral (LexState *ls, SemInfo *seminfo) {
   }
   else {
     lua_assert(ttisfloat(&obj));
-    seminfo->r = fltvalue(&obj);
+    seminfo->r = bh_numeral(ls->L, fltvalue(&obj));  /* HoD */
     return TK_FLT;
   }
 }

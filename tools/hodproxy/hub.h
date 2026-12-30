@@ -9,7 +9,7 @@
 // is registered); with neither, nothing here runs and nothing is logged.
 //
 // How (at the proxy's first-registration hook, after Extended collision, before any guest thread runs):
-//   - each feature lists its hooks in kSpecs (guest address, the host function's size and FNV-1a 64 for Wrexxial
+//   - each feature lists its hooks in kSpecs (guest address, the host function's size and FNV-1a 64 for the older PC build
 //     v0.6.0, chain order, handler). A hook's host function comes from the runtime's dispatcher (GetFunction); it must
 //     lie in the exe and its prologue must be movable, else that feature is off (the others go on; a hook that names
 //     a part, Spec::part, turns off only that part's hooks: "features: warning: <id>: part <p> off (why) ..."). Its fingerprint
@@ -19,8 +19,8 @@
 //   - the game's own code decides the warnings: at the first call of any hooked function (the game image is loaded by
 //     then: the runtime registers modules, where the hub boots, before it loads default.xex), every hooked function's
 //     guest (PowerPC) code is hashed once and compared with the title update 2 image's (hubmasks.h gsize/gfnv). One
-//     line "features: game code: all M hooked functions are Wrexxial v0.6.0's (title update 2)", or per feature and
-//     function that differs "features: warning: <id>: sub_X: the game's own code is not Wrexxial v0.6.0's with title
+//     line "features: game code: all M hooked functions are HarmonyRecomp v0.6.0's (title update 2)", or per feature and
+//     function that differs "features: warning: <id>: sub_X: the game's own code is not HarmonyRecomp v0.6.0's with title
 //     update 2 (another game version?): hooked anyway" (warn, never block: the user chose a warning, 0.5.1);
 //   - a hooked function's entry gets a 14-byte jump (jmp [rip]; it is also reached by direct calls) to a stub of the
 //     hub, which runs the function's chain: handlers in order (lowest first); each calls next(ctx, base) where the
@@ -149,14 +149,14 @@ static void guest_check(uint8_t* base) {
     bool said = false;
     for (int j = 0; j < i && !said; j++) said = g_gpairs[j].guest == p.guest && !strcmp(g_gpairs[j].feature, p.feature);
     if (!said)
-      logf("features: warning: %s: sub_%08X: the game's own code is not Wrexxial v0.6.0's with title update 2 "
+      logf("features: warning: %s: sub_%08X: the game's own code is not HarmonyRecomp v0.6.0's with title update 2 "
            "(another game version?): hooked anyway", p.feature, (unsigned)p.guest);
   }
   int n = (int)fns.size(), same = n - (int)bad.size() - unread - unknown;
   if (same == n)
-    logf("features: game code: all %d hooked functions are Wrexxial v0.6.0's (title update 2)", n);
+    logf("features: game code: all %d hooked functions are HarmonyRecomp v0.6.0's (title update 2)", n);
   else
-    logf("features: game code: %d of %d hooked functions are Wrexxial v0.6.0's (title update 2); %d differ, %d could "
+    logf("features: game code: %d of %d hooked functions are HarmonyRecomp v0.6.0's (title update 2); %d differ, %d could "
          "not be read, %d not in the table (not checked)", same, n, (int)bad.size(), unread, unknown);
 }
 
@@ -181,6 +181,26 @@ static constexpr std::array<Fn, sizeof...(I)> entries(std::index_sequence<I...>)
   return {{&entry<(int)I>...}};
 }
 static const std::array<Fn, kMaxHooks> kEntries = entries(std::make_index_sequence<kMaxHooks>{});
+#ifdef HOD_FORK_HOST
+// OpenHoD (the fork, -DHOD_FORK_HOST=1): no entry jumps or trampolines. The fork's build compiles a source hook for
+// each game function a hub feature may hook: a strong definition of the generated sub_<address> (REX_HOOK_RAW) that
+// runs the game's own function (original, the generated __imp__sub_<address>) while its slot is -1, and the hub chain
+// in hook slot `slot` once boot armed it (fork_run). fork_hook is the includer's (OpenHoD's behaviour host): the source
+// hook of that game function, or null when this build has none (that hook can't be installed: its part or feature off).
+struct ForkHook {
+  uint32_t guest;
+  Fn original;
+  std::atomic<int>* slot;   // (-1 until boot arms it; stored with release once its chain is complete)
+};
+static const ForkHook* fork_hook(uint32_t guest);
+// fork_in_source is the includer's too: a feature id OpenHoD answers in the game's own code (no hub chain; e.g.
+// boss-rules, enemy-paths, gimmick-tags: src/hod/levelrules), so the hub leaves it out of the features it was asked for
+static bool fork_in_source(const char* id);
+static void fork_run(int h, void* c, uint8_t* b) {
+  if (g_gstate == 1 && b && InterlockedCompareExchange(&g_gstate, 2, 1) == 1) guest_check(b);   // (once: the first call)
+  run(h, 0, c, b);
+}
+#endif
 
 // The feature's data folder (<HOD_FEATURE_DATA>\<id>), or an empty string
 static std::wstring data_path(const char* id) {
@@ -582,9 +602,14 @@ struct Services {
   // that don't give it: call_ex answers false
   bool (*call_ex)(void* ctx, uint8_t* base, uint32_t guest, const uint64_t* args, int n, uint64_t* r3,
                   const double* f1_in, const double* f2_in, const FrameByte* frame, int nframe);
+  // whether a guest address is a function this host can call. Null: runs() asks the address range of the game's modules
+  bool (*runs)(uint32_t guest);
 };
 constexpr uint32_t kRefused = 0xFFFFFFFFu;
 static Services g_svc;
+// Whether guest (a vtable's word, a function pointer) is a game function call() can run. A host that places modules
+// anywhere (OpenHoD) answers by its function table; the proxy by the one range its modules lie in
+static bool runs(uint32_t guest) { return g_svc.runs ? g_svc.runs(guest) : guest >= 0x82000000u && guest < 0x90000000u; }
 static bool call(void* ctx, uint8_t* base, uint32_t guest, const uint64_t* args, int n, uint64_t* r3 = nullptr,
                  const double* f1_in = nullptr, double* f1_out = nullptr) {
   return g_svc.call && g_svc.call(ctx, base, guest, args, n, r3, f1_in, f1_out);
@@ -634,6 +659,18 @@ static uint32_t block(const char* id, uint32_t bytes, void* ctx, uint8_t* base) 
   b->size = bytes;
   InterlockedExchange(&b->state, 2);
   logf("features: %s has %u bytes of guest memory at %08X", id, (unsigned)bytes, (unsigned)a);
+  return a;
+}
+// Guest memory for one element of a feature's table that grows with the mods (T-recomp-fork-nolimit-script-tables c:
+// one vtable copy per enemy or shot declaration), where block()'s one block per feature, fixed at its first size and
+// at most 64 KB, would be a count. `bytes` of the game's heap, zeroed, kept for the whole game session (never freed):
+// the guest address, 0 (none now: ask again later) or kRefused (never: the allocator gave memory that can't be used).
+// The caller keeps the address and asks once per element, under its own lock (no slot here; the same rule as block():
+// never from a handler on a function the allocator itself runs).
+static uint32_t alloc(uint32_t bytes, void* ctx, uint8_t* base) {
+  if (!bytes || !g_svc.alloc) return 0;
+  uint32_t a = g_svc.alloc(ctx, base, bytes);
+  if (a && a != kRefused) memset(base + a, 0, bytes);
   return a;
 }
 
@@ -744,6 +781,7 @@ static void late_install(int k, uint8_t* base) {
   if (s.gwords && (!base || !readable(base + s.guest, 4 * (size_t)s.gwords) || code_sig(base, s.guest, s.gwords) != s.gsig)) {
     snprintf(why, sizeof why, "sub_%08X in %s is not the code it was made for", (unsigned)s.guest, s.module);
   } else {
+#if defined(_WIN32)
     DWORD64 ib = 0;
     PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry((DWORD64)host, &ib, nullptr);
     if (!rf || ib + rf->BeginAddress != (DWORD64)host || rf->EndAddress <= rf->BeginAddress) {
@@ -755,6 +793,9 @@ static void late_install(int k, uint8_t* base) {
       else got = late_patch(L.h, host, size, L.tramp, &w);
       if (!got) snprintf(why, sizeof why, "sub_%08X: %s", (unsigned)s.guest, w);
     }
+#else   // (OpenHoD, which patches no code)
+    snprintf(why, sizeof why, "sub_%08X: no code is patched here", (unsigned)s.guest);
+#endif
   }
   for (int j = 0; j < L.nrows; j++) {
     const ModSpec& q = *L.rows[j];
@@ -799,6 +840,9 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
     std::string id(p, e ? e - p : strlen(p));
     while (!id.empty() && (id.back() == ' ' || id.back() == '\t')) id.pop_back();
     while (!id.empty() && (id[0] == ' ' || id[0] == '\t')) id.erase(0, 1);
+#ifdef HOD_FORK_HOST
+    if (!id.empty() && fork_in_source(id.c_str())) id.clear();   // (OpenHoD runs it in its own code: nothing here)
+#endif
     if (!id.empty() && id != "pad-message-box" && id != "stage-list-99") wanted.push_back(id);   // (host-side, no
     p = e ? e + 1 : p + strlen(p);   // hook here: padbox.h and stagelist.h, run by hodproxy.cpp)
   }
@@ -817,7 +861,9 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
     if (!known) logf("features: %s off (no such feature in this proxy build)", w.c_str());
   }
   static char why[256];
+#ifndef HOD_FORK_HOST   // (the fork patches no code: its source hooks are checked by its own offline tests)
   if (!self_check(why, sizeof why)) return logf("features: off (self-check failed: %s)", why);
+#endif
   DWORD old;
   // (every way out from here: no hook left, the block executable again)
   auto off = [&](const char* fmt, auto... a) {
@@ -827,11 +873,15 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
     std::string m = std::string("features: off (") + fmt + ")";
     logf(m.c_str(), a...);
   };
+#ifndef HOD_FORK_HOST
   if (!VirtualProtect(g_exec, g_exec_size, PAGE_READWRITE, &old)) return logf("features: off (executable memory)");
+#endif
 
+#ifndef HOD_FORK_HOST
   HMODULE exe = GetModuleHandleW(nullptr);
   auto* nt = (IMAGE_NT_HEADERS*)((BYTE*)exe + ((IMAGE_DOS_HEADER*)exe)->e_lfanew);
   uint8_t *lo = (uint8_t*)exe, *hi = lo + nt->OptionalHeader.SizeOfImage;
+#endif
   // 1. which named features have all their hooks valid here
   struct Feat {
     const char* id;
@@ -873,6 +923,14 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
       } else if (!s.fn) {
         snprintf(f.why, sizeof f.why, "its hook on sub_%08X has no handler", (unsigned)s.guest);
         f.ok = false;
+#ifdef HOD_FORK_HOST
+      } else if (!fork_hook(s.guest)) {
+        snprintf(hw, sizeof hw, "sub_%08X has no source hook in this OpenHoD build", (unsigned)s.guest);
+      } else if (!host) {
+        snprintf(hw, sizeof hw, "sub_%08X is not a function of the game here", (unsigned)s.guest);
+      }
+      (void)add_once;
+#else
       } else if (!host || host < lo || host + 32 > hi || !readable(host, 32)) {   // (only what can't be hooked at all; the
         // prologue decoder reads up to ~25 bytes)
         snprintf(hw, sizeof hw, "sub_%08X is not a function of the exe here", (unsigned)s.guest);
@@ -884,6 +942,7 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
         // own code decides the warnings, at the first chain call: guest_check)
         add_once(differ, s.guest);
       }
+#endif
       if (!hw[0]) continue;
       if (s.part && g_nparts_off < kMaxPartsOff) {   // (only that part's hooks left out; a warning the loader shows)
         g_parts_off[g_nparts_off++] = {f.id, s.part};
@@ -896,7 +955,7 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
   }
   if (!differ.empty())   // (one info line, no warning: PLAYER_LOG_2026-12-02.md 1.7)
     logf("features: %d of %d checked game functions are compiled differently from the tools' reference build of "
-         "Wrexxial v0.6.0 (normal for Wrexxial's Setup, which compiles the game on each PC): hooked anyway; the game's "
+         "HarmonyRecomp v0.6.0 (normal for HarmonyRecomp's Setup, which compiles the game on each PC): hooked anyway; the game's "
          "own code is checked at its first call", (int)differ.size(), (int)checked.size());
   // 1b. the thunks of the features still on (each a distinct host function: the runtime keeps one thunk per function)
   for (auto& f : feats) {
@@ -964,6 +1023,12 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
   std::vector<const void*> to;
   for (int h = 0; h < g_nhooks; h++) {
     HookRt& r = g_hooks[h];
+#ifdef HOD_FORK_HOST
+    const ForkHook* fh = fork_hook(r.guest);
+    r.original = fh ? fh->original : nullptr;
+    if (!r.original) return off("no source hook for sub_%08X", (unsigned)r.guest);
+    continue;
+#endif
     Fn port = port_of ? port_of(r.guest) : nullptr;
     if (port) {
       r.original = port;
@@ -975,8 +1040,13 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
     at.push_back(r.host);
     to.push_back((const void*)kEntries[h]);
   }
+#ifdef HOD_FORK_HOST
+  for (int h = 0; h < g_nhooks; h++) fork_hook(g_hooks[h].guest)->slot->store(h, std::memory_order_release);   // (armed:
+  //  each chain is complete; a game thread already in the function finishes it unhooked)
+#else
   if (!exec_seal()) return off("the trampolines could not be sealed");
   if (!at.empty() && !write_jumps(at.data(), to.data(), (int)at.size())) return off("the game's code could not be made writable");
+#endif
   std::string list;
   for (auto& f : feats) {
     if (!f.ok) continue;
@@ -990,8 +1060,13 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
   }
   int ports = 0;
   for (int h = 0; h < g_nhooks; h++) ports += port_of && port_of(g_hooks[h].guest);
+#ifdef HOD_FORK_HOST
+  logf("features: on (%s; %d hooked function%s, %d ending in an Extended collision port; source hooks)",
+       list.c_str(), g_nhooks, g_nhooks == 1 ? "" : "s", ports);
+#else
   logf("features: on (%s; %d hooked function%s, %d ending in an Extended collision port; self-check passed)",
        list.c_str(), g_nhooks, g_nhooks == 1 ? "" : "s", ports);
+#endif
   // (the guest check's pairs: every installed hook's feature and function; armed last, the jumps are in)
   g_gpairs = new GuestPair[nspecs];
   g_ngpairs = 0;
@@ -1028,6 +1103,10 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
       while (k < g_nlate && g_late[k].rows[0]->guest != m.guest) k++;
       bool exe_slot = false;
       for (int h = 0; h < g_nhooks && k == g_nlate; h++) exe_slot = exe_slot || g_hooks[h].guest == m.guest;
+#ifdef HOD_FORK_HOST
+      if (m.fn) refuse = "a game module's own functions are not hooked in OpenHoD yet";
+      else
+#endif
       if (!m.fn || !m.module || !m.name) refuse = "its row has no handler, module or name";
       else if (exe_slot) refuse = "its function is hooked as an exe function too";
       else if (k < g_nlate && _stricmp(g_late[k].rows[0]->module, m.module)) refuse = "another row names its function in another module";

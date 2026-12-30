@@ -17,10 +17,17 @@ pure pool's copy: its own key, its own index entry) and compiled the same way; i
 "<script>+pure". The proxy loads that .aot once for the pool's 16 instances (a failure: the whole pool on wasm3).
 Entries and files unused for 30 days are pruned.
 
+Targets (PLATFORMS_PLAN.md G3): native code fits one CPU and one object format, so prepare() compiles for one target of
+TARGETS. The x86_64 one (Windows, every start on this PC) is the cache folder itself; each other target has its own
+folder in it (target_dir: aotcache/aarch64) with its own index.json, aotcache.txt and files, because the key names the
+gas copy, not the CPU: the same script has the same <key> for every target. Such a folder is complete: it is what
+HOD_WASM_AOT_DIR names in a build for that target. A start compiles for this PC's own (host_target).
+
 The cache lives in the Mod Loader's own data folder (loader_data/aotcache next to the tools: portable, never
 %LOCALAPPDATA%, never the game install) and is never packaged. The HoD proxy is pointed at it with HOD_WASM_AOT_DIR;
 a proxy built without the AOT tier ignores the variable. The tools: tools/bin/wamr/ (where a release puts them), else
 the dev builds (tools/hodproxy/tests/harness/out/hodwasmprep.exe, work/wamr_build_2.4.6/wamrc.exe); none found: no compile.
+On Linux both have no .exe and come from tools/build_linux_helpers.sh.
 
 Installs: a .hodmod never carries native code (NATIVE_EXTS: hodmod.Patch refuses such an entry).
 """
@@ -33,24 +40,60 @@ import sys
 import tempfile
 import time
 
+from . import buildtarget
+
 AOT_VAR = "HOD_WASM_AOT_DIR"
 RUNTIME = "wamr-2.4.6 aot"   # (the proxy's AOT runtime: a new one is a new index entry; the proxy checks the .aot too)
-FLAGS = ["--target=x86_64", "--bounds-checks=1", "--stack-bounds-checks=1", "--disable-simd", "--opt-level=3"]
+COMMON_FLAGS = ["--bounds-checks=1", "--stack-bounds-checks=1", "--disable-simd", "--opt-level=3"]
+DEFAULT_TARGET = "x86_64"
+# What names each target to wamrc. Without --target-abi=gnu, wamrc on Windows writes Windows (COFF) code for any CPU;
+# with it, ELF. Windows' x86_64 code must never reach Linux: WAMR checks the CPU there, not the format. x18
+# belongs to the system on Android, so compiled code leaves it alone (a CPU feature needs a CPU name: generic, any
+# ARMv8-A).
+TARGETS = {
+    "x86_64": ["--target=x86_64"],
+    "x86_64-linux": ["--target=x86_64", "--target-abi=gnu"],
+    "aarch64": ["--target=aarch64", "--target-abi=gnu", "--cpu=generic", "--cpu-features=+reserve-x18"],
+}
+# The target of each OpenHoD platform (hodlib/buildtarget.py's ids). One that isn't here runs every script on wasm3:
+# iOS allows no compiled code, macOS has no WAMR platform files here yet.
+PLATFORM_TARGETS = {"windows-x64": "x86_64", "linux-x64": "x86_64-linux", "linux-arm64": "aarch64",
+                    "android-arm64": "aarch64"}
 TIMEOUT = 30          # seconds per tool run
 BUDGET = 120          # seconds of compiling per Start: scripts past it run on wasm3 this start (compiled at a later one)
 PRUNE_DAYS = 30
-NATIVE_EXTS = (".aot", ".o", ".dll", ".exe")   # (anywhere in a package: a mod never carries a game module either;
+NATIVE_EXTS = (".aot", ".o", ".dll", ".so", ".dylib", ".exe", ".xex")   # (anywhere in a package: a mod never carries a game module either;
 #   player, enemy and shot modules are made on the player's PC from their own DLC, modpackage "make", user 2026-12-01)
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
+_EXE = ".exe" if os.name == "nt" else ""
+
+
+def host_target():
+    """The target of the game this PC runs (TARGETS), or None when its scripts can only run on wasm3."""
+    return PLATFORM_TARGETS.get(buildtarget.host())
+
+
 def native_entry(names):
-    """The first package entry that is native code (a .aot, .o, .dll or .exe; any case), or None."""
+    """The first package entry that is native code (a .aot, .o, .dll, .exe or .xex; any case), or None."""
     for n in sorted(names):
         if n.lower().endswith(NATIVE_EXTS):
             return n
     return None
+
+
+def target_dir(cache, target=DEFAULT_TARGET):
+    """The folder of `cache` that holds one target's files (the folder HOD_WASM_AOT_DIR names)."""
+    if target not in TARGETS:
+        raise ValueError("no compiled WASM target %r" % (target,))
+    return cache if target == DEFAULT_TARGET else os.path.join(cache, target)
+
+
+def target_flags(target=DEFAULT_TARGET):
+    """wamrc's flags for one target."""
+    return TARGETS[target] + COMMON_FLAGS
 
 
 def _is_key(k):
@@ -67,10 +110,10 @@ def fnv64(b):
 def find_tools(root=None):
     """(hodwasmprep command, wamrc command) as argument lists, or None when either is missing."""
     root = root or _ROOT
-    pairs = [(os.path.join(root, "tools", "bin", "wamr", "hodwasmprep.exe"),
-              os.path.join(root, "tools", "bin", "wamr", "wamrc.exe")),
-             (os.path.join(root, "tools", "hodproxy", "tests", "harness", "out", "hodwasmprep.exe"),
-              os.path.join(root, "work", "wamr_build_2.4.6", "wamrc.exe"))]
+    pairs = [(os.path.join(root, "tools", "bin", "wamr", "hodwasmprep" + _EXE),
+              os.path.join(root, "tools", "bin", "wamr", "wamrc" + _EXE)),
+             (os.path.join(root, "tools", "hodproxy", "tests", "harness", "out", "hodwasmprep" + _EXE),
+              os.path.join(root, "work", "wamr_build_2.4.6", "wamrc" + _EXE))]
     for prep, wamrc in pairs:
         if os.path.isfile(prep) and os.path.isfile(wamrc):
             return [prep], [wamrc]
@@ -133,11 +176,11 @@ def _tool_id(cmd):
     return _sha(cmd[-1])
 
 
-def index_key(wasm, prep_id, wamrc_id, pure=False):
-    """The index entry's key: every input of a compile (script bytes, both tools, the runtime, the flags; pure: the
-    pure pool's copy)."""
+def index_key(wasm, prep_id, wamrc_id, pure=False, target=DEFAULT_TARGET):
+    """The index entry's key: every input of a compile (script bytes, both tools, the runtime, the flags, which name the
+    target; pure: the pure pool's copy)."""
     h = hashlib.sha256()
-    for part in (_sha(wasm).encode(), prep_id.encode(), wamrc_id.encode(), RUNTIME.encode(), " ".join(FLAGS).encode()):
+    for part in (_sha(wasm).encode(), prep_id.encode(), wamrc_id.encode(), RUNTIME.encode(), " ".join(target_flags(target)).encode()):
         h.update(part + b"\0")
     if pure:
         h.update(b"pure\0")
@@ -207,7 +250,7 @@ class _Transient(RuntimeError):
     """A failure that may pass (a timeout, a tool that didn't start): not remembered in the index."""
 
 
-def _compile(cache, wasm, prep, wamrc, pure=False):
+def _compile(cache, wasm, prep, wamrc, pure=False, target=DEFAULT_TARGET):
     """(key, aot fnv hex) or raises RuntimeError(why). pure: hodwasmprep --pure (the pure pool's copy)."""
     work = tempfile.mkdtemp(prefix="prep_", dir=cache)
     try:
@@ -225,7 +268,7 @@ def _compile(cache, wasm, prep, wamrc, pure=False):
             raise RuntimeError("hodwasmprep's gas copy doesn't match its key")
         out = os.path.join(work, key + ".aot")
         try:
-            r = subprocess.run(wamrc + FLAGS + ["-o", out, gas], capture_output=True, text=True, errors="replace", timeout=TIMEOUT,
+            r = subprocess.run(wamrc + target_flags(target) + ["-o", out, gas], capture_output=True, text=True, errors="replace", timeout=TIMEOUT,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired:
             raise _Transient("wamrc took over %d s" % TIMEOUT)
@@ -271,10 +314,12 @@ def _prune(cache, entries, used_keys, now):
                 pass
 
 
-def prepare(cache, scripts, log, tools=None, now=None):
+def prepare(cache, scripts, log, tools=None, now=None, target=DEFAULT_TARGET):
     """Preps and compiles this start's scripts [(mod, script, path) or (mod, script, path, pure)] into the folder cache, writes aotcache.txt and
     index.json, prunes. log(text): one line per script that runs on wasm3 or was compiled again. Returns the
-    aotcache.txt lines (a script without one runs on wasm3). tools: (prep cmd, wamrc cmd); None: find_tools()."""
+    aotcache.txt lines (a script without one runs on wasm3). tools: (prep cmd, wamrc cmd); None: find_tools().
+    target: a TARGETS name; its files go to target_dir(cache, target)."""
+    cache = target_dir(cache, target)
     now = time.time() if now is None else now
     os.makedirs(cache, exist_ok=True)
     tools = tools or find_tools()
@@ -292,7 +337,7 @@ def prepare(cache, scripts, log, tools=None, now=None):
             if pure:
                 sid += "+pure"   # (its log and aotcache.txt name: the pure pool's copy)
             try:
-                ik = index_key(path, pid, wid, pure)
+                ik = index_key(path, pid, wid, pure, target)
             except OSError as e:
                 log("compiled WASM tier: %s/%s: unreadable (%s): runs on wasm3" % (mid, sid, e.__class__.__name__))
                 continue
@@ -317,7 +362,7 @@ def prepare(cache, scripts, log, tools=None, now=None):
                         "at a later start)" % (mid, sid, BUDGET))
                     continue
                 try:
-                    key, fnv = _compile(cache, path, prep, wamrc, pure)
+                    key, fnv = _compile(cache, path, prep, wamrc, pure, target)
                 except OSError as x:   # (the cache's own files: this script only)
                     log("compiled WASM tier: %s/%s: the cache could not be written (%s): runs on wasm3" % (
                         mid, sid, x.__class__.__name__))

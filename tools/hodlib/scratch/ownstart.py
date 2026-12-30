@@ -68,20 +68,29 @@ def game_pieces(base, content_dir=None):
 
 
 def _clamp_anims(own):
-    """Keys of frames that are gone are dropped; animations left without keys too; a patrol's animations stay in range."""
+    """Keys of frames that are gone are dropped; animations left without keys too. A patrol and the projectiles keep
+    their own animations under the new numbers (one that is gone: animation 0), its death too (gone: none)."""
+    from . import ownedit
     n = len(own.get("frames") or [])
-    anims = []
-    for a in own.get("anims") or []:
+    anims, at = [], {}   # (at: old number -> new one)
+    for i, a in enumerate(own.get("anims") or []):
         keys = [k for k in a.get("keys") or [] if 0 <= k[0] < n]
         if keys:
+            at[i] = len(anims)
             anims.append(dict(a, keys=keys))
     dropped = len(own.get("anims") or []) - len(anims)
     own["anims"] = anims
     p = (own.get("move") or {}).get("patrol")
     if isinstance(p, dict):
         for k in ("idle", "walk"):
-            if p.get(k, 0) >= max(1, len(anims)):
-                p[k] = 0
+            if k in p:
+                p[k] = at.get(p[k], 0)
+    for s in own.get("shots") or []:
+        s["anim"] = at.get(s.get("anim", 0), 0)
+    ownedit.parts_follow(own, at)
+    k = at.get(own.pop("death_anim", None))
+    if k:   # (never the first one)
+        own["death_anim"] = k
     return dropped
 
 
@@ -148,7 +157,7 @@ def start(base, piece, enemy, content_dir=None):
         out["own"] = ownedit.validate(own, label)
         out["game_art"] = {"base": base, "needs": needs_text(base)}
         out["note"] = "%d frames of %s, drawn from your game's files (it needs %s installed)%s" % (
-            len(pieces), title, needs_text(base), "; %d animations lost all their keys" % dropped if dropped else "")
+            len(pieces), title, needs_text(base), "; %d animations lost all their keys and are gone (the AI's anim numbers are not changed)" % dropped if dropped else "")
         if had:
             out["note"] += "; " + out["removed"]
         return out
@@ -200,6 +209,7 @@ def start(base, piece, enemy, content_dir=None):
     if not anims:
         raise StartError("none of %s's animations uses frames this enemy has (start its Art from %s first)" % (title, title))
     own["anims"] = anims
+    own.pop("death_anim", None)   # (none of these is its death)
     _clamp_anims(own)
     out["own"] = ownedit.validate(own, label)
     out["note"] = "%d animations of %s%s" % (len(anims), title, "; %d keys left out (frames it doesn't have)" % cut if cut else "")

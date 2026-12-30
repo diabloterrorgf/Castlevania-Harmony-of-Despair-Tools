@@ -6,7 +6,7 @@ import struct
 
 from dataclasses import dataclass
 
-from . import gamepaths
+from . import gamepaths, officialdlc, pkgnum
 from .stage import StageDef
 
 ROOT = gamepaths.ROOT
@@ -81,16 +81,15 @@ def base_defs():
 
 
 def package_number(folder):
-    for p in glob.glob(os.path.join(glob.escape(folder), "000info", "package*.dat")):
-        return int(os.path.basename(p)[7:9])
-    return None
+    return pkgnum.of_folder(folder)
 
 
 def official_folders():
     """Installed official DLC content folders (never editor levels or mod-loader installs): the only DLC the
-    editor takes assets from."""
+    editor takes assets from. A DLC that is there twice, under two names, counts once, as in the game."""
+    spare = officialdlc.spares(CONTENT)
     return [f for f in sorted(glob.glob(os.path.join(glob.escape(CONTENT), "*")))
-            if os.path.isdir(f) and gamepaths.is_official(os.path.basename(f)) and package_number(f) is not None]
+            if os.path.isdir(f) and os.path.basename(f) not in spare and gamepaths.is_official(os.path.basename(f)) and package_number(f) is not None]
 
 
 def loader_chapters():
@@ -103,16 +102,16 @@ def loader_chapters():
             continue
         try:
             info = json.load(open(os.path.join(f, "mod.json"), encoding="utf-8"))
-            title, editor_id = info.get("title"), info.get("editor_id") or ""
+            title, editor_id, u = info.get("title"), info.get("editor_id") or "", info.get("uuid") or ""
         except (OSError, ValueError, AttributeError):
-            title, editor_id = None, ""
+            title, editor_id, u = None, "", ""
         try:
             defs = StageDef.parse_all(open(d, "rb").read())
         except (OSError, ValueError, struct.error):   # (a damaged install: the loader shows it as such)
             continue
         for sd in defs:
             out.append({"package": pkg, "stage": sd.stage, "chapter": sd.chapter, "title": title or os.path.basename(f),
-                        "editor_id": editor_id})
+                        "editor_id": editor_id, "uuid": u})
     return out
 
 

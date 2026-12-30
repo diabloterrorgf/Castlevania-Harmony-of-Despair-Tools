@@ -1,0 +1,9 @@
+{
+ "name": "a Jump on the ground reaches the game at once and the last reads are logged",
+ "fields": {"grounded": true, "is_local": true},
+ "steps": [
+  {"event": "update", "expect": {"no_log": ["warn", "error"]}},
+  {"event": "input", "held": 16, "pressed": 16, "expect": {"held": 16, "pressed": 16, "consume": false}},
+  {"event": "update", "expect": {"log": ["jump read; last reads held/pressed: 1:10/10"], "no_log": ["warn", "error"]}}
+ ]
+}

@@ -1,102 +1,40 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "example-held-spin",
  "uuid": "b4a5a1f0-6f0f-4f0c-8f65-2d7d6a1e9c01",
- "version": 1,
+ "version": 3,
  "title": "Example: a hold-to-spin whip on a host character",
- "summary": "Example for mod makers: the held rules and looping motions of a host character (Simon host): hold the whip button and the swing keeps spinning, let go and it ends. The rules are data; every machine, a remote copy too, keeps the spin from the owner's held record. Only the behaviour block is shown: the character and package are the smallest that load: art, portrait and text are missing,. Not a finished mod.",
+ "summary": "Example for mod makers: a character made on Simon who goes on with his whip swing while the button is held; the whip itself hits once (\"held\" rules and looping \"motions\"). The rules are data; every machine, a remote copy too, keeps the spin going. Not a finished mod.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": [
-  "packages",
-  "behaviour",
-  "table-edit"
- ],
- "builds": [
-  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
-  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
- ],
- "behaviour": {
-  "api": 1,
-  "families": [
-   "wrexxial"
-  ],
-  "scripts": [
-   {
-    "id": "main",
-    "lua": "files/behaviour/main.lua"
-   }
-  ],
-  "data": {
-   "motions": "files/behaviour/motions.json"
-  },
-  "characters": {
-   "spinner": {
-    "character": "b4a5a1f0-6f0f-4f0c-8f65-2d7d6a1e9c02",
-    "host": "simon",
-    "scripts": [
-     "main"
-    ],
-    "motions": "motions",
-    "held": [
-     {
-      "state": 23,
-      "release": 1,
-      "swing": 187,
-      "motion": "whip_spin",
-      "button": "whip"
-     },
-     {
-      "state": 24,
-      "release": 8,
-      "swing": 188,
-      "motion": "whip_spin_crouch",
-      "button": "whip"
-     }
-    ]
-   }
+ "items": [
+  {
+   "id": "weapon",
+   "uuid": "d00b1e59-fd57-5182-a0db-fc0a32ab2037",
+   "kind": "weapon",
+   "copy_of": "game:weapon/vampire-killer-2",
+   "name": "Spinner's Whip",
+   "description": "Hold the button and it spins."
   }
- },
+ ],
  "characters": [
   {
+   "id": "spinner",
    "uuid": "b4a5a1f0-6f0f-4f0c-8f65-2d7d6a1e9c02",
    "name": "Example Spinner",
-   "seat": 13,
-   "package": "ex-spin",
-   "def": "data/player/player_exspin.def"
+   "host": "simon",
+   "start": {"main_hand": "weapon"},
+   "scripts": ["main"],
+   "motions": "files/behaviour/motions.json",
+   "menu_art": "files/art/menu/",
+   "hud_icon": {"portrait": [0.25, 0.05, 0.75, 0.4]},
+   "held": [
+    {"state": 23, "release": 1, "swing": 187, "motion": "whip_spin", "button": "whip",
+     "phase": {"field": "attack_phase", "held": 2, "release": 3}},
+    {"state": 24, "release": 8, "swing": 188, "motion": "whip_spin_crouch", "button": "whip",
+     "phase": {"field": "attack_phase", "held": 2, "release": 3}}
+   ]
   }
  ],
- "packages": [
-  {
-   "id": "ex-spin",
-   "uuid": "b4a5a1f0-6f0f-4f0c-8f65-2d7d6a1e9c03",
-   "title": "Example Spinner",
-   "built_package": 17,
-   "make": {
-    "data/player/player_exspin.def": {
-     "kind": "def-clone",
-     "params": {
-      "from": {
-       "host": "simon"
-      },
-      "seat": 13,
-      "fields": {
-       "weapon": 198
-      }
-     }
-    },
-    "data/item/weaponset_dlc17.dat": {
-     "kind": "table-row",
-     "params": {
-      "from": {
-       "host": "simon"
-      },
-      "seat": 13,
-      "first": 147
-     }
-    }
-   }
-  }
- ]
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
 }

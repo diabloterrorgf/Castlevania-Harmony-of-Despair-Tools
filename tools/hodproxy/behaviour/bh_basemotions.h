@@ -17,13 +17,20 @@
 #include <cstdint>
 #include <cstring>
 #include "../charhost_tmpl.h"
+#include "bh_grow.h"
 #include "bh_mod.h"
 
 namespace bh {
 
-static const int kMaxMotionLines = 16;   // per mod (behaviour.txt `motion` lines)
-static const int kMaxBaseMotions = 64;   // all mods together
 static const int kMotionMaxAction = 1023, kMotionMaxAnim = 65535;
+#ifdef HOD_FORK_HOST
+static const int kMaxMotionLines = INT32_MAX;               // OpenHoD: no count of lines, per mod or in all
+static const int kMotionWords = kMotionMaxAction + 1;       // (entries of one template: each action once)
+#else
+static const int kMaxMotionLines = 16;   // per mod (behaviour.txt `motion` lines)
+static const int kMotionWords = 64;      // (of one template, every mod's: as many as there are in all)
+#endif
+static const int kMaxBaseMotions = 64;   // all mods together (the older proxy)
 static const char kMotionsMark[] = "hodmotions 1";   // (the Mod Loader writes `motion` lines only for a proxy with this)
 
 struct BaseMotion {
@@ -32,8 +39,7 @@ struct BaseMotion {
   int32_t action;
   uint32_t anim;
 };
-static BaseMotion g_bmo[kMaxBaseMotions];
-static int g_bmo_n = 0;
+static Grow<BaseMotion, kMaxBaseMotions> g_bmo;
 static SRWLOCK g_bmo_lk = SRWLOCK_INIT;
 static std::atomic<int> g_bmo_count{0};   // (entries registered: 0 -> the player update does nothing)
 
@@ -41,40 +47,39 @@ static std::atomic<int> g_bmo_count{0};   // (entries registered: 0 -> the playe
 static const Mod* base_motion_owner(const charhost::Template* t, int32_t action) {
   const Mod* m = nullptr;
   AcquireSRWLockShared(&g_bmo_lk);
-  for (int i = 0; i < g_bmo_n && !m; i++)
-    if (g_bmo[i].t == t && g_bmo[i].action == action) m = g_bmo[i].mod;
+  for (const BaseMotion& e : g_bmo)
+    if (!m && e.t == t && e.action == action) m = e.mod;
   ReleaseSRWLockShared(&g_bmo_lk);
   return m;
 }
-// Registers one entry of mod m (load time). false: the table is full, or another mod names (t, action)
+// Registers one entry of mod m (load time). false: no room, or another mod names (t, action)
 static bool base_motion_add(const Mod* m, const charhost::Template* t, int32_t action, uint32_t anim) {
   if (!m || !t || action < 0 || action > kMotionMaxAction || anim > (uint32_t)kMotionMaxAnim) return false;
   bool ok = false;
   AcquireSRWLockExclusive(&g_bmo_lk);
   bool clash = false;
-  for (int i = 0; i < g_bmo_n; i++) clash |= g_bmo[i].t == t && g_bmo[i].action == action;
-  if (!clash && g_bmo_n < kMaxBaseMotions) g_bmo[g_bmo_n++] = {m, t, action, anim}, ok = true;
-  g_bmo_count.store(g_bmo_n, std::memory_order_relaxed);
+  for (const BaseMotion& e : g_bmo) clash |= e.t == t && e.action == action;
+  if (BaseMotion* e = clash ? nullptr : g_bmo.add()) *e = {m, t, action, anim}, ok = true;
+  g_bmo_count.store((int)g_bmo.n, std::memory_order_relaxed);
   ReleaseSRWLockExclusive(&g_bmo_lk);
   return ok;
 }
 // Drops mod m's entries (its record goes: the tests' reset). The words go back at the next update of each player
 static void base_motion_drop(const Mod* m) {
   AcquireSRWLockExclusive(&g_bmo_lk);
-  int k = 0;
-  for (int i = 0; i < g_bmo_n; i++)
+  uint32_t k = 0;
+  for (uint32_t i = 0; i < g_bmo.n; i++)
     if (g_bmo[i].mod != m) g_bmo[k++] = g_bmo[i];
-  g_bmo_n = k;
-  g_bmo_count.store(g_bmo_n, std::memory_order_relaxed);
+  g_bmo.n = k;
+  g_bmo_count.store((int)k, std::memory_order_relaxed);
   ReleaseSRWLockExclusive(&g_bmo_lk);
 }
 // The live entries for template t (mods that are not off): ids and anims, at most max -> how many
 static int base_motions_for(const charhost::Template* t, int32_t* id, uint32_t* anim, int max) {
   int n = 0;
   AcquireSRWLockShared(&g_bmo_lk);
-  for (int i = 0; i < g_bmo_n && n < max; i++)
-    if (g_bmo[i].t == t && !g_bmo[i].mod->off.load(std::memory_order_relaxed))
-      id[n] = g_bmo[i].action, anim[n] = g_bmo[i].anim, n++;
+  for (const BaseMotion& e : g_bmo)
+    if (n < max && e.t == t && !e.mod->off.load(std::memory_order_relaxed)) id[n] = e.action, anim[n] = e.anim, n++;
   ReleaseSRWLockShared(&g_bmo_lk);
   return n;
 }
@@ -86,8 +91,8 @@ struct BaseMotionRec {
   uint32_t entity, vt;   // (entity 0: a free record)
   uint64_t seen;         // (the last update's tick: a full table reuses the oldest record)
   int n;
-  int32_t id[kMaxMotionLines];
-  uint32_t orig[kMaxMotionLines], wrote[kMaxMotionLines];
+  int32_t id[kMotionWords];
+  uint32_t orig[kMotionWords], wrote[kMotionWords];
 };
 // The merge (pure: rd(index) / wr(index, value) reach word 0 of entry index of the player's table, count entries):
 // entries no longer wanted get their old word back while they still hold ours; wanted ones are written when they
@@ -112,7 +117,7 @@ static int base_motion_apply(BaseMotionRec& r, int count, const int32_t* id, con
     int k = 0;
     while (k < r.n && r.id[k] != id[j]) k++;
     if (k == r.n) {
-      if (r.n >= kMaxMotionLines) continue;
+      if (r.n >= kMotionWords) continue;
       r.id[k] = id[j], r.orig[k] = cur, r.n++;
     }
     r.wrote[k] = anim[j];

@@ -6,7 +6,7 @@ at the package's own seat and after a re-seat, with the weapon row's mask and sp
 
   .venv/Scripts/python.exe -I tools/charhost/test_host_files.py
 Always: the schema and its refusals, the kind's refusals, the manifests' make entries. With the development checkout's
-game (recomps/wrexxial/game; skipped cleanly without it): the art copied for both templates, a package assembled at
+game (recomps/gamefiles; skipped cleanly without it): the art copied for both templates, a package assembled at
 seat 13 and re-seated to 14 (files, row bytes).
 """
 import copy
@@ -22,9 +22,10 @@ sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
 from charhost import equipment as E, template as T  # noqa: E402
 from hodlib import modpackage, recipes, resrecipes  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 FAILS = []
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.EXE
 
 
 def check(cond, what):
@@ -228,7 +229,7 @@ def test_held():
     import make_hodmods
     from hodlib import behaviourmod as B
     block, files = make_hodmods.nathan_host_behaviour(make_hodmods.nathan_host_uuid())
-    parsed = B.parse_block({k: v for k, v in block.items() if k != "items"}, set(files), ["wrexxial"])
+    parsed = B.parse_block({k: v for k, v in block.items() if k != "items"}, set(files), ["harmonyrecomp"])
     check(parsed["characters"]["nathan"]["held"] == make_hodmods.NATHAN_HOST_HELD,
           "the host Nathan's two held rules are accepted and kept")
     check(B.loader_data(dict(parsed, characters_data={"nathan": dict(parsed["characters"]["nathan"], id=13)}))
@@ -239,14 +240,82 @@ def test_held():
                        ("release = state", dict(ok, release=23)), ("motion = swing", dict(ok, motion=187)),
                        ("a group that isn't buttons", dict(ok, button="action_53")), ("another key", dict(ok, x=1))):
         raises(lambda: B.check_held([rule], t), "held refused: %s" % what, "held", errors=(B.BehaviourError,))
-    raises(lambda: B.check_held([ok, dict(ok, release=8)], t), "held refused: two rules for one state", "two rules",
+    raises(lambda: B.check_held([ok, dict(ok, release=8)], t), "held refused: two rules for one state with the same motions", "two rules",
            errors=(B.BehaviourError,))
-    raises(lambda: B.check_held([ok] * 5, t), "held refused: more than 4", "held", errors=(B.BehaviourError,))
+    raises(lambda: B.check_held([ok] * 5, t), "held refused: the same rule five times", "held", errors=(B.BehaviourError,))
     check(B.check_held([], t) == [], "none: an empty list (the default)")
     bad = copy.deepcopy({k: v for k, v in block.items() if k != "items"})
     bad["characters"]["nathan"]["held"] = [dict(ok, motion="no_such_motion")]
-    raises(lambda: B.check_files(B.parse_block(bad, set(files), ["wrexxial"]), files),
+    raises(lambda: B.check_files(B.parse_block(bad, set(files), ["harmonyrecomp"]), files),
            "held refused: a named motion its motions file lacks", "no_such_motion", errors=(B.BehaviourError,))
+
+
+def test_lacking_states():
+    """B-charmods-missing-state-freezes: a state number the character lacks (29 of five of the twelve) is refused with a
+    line that names him and the states he has."""
+    print("-- behaviourmod: states a character doesn't have")
+    import re
+    from hodlib import behaviourmod as B
+    import template
+    head = os.path.join(TOOLS, "hodproxy", "charhost_borrow.h")
+    if os.path.isfile(head):   # (what each module's init makes, read from its code)
+        rows, cur = {}, None
+        with open(head, encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r"static const BorrowState kBorrow_(\w+)\[", line)
+                cur = m.group(1) if m else cur
+                m = re.match(r"\s*\{(\d+), .*, (nullptr|\"[^\"]*\")\},$", line)
+                if m and cur:
+                    rows.setdefault(cur, {})[int(m.group(1))] = m.group(2) == "nullptr"
+        check(len(rows) == 12 and all(len(r) == 53 for r in rows.values()), "charhost_borrow.h: 12 x 53 states read")
+        for n, r in sorted(rows.items()):
+            t, made = B.host_template(n), {x for x, ok in r.items() if ok}
+            check(B.donor_states(t) == made and B.own_states(t) == made - set(t["states"]["slots"]),
+                  "%s: the states his module makes, less the script slots" % n)
+    without = {n for n in template.names() if 29 not in B.own_states(B.host_template(n))}
+    check(without == {"soma", "julius", "jonathan", "richter", "alucard"}, "no state 29: the five")
+    for n in template.names():   # (native_off names groups, never states; the templates' own numbers are his)
+        t = B.host_template(n)
+        nums = [x for g in t["native_off"] for x in list(g.get("also_stops", [])) + list((g.get("redirect_state") or {}).values())]
+        check(set(nums) <= B.own_states(t), "%s: native_off's states are his own" % n)
+    soma, simon = B.host_template("soma"), B.host_template("simon")
+    line = "Soma has no state 29. Own states: 1-28, 30-39, 53."
+    for what, f in (("hurt state", lambda: B.check_hurt([{"kind": 5, "state": 29}], soma)),
+                    ("hurt from", lambda: B.check_hurt([{"kind": 5, "from": 29, "state": 28}], soma)),
+                    ("held state", lambda: B.check_held([{"state": 29, "release": 1, "swing": 73, "motion": 5, "button": "x"}], soma)),
+                    ("held release", lambda: B.check_held([{"state": 23, "release": 29, "swing": 73, "motion": 5, "button": "x"}], soma)),
+                    ("borrow remap", lambda: B.check_borrow([{"name": "x", "from": "simon", "state": 23, "remap": {"1": 29}}], soma, "soma"))):
+        raises(f, "refused: %s 29 on Soma" % what, line, errors=(B.BehaviourError,))
+    for x in ([29], {"a": 1}, True, None, "29", 29.5):
+        raises(lambda: B.check_held([{"state": x, "release": 1, "swing": 73, "motion": 5, "button": "weapon_x"}], soma),
+               "held refused: state %r" % (x,), "held", errors=(B.BehaviourError,))
+        raises(lambda: B.check_hurt([{"kind": 5, "from": x, "state": 28}], soma) if x != "29" else B.check_hurt([{"kind": 5, "state": ""}], soma),
+               "hurt refused: from %r" % (x,), "hurt", errors=(B.BehaviourError,))
+    raises(lambda: B.check_borrow([{"name": "x", "from": "soma", "state": 29}], simon, "simon"), "refused: a borrow of Soma's 29",
+           "Soma has no state 29 to borrow", errors=(B.BehaviourError,))
+    raises(lambda: B.check_hurt([{"kind": 5, "state": 45}], soma, ["a"], True, slots=[40]), "refused: an empty script slot",
+           "Soma has no state 45", errors=(B.BehaviourError,))
+    check(B.check_hurt([{"kind": 5, "state": 40}], soma, ["a"], True, slots=[40]) and B.check_hurt([{"kind": 5, "state": 45}], soma),
+          "a slot in use, or slots not known here: accepted")
+    check(B.check_hurt([{"kind": 13, "state": 29}], simon), "Simon has his 29")
+    check(B.check_borrow([{"name": "x", "from": "simon", "state": 37}], soma, "soma"), "Simon's own 37, a slot of his: can be borrowed")
+    block = {"characters": {"hero": {"host": "soma"}, "other": {"host": "simon"}}}
+    one = {"characters": {"hero": {"host": "soma"}}}
+    for text, b, bad in (("hod.hurt_rule{kind = 5, state = 29}", one, True),
+                         ("hod.hurt_rule({ kind = {5, 6}, state = 'b', from = 29 })", one, True),
+                         ("hod.hurt_rule{character = 'hero', kind = 5, state = 29}", block, True),
+                         ("local s = '\\'--' hod.hurt_rule{kind = 5, state = 29}", one, True),
+                         ("hod.hurt_rule{character = 'other', kind = 5, state = 29}", block, False),
+                         ("hod.hurt_rule{kind = 5, state = 29}", block, False),   # (whose: the engine says)
+                         ("-- hod.hurt_rule{kind = 5, state = 29}", one, False),
+                         ("--[[ hod.hurt_rule{kind = 5, state = 29} ]]", one, False),
+                         ("print('hod.hurt_rule{kind = 5, state = 29}')", one, False),
+                         ("hod.hurt_rule{kind = 5, state = 29 - 1}", one, False),
+                         ("hod.hurt_rule{kind = 5, state = 28}", one, False)):
+        if bad:
+            raises(lambda: B.check_lua_hurt(b, text, "main.lua"), "Lua refused: %s" % text, line, errors=(B.BehaviourError,))
+        else:
+            check(B.check_lua_hurt(b, text, "main.lua") is None, "Lua accepted: %s" % text)
 
 
 def test_hurt():
@@ -268,14 +337,14 @@ def test_hurt():
         raises(lambda: B.check_hurt([rule], t), "hurt refused: %s" % what, "hurt", errors=(B.BehaviourError,))
     raises(lambda: B.check_hurt([{"kind": 5, "state": "nope"}], t, ["stagger"], True),
            "hurt refused: a name not in the entry's states", "hurt", errors=(B.BehaviourError,))
-    raises(lambda: B.check_hurt([good[3]] * 9, t), "hurt refused: more than 8", "hurt", errors=(B.BehaviourError,))
+    check(len(B.check_hurt([good[3]] * 9, t)) == 9, "hurt: more than 8 (char_needs: an older engine)")
     block, files = make_hodmods.nathan_host_behaviour(make_hodmods.nathan_host_uuid())
-    plain = B.parse_block({k: v for k, v in block.items() if k != "items"}, set(files), ["wrexxial"])
+    plain = B.parse_block({k: v for k, v in block.items() if k != "items"}, set(files), ["harmonyrecomp"])
     check("hurt" not in dict(B.host_keys(plain["characters"]["nathan"])),
           "an entry without hurt rules: no \"hurt\" key in the engine's data (the same data as before)")
     withh = copy.deepcopy({k: v for k, v in block.items() if k != "items"})
     withh["characters"]["nathan"]["hurt"] = [{"kind": "any", "state": 28}]
-    parsed = B.parse_block(withh, set(files), ["wrexxial"])
+    parsed = B.parse_block(withh, set(files), ["harmonyrecomp"])
     check(dict(B.host_keys(parsed["characters"]["nathan"]))["hurt"] == [{"kind": "any", "state": 28}],
           "an entry with hurt rules passes them in the characters data")
 
@@ -283,6 +352,7 @@ def test_hurt():
 def main():
     test_schema()
     test_held()
+    test_lacking_states()
     test_hurt()
     test_kind()
     test_package()

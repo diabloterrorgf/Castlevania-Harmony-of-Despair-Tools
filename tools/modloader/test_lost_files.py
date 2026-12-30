@@ -91,14 +91,14 @@ def moved_game(tmp):
 
 
 def fresh_tools(tmp):
-    """A new tools folder (no copy at all): lost, with a message naming the file, the game's own hash and Wrexxial's
+    """A new tools folder (no copy at all): lost, with a message naming the file, the game's own hash and the older PC build's
     setup; the loader never builds on the mod's version."""
     gd = game(tmp, "g3", CHANGED)   # (the old tools' version, left in the game)
     mods, store = loader(tmp, "L2", gd)
     cfg = {"exe": None}
     files = mods.game_files(cfg)
     check(files.state(T) == "lost", "a mod version with no record (and no other key) is lost")
-    raises(lambda: files.original(T), "the message says to re-run Wrexxial's setup", "re-run Wrexxial's setup")
+    raises(lambda: files.original(T), "the message says to install OpenHoD again", "install OpenHoD again")
     raises(lambda: files.original(T), "the message names the game's own hash", sha(STOCK))
     raises(lambda: files.original(T), "the message keeps its old start", "restore that file")
     check(read(gd) == CHANGED, "nothing in the game is changed")
@@ -156,8 +156,8 @@ def migration(tmp):
     f.write(T, CHANGED, ["defmod"])
     os.remove(f.backup(T))   # (the copy of the game's own is gone)
     notes = mods.restore_files(cfg)
-    check(len(notes) == 1 and "re-run Wrexxial's setup" in notes[0] and sha(STOCK) in notes[0] and read(gd) == CHANGED,
-          "a recorded file without its copy is named (Wrexxial's setup, the game's own hash), left as it is: %s" % notes)
+    check(len(notes) == 1 and "install OpenHoD again" in notes[0] and sha(STOCK) in notes[0] and read(gd) == CHANGED,
+          "a recorded file without its copy is named (HarmonyRecomp's setup, the game's own hash), left as it is: %s" % notes)
     check(mods.file_notes == notes, "the notes are kept for the page's banner")
     check(mods.check_files_once(cfg) == notes and mods.check_files_once(cfg) == notes,
           "the page's first look runs it once per game, then gives the last notes")

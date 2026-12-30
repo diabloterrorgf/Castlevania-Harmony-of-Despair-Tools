@@ -21,16 +21,85 @@ has no such switch: the stages never set those bits, and in a solo test a spawne
 Gimmicks carry that gate in the flags of their length word instead; their x and y are plain signed pixels
 (falling rocks start at y = -32).
 
+A level over 512 cells a side (OpenHoD builds with "wide-placements" only, docs/research/OPENHOD_WIDE_PLACEMENTS.md):
+  0x28 'WPL1'   0x2C u32 table_off (both 0 in every other file)
+  the table, 4-aligned, behind the gimmicks and the trailer: 'WPL1', u32 bytes of it all, u32 n_players, n_spawners,
+  n_enemies, n_gimmicks, then s32 pixels: players x, y | spawners x1, y1, x2, y2 | enemies x, y | gimmicks x, y
+Its old records hold the nearest place they can say. SetFile and the projects keep the record's words, extended past
+16 bits (x_px .. g_word below are the only place that knows how).
+
 hit2 ('*HT*')
   0x04 u16 width, u16 height (cells of 16 px), 0x08 u32 grid_off, 0x0C u32 n_rooms
   0x10 room adjacency lists: n_rooms * (u8 count, u8 neighbours[count])
   grid_off: width*height u16 cells, high byte = room id (0 = outside), low byte = collision.
 """
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 GIMMICK_LEN_MASK = 0x3FFF   # gimmick record u16: low 14 bits = param byte count, top 2 bits = flags
+
+
+WIDE_FEATURE = "wide-placements"    # (the OpenHoD stamp feature of a build that reads the table)
+WIDE_MAGIC = b"WPL1"
+WIDE_OVER = 512                     # (cells a side: a level past this gets the table)
+# The highest word of a player's or an enemy's x, of their y (a spawner's too), and of a gimmick's x or y
+MAX_X_WORD, MAX_Y_WORD, MAX_G_WORD = 0x3FFFF, 0x7FFFF, 0x1FFFF
+MAX_PX = 0xFFFF                     # (the game's stage size in pixels is a u16)
+Y_GATE = 0xC000                     # a y word's solo / co-op bits
+
+
+def _s16(v):
+    return (v & 0xFFFF) - ((v & 0x8000) << 1)
+
+
+def _in(px, low, what):
+    if not low <= px <= MAX_PX:
+        raise ValueError("%s %d px is outside %d..%d" % (what, px, low, MAX_PX))
+    return px
+
+
+def x_px(word):
+    """The pixel of a player's or an enemy's x word (pixel << 1 | facing)."""
+    return (word >> 1) & 0xFFFF if word >> 16 else _s16(word) >> 1
+
+
+def x_word(px, right=0):
+    """The x word of a player or an enemy at pixel px (right: facing right)."""
+    w = _in(px, -0x4000, "x") << 1 | (1 if right else 0)
+    return w + 0x20000 if px > 0x3FFF else w & 0xFFFF
+
+
+def y_px(word):
+    """The pixel of a player's, an enemy's or a spawner's y word, without its solo / co-op bits."""
+    return (word & 0x1FFF) | (word >> 16) << 13 if word >> 16 else (word & 0x1FFF) - (word & 0x2000)
+
+
+def y_word(px, gate=0):
+    """The y word of pixel px; gate: a word whose solo / co-op bits (Y_GATE) it takes."""
+    _in(px, -0x2000, "y")
+    return (px & 0x1FFF | (px >> 13) << 16 if px > 0x1FFF else px & 0x3FFF) | gate & Y_GATE
+
+
+def g_px(word):
+    """The pixel of a gimmick's x or y word."""
+    return word & 0xFFFF if word >> 16 else _s16(word)
+
+
+def g_word(px):
+    """The word of a gimmick's x or y at pixel px."""
+    _in(px, -0x8000, "a gimmick's place")
+    return px + 0x10000 if px > 0x7FFF else px & 0xFFFF
+
+
+def is_wide(width, height):
+    """Whether a level of this many cells carries the 32-bit table of its placements."""
+    return max(width, height) > WIDE_OVER
+
+
+def has_wide_table(b):
+    """Whether a set file's bytes say they carry the table (only a build with WIDE_FEATURE reads it)."""
+    return b[:4] == b"SSD*" and b[0x28:0x2C] == WIDE_MAGIC
 
 
 def _name(raw):
@@ -87,6 +156,7 @@ class SetFile:
     gimmicks: list = field(default_factory=list)
     trailer: bytes = b""
     size_delta: int = 0     # some shipped files declare a gimmick size a few bytes off; kept for exact output
+    wide: bool = False      # the file carries the 32-bit table: words past 16 bits are allowed
 
     @classmethod
     def parse(cls, b):
@@ -95,6 +165,9 @@ class SetFile:
         p_off, s_off, e_off, g_off, g_size = struct.unpack_from(">5I", b, 4)
         n_p, n_s, n_e = struct.unpack_from(">3H", b, 0x18)
         sf = cls()
+        table = None
+        if has_wide_table(b):   # (cut off before the trailer and the size are taken)
+            b, table = sf._cut_table(b, (n_p, n_s, n_e), g_off + g_size)
         sf.players = [struct.unpack_from(">HH", b, p_off + 4 * i) for i in range(n_p)]
         sf.player_floats = b[p_off + 4 * n_p:s_off]
         for i in range(n_s):
@@ -114,9 +187,84 @@ class SetFile:
             o += 0x20 + extra
         sf.trailer = b[o:]
         sf.size_delta = g_size - (len(b) - g_off)
+        if table is not None:
+            sf._take_table(table)
         return sf
 
+    @staticmethod
+    def _cut_table(b, counts, end):
+        """(the file without its table, the table's counts and pixels). ValueError on a table the game would not take:
+        a tool that went on with the old records would write every far placement back at the wrong place."""
+        off = struct.unpack_from(">I", b, 0x2C)[0]
+        if off % 4 or off < max(end, 0x40) or off + 24 > len(b) or b[off:off + 4] != WIDE_MAGIC:
+            raise ValueError("damaged set file: its placement table is not where the file says")
+        size, n_p, n_s, n_e, n_g = struct.unpack_from(">5I", b, off + 4)
+        n = 2 * n_p + 4 * n_s + 2 * n_e + 2 * n_g
+        if (n_p, n_s, n_e) != counts or size != 24 + 4 * n or off + size != len(b):
+            raise ValueError("damaged set file: its placement table does not fit its placements")
+        return b[:off], (n_g, struct.unpack_from(">%di" % n, b, off + 24))
+
+    def _take_table(self, table):
+        """The table's places into the records' words (facing and solo / co-op bits are the old record's)."""
+        n_g, px = table
+        if n_g != len(self.gimmicks):
+            raise ValueError("damaged set file: its placement table does not fit its placements")
+        it = iter(px)
+        self.wide = True
+        self.players = [(x_word(next(it), x & 1), y_word(next(it), y)) for x, y in self.players]
+        for s in self.spawners:
+            s.x1, s.y1, s.x2, s.y2 = next(it), y_word(next(it), s.y1), next(it), y_word(next(it), s.y2)
+        for e in self.enemies:
+            e.x, e.y = x_word(next(it), e.x & 1), y_word(next(it), e.y)
+        for g in self.gimmicks:
+            g.x, g.y = g_word(next(it)), g_word(next(it))
+
+    def _table(self):
+        px = [v for x, y in self.players for v in (x_px(x), y_px(y))]
+        for s in self.spawners:
+            px += [_in(s.x1, 0, "a spawner's x"), y_px(s.y1), _in(s.x2, 0, "a spawner's x"), y_px(s.y2)]
+        px += [v for e in self.enemies for v in (x_px(e.x), y_px(e.y))]
+        px += [v for g in self.gimmicks for v in (g_px(g.x), g_px(g.y))]
+        return (WIDE_MAGIC + struct.pack(">5I", 24 + 4 * len(px), len(self.players), len(self.spawners), len(self.enemies),
+                                         len(self.gimmicks)) + struct.pack(">%di" % len(px), *px))
+
+    def _near(self):
+        """This file with words of 16 bits: every place past them at the nearest one the old record can say."""
+        def x(w):
+            return w if w <= 0xFFFF else 0x7FFE | w & 1
+
+        def y(w):
+            return w if w <= 0xFFFF else 0x1FFF | w & Y_GATE
+
+        def g(w):
+            return w if w <= 0xFFFF else 0x7FFF
+        return replace(self, wide=False, players=[(x(a), y(b)) for a, b in self.players],
+                       spawners=[replace(s, x1=min(s.x1, 0x7FFF), y1=y(s.y1), x2=min(s.x2, 0x7FFF), y2=y(s.y2))
+                                 for s in self.spawners],
+                       enemies=[replace(e, x=x(e.x), y=y(e.y)) for e in self.enemies],
+                       gimmicks=[replace(m, x=g(m.x), y=g(m.y)) for m in self.gimmicks])
+
+    def _check_words(self):
+        """ValueError on a word no placement has (a record's 16 bits, or the extended words with `wide`)."""
+        tops = (MAX_X_WORD, MAX_Y_WORD, MAX_G_WORD) if self.wide else (0xFFFF,) * 3
+        for what, rows in (("a player start", [(x, y, 0, 0) for x, y in self.players]),
+                           ("an enemy", [(e.x, e.y, 0, 0) for e in self.enemies]),
+                           ("a spawner", [(0, s.y1, s.x1, 0) for s in self.spawners] + [(0, s.y2, s.x2, 0) for s in self.spawners]),
+                           ("a gimmick", [(0, 0, 0, max(g.x, g.y)) for g in self.gimmicks])):
+            for x, y, sx, g in rows:
+                if x > tops[0] or y > tops[1] or sx > 0xFFFF or g > tops[2]:
+                    raise ValueError("%s stands outside what the stage file can say%s" % (
+                        what, "" if self.wide else " in a level of at most %d cells a side" % WIDE_OVER))
+
     def serialize(self):
+        self._check_words()
+        if self.wide:
+            b = bytearray(self._near().serialize())
+            g_off, g_size = struct.unpack_from(">2I", b, 0x10)
+            b += b"\0" * (max(len(b), g_off + g_size) - len(b))
+            b += b"\0" * (-len(b) % 4)
+            b[0x28:0x30] = WIDE_MAGIC + struct.pack(">I", len(b))
+            return bytes(b) + self._table()
         n_p = len(self.players)
         players = b"".join(struct.pack(">HH", x, y) for x, y in self.players) + self.player_floats
         spawners = b"".join(struct.pack(">4H", s.x1, s.y1, s.x2, s.y2) + s.params + _pad_name(s.name) + s.tail

@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from hodlib import bossrules, build_package, chapterpack, hodmod, version  # noqa: E402
+from hodlib import bossrules, toolcaps, build_package, chapterpack, hodmod, version  # noqa: E402
 from hodlib import kinds as kinds_mod  # noqa: E402
 from hodlib.stage import StageDef  # noqa: E402
 
@@ -46,11 +46,21 @@ ok("an enemy made from scratch matches by position",
 ok("no flags: no rows", bossrules.project_rows({"normal": {"enemies": [R]}}) == [] and bossrules.project_rows(None) == [])
 ok("only true counts", bossrules.project_rows({"normal": {"enemies": [dict(R, boss_tag=1, boss_need="yes")]}}) == [])
 bad = [{"kind": "tag", "x": -1, "y": 0, "name": "a"}, {"kind": "x", "x": 1, "y": 1, "name": "a"},
-       {"kind": "need", "x": 1, "y": 1, "name": "has space"}, {"kind": "need", "x": 1, "y": 70000, "name": "a"},
+       {"kind": "need", "x": 1, "y": 1, "name": "has space"}, {"kind": "need", "x": 1, "y": 0x80000, "name": "a"},
        {"kind": "need", "x": True, "y": 1, "name": "a"}, {"kind": "need", "x": 1, "y": 1, "name": "x" * 17}, {"kind": "need", "x": 1, "y": 1, "name": "a", "layer": "easy"},
        "junk"]
 ok("bad rows are left out", bossrules.clean_rows(bad) == [] and bossrules.clean_rows("junk") == [])
-ok("at most 256 rows", len(bossrules.clean_rows([{"kind": "need", "x": i, "y": 0, "name": "a"} for i in range(300)])) == 256)
+many = [{"kind": "need", "x": i, "y": 0, "name": "a"} for i in range(300)]
+gone = {}
+ok("300 rows are kept; the game's file takes 256 and the rest is counted", len(bossrules.clean_rows(many)) == 300 and
+   bossrules.text({"a": many, "b": many[:5]}, dropped=gone).count("\nneed ") == 256 and gone == {"a": 44, "b": 5}, gone)
+
+FREE, gone = dict(toolcaps.FORK, **toolcaps.TABLES), {}
+wide = [{"kind": "gate", "x": 1, "y": 1, "name": "a", "gate": g} for g in (255, 256, 65535)]
+ok("level-tables: every row, groups to 65535", bossrules.text({"a": many, "b": many, "c": wide}, dropped=gone, caps=FREE).count("\n") == 604
+   and not gone, gone)
+ok("an older game: a group past 255 is left out and counted", bossrules.text({"c": wide}, dropped=gone).count("\ngate ") == 1 and gone == {"c": 2}, gone)
+ok("a group past 65535 is no group", len(bossrules.clean_rows(wide + [dict(wide[0], gate=65536)])) == 3)
 
 # ---------------------------------------------------------------- the kind file
 t = bossrules.text({"stage31_99": rows, "stage05_00": [dict(D, kind="need")]})
@@ -61,14 +71,14 @@ src = open(os.path.join(TOOLS, "hodproxy", "bossrules.h"), encoding="utf-8").rea
 ok("the proxy reads the same row format", '"%7s %39s %u %u %23s %n"' in src and '":h"' in src and 'strcmp(r.name, "*")' in src and '"kinds 1"' in src and
    "boss_rules.txt" in src and bossrules.FILE == "boss_rules.txt")
 fsrc = open(os.path.join(TOOLS, "hodproxy", "features.h"), encoding="utf-8").read()
-ok("its hub rows are named boss-rules", fsrc.count('{"boss-rules", ') == 6 and bossrules.HUB_ID == "boss-rules" and
+ok("its hub rows are named boss-rules", fsrc.count('{"boss-rules", ') == 7 and bossrules.HUB_ID == "boss-rules" and
    hodmod.FEATURES.get("boss-rules") == hodmod.HUB_VAR and "boss-rules" in hodmod.ENGINE_FEATURES)
 
 
 # enemy-switch groups (ENEMY_GATES.md): a placement's "gates" become gate rows, the file starts "kinds 2", a switch's
 # word 1 names its group, a level with them needs the mod, the proxy parses the same gate row and has the mark
 gp = {"normal": {"enemies": [{"name": "zombie", "x": 400, "y": 300, "gates": [3, 3, 7]},
-                             {"name": "@my.enemy", "x": 500, "y": 300, "gates": [0, 256, "x"]}],
+                             {"name": "@my.enemy", "x": 500, "y": 300, "gates": [0, 65536, "x"]}],
                  "gimmicks": [{"name": "enemySwitch", "x": 10, "y": 10, "params": "0000000145470003"},
                               {"name": "+bossDoor", "x": 10, "y": 10, "params": "0000000000000001"}]}}
 gr = bossrules.project_rows(gp)
@@ -108,6 +118,37 @@ ok("boss rows survive cleaning (a chapter's manifest)", bossrules.clean_rows(br_
 ok("a hard-only Stage boss carries its layer",
    bossrules.project_rows({"normal": {"enemies": []}, "hard": {"enemies": [{"name": "a", "x": 2, "y": 4, "boss": True}]}}) ==
    [{"kind": "boss", "x": 2, "y": 4, "name": "a", "layer": "hard"}])
+
+# a Stage boss's camera intro off (MULTI_BOSS.md §5): "boss_intro": false -> "intro": False on his row -> "bossnopan" for a
+# build with INTRO_FEATURE, the plain boss row for any other; nothing changes for a level without it
+qp = {"normal": {"enemies": [{"name": "ya_skl", "x": 600, "y": 200, "boss": True, "boss_intro": False},
+                             {"name": "zombi", "x": 700, "y": 200, "boss": True},
+                             {"name": "bat", "x": 800, "y": 200, "boss_need": True, "boss_intro": False}]}}
+qr = bossrules.project_rows(qp)
+QUIET = {"kind": "boss", "x": 600, "y": 200, "name": "ya_skl", "intro": False}
+ok("camera intro off: only on a Stage boss's row", qr == [QUIET, {"kind": "boss", "x": 700, "y": 200, "name": "zombi"},
+                                                          {"kind": "need", "x": 800, "y": 200, "name": "bat"}], qr)
+qt = bossrules.text({"stage31_99": qr}, intro=True)
+ok("... bossnopan for a build that can do it", qt == "kinds 3\nbossnopan stage31_99 600 200 ya_skl\nboss stage31_99 700 200 zombi\n"
+                                                     "need stage31_99 800 200 bat\n", qt)
+ok("... any other game gets the plain boss row", bossrules.text({"stage31_99": qr}) == qt.replace("bossnopan", "boss"))
+ok("... an older proxy the tag and need rows", bossrules.text({"s": [QUIET]}, boss=False, intro=True) ==
+   "kinds 1\ntag s 600 200 ya_skl\nneed s 600 200 ya_skl\n")
+ok("a file with only such rows starts kinds 3", bossrules.text({"s": [QUIET]}, intro=True) == "kinds 3\nbossnopan s 600 200 ya_skl\n")
+ok("a level with every camera intro on: the same file on both", bossrules.text({"s": br_}, intro=True) == bossrules.text({"s": br_}))
+ok("only false counts, and only on a boss row", bossrules.clean_rows([dict(QUIET, intro=v) for v in (0, None, "no", True)]) ==
+   [{k: v for k, v in QUIET.items() if k != "intro"}] and "intro" not in bossrules.clean_rows([dict(QUIET, kind="need")])[0])
+ok("rows with it survive cleaning; of two for one placement the visit stays", bossrules.clean_rows(qr) == qr and all(
+   "intro" not in bossrules.clean_rows(v)[0] and len(bossrules.clean_rows(v)) == 1
+   for v in ([QUIET, dict(br_[0])], [dict(br_[0]), QUIET])))
+qh = bossrules.project_rows({"normal": qp["normal"], "hard": {"enemies": [dict(qp["normal"]["enemies"][0], boss_intro=True)]}})
+ok("off on Normal only: a row for each difficulty", qh[0] == dict(QUIET, layer="normal") and
+   {"kind": "boss", "x": 600, "y": 200, "name": "ya_skl", "layer": "hard"} in qh and
+   "\nbossnopan:n s 600 200 ya_skl\n" in bossrules.text({"s": qh}, intro=True) and
+   "\nboss:h s 600 200 ya_skl\n" in bossrules.text({"s": qh}, intro=True), qh)
+ok("any number of them", bossrules.text({"s": [dict(QUIET, x=i) for i in range(5000)]}, intro=True,
+                                         caps=dict(toolcaps.FORK, **toolcaps.TABLES)).count("\nbossnopan ") == 5000)
+ok("intro_off counts them", bossrules.intro_off({"a": qr, "b": [QUIET]}) == 2 and bossrules.intro_off({"a": br_}) == 0)
 ok("a co-op-only Stage boss is refused", bossrules.gated_needs({"normal": {"enemies": [{"name": "a", "x": 2, "y": 0x4004,
                                                                                          "boss": True}]}}))
 ok("no level check lines for a Stage boss with its music and a chest", bossrules.problems(bp) == [], bossrules.problems(bp))
@@ -173,7 +214,7 @@ finally:
     shutil.rmtree(tmp, ignore_errors=True)
 mls = open(os.path.join(TOOLS, "modloader", "modloader.py"), encoding="utf-8").read()
 ok("Start writes the kind file and names the hub row",
-   "bossrules.text(boss_rows)" in mls and "boss_rows[s] = rows" in mls and 'plan["feats"][bossrules.HUB_ID]' in mls)
+   "bossrules.text(boss_rows, boss=" in mls and "boss_rows[s] = rows" in mls and 'plan["feats"][bossrules.HUB_ID]' in mls)
 
 # ---------------------------------------------------------------- the pause map's extra boss rooms
 ok("extra boss rooms: editor room numbers (room-id reuse allows past 255), each once", build_package.more_boss_rooms("3, 5,5 x 300 0") == [3, 5, 300] and
@@ -216,6 +257,16 @@ try:
     info = chapterpack.read_manifest(pk)
     ok("its .hodchapter carries the rows and needs the mod", info["boss_rules"] == want and
        "collision-shapes" in info["needs_hodmods"], (info["boss_rules"], info["needs_hodmods"]))
+    lq = json.loads(json.dumps(lvl))
+    lq["normal"]["enemies"][0] = dict(en[0], boss=True, boss_intro=False)
+    rq = build_package.build(lq, install=False, out_dir=os.path.join(scratch, "q"))
+    quiet = [dict({"kind": "boss", "x": en[0]["x"], "y": en[0]["y"], "name": en[0]["name"]}, **lay, intro=False)]
+    chapterpack.export_package(rq["path"], hdr, pk, dict(man, boss_rules=rq["boss_rules"]))
+    ok("camera intro off goes into the build and its .hodchapter", rq.get("boss_rules") == quiet and
+       chapterpack.read_manifest(pk)["boss_rules"] == quiet, rq.get("boss_rules"))
+    built = json.load(open(os.path.join(rq["path"], "editor_project.json"), encoding="utf-8"))
+    ok("... and stays on the placement in the built level (Play's copy)", built["normal"]["enemies"][0].get("boss_intro") is False and
+       bossrules.project_rows(built) == quiet, built["normal"]["enemies"][0])
     chapterpack.export_package(r["path"], hdr, pk, dict(man, boss_rules="junk"))
     info = chapterpack.read_manifest(pk)
     ok("junk rows are none", info["boss_rules"] == [], info["boss_rules"])

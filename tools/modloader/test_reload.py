@@ -11,7 +11,7 @@ from hodlib import behaviourmod as bt, hodmod  # noqa: E402
 from modloader import hodmods  # noqa: E402
 
 FAILS = []
-FAM = ("wrexxial",)
+FAM = ("harmonyrecomp",)
 
 
 def check(cond, what):
@@ -29,7 +29,7 @@ def raises(fn, part, errors=(bt.BehaviourError,)):
 
 
 def block(files, **extra):
-    b = {"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}], "families": ["wrexxial"],
+    b = {"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}], "families": ["harmonyrecomp"],
          "data": {"cfg": "files/behaviour/cfg.json"}}
     b.update(extra)
     return bt.parse_block(b, set(files), FAM)
@@ -63,7 +63,7 @@ def test_files(root):
     check(bt.reload_files(root, "rm", block(new), new, True) == [], "reload_files: nothing changed: nothing written")
     more = dict(new, **{"files/behaviour/more.json": b"1"})
     b3 = bt.parse_block({"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
-                         "families": ["wrexxial"], "data": {"cfg": "files/behaviour/cfg.json",
+                         "families": ["harmonyrecomp"], "data": {"cfg": "files/behaviour/cfg.json",
                                                             "more": "files/behaviour/more.json"}}, set(more), FAM)
     check(raises(lambda: bt.reload_files(root, "rm", b3, more, True), "rm changed (its data files)"),
           "reload_files: a new data file needs a new start")
@@ -71,7 +71,7 @@ def test_files(root):
     two = dict(new, **{"files/behaviour/b.lua": b"y = 1"})
     b4 = bt.parse_block({"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"},
                                                {"id": "b", "lua": "files/behaviour/b.lua"}],
-                         "families": ["wrexxial"], "data": {"cfg": "files/behaviour/cfg.json"}}, set(two), FAM)
+                         "families": ["harmonyrecomp"], "data": {"cfg": "files/behaviour/cfg.json"}}, set(two), FAM)
     check(raises(lambda: bt.reload_files(root, "rm", b4, two, True), "(its scripts)"), "reload_files: a new script")
     check(raises(lambda: bt.reload_files(root, "rm", block(new), new, False), "(its Debug switch)"),
           "reload_files: the Debug switch is the start's")
@@ -135,7 +135,7 @@ def test_mods(root):
     p = Patch(files, reload="now")
     p.files, p.m = two, {"behaviour": bt.parse_block(
         {"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"},
-                               {"id": "b", "lua": "files/behaviour/b.lua"}], "families": ["wrexxial"],
+                               {"id": "b", "lua": "files/behaviour/b.lua"}], "families": ["harmonyrecomp"],
          "data": {"cfg": "files/behaviour/cfg.json"}, "reload": "now"}, set(two), FAM)}
     now["ra"] = p
     check(raises(lambda: M.reload_behaviour("ra"), "was not reloaded: ra changed (its scripts)", hodmod.PatchError),

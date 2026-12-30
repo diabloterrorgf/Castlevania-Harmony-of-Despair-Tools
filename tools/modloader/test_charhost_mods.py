@@ -17,6 +17,7 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import behaviourmod, charseats, hodmod, nathan_dss_data, recipes  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from modloader import hodmods  # noqa: E402
 from modloader import test_charslots as T  # noqa: E402
 
@@ -47,7 +48,7 @@ def block(chars, **kw):
                                {"id": "other", "lua": "files/behaviour/other.lua"}],
          "data": {"motions": "files/behaviour/motions.json"},
          "assets": {"sounds": [{"id": "voice", "bank": "data/sound/VX_CH13.xsb"}]},
-         "families": ["wrexxial"], "characters": chars}
+         "families": ["harmonyrecomp"], "characters": chars}
     b.update(kw)
     return b
 
@@ -56,7 +57,7 @@ NAMES = {"files/behaviour/ninja.lua", "files/behaviour/other.lua", "files/behavi
 
 
 def parse(chars, **kw):
-    return behaviourmod.parse_block(block(chars, **kw), NAMES, ["wrexxial"])
+    return behaviourmod.parse_block(block(chars, **kw), NAMES, ["harmonyrecomp"])
 
 
 def host(**kw):
@@ -132,8 +133,9 @@ def test_block():
     raises(lambda: parse({"ninja": host(power=3)}), "an unknown key on a host entry", "no key")
     raises(lambda: parse({"ninja": {"character": U(1), "scripts": ["ninja"]}}), "a host key without host",
            "goes with host")
-    raises(lambda: parse({"a%d" % i: host(character=U(i + 1)) for i in range(5)}), "five host characters",
-           "at most 4")
+    five = parse({"a%d" % i: host(character=U(i + 1)) for i in range(5)})
+    check(len(behaviourmod.host_names(five)) == 5 and behaviourmod.list_needs(five) ==
+          ["5 characters with scripts (4)"], "five host characters: read, and an engine without mod-lists-grow said")
     raises(lambda: parse({"a": host(), "b": host()}), "two host entries, one character", "one character")
 
 
@@ -174,8 +176,8 @@ def test_lines():
 
 def _simon_def():
     sha = behaviourmod.host_template("simon")["def"]["sha256"]
-    for root in (os.path.join(REPO, "recomps", "wrexxial", "HarmonyRecomp", "assets", "dlc"),
-                 os.path.join(REPO, "recomps", "wrexxial", "game", "user")):
+    for root in (gamefiles.PACKAGES,
+                 gamefiles.USER):
         for d, _s, fs in os.walk(root):
             if "player_simon.def" in fs:
                 b = open(os.path.join(d, "player_simon.def"), "rb").read()
@@ -237,7 +239,7 @@ def mod(chars=None, bh_chars=None, make=None, needs=("packages", "behaviour")):
                                                         "package": "ninja", "def": HOST_DEF}]}
     if "behaviour" in needs:
         m["behaviour"] = {"api": 1, "scripts": [{"id": "ninja", "lua": "files/behaviour/ninja.lua"}],
-                          "families": ["wrexxial"],
+                          "families": ["harmonyrecomp"],
                           "characters": bh_chars if bh_chars is not None else
                           {"ninja": {"character": U(1), "host": "simon", "scripts": ["ninja"]}}}
     return m
@@ -377,17 +379,17 @@ def test_nathan_hodmod():
     import make_hodmods
     shipped = hodmod.Patch(open(os.path.join(TOOLS, "dana_mods", "nathan.hodmod"), "rb").read())
     check(not make_hodmods.NATHAN_HOST_IN_MOD or (
-        shipped.m["version"] == 9 and len(shipped.m["characters"]) == 1 and "behaviour" in shipped.m["needs"] and
+        shipped.m["version"] == 10 and len(shipped.m["characters"]) == 1 and "behaviour" in shipped.m["needs"] and
         not any(s.get("player_module") for s in shipped.m["packages"])),
-          "the shipped nathan.hodmod: the host Nathan only (v9: Card Swap row), no player module (NATHAN_HOST_IN_MOD)")
-    exe = os.path.join(os.path.dirname(TOOLS), "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+          "the shipped nathan.hodmod: the host Nathan only (v10: his equips), no player module (NATHAN_HOST_IN_MOD)")
+    exe = gamefiles.EXE
     if not (os.path.isfile(exe) and os.path.isfile(make_hodmods.COTM_ZIP)):
         print("skip the host build (no dev game or CotM ROM here)")
         return
     m, files = make_hodmods.nathan(exe, None, make_hodmods.COTM_ZIP, host=True)
     p = hodmod.Patch(hodmod.build_patch(make_hodmods.stamp_uuids(m), files))
-    check(p.m["version"] == 9 and "behaviour" in p.m["needs"] and not {"nathan-dss", "card-icon"} & set(p.m["needs"]),
-          "the host-only build: version 9, needs behaviour, no nathan-dss or card-icon")
+    check(p.m["version"] == 10 and "behaviour" in p.m["needs"] and not {"nathan-dss", "card-icon"} & set(p.m["needs"]),
+          "the host-only build: version 10, needs behaviour, no nathan-dss or card-icon")
     hu = make_hodmods.nathan_host_uuid()
     chars = {c["uuid"]: c for c in p.m["characters"]}
     check(list(chars) == [hu], "one character: the host one (%s)" % sorted(chars))
@@ -475,7 +477,7 @@ def test_commands():
     names = NAMES | {"files/behaviour/commands.json"}
 
     def p(**kw):
-        return behaviourmod.parse_block(block({"ninja": host(**kw)}, data=data), names, ["wrexxial"])
+        return behaviourmod.parse_block(block({"ninja": host(**kw)}, data=data), names, ["harmonyrecomp"])
     b = p(commands="commands", motions="motions")
     n = b["characters"]["ninja"]
     check(n["commands"] == "commands" and "commands" in behaviourmod.HOST_KEYS, "commands kept as a data name")
@@ -503,7 +505,6 @@ def test_commands():
         check(False, "check_files: an empty table refused (%s)" % e)
     for bad, what in ((["x"], "not an object"), ({"martial_query": {}}, "martial_query not a list"),
                       ({"martial_query": None}, "martial_query null (the proxy reads a null as there)"),
-                      ({"martial_query": [{"command": i, "art": 1, "type": 10} for i in range(33)]}, "33 entries"),
                       ({"martial_query": [{"command": 64, "art": 1, "type": 10}]}, "command 64"),
                       ({"martial_query": [{"command": 0, "art": 1, "type": 10}] * 2}, "a command twice"),
                       ({"martial_query": [{"command": 0, "art": -2, "type": 10}]}, "art -2"),
@@ -550,14 +551,13 @@ def test_motions():
               "whip_spin_crouch": {"action": 192, "anim": 29}}
     full = {"m%d" % i: {"anim": 1} for i in range(43)}
     for good, what in ((nathan, "Nathan's file (a new name, two remaps)"), (full, "43 new names: simon's free ids"),
-                       ({}, "an empty file")):
+                       ({}, "an empty file"), (dict(full, **{"o%d" % i: {"action": i, "anim": 1} for i in range(268)}), "every motion of the frame")):
         try:
             behaviourmod.check_files(b, files(good))
             check(True, "check_files: " + what)
         except behaviourmod.BehaviourError as e:
             check(False, "check_files: %s refused (%s)" % (what, e))
-    for bad, what, part in ((["x"], "not an object", "at most 128"),
-                            ({"m%d" % i: {"action": i, "anim": 1} for i in range(129)}, "129 entries", "at most 128"),
+    for bad, what, part in ((["x"], "not an object", "<motion name>"),
                             (dict(full, extra={"anim": 1}), "44 new names", "43 free motion ids"),
                             ({"a": {"anim": 255}}, "anim 255", "motion 1"),
                             ({"a": {"anim": -1}}, "anim -1", "motion 1"),
@@ -579,7 +579,7 @@ def test_motions():
            "check_files: the fallback file named motions (one host, no key) is checked too", "motion 1")
     sf, _n = behaviourmod.host_motions("soma")   # (soma's free ids: none until its template lists them)
     s = block({"ninja": host(host="soma", motions="motions")})
-    sb = behaviourmod.parse_block(s, NAMES, ["wrexxial"])
+    sb = behaviourmod.parse_block(s, NAMES, ["harmonyrecomp"])
     raises(lambda: behaviourmod.check_files(sb, files({"m%d" % i: {"anim": 1} for i in range(sf + 1)})),
            "soma: one new name past its %d free ids" % sf, "%d free motion" % sf)
     try:
@@ -636,7 +636,7 @@ def test_nathan_host():
     cmds = json.loads(files[b["data"]["commands"]])
     check(cmds == {"martial_query": [{"command": 0, "art": 11, "type": 10}]},
           "the command table: command 0 -> Martial Art 11 (his pinned Tackle row), type 10")
-    p = behaviourmod.parse_block({k: v for k, v in b.items() if k != "items"}, set(files), ["wrexxial"])
+    p = behaviourmod.parse_block({k: v for k, v in b.items() if k != "items"}, set(files), ["harmonyrecomp"])
     check(p["characters"]["nathan"]["voice_bank"] is None and p["characters"]["nathan"]["motions"] == "motions",
           "parsed: motions named, no voice bank (the seat's own bank)")
 
@@ -646,7 +646,7 @@ def test_nathan_dss_text():
     import make_hodmods
     b, files = make_hodmods.nathan_host_behaviour(U(1))
     check(b["data"].get("dss-text") == {"computed": "package-text"}, "the block names dss-text as package-text")
-    parsed = behaviourmod.parse_block({k: v for k, v in b.items() if k != "items"}, set(files), ["wrexxial"])
+    parsed = behaviourmod.parse_block({k: v for k, v in b.items() if k != "items"}, set(files), ["harmonyrecomp"])
     check({"name": "dss-text", "computed": "package-text"} in parsed["data"], "parsed: {name, computed}")
     hodmod._behaviour_computed(parsed, {"behaviour"}, [{"id": "nathan-host"}])
     raises(lambda: hodmod._behaviour_computed(parsed, {"behaviour"}, []), "package-text refused without a package",
@@ -659,13 +659,15 @@ def test_nathan_dss_text():
            "not in the mod's features")
     raises(lambda: hodmod._behaviour_computed({"data": [{"name": "x", "computed": "behaviour"}]}, {"behaviour"}),
            "refused: a feature without computed settings", "computed is a feature")
-    raises(lambda: hodmod.package_text_computed(64), "package-text refuses a package above 63", "0..63")
+    raises(lambda: hodmod.package_text_computed(256), "package-text refuses a package above 255", "0..255")
+    check(hodmod.package_text_computed(77) == {"package": 77, "text_bank": 0x35000000} and
+          hodmod.package_text_computed(17) == {"package": 17, "text_bank": 0x44000000}, "package-text: the bank of packages above 63 too")
     for what, v in (("in bins", {"bins": {"x": {"computed": "package-text"}}}),
                     ("with another key", {"data": {"x": {"computed": "package-text", "sha256": "0" * 64}}}),
                     ("not an id", {"data": {"x": {"computed": "Package Text"}}})):
-        raises(lambda: behaviourmod.parse_block(dict({"api": 1, "families": ["wrexxial"],
+        raises(lambda: behaviourmod.parse_block(dict({"api": 1, "families": ["harmonyrecomp"],
                                                       "scripts": [{"id": "a", "lua": "files/behaviour/a.lua"}]}, **v),
-                                                {"files/behaviour/a.lua"}, ["wrexxial"]),
+                                                {"files/behaviour/a.lua"}, ["harmonyrecomp"]),
                "parse_block refuses computed %s" % what, "computed")
 
     class P:
@@ -695,8 +697,31 @@ def test_nathan_dss_text():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_held_needs():
+    print("-- held rules past 16, or several for one state: which builds take them (hodmods grown_problem)")
+
+    class Game(hodmods.Mods):
+        has = ()
+
+        @classmethod
+        def fork_has(cls, cfg, feature):
+            return feature in cls.has
+
+        @classmethod
+        def fork_serves_files(cls, cfg):
+            return True
+    m = {"behaviour": {"rows": {}, "characters": {"a": {"host": "simon", "held": [{"state": 2 + i // 60} for i in range(300)]}}}}
+    for has, want in (((), "it has 300 held rules of one character (4) and 60 held rules for one state (1): "),
+                      ((behaviourmod.CHAR_FEATURE,), "it has 300 held rules of one character (16) and 60 held rules for one state (1): "),
+                      ((behaviourmod.CHAR_FEATURE, behaviourmod.HELD_FEATURE), "")):
+        Game.has = has
+        got = Game.grown_problem(m, None, {})
+        check(got.startswith(want) and bool(got) == bool(want), "%s: %r" % (", ".join(has) or "no feature", got))
+
+
 def main():
     test_block()
+    test_held_needs()
     test_commands()
     test_motions()
     test_nathan_host()

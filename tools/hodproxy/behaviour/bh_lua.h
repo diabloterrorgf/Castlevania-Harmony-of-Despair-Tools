@@ -24,6 +24,7 @@ extern "C" {
 }
 #include "bh_handles.h"
 #include "bh_mod.h"
+#include "bh_stable.h"
 #include "bh_store.h"
 #include "bh_timeguard.h"
 
@@ -43,6 +44,7 @@ struct LuaEntryState {   // saved and restored around nested same-mod entries (v
   bool dropped;
   TimeGuard guard;
   bool active;
+  lua_State* run;
 };
 
 struct ScriptSrc {
@@ -56,7 +58,11 @@ struct LuaLoadCtx {   // kept in LuaMod (C memory): reaching it allocates nothin
   bool loading;
 };
 
-static const int kMaxHandlers = 64;   // hod.on registrations per mod (spec §5.1)
+#ifdef HOD_FORK_HOST   // (OpenHoD: no count of its own)
+static const int kMaxHandlers = INT32_MAX;   // hod.on registrations per mod (spec §5.1)
+#else
+static const int kMaxHandlers = 64;
+#endif
 
 struct LuaHandler {   // one hod.on registration (bh_api.h); kept sorted by (order, seq)
   uint8_t event;
@@ -68,6 +74,9 @@ struct LuaHandler {   // one hod.on registration (bh_api.h); kept sorted by (ord
   int32_t fkind, findex;    // cast / cast_preload: the filter's kind and index (-1: not in the filter), for the miss
                             // (item_use / pickup: the filter's item type and index)
   uint8_t result;           // item_use / pickup: the declared answer of a run that returns no answer (result=)
+#ifdef HOD_FORK_HOST
+  const bhfork::Owners* who;   // (api 2: whose players it hears, null everyone's; bh_values_events.h)
+#endif
 };
 
 // A cast handler's declared miss (hod.on's miss=, load only): kept append-only so a hook can read it without the mod's
@@ -78,12 +87,21 @@ struct CastMissDecl {
   int32_t fkind, findex;
   uint8_t miss;
   uint8_t event;   // cast, item_use or pickup
+#ifdef HOD_FORK_HOST
+  const bhfork::Owners* who;   // (the handler's)
+#endif
 };
 
 struct LuaMod {
   Mod* mod;
   lua_State* L;
-  CastMissDecl cast_misses[kMaxHandlers];   // (entries written before ncast_misses publishes them; never changed after)
+  lua_State* run;        // the thread that runs now when it isn't L (lm_resume: an enemy's state, bh_enemyscript.h), else null
+  void (*open_more)(lua_State* L);   // run right after the hod table is made (an enemy's script: its own calls), or null
+  void* enemy;           // the EnemyScript this state belongs to (bh_enemyscript.h), or null
+  bool soft;             // the running entry is an enemy's think: a spent budget or time ends that think only, and the
+                         //  caller counts it (never a fatal stop, no line in the log here)
+  StopWhy soft_why;      // what ended the last soft entry (STOP_NONE: nothing)
+  Stable<CastMissDecl> cast_misses;   // (entries never move: hooks read them with no lock; written before ncast_misses publishes them; never changed after)
   volatile LONG ncast_misses;
   int64_t budget_left;   // instructions left in the outermost active entry
   bool pending_stop;     // a stop waits to be raised (deferred stops, v0.15/v0.16)
@@ -112,10 +130,12 @@ struct LuaMod {
   const char* call_name; // the global lm_call_global's trampoline looks up (read once, at the trampoline's start)
   char last_error[256];
   // hod.on (bh_api.h)
-  LuaHandler handlers[kMaxHandlers];
-  int nhandlers;
+  LuaHandler* handlers;   // [handlers_cap]: grows (and moves) at a registration, read under the mod's lock only
+  int handlers_cap, nhandlers;
   uint32_t handler_seq;
   uint64_t event_mask;   // bit per event with a handler (read before dispatching)
+  int gc_pause;                 // the collector's pause as set (lm_gc_pace; 0: not yet)
+  std::atomic<bool> has_vars;   // its scripts kept something in hod.vars (else a removed object has nothing to drop)
   bool reg_open;         // hod.on allowed outside the load (during stage_start)
   bool net_reg;          // hod.net.on is registering (api_on reads and clears it first)
   uint8_t cur_event;     // the event whose handler runs (log lines), 0 none
@@ -129,10 +149,13 @@ struct LuaMod {
   // entry wins; logged when the entry fails the mod closed
   char tb[4096];
   size_t tb_len;
+  const void* val_args;   // a state handler's arguments (EmitArg), when one is a text or table (bh_character.h), or null
+  int val_nargs;
+  void* rec_out;          // where a state's enter puts its two results (bh_character.h CharRecArgs), or null
   const void* emit_args;  // the running event's arguments (bh_api.h's EmitArg array) for the traceback, or null
   int emit_nargs;
   // host characters (bh_character.h): each script state's id string, interned at hod.state (LUA_NOREF: none)
-  int char_id_refs[kMaxHostChars][kMaxScriptStates];
+  int (*char_id_refs)[kMaxScriptStates];   // (a row for each of the mod's nchars: lm_new, lm_close)
 };
 
 static const int kTraceFrames = 16;
@@ -155,12 +178,16 @@ static const char* stop_text(StopWhy w) {
 }
 
 // Marks a stop: the hook raises it at the next instruction and at every one after until the entry unwinds
+// The Lua thread that runs now
+static inline lua_State* lm_run(LuaMod* lm) { return lm->run ? lm->run : lm->L; }
+// A stop that ends its entry only: a time stop, and in a soft entry a spent budget
+static inline bool lm_survivable(const LuaMod* lm, StopWhy w) { return w == STOP_TIME || (lm->soft && w == STOP_BUDGET); }
 static void lm_set_stop(LuaMod* lm, StopWhy w) {
-  if (!lm->pending_stop || lm->why == STOP_TIME) lm->why = w;   // (a fatal reason replaces a time stop)
+  if (!lm->pending_stop || lm_survivable(lm, lm->why)) lm->why = w;   // (a fatal reason replaces a time stop)
   lm->pending_stop = true;
-  if (w != STOP_TIME) lm->fatal = true;
+  if (!lm_survivable(lm, w)) lm->fatal = true;
   // (lm->L is null while lua_newstate runs: a refusal there only marks the stop, and lua_newstate returns null)
-  if (lm->L) lua_sethook(lm->L, lua_gethook(lm->L), LUA_MASKCOUNT, 1);
+  if (lua_State* L = lm_run(lm)) lua_sethook(L, lua_gethook(L), LUA_MASKCOUNT, 1);
 }
 
 static void lm_record_tb(lua_State* L, LuaMod* lm, int level, bool names);
@@ -224,14 +251,15 @@ static void* lm_alloc(void* ud, void* ptr, size_t osize, size_t nsize) {
   c.active = lm->active;
   c.budget_spent = lm->active && (lm->budget_left <= 0 || (lm->pending_stop && lm->why != STOP_TIME));
   c.time_up = false;
-  if (lm->active && nsize > osize && lm->guard.deadline_qpc && guard_check(lm->guard)) c.time_up = true;
+  // (while an excluded call runs its time isn't taken off yet: exclusion_end)
+  if (lm->active && nsize > osize && lm->guard.deadline_qpc && !lm->guard.open && guard_check(lm->guard)) c.time_up = true;
   StopWhy why;
   AllocVerdict v = mem_decide(lm->mod->mem, c, osize, nsize, &why);
   if (v == ALLOC_REFUSE_STOP) {
     lm_set_stop(lm, why);
     // (a memory error never reaches the message handler: the traceback is taken here; "Sl" only, no name lookup,
     //  while the VM is inside an allocation)
-    if (lm->L && lm->active && !lm->tb_len) lm_record_tb(lm->L, lm, 0, false);
+    if (lm->L && lm->active && !lm->tb_len) lm_record_tb(lm_run(lm), lm, 0, false);
     return nullptr;
   }
   if (v == ALLOC_REFUSE_DROP) {
@@ -281,7 +309,8 @@ enum EventId : uint8_t {
   EV_REMOVE, EV_DEATH, EV_REVIVE, EV_INPUT, EV_CAST, EV_CAST_PRELOAD, EV_EQUIP, EV_HURT, EV_HIT, EV_ATTACK, EV_MP_GAIN,
   EV_MASTERY, EV_SUBWEAPON_COST, EV_ANIM, EV_DRAW_BODY, EV_MENU, EV_NET, EV_THINK, EV_DYING, EV_SHOT_THINK, EV_STORE,
   EV_CHARACTER_SPAWN, EV_CHARACTER_OFF, EV_STATE_ENTER, EV_STATE_EXIT, EV_LAND, EV_DISPLAY, EV_ITEM_USE, EV_PICKUP,
-  EV_CAST_FIRE, EV_HURT_REACT, EV_HURTBOX_TOUCH, EV_COUNT
+  EV_CAST_FIRE, EV_HURT_REACT, EV_HURTBOX_TOUCH, EV_ROOM_CHANGED, EV_BOSS_DEFEATED, EV_STAGE_CLEARED, EV_GIMMICK,
+  EV_BOSS_ROOM, EV_GRABBED, EV_THROWN, EV_THROW_LAND, EV_THROW_HIT, EV_GRAB_END, EV_SWITCHED, EV_COUNT
 };
 static const char* const kEventNames[EV_COUNT] = {
     "-",      "frame", "tick",  "before_update", "after_update", "stage_start", "stage_end",      "spawn",
@@ -289,7 +318,12 @@ static const char* const kEventNames[EV_COUNT] = {
     "hit",    "attack", "mp_gain", "mastery",    "subweapon_cost", "anim",       "draw_body",      "menu",
     "net:",   "think", "dying", "shot_think", "store",
     "character_spawn", "character_off", "state_enter", "state_exit", "land", "display", "item_use", "pickup",
-    "cast_fire", "hurt_react", "hurtbox_touch"};   // (net: hod.net.on only, bh_net.h; think, dying, shot_think: a
+    "cast_fire", "hurt_react", "hurtbox_touch",
+    "room_changed", "boss_defeated", "stage_cleared", "gimmick",   // (level events)
+    "boss_room", "grabbed", "thrown", "throw_land", "throw_hit", "grab_end",
+    "switched"};   // (OpenHoD only too, refused the same:
+                                             //  src/hod/levelevents, src/hod/bossroom, src/hod/grab, src/hod/stageorder)
+                                             // (net: hod.net.on only, bh_net.h; think, dying, shot_think: a
                                              //  mod's own enemies and shots, bh_enemies.h; character_spawn ..
                                              //  display and hurt_react (Lua only): a mod's host characters,
                                              //  bh_character.h, v0.23 E; hurtbox_touch: the mod's own touch boxes,
@@ -555,9 +589,43 @@ static int lm_partial_step(lua_State* L) {
 }
 
 static void lm_charge_partial(LuaMod* lm) {
-  int ran = lm_partial_step(lm->L);
+  int ran = lm_partial_step(lm_run(lm));
   lm->budget_left -= ran;
   lm->charged_total += ran;
+}
+
+// Starts or goes on with the Lua thread T (made with lua_newthread from L; on T: the function and its nargs arguments, or
+// after a yield the yield's results) inside the entry that runs now on L. The thread's instructions, its count hook, its
+// share of the budget and the time guard are the entry's: the hook of the thread that runs is the one that counts, and a
+// step cut short by the change is charged at the change. Returns lua_resume's status (LUA_YIELD: it waits; an error: the
+// message is on T, T is dead and its stack still stands for a traceback). The caller raises a pending stop (lm_raise_stop).
+static int lm_resume(lua_State* L, LuaMod* lm, lua_State* T, int nargs, int* nres) {
+  *nres = 0;
+  lm_charge_partial(lm);
+  if (lm->budget_left <= 0 && !lm->pending_stop) lm_set_stop(lm, STOP_BUDGET);
+  lua_State* prev = lm->run;
+  lm->run = T;
+  lua_sethook(T, lm_hook, LUA_MASKCOUNT, lm->pending_stop ? 1 : kHookStep);
+  int rc = lua_resume(T, L, nargs, nres);
+  lm_charge_partial(lm);
+  lua_sethook(T, nullptr, 0, 0);
+  lm->run = prev;
+  lm->in_engine = 0;   // (a raise inside an engine function of T: the caller runs outside every one of them)
+  if (lm->budget_left <= 0 && !lm->pending_stop) lm_set_stop(lm, STOP_BUDGET);
+  lua_sethook(L, lm_hook, LUA_MASKCOUNT, lm->pending_stop ? 1 : kHookStep);
+  return rc;
+}
+
+// How far the Lua heap may grow over what lived at the last collection before the next one: Lua's own 200 % (double)
+// while the mod's memory is small, 125 % from a quarter of its cap on and through a load entry (the pace counts when a
+// collection ends, and one that ends in the load with 8 MB would set the next one past the cap). With 200 % a mod with 8 MB of live data reached
+// the 16 MB cap on garbage alone and was turned off (B-bh-memory-cap-half)
+static void lm_gc_pace(LuaMod* lm, bool load) {
+  const ModMem& mem = lm->mod->mem;
+  int want = load || mem.total.load(std::memory_order_relaxed) * 4 >= mem.cap ? 125 : 200;
+  if (lm->gc_pause == want) return;
+  lm->gc_pause = want;
+  lua_gc(lm->L, LUA_GCSETPAUSE, want);   // (a number of the state only: no allocation, nothing raised)
 }
 
 // Runs the function at the top of the stack (below its nargs arguments) under a protected call. Outermost entries
@@ -571,6 +639,7 @@ static void lm_charge_partial(LuaMod* lm) {
 // booleans, nil and light userdata (handles), and moves values with lua_insert/lua_pushvalue; every lookup (globals,
 // the registry), string push or table access happens inside the protected call (lm_call_global, lm_load).
 static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, double cpu_ms) {
+  if (!lm->depth) lm_gc_pace(lm, budget >= kLoadBudget);   // (a nested entry keeps the outer one's pace)
   lua_State* L = lm->L;
   if (lm->mod->off.load()) {
     lua_pop(L, nargs + 1);
@@ -588,10 +657,10 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
     return ENTRY_DECLARED;
   }
   bool outer = lm->depth == 0;
-  LuaEntryState saved = {lm->pending_stop, lm->why, lm->in_engine, lm->dropped, lm->guard, lm->active};
+  LuaEntryState saved = {lm->pending_stop, lm->why, lm->in_engine, lm->dropped, lm->guard, lm->active, lm->run};
   uint64_t c0 = cycles_now();
   int64_t q0 = qpc_now();
-  uint32_t stat_key = kStatNoKey;   // (hod.debug.stats: this outermost entry's row, taken now: a nested emit resets
+  uint64_t stat_key = kStatNoKey;   // (hod.debug.stats: this outermost entry's row, taken now: a nested emit resets
   const char* stat_label = "engine";   //  call_handler before the entry ends)
   if (outer) {
     int hi = lm->call_handler;
@@ -599,7 +668,7 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
       uint8_t hev = lm->handlers[hi].event;
       uint32_t rank = 0;   // (its rank among the mod's handlers of that event: stable across stage_start registrations)
       for (int j = 0; j < hi; j++) rank += lm->handlers[j].event == hev;
-      stat_key = (uint32_t)hev << 8 | (rank & 0xFF);
+      stat_key = stat_key_of(0, hev, rank);
       stat_label = hev < EV_COUNT ? kEventNames[hev] : "event";
     } else if (lm->call_ref != LUA_NOREF) {
       stat_label = "timer";
@@ -620,6 +689,7 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
     lm->why = STOP_NONE;
     lm->fatal = false;
     lm->dropped = false;
+    lm->soft_why = STOP_NONE;
     guard_start(lm->guard, cpu_ms);
     lm->mod->entry_snd_n = 0, lm->mod->entry_snd_qpc = 0;   // (the game's sound calls: excluded, bh_sound.h SoundExcl)
     draws_entry_begin(*lm->mod);
@@ -639,12 +709,15 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
   }
   lm->in_engine = 0;
   lm->active = true;
+  lm->run = nullptr;   // (a nested entry runs on L also when a thread of L called into the engine)
   lm->depth++;
   lua_sethook(L, lm_hook, LUA_MASKCOUNT, kHookStep);
   int base = lua_gettop(L) - nargs - 1;   // (the stack below the entry: what is left after a stop)
   lua_pushcfunction(L, lm_msgh);           // (a light C function: no allocation) under the function
   lua_insert(L, base + 1);
+  uint32_t note = outer ? entry_note_begin('L', lm->mod->id, stat_label) : 0;   // (the host's crash log, bh_dbgstats.h)
   int rc = lua_pcall(L, nargs, nresults, base + 1);
+  entry_note_end(note);
   double stat_cpu = outer ? dstats_cpu_ms(lm->guard.entry_cycles, lm->guard.excluded_cycles) : 0;
   if (g_timing_every && counted)   // (B5 in game: the handler's own CPU, bh_tiertime.h; counted = an outer entry)
     timing_add(lm->mod->timing, TT_LUA, lm->guard.entry_cycles, lm->guard.entry_qpc, lm->guard.excluded_cycles);
@@ -678,7 +751,8 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
     mod_mem_check(*lm->mod);                                            // (the 75% memory warning, once a start)
     dstats_entry(lm->mod->dstats, stat_key, 0, stat_label, budget - lm->budget_left, stat_cpu);   // (hod.debug.stats)
     if (counted && !mod_budget(*lm->mod, budget_charge(lm->mod->budget, false, budget - lm->budget_left,
-                                                         lm->cur_event ? kEventNames[lm->cur_event] : "timer")))
+                                                         lm->cur_event ? kEventNames[lm->cur_event] : "timer")) &&
+        !lm->soft)   // (an enemy's think: its caller keeps every frame under the budget, bh_enemyscript.h)
       lm_fail_closed(lm, "the per-frame budget (1,000,000 instructions for one owner)");
   } else {   // nested: restore the outer entry's state; a fatal stop carries out (OR), a time stop carries up once
     // (the shared budget ran out in the nested call's last step: fatal, replacing a pending time stop)
@@ -692,15 +766,18 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
     lm->in_engine = saved.in_engine;
     lm->guard = saved.guard;
     lm->active = saved.active;
+    lm->run = saved.run;
+    lua_State* back = lm_run(lm);   // (the thread that called in: its hook counts again)
+    if (back != L) lua_sethook(L, nullptr, 0, 0);
     guard_nested_ran(lm->guard, cycles_now() - c0, qpc_now() - q0);
-    if (fatal_now || (stopped && why == STOP_TIME)) {
+    if (fatal_now || (stopped && lm_survivable(lm, why))) {
       lm->pending_stop = true;
-      lm->why = fatal_now ? (why == STOP_NONE ? STOP_ERROR : why) : STOP_TIME;
-      lua_sethook(L, lm_hook, LUA_MASKCOUNT, 1);
+      lm->why = fatal_now ? (why == STOP_NONE ? STOP_ERROR : why) : why;
+      lua_sethook(back, lm_hook, LUA_MASKCOUNT, 1);
     } else {
       lm->pending_stop = saved.pending_stop;
       lm->why = saved.why;
-      lua_sethook(L, lm_hook, LUA_MASKCOUNT, kHookStep);
+      lua_sethook(back, lm_hook, LUA_MASKCOUNT, kHookStep);
     }
   }
   if (rc == LUA_OK && !stopped) return ENTRY_OK;
@@ -715,6 +792,10 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
     lm_fail_closed(lm, why == STOP_ERROR ? "script error" : stop_text(why));
     return ENTRY_FATAL;
   }
+  if (lm->soft) {   // (an enemy's think: the caller counts and logs it, bh_enemyscript.h)
+    lm->soft_why = why;
+    return ENTRY_STOP_TIME;
+  }
   // a survivable time stop (Lua only): fatal at the 3rd within 10 s
   uint64_t now = now_ms();
   lm->overrun_ms[lm->overrun_n++ % kTimeOverrunsFatal] = now;
@@ -727,13 +808,13 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
                "handler stopped by the CPU time guard (%d of %d within 10 s): %s%s%.0d, script CPU %.1f ms, "
                "game sound calls %u (%.1f ms, not counted)",
                recent, kTimeOverrunsFatal, stat_label ? stat_label : "engine", stat_key == kStatNoKey ? "" : " #",
-               stat_key == kStatNoKey ? 0 : (int)(stat_key & 0xFF) + 1, stat_cpu, (unsigned)lm->mod->entry_snd_n,
+               stat_key == kStatNoKey ? 0 : (int)stat_rank(stat_key) + 1, stat_cpu, (unsigned)lm->mod->entry_snd_n,
                qpc_to_ms(lm->mod->entry_snd_qpc));
   {   // (hod.last_stop: the record the script's next entries read; a nested stop is the outer entry's, counted once)
     auto& s = lm->last_stop;
     s.set = true;
     snprintf(s.handler, sizeof s.handler, "%s", stat_label ? stat_label : "engine");
-    s.nth = stat_key == kStatNoKey ? 0 : (int)(stat_key & 0xFF) + 1;
+    s.nth = stat_key == kStatNoKey ? 0 : (int)stat_rank(stat_key) + 1;
     s.at_ms = now;
     s.cpu_ms = stat_cpu;
     s.count++;
@@ -743,7 +824,7 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
     Mod& m = *lm->mod;
     snprintf(m.stop_note, sizeof m.stop_note, "%s: stopped by the CPU time guard (%d of %d): %s%s%.0d, %.1f ms", m.id,
              recent, kTimeOverrunsFatal, stat_label ? stat_label : "engine", stat_key == kStatNoKey ? "" : " #",
-             stat_key == kStatNoKey ? 0 : (int)(stat_key & 0xFF) + 1, stat_cpu);
+             stat_key == kStatNoKey ? 0 : (int)stat_rank(stat_key) + 1, stat_cpu);
     m.stop_note_until = now + 5000;
     m.stop_note_frame = 0xFFFFFFFFu;
   }
@@ -856,11 +937,16 @@ static LuaMod* lm_new(Mod* mod) {
   if (!lm) return nullptr;
   lm->mod = mod;
   lm->call_ref = LUA_NOREF;
-  for (auto& row : lm->char_id_refs)
-    for (int& r : row) r = LUA_NOREF;
+  if (mod->nchars) {
+    lm->char_id_refs = static_cast<int(*)[kMaxScriptStates]>(malloc(sizeof(int[kMaxScriptStates]) * (size_t)mod->nchars));
+    if (!lm->char_id_refs) return free(lm), nullptr;
+    for (int i = 0; i < mod->nchars; i++)
+      for (int& r : lm->char_id_refs[i]) r = LUA_NOREF;
+  }
   lua_State* L = lua_newstate(lm_alloc, lm);   // (protected inside: a refused allocation returns nullptr; the
                                                //  stop it marks is cleared by the first entry)
   if (!L) {
+    free(lm->char_id_refs);
     free(lm);
     return nullptr;
   }
@@ -875,6 +961,7 @@ static void (*g_lm_open_api)(lua_State* L) = nullptr;   // the hod table (bh_api
 static int lm_open_protected(lua_State* L) {
   lm_open_libs(L);
   if (g_lm_open_api) g_lm_open_api(L);
+  if (lm_of(L)->open_more) lm_of(L)->open_more(L);
   return 0;
 }
 
@@ -916,6 +1003,9 @@ static bool lm_load(LuaMod* lm, const ScriptSrc* scripts, int n) {
 static void lm_close(LuaMod* lm) {
   if (!lm) return;
   if (lm->L) lua_close(lm->L);
+  free(lm->char_id_refs);
+  free(lm->handlers);
+  lm->cast_misses.reset();
   free(lm);
 }
 

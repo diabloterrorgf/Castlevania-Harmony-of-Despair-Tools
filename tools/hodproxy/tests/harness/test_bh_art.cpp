@@ -259,6 +259,11 @@ int main() {
     freelist(100);
     g_now += 100000;
     int before = count(gc::kFnLoadResource);
+#ifdef HOD_FORK_HOST   // (OpenHoD's table grows: ports/filetable.h)
+    freelist(0);
+    gc::art_keep(f, nullptr, B, OWNER, 0.016f, 50);
+    CHECK(count(gc::kFnLoadResource) == before + 1 && lines("not requested") == 0, "no record free: requested, the table grows");
+#else
     gc::art_keep(f, nullptr, B, OWNER, 0.016f, 50);
     CHECK(count(gc::kFnLoadResource) == before, "nearly full (100 free): no request");
     CHECK(lines("p_rfy00.opd not requested: the game's file table has 100 records free (128 kept") == 1, "the full line");
@@ -286,6 +291,7 @@ int main() {
       }
       CHECK(count(gc::kFnLoadResource) == was + 3, "burst: 150 free, 8 each: 3 asked (150, 142, 134), then held");
     }
+#endif
   }
 
   // draw tie-break (T-api-draw-tiebreak): the Nth draw of one (list, depth) in a burst is N float steps above it
@@ -310,6 +316,18 @@ int main() {
       g_now += 100;
       float a0 = gc::draw_tiebreak(4, 7.0f), a1 = gc::draw_tiebreak(4, 7.0f);
       CHECK(a1 > a0, "tie-break: two draws 0 ms apart ordered");
+    }
+    {   // (64 pairs before: a 65th one's draws went without a step)
+      g_now += 100;
+      int above = 0;
+      for (int i = 0; i < 3000; i++) gc::draw_tiebreak(5, (float)i);
+      for (int i = 0; i < 3000; i++) above += gc::draw_tiebreak(5, (float)i) > (float)i;
+      CHECK(above == 3000, "tie-break: 3,000 depths in one burst, each one's second draw above its first");
+      for (int k = 0; k < 100; k++) {
+        g_now += 100;
+        for (int i = 0; i < 100; i++) gc::draw_tiebreak(5, (float)(1000 * k + i));
+      }
+      CHECK(gc::g_tie_cap <= 1024, "tie-break: bursts that ended make room");
     }
     CHECK(gc::depth_steps(-1.0f, 3) == std::nextafterf(std::nextafterf(std::nextafterf(-1.0f, 0.f), 0.f), 0.f),
           "steps: negative goes toward zero");

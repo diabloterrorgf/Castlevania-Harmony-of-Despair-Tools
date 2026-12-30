@@ -24,6 +24,7 @@
 #include <cstring>
 #include <cmath>
 #include "ovl_font_outlined.h"
+#include "behaviour/bh_screenfit.h"   // (space "screen": the 16:9 area of the picture, as hod.draw)
 
 namespace ovl {
 
@@ -141,8 +142,13 @@ static int parse_styles(const char* text, Style* out, int* bad) {
   return taken;
 }
 
-// The device scale of a text of size (screen pixels a 5x7 pixel) in a style of pct, on a back buffer bh high
-static double dev_scale(double size, int pct, int bh) { return size * pct / 100.0 * bh / 720.0; }
+// The device scale of a text of size (screen pixels a 5x7 pixel) in a style of pct, on a back buffer bh high (a list
+// text: the height of the picture's screen area, screen_area_h below)
+static double dev_scale(double size, int pct, double bh) { return size * pct / 100.0 * bh / 720.0; }
+// The height in picture pixels of space "screen" on a picture of w x h: 720 * k of bh::screen_area (the largest 16:9
+// part in the middle; at 16:9 and wider the picture's height). B-fork-overlay-screen-ultrawide: list texts were sized
+// by the whole picture's height, so on a picture taller than 16:9 they came out larger than their screen units
+static double screen_area_h(double w, double h) { return 720.0 * bh::screen_area(w, h).k; }
 // A font's pixel key at that scale: built-in fonts the whole-number scale, a Windows font its em in pixels
 static const int kBuiltinMax = 12, kEmMax = 160;
 static int font_px(FontKind k, double dev) {
@@ -261,6 +267,15 @@ static bool build_outlined(GlyphSet& out, int s) {
   }
   return true;
 }
+#if !defined(_WIN32)
+// (OpenHoD off Windows: no fonts of the system's; the styles that name one fall back to 5x7, logged once)
+static bool build_gdi(GlyphSet& out, const char* face, int px) {
+  memset(&out, 0, sizeof out);
+  out.kind = FK_GDI, out.px = px;
+  strncpy(out.face, face, kFaceMax - 1);
+  return false;
+}
+#else
 // GDI, loaded at first use (no gdi32 import: neither the proxy nor the test builds link it; never from DllMain)
 struct GdiApi {
   bool ok;
@@ -401,6 +416,7 @@ static bool build_gdi(GlyphSet& out, const char* face, int px) {
   if (!ok) free_set(out);
   return ok;
 }
+#endif
 // A set for (face, px): the built-in fonts by kind, a Windows font through GDI; a Windows font that can't be made
 // falls back to 5x7 at the nearest whole scale (*fell set)
 static bool build_set(GlyphSet& out, const char* face, int px, bool* fell) {
@@ -444,6 +460,7 @@ static bool gdi_advances(const char* face, int16_t* adv, int* line = nullptr) {
     t = &g_adv[g_nadv < kAdvTables ? g_nadv++ : kAdvTables - 1];
     memset(t, 0, sizeof *t);
     strncpy(t->face, face, kFaceMax - 1);
+#if defined(_WIN32)   // (elsewhere no face is found: t->ok stays false)
     wchar_t name[kFaceMax];
     bool bold = face_split(face, name, kFaceMax);
     const GdiApi* G = gdi();
@@ -470,6 +487,7 @@ static bool gdi_advances(const char* face, int16_t* adv, int* line = nullptr) {
       G->DeleteObject(f);
     }
     if (dc) G->DeleteDC(dc);
+#endif
   }
   bool ok = t->ok;
   if (ok) memcpy(adv, t->adv, sizeof t->adv);
@@ -477,15 +495,17 @@ static bool gdi_advances(const char* face, int16_t* adv, int* line = nullptr) {
   ReleaseSRWLockExclusive(&g_adv_lk);
   return ok;
 }
-// The width in 1280x720 screen pixels of s at size in style st on a back buffer bw x bh (0 x 0: 1280x720), as the
-// layer will draw it (a Windows font: from its advances at em 100, scaled); in screen x units (bw / 1280 back buffer
-// pixels each), so a box laid out in screen space holds its text in a window that isn't 16:9 too
+// The width in 1280x720 screen pixels of s at size in style st on a picture bw x bh (0 x 0: 1280x720), as the layer
+// will draw it (a Windows font: from its advances at em 100, scaled); in screen units (k picture pixels each, both
+// ways, k of bh::screen_area: B-fork-overlay-screen-ultrawide, before bw / 1280 across and bh / 720 down), so a box
+// laid out in screen space holds its text on a picture that isn't 16:9 too
 // line_out (when given): the line to line height in the same screen pixels (the built-in sets' line_h; a Windows
 // font's tmHeight + tmExternalLeading), so a layout can space its rows for the font it gets
 static double text_width_screen(const Style& st, double size, const char* s, size_t n, int bw, int bh,
                                 double* line_out = nullptr) {
   if (bw <= 0 || bh <= 0) bw = 1280, bh = 720;
-  double dev = dev_scale(size, st.pct, bh);
+  const double sk = bh::screen_area(bw, bh).k;   // (picture pixels a screen pixel)
+  double dev = dev_scale(size, st.pct, 720.0 * sk);
   FontKind k = font_kind(st.face);
   int px = font_px(k, dev);
   double w = 0;
@@ -494,7 +514,7 @@ static double text_width_screen(const Style& st, double size, const char* s, siz
   if (k == FK_GDI && !gdi_advances(st.face, adv, &line100)) k = FK_5X7, px = font_px(FK_5X7, dev);   // (as build_set's fallback)
   if (line_out) {
     double l = k == FK_GDI ? line100 * px / 100.0 : k == FK_OUTLINED ? 14.0 * px : (double)kLineH * px;
-    *line_out = l * 720.0 / bh;
+    *line_out = l / sk;
   }
   for (size_t i = 0; i < n; i++) {
     unsigned c = (unsigned char)s[i];
@@ -503,7 +523,7 @@ static double text_width_screen(const Style& st, double size, const char* s, siz
     else if (k == FK_OUTLINED) w += kOutlined[c - 32].adv * px;
     else w += (k == FK_5X7BOLD ? 7 : 6) * px;
   }
-  return w * 1280.0 / bw;   // (screen x is bw / 1280 a pixel, y bh / 720: not the same unless the buffer is 16:9)
+  return w / sk;
 }
 
 }  // namespace ovl

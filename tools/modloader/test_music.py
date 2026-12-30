@@ -81,12 +81,119 @@ def made_again(cfg, store, tmp, zdata):
     pk = [p for p in ml.packages(cfg) if p["kind"] == "music"]
     check(len(pk) == 1 and open(os.path.join(pk[0]["folder"], "data", "sound", cue + ".xwb"), "rb").read() == xwb,
           "dropped new version: Update puts its banks in")
+    # a version without a track an installed level plays: "Used by" keeps naming the level, Update says what it loses
+    real = ml.packages
+    ml.packages = lambda c: real(c) + [{"kind": "mod", "package": 20, "name": "HoDMod_20", "folder": os.path.join(tmp, "none"),
+                                        "title": "My level", "mod": {}, "stages": [{"music": [cue]}]},
+                                       {"kind": "mod", "package": 21, "name": "HoDMod_21", "folder": os.path.join(tmp, "none"),
+                                        "title": "Zone level", "mod": {"music_zones": [{"cue": cue}]}, "stages": []}]
+    try:
+        musicpack.write_hodmusic(export, meta, tracks[:1], parsed["banks"], {})
+        ml.music_add(open(export, "rb").read(), "Edited.hodmusic")
+        mine = next(x for x in ml.music_state(cfg, ml.packages(cfg)) if x["id"] == d1["id"])
+        check(mine["used_by"] == ["My level", "Zone level"], "a waiting version without the track: still used by the level (%s)" % mine["used_by"])
+        w = ml.music_install(d1["id"])["warnings"]
+        check(any(cue in x and "My level" in x for x in w), "Update names the track and the level (%s)" % w)
+        check(not any(cue in x for x in ml.music_install(d1["id"])["warnings"]), "said once")
+    finally:
+        ml.packages = real
     # another pack (another uuid) with a name like it: a second entry, as before
     other = musicpack.write_hodmusic(os.path.join(tmp, "other.hodmusic"), {"title": "Edited"}, tracks[:1], parsed["banks"], {})
     d3 = ml.music_add(open(os.path.join(tmp, "other.hodmusic"), "rb").read(), "Edited.hodmusic")
     check(other["uuid"] != pack_uuid and d3["id"] != d1["id"], "another pack is another entry")
     ml.music_forget(d3["id"], True)
     ml.music_forget(d1["id"], True)
+
+
+def newer_by_add(cfg, store, tmp, zdata):
+    """A newer version of an installed pack chosen with Add... under another file name (B-tools-music-pack-newer-by-add): it
+    is asked about first, then takes the old one's place, at its number, with what was set for it."""
+    parsed = musicpack.parse_files(musicpack.read_source(zdata, "x.zip"), "x.zip")
+    tracks, folder = parsed["tracks"][:3], os.path.join(tmp, "downloads")
+    first = os.path.join(folder, "Pack.hodmusic")
+    u = musicpack.write_hodmusic(first, {"title": "Pack"}, tracks[:2], parsed["banks"], {})["uuid"]
+
+    def version(name, created, tr, title="Pack"):
+        """Another file of the pack, made at `created`."""
+        p = os.path.join(folder, name)
+        real = musicpack.time.strftime
+        musicpack.time.strftime = lambda *a: created
+        try:
+            musicpack.write_hodmusic(p, {"title": title, "uuid": u}, tr, parsed["banks"], {})
+        finally:
+            musicpack.time.strftime = real
+        return p
+    installed = lambda: [p for p in ml.packages(cfg) if p["kind"] == "music"]
+    e = ml.music_offer(first, first, False, False)["music"]
+    pkg = ml.music_install(e["id"])["package"]
+    newer = version("Pack (1).hodmusic", "2099-01-02 03:04:05", tracks, "Pack two")
+    r = ml.music_offer(newer, newer, False, False)
+    a = r.get("ask") or {}
+    check(a.get("order") == "newer" and a["installed"] == pkg and a["old_title"] == "Pack" and a["title"] == "Pack two" and not a["lost"],
+          "a newer version is asked about first (%s)" % r)
+    check(len(store["music.json"]) == 1 and store["music.json"][0]["path"] == e["path"] and len(installed()[0]["mod"]["tracks"]) == 2,
+          "and nothing is changed before the answer")
+    r = ml.music_offer(newer, newer, True, False)
+    check(r.get("replaced") and r["result"]["package"] == pkg and r["music"]["id"] == e["id"], "yes: at once in the game, the same number and entry (%s)" % r)
+    check(len(installed()) == 1 and len(installed()[0]["mod"]["tracks"]) == 3 and len(store["music.json"]) == 1 and
+          store["music.json"][0]["title"] == "Pack two", "one pack in the game and in the list, with the new tracks")
+    check(os.path.isfile(first), "the player's own old file is kept")
+    row = ml.music_state(cfg, ml.packages(cfg))[0]
+    check(row["installed"] and not row["installed"]["changed"], "the row shows it installed, nothing left to update")
+    check(ml.music_offer(newer, newer, False, False)["music"]["id"] == e["id"], "the same file again: no question")
+    again = os.path.join(folder, "copy.hodmusic")
+    shutil.copyfile(newer, again)
+    check(ml.music_offer(again, again, False, False).get("had") and len(store["music.json"]) == 1, "the same version under another name: no second entry")
+    # an older one is named as older; a track a level plays is named when the new version lacks it
+    real, cue = ml.packages, tracks[2]["cue"]
+    ml.packages = lambda c: real(c) + [{"kind": "mod", "package": 20, "name": "HoDMod_20", "folder": os.path.join(tmp, "none"),
+                                        "title": "My level", "mod": {}, "stages": [{"music": [cue]}]}]
+    try:
+        old = version("old.hodmusic", "2001-01-01 00:00:00", tracks[:2])
+        a = ml.music_offer(old, old, False, False)["ask"]
+        check(a["order"] == "older" and [x["users"] for x in a["lost"]] == [["My level"]], "an older version is called older, with what a level loses (%s)" % a)
+    finally:
+        ml.packages = real
+    # the install fails, or the game runs: the old one stays, in the game and in the list
+    before = [dict(x) for x in store["music.json"]]
+    inst, run = ml.music_install, ml._need_game_closed
+
+    def no(*a, **k):
+        raise chapterpack.PackError("no room")
+    for what in ("music_install", "_need_game_closed"):
+        for keep in (False, True):
+            setattr(ml, what, no)
+            here = sorted(os.listdir(ml.MUSIC_DIR))
+            try:
+                ml.music_offer(old, "old.hodmusic", True, keep)
+                check(False, "%s fails: said so" % what)
+            except chapterpack.PackError:
+                pass
+            finally:
+                ml.music_install, ml._need_game_closed = inst, run
+            check(store["music.json"] == before and len(installed()[0]["mod"]["tracks"]) == 3 and sorted(os.listdir(ml.MUSIC_DIR)) == here,
+                  "%s fails (dropped: %s): the pack stays as it was" % (what, keep))
+    # dropped on the page: the same question; the loader's own copy of the old version goes with it
+    r = ml.music_offer(old, "old.hodmusic", True, True)
+    kept = r["music"]["path"]
+    check(r["music"]["copied"] and os.path.dirname(kept) == ml.MUSIC_DIR and len(installed()[0]["mod"]["tracks"]) == 2, "dropped: replaced too, from the loader's copy")
+    ml.music_offer(newer, "newer.hodmusic", True, True)
+    check(not os.path.exists(kept) and os.path.isfile(newer) and len(installed()) == 1, "the loader's old copy is gone, the player's file stays")
+    # the second entry the old Add... left behind goes when its file is chosen again
+    store["music.json"].append({"id": "f" * 12, "path": old, "copied": False, "title": "Pack", "added": ""})
+    ml.music_offer(old, old, True, False)
+    check(len(store["music.json"]) == 1 and store["music.json"][0]["id"] == e["id"], "a stuck second entry of the pack is taken along")
+    # in the game, but not in the list (the list was cleared): in the list again, under the id it was installed with
+    store["music.json"] = []
+    r = ml.music_offer(newer, newer, True, False)
+    check(r["music"]["id"] == e["id"] and len(installed()) == 1 and ml.music_state(cfg, ml.packages(cfg))[0]["installed"], "a cleared list: replaced and listed again")
+    # only in the list, not in the game
+    ml.music_uninstall(installed()[0]["package"])
+    a = ml.music_offer(old, old, False, False)["ask"]
+    r = ml.music_offer(old, old, True, False)
+    check(a["installed"] is None and a["order"] == "older" and "result" not in r and not installed() and len(store["music.json"]) == 1,
+          "not installed: replaced in the list only")
+    ml.music_forget(e["id"], False)
 
 
 def main():
@@ -210,6 +317,7 @@ def main():
         check(len(seen) == 3 and len({id(x) for x in seen}) == 3 and isinstance(ml._MUSIC_MAN[os.path.normcase(
             os.path.abspath(bad))][1], str), "a damaged pack's error is cached as text, raised fresh each time")
         made_again(cfg, store, tmp, zdata)
+        newer_by_add(cfg, store, tmp, zdata)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("music packs: %d passed, %d failed" % (ok, fails))

@@ -1,7 +1,7 @@
--- {{title}}: a starter enemy script (made by hodtools new). It runs beside the Bat's own code (think "beside" in the
--- manifest's behaviour.enemies) and does one visible thing: it logs when each enemy first thinks, so hodproxy.log shows
--- the enemy and the script are hooked up. Replace it with your own behaviour.
--- Events with filter {enemy = "enemy1"} are this mod's enemy (the id in behaviour.enemies).
+-- {{title}}: a starter enemy script (made by hodtools new). It runs beside the Bat's own code ("script": {"think":
+-- "beside"} in the manifest) and does one visible thing: it logs when each enemy first thinks, so the log shows the
+-- enemy and the script are hooked up. Replace it with your own behaviour.
+-- Events with filter {enemy = "enemy1"} are this mod's enemy (its "id" in hodmod.json).
 local seen = 0
 
 hod.on("think", function(e, dt)

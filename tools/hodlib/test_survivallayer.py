@@ -16,6 +16,9 @@ ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import build_package, chapterpack, customenemies, library, ownwalls, sharepack, survivalarena as sa, version  # noqa: E402
 from hodlib.stage import SetFile  # noqa: E402
+from hodlib import gamelinks  # noqa: E402
+
+gamelinks.carry_all()   # (nothing linked: the pack's format then says what this test is about; links: test_gamelinks.py)
 
 out = []
 
@@ -169,7 +172,7 @@ try:
     from modloader import modloader
     rp = os.path.join(scratch, "repack" + chapterpack.EXT)
     hdr40 = os.path.join(headers, "HoDMod_40.header")
-    modloader._repack({"folder": os.path.join(content, "HoDMod_40"), "package": 40, "title": "zz",
+    modloader._repack({"folder": os.path.join(content, "HoDMod_40"), "package": 40, "kind": "mod", "title": "zz",
                        "mod": json.load(open(os.path.join(content, "HoDMod_40", "mod.json"), encoding="utf-8"))}, hdr40, rp)
     names = zipfile.ZipFile(rp).namelist()
     ok("a repacked install carries both Survival files", all("package/data/stage/" + f in names for f in sa.SET_FILES))

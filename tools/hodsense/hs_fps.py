@@ -5,8 +5,8 @@ timeBeginPeriod(1) is ignored (every Sleep(1) lasts a 15.6 ms system tick: the r
 guest's own delays), and a background process may get EcoQoS (low clock, efficiency cores). Game-sense never takes
 focus, so every test game ran that way. The fix opts the game process out of both
 (SetProcessInformation(ProcessPowerThrottling), control = EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION, state = 0):
-the proxy does it at boot (tools/hodproxy/powerqos.h), and the launch here for any game it starts (a game without
-the proxy). HOD_POWER_THROTTLE=default in the setup's env leaves Windows' choice everywhere
+the proxy does it at boot (tools/hodproxy/powerqos.h), OpenHoD in its own source, and the launch here for any game
+it starts (a game without either). HOD_POWER_THROTTLE=default in the setup's env leaves Windows' choice everywhere
 (the kit's "before" case). Not a priority change: the priority class is never touched.
 
 The `fps S` kit step: the game's frames per second over S wall seconds, from the stage clock (stage manager +0x50,

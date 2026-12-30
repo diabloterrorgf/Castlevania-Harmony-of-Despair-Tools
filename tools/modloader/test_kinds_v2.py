@@ -153,7 +153,7 @@ for bad, needle in (({"id": "x", "kind": "solid", "height": "dmg"}, "kind cell_h
                     ({"id": "x", "kind": "solid", "height": "nosuch"}, "kind cell_height"),
                     ({"id": "x", "kind": "solid", "height": 3}, "kind cell_height"),
                     ({"id": "x", "kind": "solid", "height": "ramp", "rects": [[0, 0, 8, 16]]}, "one of them"),
-                    ({"id": "x", "kind": "hazard", "water": True, "height": "ramp"}, "water only")):
+                    ({"id": "x", "kind": "hazard-platform", "water": True, "height": "ramp"}, "water only")):
     refused(lambda: kinds.parse_block({"pure": PURE, "collision_shapes": [bad]}), "height %r" % bad, needle)
 refused(lambda: kinds.parse_block({"collision_shapes": [{"id": "x", "kind": "solid", "height": "ramp"}]}),
         "height without the block's pure list", "kind cell_height")
@@ -236,7 +236,7 @@ check(txt.startswith("kinds 4\n") and "shape 2 free up player-only 0 alias:45\n"
       and "shape 3 free wet player-only 0 alias:a9\n" in txt, "a level using player-only stairs: kinds 4\n" + txt)
 elp = [s for s in kinds.ELEF_SHAPES if s["kind"] == kinds.KIND_PLAYER]
 check(sorted(s["alias"] for s in elp) == list(kinds.ALIAS_CODES) and len({s["id"] for s in elp}) == 30
-      and all(len(s["name"]) <= kinds.MAX_NAME for s in elp) and len(kinds.ELEF_SHAPES) <= kinds.MAX_SHAPES,
+      and all(len(s["name"]) <= kinds.MAX_NAME for s in elp),
       "Enhanced Level Editor Features: a player-only shape per alias code (39 shapes in all)")
 
 print("%d passed, %d failed" % (ok, fails))

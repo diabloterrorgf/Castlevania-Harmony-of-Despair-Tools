@@ -148,13 +148,15 @@ class OpdFile:
         self.raw = raw or {}
 
     # ------------------------------------------------------------------ write
-    def check(self):
-        """Raise OpdError for what would load wrong in the game (the loader checks nothing itself)."""
+    def check(self, frame0=0, anim0=0):
+        """Raise OpdError for what would load wrong in the game (the loader checks nothing itself). frame0, anim0: look
+        only at the frames and animations from there on (the ones added to a shipped file, whose own the game loads
+        as they are: some hold a key of 0 ticks, a frame without parts or a part on a missing page)."""
         if not self.pages:
             raise OpdError("a sprite needs at least one page")
         if not self.frames:
             raise OpdError("a sprite needs at least one frame")
-        for i, f in enumerate(self.frames):
+        for i, f in enumerate(self.frames[frame0:], frame0):
             if not f.parts:   # (0 parts makes the frame getter return null)
                 raise OpdError("frame %d (%s) has no parts" % (i, f.name))
             if len(f.hitboxes) > 4:
@@ -171,7 +173,7 @@ class OpdFile:
                     raise OpdError("frame %d (%s): part sizes must be even (%dx%d)" % (i, f.name, p.w, p.h))
                 if p.flip & ~3:
                     raise OpdError("frame %d (%s): flip is 0-3" % (i, f.name))
-        for i, a in enumerate(self.anims):
+        for i, a in enumerate(self.anims[anim0:], anim0):
             if not a.keys:
                 raise OpdError("animation %d (%s) has no keys" % (i, a.name))
             for k in a.keys:

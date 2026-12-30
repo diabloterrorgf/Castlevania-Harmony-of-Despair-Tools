@@ -50,7 +50,7 @@
     $('em-new').click();
     ok('a new enemy from scratch', await until(() => PS.cur && PS.cur.kind === 'own' && vis('em-own')), PS.cur && PS.cur.kind);
     made.push(PS.cur.id);
-    ok('the action bar: Build modules and Test in game shown; not built yet', vis('em-build') && vis('em-test') && /Not built yet: press Build modules/.test($('em-modules').textContent), $('em-modules').textContent);
+    ok('the action bar: Build modules and Test in game shown; not built yet', vis('em-build') && vis('em-test') && (w.eval('S.lib.script_enemies') ? /Nothing to build: the game runs it from its script/ : /Not built yet: press Build modules/).test($('em-modules').textContent), $('em-modules').textContent);
     ok('the AI editor is not shown while it stands still', !vis('ai-sec'));
     await w.ownAddFiles([await asFile(pic('#a040c0', 4, 16), 'zz_ownflow_f0.png'), await asFile(pic('#40a0c0', 4, 16), 'zz_ownflow_f1.png'),
       await asFile(pic('#c0a040', 2, 20), 'zz_ownflow_f2.png')]);
@@ -119,11 +119,21 @@
       $('ai-mode').value === 'replace' && PS.cur.ai.level === 'rules', PS.cur.ai);
     const ext = $('ai-mode').querySelector('option[value="extend"]'), orig = $('ai-mode').querySelector('option[value="original"]');
     ok('extend and "its base\'s AI" are greyed out, extend with aicomp\'s own words', ext.disabled && orig.disabled && ext.title === AIx.ownRefusals.extend && /no base/.test(orig.textContent));
-    ok('the note: compiled into its own module, shooting greyed out (aicomp\'s words)', /compiled into its own module/.test($('ai-note').textContent) && $('ai-note').textContent.includes(AIx.ownRefusals.shoot), $('ai-note').textContent);
+    const byScript = !!w.eval('S.lib.script_enemies');   // (this game runs it from its script)
     ok('no "its own AI" panel (no base)', !vis('ai-own'));
     w.eval(`edit((x) => { x.ai.rules = { setup: [], rules: [{ when: { what: 'player_distance', op: '<', value: 80 }, do: [{ do: 'attack', value: 2 }], every: 0, chance: 100 }] }; }); aiRender();`);
-    const kindSel = $('ai-rules').querySelector('select[data-kind]'), shootOpt = kindSel && kindSel.querySelector('option[value="shoot"]');
-    ok('the action list has shoot greyed out with aicomp\'s words', shootOpt && shootOpt.disabled && shootOpt.title === AIx.ownRefusals.shoot, shootOpt && shootOpt.outerHTML);
+    for (const on of [false, true]) {   // (a game that builds it into a module, and one that runs its script: there the game's own shots work without any of its own)
+      w.eval(`S.lib.script_enemies = ${on}; edit((x) => { x.ai.rules.rules[0].do = [{ do: 'attack', value: 2 }]; }); aiRender();`);
+      const how = on ? 'runs its script: ' : 'needs a module: ', note = $('ai-note').textContent;
+      ok(how + 'the note says how it runs and what it can shoot', on ? /Shoot with "bone" fires one of the game's own shots/.test(note) && !/greyed out|no projectiles yet/.test(note)
+        : /compiled into its own module/.test(note) && note.includes(AIx.ownRefusals.shoot), note);
+      const kindSel = $('ai-rules').querySelector('select[data-kind]'), shootOpt = kindSel && kindSel.querySelector('option[value="shoot"]');
+      ok(how + (on ? 'the action list has shoot' : 'the action list has shoot greyed out with aicomp\'s words'), shootOpt && (on ? !shootOpt.disabled : shootOpt.disabled && shootOpt.title === AIx.ownRefusals.shoot), shootOpt && shootOpt.outerHTML);
+      w.eval(`edit((x) => { x.ai.rules.rules[0].do = [{ do: 'shoot', name: 'bone', speed: 3, angle: 0 }]; }); aiRender();`);
+      const inp = $('ai-rules').querySelector('input[data-path$=".name"]'), want = on ? 'ai-shots' : 'ai-own-shots';
+      ok(how + 'the shots it offers', inp && inp.getAttribute('list') === want && w.tlEventFields({ do: 'shoot' }, 'x').includes(`list="${want}"`), inp && inp.outerHTML);
+    }
+    w.eval(`S.lib.script_enemies = ${J(byScript)}; edit((x) => { x.ai.rules.rules[0].do = [{ do: 'attack', value: 2 }]; }); aiRender();`);
     ok('the AI checks OK (rules)', await until(() => /^OK: /.test($('ai-status').textContent)), $('ai-status').textContent);
     ok('the preview uses its own collision box', await until(() => AIx.sim && J(AIx.sim.box) === '[-8,-26,8,1]'), AIx.sim && AIx.sim.box);
     ok('the preview\'s picture is its own packed frames (3) and animations', await until(() => { const s = AIx.enemySheets[w.eval('simKey(S.cur)')]; return s && !s.error && s.frames.length === 3 && s.anims['2'] && s.anims['2'].loop === false && s.im; }),
@@ -131,11 +141,13 @@
     ok('and it is drawn as a sprite (not an outline)', await until(() => AIx.drawn && AIx.drawn.enemy === 'sprite'), AIx.drawn);
     // a script that shoots: refused by aicomp, with its words
     w.eval(`edit((x) => { x.ai = { mode: 'replace', level: 'script', script: 'state a:\\n    shoot "fireball" speed 3\\n    wait 1\\n' }; }); aiRender();`);
-    ok('a script that shoots: "Problem: … no projectiles yet"', await until(() => /^Problem: .*no projectiles yet/.test($('ai-status').textContent)), $('ai-status').textContent);
+    if (w.eval('S.lib.script_enemies')) {   // (this game runs its script itself)
+      ok('a script that shoots: the game can run it, and "Preview in game" does not wait for it', await until(() => /All right.*the game can run it/.test($('lua-list').textContent)) && w.luaBlocked() === '', [$('lua-list').textContent, w.luaBlocked()]);
+    } else ok('a script that shoots: the list says the game can\'t run that line yet', await until(() => /Preview only, line \d+.*no projectiles yet/.test($('lua-list').textContent)), $('lua-list').textContent);
     const sc = 'state start:\n    anim 2\n    goto watch\nstate watch:\n    if anim_done:\n        goto rest\nstate rest:\n    anim 0\n    wait 1\n    goto start\n';
     w.eval(`edit((x) => { x.ai = { mode: 'replace', level: 'script', script: ${J(sc)} }; }); aiRender();`);
-    ok('an anim_done script checks OK', await until(() => /^OK: 3 states/.test($('ai-status').textContent)), $('ai-status').textContent);
-    ok('the Behaviour checks say animation 2 plays once (anim_done)', (w.obRender(), msgs('ob-msgs').some((m) => /animation 2 plays once: anim_done/.test(m))), msgs('ob-msgs'));
+    ok('an anim_done script checks OK (the converter joins start and watch: 2 states)', await until(() => /^OK: 2 states/.test($('ai-status').textContent)), $('ai-status').textContent);
+    ok('the Behaviour checks say animation 2 plays once (anim_done)', (w.obRender(), msgs('ob-msgs').some((m) => /animation 2 plays once: .*wait for its end/.test(m))), msgs('ob-msgs'));
 
     // ---- the server's ai op for own enemies
     const own = JSON.parse(J(PS.cur.own)), body = { ai: PS.cur.ai, base: 'own', seconds: 3, own: { name: PS.cur.name, own }, scenario: 'flat', distance: 200, character: 0 };
@@ -212,15 +224,17 @@
     }
 
     // ---- Test in game / Preview in game / Build: refused or failing the right way (no game, no real build here)
+    // (where the game runs its script it IS ready: Test and Preview in game would really install a room, so they are never pressed then)
+    if (byScript) ok('nothing to build: the page says it is ready', w.ownReady(PS.cur) === '', w.ownReady(PS.cur));
     let arenaCalls = 0;
     const realApi = w.api;
     w.api = (p, o) => { if (/\/api\/enemylib\/arena|\/api\/export|\/api\/play/.test(p)) arenaCalls++; return realApi(p, o); };
-    $('em-test').click();
-    ok('Test in game, not built: "Build it first", nothing installed', await until(() => /Build it first/.test($('status').textContent)) && arenaCalls === 0, $('status').textContent);
+    if (!byScript) $('em-test').click();
+    if (!byScript) ok('Test in game, not built: "Build it first", nothing installed', await until(() => /Build it first/.test($('status').textContent)) && arenaCalls === 0, $('status').textContent);
     w.api = realApi;
-    ok('server: arena refuses it too', await fails('/api/enemylib/arena', { id: made[0] }, /build it first/));
-    ok('server: Preview in game refuses it too', await fails('/api/enemylib/preview_in_game', { id: made[0], layout: 'flat', distance: 200, facing: 'toward' }, /build it first/));
-    ok('the page\'s readiness check agrees', /Build it first/.test(w.ownReady(PS.cur)));
+    if (!byScript) ok('server: arena refuses it too', await fails('/api/enemylib/arena', { id: made[0] }, /build it first/));
+    if (!byScript) ok('server: Preview in game refuses it too', await fails('/api/enemylib/preview_in_game', { id: made[0], layout: 'flat', distance: 200, facing: 'toward' }, /build it first/));
+    if (!byScript) ok('the page\'s readiness check agrees', /Build it first/.test(w.ownReady(PS.cur)));
     // a build that starts on the server and fails there: no frames (a copy of this enemy without pictures)
     const bare = (await post('/api/enemylib/new', { base: 'own', kind: 'own' })).enemy;
     bare.name = 'zz ownflow bare';
@@ -230,35 +244,29 @@
     $('em-build').click();
     ok('Build modules starts (log shown) and reports the server\'s refusal: no frames yet', await until(() => /Build failed: .*has no frames yet/.test($('status').textContent), 20000) && vis('em-log'), $('status').textContent);
     ok('the build button is free again', await until(() => !$('em-build').disabled));
-    // a recomp skipped for the compiler / kit: the kit dialog opens (the build answers stubbed in the page)
-    let kitOpened = 0;
-    w.kitOpen = () => { kitOpened++; };
-    const kitWas = PS.lib.kit;
-    PS.lib.kit = Object.assign({}, kitWas, { applies: true });
+    // a build's answer, stubbed in the page
     const realFetch = w.fetch;
     let statusAnswer = null;   // (the page reads build_status with fetch, starts the build with api)
     w.fetch = (u, o) => (u === '/api/enemylib/build_status' ? Promise.resolve({ json: () => Promise.resolve(statusAnswer) }) : realFetch(u, o));
     w.api = (p, o) => (p === '/api/enemylib/build' ? Promise.resolve({ ok: true }) : realApi(p, o));
-    statusAnswer = { running: false, seconds: 1, log: ['x'], error: null, result: { built: ['dojutsu'], skipped: { wrexxial: 'the clone kit\'s compiler (clang++.exe) is missing' } } };
+    statusAnswer = { running: false, seconds: 1, log: ['x'], error: null, result: { built: ['dojutsu'], skipped: { hodfork: 'its compiler is missing' } } };
     $('em-build').click();
-    ok('a recomp skipped for the compiler / kit opens the kit dialog', await until(() => kitOpened === 1, 8000) && /not built: wrexxial/.test($('status').textContent), $('status').textContent);
-    statusAnswer = { running: false, seconds: 1, log: [], error: null, result: { built: ['dojutsu', 'wrexxial'], skipped: {} } };
+    ok('a game it was not built for is named, with why', await until(() => /not built: hodfork .*compiler is missing/.test($('status').textContent), 8000), $('status').textContent);
+    statusAnswer = { running: false, seconds: 1, log: [], error: null, result: { built: ['dojutsu', 'hodfork'], skipped: {} } };
     await until(() => !$('em-build').disabled);
     w.status('');
     $('em-build').click();
-    ok('a clean build does not open it', await until(() => /Modules built for dojutsu, wrexxial/.test($('status').textContent), 8000) && kitOpened === 1, $('status').textContent);
-    w.api = realApi; w.fetch = realFetch; PS.lib.kit = kitWas;
-    ok('buildNeedsKit: LLVM / clang / kit words yes, a missing build tree no', w.eval('buildNeedsKit')('LLVM clang-cl failed') && w.eval('buildNeedsKit')('the clone kit needs a repair') &&
-      !w.eval('buildNeedsKit')('the build tree C:\\x is missing (build that recomp from source once)'));
+    ok('a clean build says for which', await until(() => /Modules built for dojutsu, hodfork/.test($('status').textContent), 8000), $('status').textContent);
+    w.api = realApi; w.fetch = realFetch;
 
     // ---- the game-test enemy (built by the setup), and the level editor
     const all = (await api('/api/enemylib')).enemies;
     const sp = all.find((e) => e.kind === 'own' && e.name === 'M4 Spikelet');
     if (!sp) ok('(the game-test enemy "M4 Spikelet" is not in the library: the level-editor steps are skipped)', true);
     else {
-      ok('M4 Spikelet: built for both recomps, current', sp.build.built && !sp.build.stale && J(sp.build.modules.slice().sort()) === '["dojutsu","wrexxial"]', sp.build);
+      ok('M4 Spikelet: built for both recomps, current', sp.build.built && !sp.build.stale && J(sp.build.modules.slice().sort()) === '["dojutsu","harmonyrecomp"]', sp.build);
       await w.loadLib(); await w.select(sp.id);
-      ok('its page: "Built for" both, ready for Test in game (not pressed here)', /Built for: .*Dojutsu.*Wrexxial|Built for: .*Wrexxial.*Dojutsu/.test($('em-modules').textContent) && w.ownReady(PS.cur) === '', $('em-modules').textContent);
+      ok('its page: "Built for" both, ready for Test in game (not pressed here)', /Built for: .*Dojutsu.*the older PC build|Built for: .*the older PC build.*Dojutsu/.test($('em-modules').textContent) && w.ownReady(PS.cur) === '', $('em-modules').textContent);
       const ms = await post('/api/enemylib/own_sprite', { name: sp.own.name });
       ok('own_sprite: its animation 0 for the level editor\'s map', ms.frames >= 1 && ms.w > 0 && ms.h > 0 && /^data:image\/png;base64,/.test(ms.image_data) && ms.durations.length === ms.frames, [ms.frames, ms.w, ms.h]);
       ok('own_sprite: a name with no build or library enemy is refused', await fails('/api/enemylib/own_sprite', { name: 'DLL_ZZZZQ' }, /no built pictures/));
@@ -282,7 +290,7 @@
         ok('two placed in each mode (one penned, one free); labelled "made from scratch"', ceCountPlaced(c.id) === 4 && /made from scratch/.test(enemyLabel('@' + c.id)), [ceCountPlaced(c.id), enemyLabel('@' + c.id), (S.project.normal.enemies || []).map((e) => e.name)]);
         await ceLoadLib();
         const bad = checkLevel().filter((it) => it.sev === 'error' && /Spikelet|own|scratch|cannot be used as a base/.test(it.msg));
-        ok('the level check: no error for it, the proxy note', !bad.length && checkLevel().some((it) => /M4 Spikelet is made from scratch: players need the HoD proxy/.test(it.msg)), bad.map((x) => x.msg));
+        ok('the level check: no error for it, the proxy note', !bad.length && checkLevel().some((it) => /M4 Spikelet is made from scratch: players need (the HoD proxy|OpenHoD)/.test(it.msg)), bad.map((x) => x.msg));
         ceOpen(c.id);
         ok('the dialog: its note, no colours section, its base menu locked', /Made from scratch \(DLL_/.test($id('ce-lib-text').textContent) && $id('ce-art-sec').classList.contains('hidden') && $id('ce-base-now').disabled);
         ok('the library picker lists it as made from scratch', [...$id('ce-lib').options].some((o) => o.value === sp.id && /made from scratch/.test(o.textContent)));

@@ -875,7 +875,10 @@ def run(tmp):
         except dumps.DumpError as e:
             check(False, "%s: %s" % (os.path.basename(p), e))
             continue
-        ok = d.find("SERVANT/FT_001.BIN") is not None and sha(d.read_file("SERVANT/FT_001.BIN")) == known["SERVANT/FT_001.BIN"]
+        if d.find("SERVANT/FT_001.BIN") is None:   # (another game, or the Saturn version: it only has to open)
+            check(bool(d._list(d.root)), "another disc of yours opens: %s (%s)" % (os.path.basename(p), d.volume_id or "no volume id"))
+            continue
+        ok = sha(d.read_file("SERVANT/FT_001.BIN")) == known["SERVANT/FT_001.BIN"]
         if d.find("SLUS_000.67"):
             ok = ok and sha(d.read_file("SLUS_000.67")) == known["SLUS_000.67"] and d.volume_id == "SLUS_00067"
         check(ok, "your own disc reads: %s (%s)" % (os.path.basename(p), d.volume_id or "no volume id"))

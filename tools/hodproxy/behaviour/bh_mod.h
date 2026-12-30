@@ -6,6 +6,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include "bh_grow.h"
 #include "bh_memory.h"
 #include "bh_modlock.h"
 #include "bh_timers.h"
@@ -18,6 +19,10 @@
 #include "bh_game.h"
 #include "bh_dbgstats.h"   // (hod.debug.stats, mark / measure, net: follow-up B part 7)
 #include "../charhost_tmpl.h"   // (host character templates: the HostChar below, bh_character_api.h)
+#ifdef HOD_FORK_HOST
+#include "../../../bh_charuuid.h"   // (OpenHoD only: host characters by UUID, seats that are run ids)
+#include "../../../bh_values.h"     // (OpenHoD only: the item and character values of an api 2 mod, bh_values_api.h)
+#endif
 
 namespace bh {
 
@@ -26,16 +31,50 @@ struct ModStore;  // bh_store.h (mod save data, v0.22)
 struct BinSet;    // bh_bytes.h
 
 static const int kMaxNetOwners = 16;              // players with their own net rate (bh_net.h)
-static const int kFirstHostSeat = 12, kMaxHostChars = 4;   // host characters' seats 12-15 (v0.23 B)
+static const int kFirstHostSeat = 12, kMaxHostChars = 4;   // host characters' seats 12-15 (v0.23 B); a mod's characters
+// ---- seats: a host seat is a character id (p.character): 12-15, and on OpenHoD also a mod character's run id (0x120
+// up, any number of them: bh_charuuid.h). Every per-seat array has kHostSeats entries (bh_loader.h) and is indexed by
+// seat_ix; loops go over seat_count() indexes. Never `seat - 12` or a bound of 15 / 16 on a character id elsewhere.
+#ifdef HOD_FORK_HOST
+static void char_uuid_sync();   // (bh_loader.h: a run id gets its index at the sync)
+static inline bool seat_ok(int s) {
+  if (s < bhfork::kFirstRun) return s >= kFirstHostSeat && s < kFirstHostSeat + kMaxHostChars;
+  char_uuid_sync();
+  return bhfork::seat_ix(s) >= 0;
+}
+static inline int seat_ix(int s) { return bhfork::seat_ix(s); }   // (of a seat_ok seat; another id: -1)
+static inline int seat_at(int ix) { return bhfork::seat_at(ix); }
+static inline int seat_count() { return bhfork::seat_count(); }
+// An id of a character that is not the base game's (its module is no base-game player's), with or without a host mod
+static inline bool mod_char_id(int id) { return id >= bhfork::kFirstRun || (id >= 12 && id <= 15); }
+// A character number: 1..last, or the run id of a mod character the game knows now
+static inline bool char_num_ok(int64_t id, int last) { return (id >= 1 && id <= last) || bhfork::run_known(id); }
+// ... whose save rows can be read and written (a run id's are its own block)
+static inline bool char_saves_ok(int64_t id, int last) { return (id >= 1 && id <= last) || bhfork::run_has_rows(id); }
+#define BH_OR_MOD_CHAR " or a mod character's number (p.character)"
+#else
+static inline bool seat_ok(int s) { return s >= kFirstHostSeat && s < kFirstHostSeat + kMaxHostChars; }
+static inline int seat_ix(int s) { return s - kFirstHostSeat; }
+static inline int seat_at(int ix) { return kFirstHostSeat + ix; }
+static inline int seat_count() { return kMaxHostChars; }
+static inline bool mod_char_id(int id) { return seat_ok(id); }
+static inline bool char_num_ok(int64_t id, int last) { return id >= 1 && id <= last; }
+static inline bool char_saves_ok(int64_t id, int last) { return id >= 1 && id <= last; }
+#define BH_OR_MOD_CHAR ""
+#endif
 // hod.modify_item's declared items: the Mod Loader's `items` data file (a block's behaviour.items, this start's numbers;
 // bh_game_api.h grants_config). The only items a mod may give or take.
+#ifdef HOD_FORK_HOST   // (OpenHoD: any number; each is one of the mod's sprites' frames)
+static const int kMaxModTextures = INT32_MAX;
+#else
 static const int kMaxModTextures = 16;   // assets.textures per mod (bh_texture.h; v0.52)
+#endif
 struct ModTex {
   char id[41];
   int16_t sprite;   // the mod's sprite id (1-based, at most kMaxModSprites)
-  uint8_t frame;
+  uint16_t frame;
 };
-static const int kMaxGrants = 256;
+static const int kMaxGrants = 256;   // (the older proxy; OpenHoD: any number)
 struct Grant {
   uint16_t id;      // the item id 1-8330
   uint16_t index;   // its index within its type
@@ -48,8 +87,22 @@ static const size_t kModEngineLogCap = 16u << 10; // the engine's own lines abou
 
 // A host character (v0.23 B-G, bh_character.h): its `character` line, its template, the `characters` data entry's
 // keys, its script states (hod.state, at load) and its run-time switches. Written at load only, except the atomics.
-static const int kMaxScriptStates = 16, kMaxCharCommands = 32, kCharMoveScales = 3, kMaxCharMotions = 128;
-static const int kMaxMotionMap = 16;   // hod.motion_map's entries per player (Dana's DSS remaps 187-193: 7)
+// kMaxScriptStates: a host template has at most 16 free state slots (of the game's 54 states), which the script states and
+// the borrowed moves share.
+static const int kMaxScriptStates = 16, kCharMoveScales = 3;
+#ifdef HOD_FORK_HOST   // (OpenHoD: as many as the game has room for, not a count of the engine's)
+static const int kMaxCharCommands = 64;    // (the game's command numbers 0-63, each answered once)
+static const int kMaxCharMotions = 512;    // (every motion of a template remapped once and all its free ids named: 311 at most)
+#else
+static const int kMaxCharCommands = 32, kMaxCharMotions = 128;
+#endif
+#ifdef HOD_FORK_HOST
+#define MOTION_MAP_MANY "at most 512 entries"
+static const int kMaxMotionMap = 512;  // hod.motion_map's entries per player (every motion of a template once: 311 at most)
+#else
+#define MOTION_MAP_MANY "at most 16 entries"
+static const int kMaxMotionMap = 16;   // (Dana's DSS remaps 187-193: 7)
+#endif
 static const int kMaxMapPlayers = 16;  // hod.motion_map's rows per character (HoD seats at most 6 players at once)
 struct CharPlayerMap {         // one player object's hod.motion_map
   uint32_t guest;              // the player object (0: a free row)
@@ -90,8 +143,13 @@ struct CharHeld {              // a `held` rule (characters.json): a native atta
   char mname[41];              // `motion` as given (a named motion, resolved after the motions file)
   uint32_t phase_at;           // (audit A5) "phase": a ctrl i32/u32 field of the template written `phase_held` while
   int32_t phase_held, phase_release;   //  the button is held and `phase_release` at the release; 0: no phase named
+  mutable volatile LONG said;  // (the log only: the setState install whose first refusal by this rule was logged, charhost.h)
 };
+#ifdef HOD_FORK_HOST   // (OpenHoD: any number)
+static const int kMaxCharHeld = INT32_MAX;
+#else
 static const int kMaxCharHeld = 4;
+#endif
 // A `hurt` rule (the character entry's "hurt", or hod.hurt_rule; spec v0.44 hurt_react): when TryHurt picks a reaction
 // for this machine's player (its setState(26-30), charhost.h), the first matching rule sends the player to `to`
 struct CharHurt {
@@ -101,11 +159,32 @@ struct CharHurt {
   int16_t to;                  // the state to go to (a base state, never death); 0 while `to_name` waits
   char from_name[41], to_name[41];   // a script state's or borrowed move's id, resolved after the scripts ("": a number)
 };
+#ifdef HOD_FORK_HOST   // (OpenHoD: any number)
+static const int kMaxCharHurt = INT32_MAX;
+#else
 static const int kMaxCharHurt = 8;
+#endif
 // A borrowed move (spec v0.31, CHARACTER_PARTS_DESIGN.md §9): another player module's native state, run in one of the
 // host's script slots (the template's slots from the last one down). The proxy (charhost.h) loads the donor module,
 // builds the donor's state object for the host's ctrl and puts it in the slot.
-static const int kMaxCharBorrows = 4, kMaxBorrowFields = 8, kMaxBorrowRemaps = 8;
+#ifdef HOD_FORK_HOST   // (OpenHoD: every free slot of the host template may hold one)
+static const int kMaxCharBorrows = kMaxScriptStates;
+#else
+static const int kMaxCharBorrows = 8;
+#endif
+#ifdef HOD_FORK_HOST   // (every word of the largest ctrl once, 848 bytes; every state a donor has once, 1-53: charhost_borrow.h)
+static const int kMaxBorrowFields = 212, kMaxBorrowRemaps = 53;
+#else
+static const int kMaxBorrowFields = 8, kMaxBorrowRemaps = 8;
+#endif
+// The entry's "mechanics": groups of other templates (charhost_groups.h kGroups indexes; charhost_mech.h runs them on
+// OpenHoD). BH_CHAR_MECHANICS: charhost.h takes its half in when the engine has this one
+#define BH_CHAR_MECHANICS 1
+#ifdef HOD_FORK_HOST   // (OpenHoD: room for every group there is; charhost.h checks kNumGroups)
+static const int kMaxCharMech = 32;
+#else
+static const int kMaxCharMech = 8;
+#endif
 struct CharBorrow {
   char name[41];               // its script-state id (hod.set_state, WASM set_state, remap targets)
   int8_t donor;                // the donor's template (charhost::kTemplates index)
@@ -123,6 +202,12 @@ struct CharBorrow {
 struct HostChar {
   char name[41], tmpl[17];
   int seat;
+#ifdef HOD_FORK_HOST   // (OpenHoD only, src/hod/behaviour/bh_charuuid.h: `character <name> <uuid> <template>`)
+  char uuid[37];               // "": a seat line; else its seat is its UUID's run id now (0: none; bh_loader.h char_uuid_sync)
+  int fork_home;               // a seat line: its last seat 12-15 (it gets it back once no UUID character holds it)
+  std::atomic<uint16_t> menupal[8];   // hod.menu_palette's row + 1 per costume (0: the game's own; bh_menupal.h: kept
+                                      //  with the character, which may have no seat yet when its mod loads)
+#endif
   int tmpl_index;              // charhost::kTemplates (-1: unknown: the load refuses it)
   int norder;                  // the data entry's "states" (0: the declaration order gives the slots)
   char order[kMaxScriptStates][41];
@@ -137,26 +222,30 @@ struct HostChar {
   CharCommand cmd[kMaxCharCommands];   // the martial query's answers (the `command` kind; immutable after load)
   std::atomic<bool> fallen;    // its mod went off: the CH-2 fallback ran (bh_character.h char_fallen)
   int nmotions;
-  CharMotion motions[kMaxCharMotions];   // the named motions (immutable after load; data order)
+  Grow<CharMotion, 128> motions;   // the named motions (immutable after load; data order; loaded_free)
   int nheld;
-  CharHeld held[kMaxCharHeld];   // the `held` rules (immutable after load)
+  Grow<CharHeld, 4> held;   // the `held` rules (immutable after load; loaded_free)
   int nhurt;
-  CharHurt hurt[kMaxCharHurt];   // the `hurt` rules (data first, then hod.hurt_rule's, in order; immutable after load)
+  Grow<CharHurt, 8> hurt;   // the `hurt` rules (data first, then hod.hurt_rule's, in order; immutable after load; loaded_free)
   std::atomic<uint64_t> hurt_bad_said;   // hurt_react answers refused and logged (bit: a state number 0-62, 63 a name
                                          //  or another shape; reset at load)
   std::atomic<bool> hurt_busy_said;   // hurt_react's busy fallback to the rules logged (once per load)
   int nborrow;
   CharBorrow borrow[kMaxCharBorrows];   // the entry's "borrow" moves (immutable after load)
+  int nmech;
+  uint8_t mech[kMaxCharMech];   // the entry's "mechanics" (kGroups indexes; immutable after load)
   std::atomic<uint32_t> mute_guest[kMaxMapPlayers];   // hod.mute_native_voice: the player objects whose voice cue
                                                       //  answers "silent" (0 free; B-proxy-mute-voice-per-seat: per
                                                       //  player object; written under g_char_mmap_lk; reset at load)
   CharPlayerMap pmap[kMaxMapPlayers];   // hod.motion_map, one row per player object (B-proxy-motion-map-per-seat: two
                                         //  players on one host character each have their own; bh_character_api.h
                                         //  char_mmap_put, under g_char_mmap_lk; reset at load)
+  uint64_t layout_full;        // (OpenHoD: the whole hash, which the PCs compare: online/game/modsync.h)
   uint16_t layout;             // the state record's 12-bit layout tag (its states and motions; set after the scripts load)
   uint64_t rec_times[8];       // the state record's last sends (ms; at most 8 a second, the channel's pacing)
   char select_voice[2][64];    // the entry's select_voice cue and cue_ja ("": none; bh_character_api.h char_config):
                                //  played when the seat is confirmed on Character Select (features.h behaviour_select_voice)
+  int select_bank;             // their bank (bh_sound.h g_banks; -1: no select_voice)
   uint8_t menu_as;             // the entry's menu_column.as_character (0: none; 1-11 a base character's number;
                                //  bh_character_api.h char_menu_column, features.h behaviour_menu_column)
 };
@@ -164,24 +253,30 @@ static std::atomic<bool> g_menucol_any{false};   // (a host entry ever named men
 
 // hod.sound's handles (bh_sound.h, v0.45): the engine handle, the game's cue handle ((gen << 16) | slot) and the stage
 // generation it was played in (g_stage_gen; a handle of another stage is stale)
+#ifdef HOD_FORK_HOST   // (OpenHoD: any number)
+static const int kMaxModSounds = INT32_MAX;
+#else
 static const int kMaxModSounds = 32;
+#endif
+static const int kSoundsLookAt = 32;   // (so many live ones: the ended among them are looked for, sound_handle_new)
 struct ModSound {
   uint64_t h;
   uint32_t gh, gen;
 };
-// hod.preload_shot's asks (bh_game_api.h, v0.45): (category << 16) | id, at most 16 per stage generation
+// hod.preload_shot's asks (bh_game_api.h, v0.45): (category << 32) | id, at most 16 per stage generation (OpenHoD: any)
 static const int kMaxModPreloads = 16;
 struct ModPreloads {
   uint32_t gen;
-  uint8_t n;
   bool cap_said;
-  uint32_t key[kMaxModPreloads];
+  Grow<uint64_t, kMaxModPreloads> key;   // (category, id: both 32 bits; loaded_free)
 };
 
 struct Mod {
   char id[48];
   uint16_t index;               // load order (chain ties, handle ownership)
+  int api;                      // its `api` line (1; OpenHoD also 2: script values, bh_values_api.h); 0 before it is read
   std::atomic<bool> off;        // failed closed (or never started)
+  std::atomic<bool> asleep;     // off only until a stage of its level starts (OpenHoD level scripts): its store is still loaded
   ModLock lock;
   ModMem mem;
   size_t logged;                // script bytes logged so far this start (hod.log, print)
@@ -217,9 +312,10 @@ struct Mod {
   DeferSet defer;               // deferred actions and queued notifications per owner (bh_deferred.h)
   ModRules rules;               // claims, damage/attack rules, modifiers, body overrides (bh_rules.h)
   uint16_t char_seats;          // its host characters' seats (bit n = character id n; `character` lines, v0.23 B): with
-                                // any, its claims reach only players whose character id is one of them (ev_claims)
+                                // any, its claims reach only players whose character id is one of them (ev_claims;
+                                // OpenHoD: g_seat_mod answers that, these bits are the seat lines' at load)
   int nchars;
-  HostChar chars[kMaxHostChars];   // (bh_character.h fills the template, the data and the script states)
+  HostChar* chars;   // (nchars of them, made once at load and never moved: loaded_free; bh_character.h fills the template, the data and the script states)
   ModBudget budget;             // this frame's spending per owner (bh_budget.h)
   ModTiming timing;             // handler CPU per runtime tier (bh_tiertime.h; HOD_BH_TIMING only)
   bool undone;                  // the fail-closed undo ran (bh_events.h ev_undo)
@@ -229,20 +325,27 @@ struct Mod {
   DrawMark draw_mark;
   int32_t* sprites;             // hod.sprite ids (1-based) -> the engine's sprite table (bh_draw_api.h sprite_add: grows
   int sprites_cap;              //  to kMaxModSprites; malloc'd, freed with the mod)
-  ModTex tex[kMaxModTextures];  // assets.textures: id -> (sprite id, frame) (bh_texture.h; v0.52)
+  Grow<ModTex, 16> tex;         // (loaded_free) assets.textures: id -> (sprite id, frame) (bh_texture.h; v0.52)
   int ntex;
-  uint8_t nbanks;               // hod.sound_bank calls (bh_sound.h)
+  uint32_t nbanks;              // hod.sound_bank calls (bh_sound.h; counted, never limited)
   uint8_t sound_n;              // hod.sound calls in frame sound_frame (16 per frame)
   uint32_t sound_frame;
   uint8_t music_n;              // hod.music calls in frame music_frame (4 per frame; bh_sound.h)
   uint32_t music_frame;
-  ModSound sounds[kMaxModSounds];   // hod.sound's live handles (bh_sound.h; v0.45), under the mod's lock
-  uint8_t nsounds;
+  ModSound* sounds;             // hod.sound's live handles (bh_sound.h; v0.45), under the mod's lock: [sounds_cap], grows
+  int sounds_cap, nsounds;      //  (loaded_free)
+  int sounds_look;              // at so many the ended ones are looked for next (from kSoundsLookAt)
   bool sounds_cap_said;         // (the "32 live sound handles" line, once per start)
   ModPreloads preloads;         // hod.preload_shot's asks this stage (bh_game_api.h; v0.45)
   uint64_t net_times[16][4];    // hod.net.send's last 4 sends per player (bh_net.h, 4 a second)
   int nsprites;
   ModStore* store;              // hod.store (bh_store.h; null: the mod has no uuid line, its status is "off")
+#ifdef HOD_FORK_HOST
+  char uuid[33];                // its `mod_uuid` line, else its `uuid` line (hod.text: bh_values_api.h); "" with neither
+  bool own_uuid;                // uuid is its `mod_uuid` line (the `uuid` line is there only with mod saves on)
+  int net_missed;               // OpenHoD: how many players its last message doesn't reach (bh_net.h net_send_now)
+  uint16_t net_tag;             // this PC's number for the mod in its messages (bh_loader.h net_tag_give); 0: not given yet
+#endif
   std::atomic<uint32_t> limits_said;   // mod_limit's warnings logged this start (bit per ModLimit; bit 31 memory)
   int16_t dbg_art;              // debug mode: the debug-font art's sprite id (bh_debugdraw.h; 0 none)
   uint32_t dd_frame[kDrawOwners];   // hod.debug draws: the frame counted and its draws so far, per player (each player's
@@ -254,8 +357,15 @@ struct Mod {
   uint32_t stop_note_frame;     //  both under the mod's lock; T-api-stop-overlay)
   DebugStats dstats;            // hod.debug.stats / mark / measure / net (bh_dbgstats.h; follow-up B part 7)
   int ngrants;                  // hod.modify_item's declared items (the `items` data file; set at each load and reload)
-  Grant grants[kMaxGrants];
+  Grow<Grant, kMaxGrants> grants;   // (ngrants of them; loaded_free)
 };
+
+// The events a mod has handlers for changed (its lock is held, or it is still loading): bh_loader.h heard_publish takes
+// them into the sets of mods per event. nullptr: no loader in this program (the Lua and WASM tests)
+static void (*g_heard_changed)(Mod* mod) = nullptr;
+static inline void heard_changed(Mod* mod) {
+  if (g_heard_changed) g_heard_changed(mod);
+}
 
 static void mod_init(Mod& m, const char* id, uint16_t index, void (*sink)(const char*)) {
   memset(m.id, 0, sizeof m.id);
@@ -264,6 +374,8 @@ static void mod_init(Mod& m, const char* id, uint16_t index, void (*sink)(const 
   m.off.store(false);
   m.lock.owner.store(0);
   m.lock.depth = 0;
+  m.lock.kept = false;
+  m.lock.next_kept = nullptr;
   mem_init(m.mem);
   m.logged = 0;
   m.log_capped = false;
@@ -292,6 +404,7 @@ static void mod_init(Mod& m, const char* id, uint16_t index, void (*sink)(const 
   budget_init(m.budget);
   timing_init(m.timing);
   m.undone = false;
+  m.asleep.store(false);
   m.budget_logged = 0;
   for (DrawList& d : m.draws) drawlist_init(d);
   m.draw_owner = -1;
@@ -300,7 +413,12 @@ static void mod_init(Mod& m, const char* id, uint16_t index, void (*sink)(const 
   m.sprites = nullptr;   // (a fresh mod only: the loader frees a list it grew, bh_loader.h loaded_free)
   m.sprites_cap = 0;
   m.ntex = 0;
+  m.tex = {};
   m.store = nullptr;
+#ifdef HOD_FORK_HOST
+  m.uuid[0] = 0;
+  m.net_tag = 0, m.net_missed = 0, m.own_uuid = false;
+#endif
   m.limits_said.store(0);
   m.dbg_art = 0;
   memset(m.dd_frame, 0, sizeof m.dd_frame);
@@ -312,13 +430,16 @@ static void mod_init(Mod& m, const char* id, uint16_t index, void (*sink)(const 
   m.stop_note_frame = 0xFFFFFFFFu;
   dstats_init(m.dstats);
   m.nbanks = 0;
+  m.nchars = 0, m.chars = nullptr, m.char_seats = 0;   // (lm_new reads nchars; a Mod may be on the stack: self_check)
+  m.grants = {};
   m.ngrants = 0;
   m.sound_n = 0;
   m.sound_frame = 0;
   m.music_n = 0;
   m.music_frame = 0;
-  memset(m.sounds, 0, sizeof m.sounds);
+  m.sounds = nullptr, m.sounds_cap = 0;
   m.nsounds = 0;
+  m.sounds_look = kSoundsLookAt;
   m.sounds_cap_said = false;
   memset(&m.preloads, 0, sizeof m.preloads);
   memset(m.net_times, 0, sizeof m.net_times);

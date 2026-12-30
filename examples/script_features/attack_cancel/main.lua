@@ -1,4 +1,4 @@
--- Example: drop a hit with the "attack" and "hurt" answers. Needs a HoD proxy after 0.6.1.
+-- Example: drop a hit with the "attack" and "hurt" answers.
 -- Rule used here: a player with less than 10 MP deals no whip damage and no native sub-weapon damage.
 --
 -- "attack": the answer {cancel = true} drops the player's own native hit (a whip: its damage only) and ends the chain.

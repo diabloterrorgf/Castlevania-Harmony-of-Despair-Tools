@@ -1,7 +1,7 @@
 """Headless Edge suite for the Art & Sounds page (/artbrowser, hodlib/artbrowse.py): starts the Mod Loader on a spare
 port (its own PID, stopped at the end), adds a synthetic DxLib game folder as a source (made in a temp folder: no game
 needed), opens a "bare" draft on the HoD Mods side, checks the page, its button and API, and runs
-editor/static/tests/artbrowser.js on /artbrowser. The loader's art_browser.json is put back as it was.
+editor/static/tests/artbrowser.js on /artbrowser. The loader runs on a data folder of its own.
 
   .venv/Scripts/python.exe -I tools/modloader/test_artbrowser_page.py
 """
@@ -19,14 +19,13 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
-sys.path.insert(0, os.path.join(ROOT, "docs", "start_here", "enemy_maker_scripts"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, TOOLS)
 from cdpshot import WS, EDGE  # noqa: E402
 from hodlib import test_artbrowse as tab  # noqa: E402  (the synthetic game folders)
 
 PY = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
 PY = PY if os.path.isfile(PY) else sys.executable
-STORE = os.path.join(HERE, "loader_data", "art_browser.json")
 
 
 def free_port():
@@ -63,22 +62,16 @@ def main():
     proc = edge = None
     profile = tempfile.mkdtemp(prefix="hodab-suite-")
     tmp = tempfile.mkdtemp(prefix="hodab-games-")
-    try:
-        with open(STORE, "rb") as f:
-            kept = f.read()
-    except OSError:
-        kept = None
 
     def check(c, w):
         print(("ok   " if c else "FAIL ") + w)
         if not c:
             fails.append(w)
     try:
-        if os.path.exists(STORE):
-            os.remove(STORE)   # (the suite's own list; the player's comes back at the end)
         dx, _pg = tab.make_games(tmp)
         proc = subprocess.Popen([PY, os.path.join(TOOLS, "modloader", "modloader.py"), "--no-browser", "--port", str(lp)],
-                                cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                env=dict(os.environ, HOD_LOADER_DATA=os.path.join(tmp, "loader_data")))   # (never the player's own list)
         base = "http://127.0.0.1:%d" % lp
         page = wait_for(base + "/artbrowser")
         check(page is not None and b"artbrowser.js" in page, "the Mod Loader serves /artbrowser")
@@ -147,16 +140,6 @@ def main():
                 proc.wait(10)
             except Exception:  # noqa: BLE001
                 proc.kill()
-        try:
-            if kept is None:
-                if os.path.exists(STORE):
-                    os.remove(STORE)
-            else:
-                with open(STORE, "wb") as f:
-                    f.write(kept)
-        except OSError as e:
-            print("FAIL the loader's art_browser.json could not be put back: %s" % e)
-            fails.append("restore")
         shutil.rmtree(profile, ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
     print("failures:", len(fails))

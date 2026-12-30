@@ -1,42 +1,41 @@
 {
- "_about": "Top-level keys that start with an underscore are ignored by the Mod Loader: these are notes. Reference: docs/HODMOD_REFERENCE_FOR_AI.md section 2.4 (item_slots) and docs/research/ITEM_SLOTS_SPEC.md.",
- "_item": "item_slots: one new item. 'from' + 'row' copy a row of the game's own table, made on the player's PC from their own file ('from_sha256' says which file; 'check' says what the row must look like). 'set' changes fields of the copy. 'tested_index' is the table index the item was made with; the Mod Loader numbers it at each start. The text goes under 'text'. 'shop' sells it in the lobby.",
- "_kinds": "kind: armor (this skeleton: a copy of the Sandals), or weapon, subweapon, soul, darkmagic, spell, glyph, spirit, beast, martial, consumable, special. Another kind copies a row of that kind's table: see README.md.",
- "_behaviour": "behaviour.items: names the item for the scripts: hod.data('items').<name>.id is the item's game id at this start.",
+ "_about": "Format 2: things have names, never numbers, and the mod runs on OpenHoD. Top-level keys that start with an underscore are notes and are ignored. What each key does: docs/HODMOD_REFERENCE_FOR_AI.md 2A.6.",
+ "_id": "id: the file and folder name (lower case letters, digits, dashes, up to 40). uuid: the mod's identity, never change it between versions; raise version instead.",
+ "_item": "items: one new item. copy_of: the game's item it starts as (hodtools items --type armor lists them). set: what differs, by name, such as {\"defense\": 5}. icon: a 16x16 .png of your own (files/...), else the copied item's. shop sells it in the lobby. uuid: keep it, saves and levels know the item by it.",
+ "_characters": "characters: who may use the item. An item that no character lists can't be used by anybody: take out who should not have it. A character of a mod names it in its own equips.",
+ "_kinds": "kind: armor (this skeleton: a copy of the Sandals), weapon, subweapon, soul, darkmagic, spell, glyph, spirit, beast, martial, consumable or special; copy_of names an item of the same kind.",
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "{{id}}",
  "uuid": "{{uuid}}",
  "version": 1,
  "title": "{{title}}",
  "summary": "An item mod made with hodtools new: a pair of boots (a copy of the Sandals) that raise ATK by a number in settings.json while worn. Sold in the lobby shop.",
  "author": "",
- "online": "same-set",
- "needs": ["item-slots", "behaviour"],
- "builds": [
-  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
-  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
- ],
- "item_slots": [
+ "items": [
   {
+   "id": "boots",
    "uuid": "{{uuid2}}",
-   "id": "{{id}}-boots",
    "kind": "armor",
-   "tested_index": 250,
-   "from": "data/player/guardset.dat",
-   "from_sha256": "e00ba6c3ec5caa1380858296be9e2baa33a43014d3d1d1a98611df8d6c6a9050",
-   "row": 24,
-   "check": [[16, "u16", 4], [18, "u16", 0], [20, "u32", 2047]],
-   "set": [],
-   "shop": {"price": 100, "unlock": "always"},
-   "text": {"en": ["{{title}}", "A starter item.\nChange me."]}
+   "copy_of": "game:armor/sandals",
+   "name": "{{title}}",
+   "description": "A starter item.\nChange me.",
+   "shop": {"price": 100, "unlock": "always"}
   }
  ],
- "behaviour": {
-  "api": 1,
-  "families": ["wrexxial"],
-  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
-  "data": {"settings": "files/behaviour/settings.json"},
-  "items": {"boots": {"item": "{{uuid2}}"}}
- }
+ "characters": [
+  {"id": "game:character/soma", "equips": {"items": ["boots"]}},
+  {"id": "game:character/alucard", "equips": {"items": ["boots"]}},
+  {"id": "game:character/jonathan", "equips": {"items": ["boots"]}},
+  {"id": "game:character/julius", "equips": {"items": ["boots"]}},
+  {"id": "game:character/richter", "equips": {"items": ["boots"]}},
+  {"id": "game:character/shanoa", "equips": {"items": ["boots"]}},
+  {"id": "game:character/charlotte", "equips": {"items": ["boots"]}},
+  {"id": "game:character/yoko", "equips": {"items": ["boots"]}},
+  {"id": "game:character/maria", "equips": {"items": ["boots"]}},
+  {"id": "game:character/simon", "equips": {"items": ["boots"]}},
+  {"id": "game:character/fuma", "equips": {"items": ["boots"]}}
+ ],
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
+ "data": {"settings": "files/behaviour/settings.json"}
 }

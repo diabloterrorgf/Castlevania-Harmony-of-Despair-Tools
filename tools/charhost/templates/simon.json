@@ -7,7 +7,7 @@
   "docs/research/charhost/SIMON_TEMPLATE_RE.md (H1, R1-R8, 2026-11-30)",
   "docs/research/CHARACTER_HOST_DESIGN.md \u00a72-\u00a74 (template data, \u00a73.3)",
   "docs/research/behaviour_api/BEHAVIOUR_API_SPEC.md v0.19 (catalogue kinds), v0.23 (character host)",
-  "recomps/wrexxial/HarmonyRecomp/generated/dllsimon (v0.6.0): sizes, direct calls; the unpacked image: bytes"
+  "the recompiled code, generated/dllsimon (v0.6.0): sizes, direct calls; the unpacked image: bytes"
  ],
  "module": {
   "file": "dllSimon.dll",
@@ -510,6 +510,31 @@
    "tag": "inferred",
    "check": "C4",
    "note": "keeps the buttons, drops state 53: its enter asks for the idle state (setState 1), update and exit do nothing; a no-op alone would strand the player in 53"
+  }
+ ],
+ "commands": [
+  {"state": 37, "kind": "weapon_skill", "input": ["0x60", 2, 10, 8]}
+ ],
+ "groups": [
+  {
+   "group": "subweapons",
+   "title": "Subweapons",
+   "states": [{"state": 23, "motions": [239]}, {"state": 25, "motions": [240]}],
+   "casts": {"class": 2, "ground": 23, "air": 25, "not_on": ["fuma", "jonathan", "julius", "richter"], "plays": [
+    {"state": 23, "motion": 239},
+    {"state": 25, "motion": 240}
+   ]},
+   "tag": "code",
+   "note": "for the frames that cast no subweapon of their own (not_on: those that do). The shot leaves at the enter (0x113A8, 0x115F0). Not for index 10, the Wrecking Ball: only Jonathan's own cast holds and ends it"
+  },
+  {
+   "group": "simon_skills",
+   "title": "Weapon skill",
+   "caps": "0x1",
+   "states": [{"state": 37, "motions": [187]}],
+   "trigger": {"kind": "command", "skills": {"25": [187]}, "shot_at": 0.1835},
+   "tag": "code",
+   "note": "the shot leaves from the update (0x117A8)"
   }
  ],
  "patches": [

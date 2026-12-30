@@ -8,7 +8,7 @@
 static const char kSrDat[] = "out\\sr_loader\\features\\shield-rod\\shield-rod.dat";
 static bool srmod_install() {
   if (GetFileAttributesA(kSrDat) == INVALID_FILE_ATTRIBUTES) {   // (made from the disc, never in the repo: a clean clone skips)
-    printf("SKIPPED srmod: no %s (the Mod Loader's data made from the game disc; bh_proof.py's sr-setup makes it)\n", kSrDat);
+    printf("SKIPPED srmod: no %s (the Mod Loader's data made from the game disc; make_shield_rod.py makes it)\n", kSrDat);
     return false;
   }
   std::string src = "..\\..\\..\\..\\tools\\hodproxy\\behaviour\\proof\\proof-shield-rod", d = mod_dir("proof-shield-rod");
@@ -45,7 +45,7 @@ static bool srmod_cue(const char* prefix) {
 // a fresh stage (the mod's state, the strikes and the players' handles go), the equipment set again
 static void srmod_stage(uint32_t shield_item) {
   ev_stage_end();
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   g_p[0].hp = 100, g_p[0].mp = 50, g_p[0].held = 0, g_p[1].mp = 50;
   g_p[0].equip[0] = shield_item, g_p[0].equip[1] = 211;
   frame();
@@ -72,18 +72,34 @@ static void test_srmod() {
   CHECK(g_nbanks.load() == 1 && !strcmp(g_banks[0].xsb, "D:\\data\\sound\\SE_SHIELDROD.xsb"), "srmod: its sound bank");
   CHECK(g_nsprites.load() == 12, "srmod: the 12 shield sprites the data uses");
   for (int i = 0; i < g_nsprites.load(); i++) sprite_set_state(i, true, 256), sprite_set_ready(i, true);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   g_p[0].equip[0] = 152, g_p[0].equip[1] = 211;   // (the Knight Shield in slot 0, the rod in slot 1)
   frame();
   CHECK(srmod_stat(MS_ATK, 0x1000, 160) == 15 && srmod_stat(MS_ATK, 0x1000) == 10 && srmod_stat(MS_ATK, 0x2000, 160) == 10,
         "srmod: the rod's +5 ATK on its own weapon while the other hand holds a shield");
 
   // --- a cast: guard (X) + the rod's button (Y): MP, the announce, the timeline's first sound
+#ifdef HOD_FORK_HOST   // (a message of its own, not the game's player event)
+  static std::vector<NvBytes> sent;
+  static uint32_t sent_tag;
+  static std::string sent_name;
+  sent.clear();
+  const auto send_before = g_net_data_send;
+  g_net_data_send = [](uint32_t tag, const char* name, size_t n, const uint8_t* b, size_t len) {
+    sent.push_back(NvBytes(b, b + len)), sent_tag = tag, sent_name.assign(name, n);
+    return 0;
+  };
+#else
+  uint32_t tag_a = 0, tag_b = 0;
+#endif
   g_calls.clear();
   g_cues.clear();
   srmod_press(0);
   CHECK(g_p[0].mp == 40 && has("cast the Knight Shield spell for 10 MP (40 left)"), "srmod: the cast pays its 10 MP");
-  uint32_t tag_a = 0, tag_b = 0;
+#ifdef HOD_FORK_HOST
+  g_net_data_send = send_before;
+  CHECK(sent.size() == 1 && !count(GF_SPAWN_EVENT), "srmod: the cast is announced (hod.net.send: one message)");
+#else
   bool announce = count(GF_SPAWN_EVENT) == 1;
   for (auto& c : g_calls)
     if (c.fn == GF_SPAWN_EVENT) {
@@ -91,6 +107,7 @@ static void test_srmod() {
       tag_a = (uint32_t)c.a[6], tag_b = (uint32_t)c.a[7];
     }
   CHECK(announce, "srmod: the cast is announced (hod.net.send: the spawn event, the shield's item)");
+#endif
   frame();
   CHECK(srmod_cue("SE_SR_0641@"), "srmod: the spell's first sound (SE_SR_%04X of the data's id)");
   int n = 2;   // (frames since the cast frame's start: tick t runs at the frame after the cast + t)
@@ -108,8 +125,12 @@ static void test_srmod() {
   CHECK(srmod_stat(MS_ATK, 0x1000) == 30, "srmod: the buff still on just before buff_frames");
   for (; n < 163 + 4100; n++) frame();
   CHECK(srmod_stat(MS_ATK, 0x1000) == 10 && srmod_stat(MS_ATK, 0x1000, 160) == 15, "srmod: the buff ends after buff_frames");
-  // the replay of a remote cast (its announce, as this machine's hook sees it): no MP; its buff reaches player 0 too
+  // the replay of a remote cast (its announce, as this machine gets it): no MP; its buff reaches player 0 too
+#ifdef HOD_FORK_HOST
+  CHECK(!sent.empty() && ev_net_data(0x2000, sent_tag, sent_name.c_str(), sent_name.size(), NvBytes(sent[0])), "srmod: the message is taken on the other PC");
+#else
   ev_net_seen(0x2000, 152, tag_a & 0xFFFF, tag_b & 0xFFFF);
+#endif
   frame();
   CHECK(has("online player 1 cast the Knight Shield spell") && g_p[1].mp == 50, "srmod: a remote cast replays without MP");
   for (int i = 0; i < 170; i++) frame();

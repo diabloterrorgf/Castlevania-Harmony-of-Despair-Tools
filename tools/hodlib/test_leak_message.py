@@ -43,7 +43,7 @@ def main():
         check(f2 == ["D:\\Builds\\<user name>\\src\\a.h"], "the user name as a folder elsewhere: <user name> (%s)" % f2)
     else:
         print("skip  the user name case (this PC's user name is too short to look for)")
-    own = b"\x00work\\enemy_modules\\wrexxial\\DLL_PWorm\\hodmod_init.h\x00.\\tools\\x.h\x00"
+    own = b"\x00work\\enemy_modules\\harmonyrecomp\\DLL_PWorm\\hodmod_init.h\x00.\\tools\\x.h\x00"
     check(em.private_found(own) == [] and em.private_found(b"") == [] and em.private_found(b"clean\x00") == [],
           "the tools' own paths and a clean file: nothing")
     many = b"\x00".join((home + "\\p%d\\f.h" % k).encode() for k in range(10))

@@ -1,6 +1,4 @@
 -- Example: movement changes that follow a worn item (jump, air jumps, backdash, dive kick).
--- Goes in a .hodmod as the behaviour script (manifest: "behaviour"."scripts" [{"id", "lua"}], needs "behaviour").
--- Needs a HoD proxy after 0.6.1 for "air_jumps", "backdash" and "kick" ("jump" and "speed" are older).
 --
 -- Watch for two engine rules (spec "Equipment moves"):
 --  * the "equip" event fires only for a CHANGE: an item already worn when a stage starts sends nothing;
@@ -8,7 +6,8 @@
 -- So a modifier made only in an "equip" handler is gone in the next stage. This script checks what is worn in
 -- after_update instead, and withdraws exactly what it made when the item comes off.
 
-local BOOTS = 1234   -- your item's id (the numbers of the mod's items come from hod.data("items"), see the manifest's "items")
+local BOOTS = hod.item("boots")   -- the mod's item (its "id" in hodmod.json): a value, compared with ==
+assert(BOOTS, "items: boots")
 
 local function wearing(p, item)
   for slot = 0, 14 do
@@ -25,7 +24,7 @@ hod.on("after_update", function(p, dt)
   local key, on = p.index, wearing(p, BOOTS)
   if on and not made[key] then
     made[key] = {
-      hod.modifier{player = p, stat = "jump",      scale = 1.25},  -- percent of the take-off speed: about 1.56x the height
+      hod.modifier{player = p, stat = "jump",      scale = 1.25},  -- percent of the take-off speed: about 1.5x the height
       hod.modifier{player = p, stat = "air_jumps", add = 1},       -- a count (native 1, held at 0-3): a triple jump
       hod.modifier{player = p, stat = "backdash",  scale = 1.5},   -- percent: the ground backdash 1.5x as fast and far
       hod.modifier{player = p, stat = "kick",      scale = 1.5},   -- percent (10-400): the dive kick, angle kept

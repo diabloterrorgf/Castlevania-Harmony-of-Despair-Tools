@@ -64,11 +64,12 @@ class LogFollower:
     """The live log's new lines about one mod (the newest start's log), from where it ends now."""
 
     def __init__(self, port, mod_id):
-        self.port, self.mod_id, self.offset = port, mod_id, 0
+        self.port, self.mod_id, self.offset, self.file = port, mod_id, 0, ""
         self.skip_to_end()
 
     def _read(self):
-        q = urllib.parse.urlencode({"start": 0, "offset": self.offset, "mods": self.mod_id})
+        q = urllib.parse.urlencode({"start": 0, "offset": self.offset, "file": self.file,
+                                    "mods": self.mod_id})
         try:
             with urllib.request.urlopen(_url(self.port, "/api/proxylog?" + q), timeout=10) as r:
                 got = json.loads(r.read() or b"{}")
@@ -77,6 +78,7 @@ class LogFollower:
         if got.get("reset"):
             self.offset = 0
         self.offset = int(got.get("offset", self.offset))
+        self.file = str(got.get("file") or "")   # (OpenHoD: each start has its own log file)
         return got.get("lines") or []
 
     def skip_to_end(self):
@@ -260,8 +262,10 @@ def selftest():
             u = urllib.parse.urlparse(self.path)
             q = urllib.parse.parse_qs(u.query)
             off = int(q.get("offset", ["0"])[0])
+            if q.get("file", [""])[0] not in ("", "a.log"):
+                state["bad"] += 1
             lines = state["log"][off:off + 2]   # (two a read: the follower must read on)
-            self._json({"offset": off + len(lines), "reset": False,
+            self._json({"file": "a.log", "offset": off + len(lines), "reset": False,
                         "lines": [{"text": t, "mod": t.split(":")[0], "msg": t.split(": ", 1)[1]} for t in lines]})
 
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)

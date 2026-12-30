@@ -332,7 +332,7 @@ static void load_table() {
     std::wstring rel = r.key;
     const std::wstring* root = &root_game;
     if (!rel.compare(0, 7, L"update:")) {
-      root = root_update.empty() ? &root_game : &root_update;   // (Wrexxial: update: is the game data folder)
+      root = root_update.empty() ? &root_game : &root_update;   // (the older PC build: update: is the game data folder)
       rel.erase(0, 7);
     } else if (!rel.compare(0, 8, L"content:")) {
       root = &root_content;

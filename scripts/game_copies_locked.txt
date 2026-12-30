@@ -1,0 +1,24 @@
+# Files of the public source that hold words or steps of the game's code: FILE MODULE FUNCTION. In the public copy they are locked with
+# FUNCTION's translated text; OpenHoD's scripts/build.py opens them once your own game is translated (its scripts/game_copies.py).
+tools/hodproxy/bcxclasses.h default sub_82242A88
+tools/hodproxy/collshapes.h default sub_823C2468
+tools/enemyai/hodai_dlc.h default sub_823F82A0
+tools/enemyai/hodai_engine.cpp default sub_823F82A0
+tools/enemyai/hodai_sound.h default sub_823F82A0
+tools/enemyai/harmless_test.cpp default sub_823F82A0
+tools/hodproxy/bcx.h default sub_823F82A0
+tools/hodproxy/features.h default sub_823F82A0
+tools/hodproxy/charhost.h default sub_823F82A0
+tools/hodproxy/hodproxy.cpp default sub_823F82A0
+tools/hodproxy/gen_charhost.py default sub_823F82A0
+tools/hodproxy/behaviour/bh_enemy_templates.h default sub_823F82A0
+tools/hodproxy/tests/harness/test_bh_fields_golden.cpp default sub_823F82A0
+tools/hodproxy/tests/harness/test_charhost.cpp default sub_823F82A0
+tools/enemyai/hodai_dlc_bases.inc default sub_823F82A0
+tools/enemyai/hodai_game.h default sub_823F82A0
+tools/enemyai/hodai_exe.h default sub_823F82A0
+tools/hodproxy/drapick.h default sub_823F82A0
+tools/hodproxy/dra3walk.h default sub_823F82A0
+tools/hodproxy/charhost_borrow.h default sub_823F82A0
+tools/hodproxy/stagelist.h default sub_823F82A0
+tools/hodlib/gamestep.py default sub_823F82A0

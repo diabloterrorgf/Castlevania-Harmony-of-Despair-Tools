@@ -189,7 +189,15 @@ function icon(n) {
 }
 
 // ---------------------------------------------------------------- one file
+// Typed text goes into the draft before anything leaves its file or uses the draft ("Keep changes" pressed or not).
+async function flushText() {
+  if (S.flush) await S.flush();
+}
 async function openFile(name, offset, ext) {
+  try { await flushText(); } catch (e) {   // (a hodmod.json with a mistake is not taken)
+    if (!confirm('The text you edited could not be kept: ' + e.message + '\n\nLeave the file and lose that text?')) return;
+    S.flush = null;
+  }
   S.sel = name; S.selDir = false; S.extSel = !!ext;
   S.vsrc = ext ? 'x:' + modKey() : S.src;
   document.querySelectorAll('#hv-tree .row.sel, #hv-ext .row.sel').forEach((r) => r.classList.remove('sel'));
@@ -205,6 +213,7 @@ async function openFile(name, offset, ext) {
   } catch (e) { bar.textContent = name; body.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; }
 }
 function show(v, body, bar) {
+  S.flush = null;
   clearTimeout(S.timer);
   const raw = '/api/modview/raw?' + q({ src: S.vsrc, name: v.name });
   if (v.kind === 'text') {
@@ -332,7 +341,7 @@ async function openMod(src, file, fresh) {
   if (!RO && !src.startsWith('d:')) {   // (the tab edits a copy: the mod itself is never changed)
     try { src = (await post('/api/modview/edit/open', { src })).src; } catch (e) { $('hv-body').innerHTML = '<div class="err">' + esc(e.message) + '</div>'; return false; }
   }
-  S.src = src; setDirty(!!fresh);
+  S.src = src; setDirty(!!fresh); S.flush = null;
   $('hv-editlink').classList.toggle('hidden', !RO);
   if (RO) {   // (by the mod's UUID, its identity, when the list knows it; else by its source)
     const m = (S.mods || []).find((x) => x.src === S.origin);
@@ -381,16 +390,24 @@ async function putFile(name, text, base64) {
   await edited(null);
   return r;
 }
+const onScreen = () => ($('hv-bar').querySelector('b') || {}).textContent || '';   // (the open file: a folder may be what is picked, S.sel)
 async function removePath(path) {
+  const inside = (n) => n === path || n.startsWith(path + '/'), open = onScreen();
   await post('/api/modview/edit/delete', { id: draftId(), name: path });
-  if (S.sel === path || S.sel.startsWith(path + '/')) { S.sel = ''; $('hv-body').innerHTML = ''; $('hv-bar').textContent = 'Removed from the draft.'; }
+  if (inside(S.sel) || inside(open)) {
+    if (open && !inside(open)) { S.sel = open; S.selDir = false; }   // (that file stays, with what was typed in it)
+    else { S.flush = null; S.sel = ''; $('hv-body').innerHTML = ''; $('hv-bar').textContent = 'Removed from the draft.'; }
+  }
   await edited(null);
 }
 async function renamePath(from, to) {
+  await flushText();
+  const open = onScreen();
   await post('/api/modview/edit/rename', { id: draftId(), from, to });
   const moved = S.sel === from ? to : S.sel.startsWith(from + '/') ? to + S.sel.slice(from.length) : '';
   S.sel = moved;
-  await edited(moved && !S.selDir ? moved : null);
+  // (the open file under its new name: what is typed next must not go to the old one)
+  await edited(open === from || open.startsWith(from + '/') ? to + open.slice(from.length) : null);
 }
 function toBase64(buf) {
   let bin = '';
@@ -416,16 +433,19 @@ function editText(v, body, bar) {
   btn.type = 'button'; btn.id = 'hv-apply'; btn.textContent = 'Keep changes'; btn.disabled = true;
   btn.title = 'Put the edited text in the draft (Ctrl+S). Nothing is written to a file until Save as…';
   bar.appendChild(btn);
-  const apply = guard(async () => {
+  const keep = async () => {
     if (!changed) return;
-    await putFile(v.name, ta.value);
+    const text = ta.value;
+    await putFile(v.name, text);
+    if (ta.value !== text) return;   // (typed on meanwhile)
     changed = false; btn.disabled = true; bar.querySelector('.edmark')?.remove();
-    say('');
-  });
+  };
+  S.flush = keep;
+  const apply = guard(async () => { if (changed) { await keep(); say(''); } });
   btn.onclick = apply;
   ta.addEventListener('input', () => {
     clearTimeout(timer); timer = setTimeout(paint, 60);
-    if (!changed) { changed = true; btn.disabled = false; bar.insertAdjacentHTML('beforeend', '<span class="edmark muted">● edited</span>'); }
+    if (!changed) { changed = true; setDirty(true); btn.disabled = false; bar.insertAdjacentHTML('beforeend', '<span class="edmark muted">● edited</span>'); }
   });
   ta.addEventListener('scroll', () => { pre.scrollTop = ta.scrollTop; pre.scrollLeft = ta.scrollLeft; gut.scrollTop = ta.scrollTop; });
   ta.addEventListener('keydown', (e) => {
@@ -447,6 +467,7 @@ function fillDetails() {
 }
 
 async function doCheck() {
+  await flushText();
   const r = await post('/api/modview/edit/check', { id: draftId() });
   say(r.ok ? 'The Mod Loader would accept this mod' + (r.warnings.length ? '.\n• ' + r.warnings.join('\n• ') : '.') : 'The Mod Loader would refuse this mod:\n' + r.error, r.ok ? 'good' : 'bad');
   return r;
@@ -457,10 +478,11 @@ async function doSave(path) {
       (S.meta && S.meta.id ? S.meta.id : 'my-mod') + '.hodmod');
     if (path == null) return null;
   }
+  await flushText();
   const r = await post('/api/modview/edit/save', { id: draftId(), path });
   setDirty(false);
   say('Saved ' + r.path + ' (' + size(r.bytes) + ')' + (r.backup ? '\nThe file it replaced is kept as ' + r.backup : '') +
-    (r.warnings.length ? '\n• ' + r.warnings.join('\n• ') : '') + '\nTo play with it: Mod Loader → Game mods → Add…', 'good');
+    (r.warnings.length ? '\n• ' + r.warnings.join('\n• ') : '') + '\nTo play with it: Mod Loader → Mods → Add…', 'good');
   return r;
 }
 
@@ -490,6 +512,7 @@ function wireEditing() {
     e.target.value = '';
     if (!isDraft() || !list.length) return;
     const f = folderOfSel() || 'files';   // (folderOfSel is '' for an outside selection)
+    await flushText();   // (typed text goes in first: the added file may be the open one, newer)
     for (const file of list) {
       const buf = new Uint8Array(await file.arrayBuffer());
       await post('/api/modview/edit/put', { id: draftId(), name: f + '/' + file.name, data: toBase64(buf) });
@@ -508,8 +531,9 @@ function wireEditing() {
   $('hv-meta').addEventListener('dblclick', () => { if (isDraft()) { fillDetails(); $('hv-details').classList.toggle('hidden'); } });
   $('hv-details').onsubmit = guard(async (e) => {
     e.preventDefault();
+    await flushText();
     await post('/api/modview/edit/meta', { id: draftId(), title: $('d-title').value, mod_id: $('d-id').value.trim(), version: $('d-version').value, author: $('d-author').value, summary: $('d-summary').value });
-    await edited(S.sel === 'hodmod.json' ? 'hodmod.json' : null);
+    await edited(onScreen() === 'hodmod.json' ? 'hodmod.json' : null);
     $('hv-details').classList.add('hidden');
   });
   $('d-cancel').onclick = () => $('hv-details').classList.add('hidden');

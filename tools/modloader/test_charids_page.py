@@ -1,8 +1,7 @@
 """Headless Edge check of the Mod Loader's details-page character lines (CHARACTER_SLOTS §8 S7, UUID_IDENTITY §12 D4):
 charLines() in static/loader.js renders a mod's characters with their id on this start, "it prefers N", the bench text,
 "No seat for ..." with the reason, the short UUID and a Copy button that reaches the status line. Also the online
-room's character mark: renderOnline() puts steamtunnel.char_lines' words under the other player's name, never under
-your own. Starts the Mod Loader
+room's character mark: the Online window (forkonline.js renderRoom) puts roomsetup.char_lines' words under the other player. Starts the Mod Loader
 on a spare port (own PID, stopped at the end); nothing is installed or written. Closes C-loader-character-mod-ids
 (offline half).
 
@@ -21,9 +20,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(ROOT, "docs", "start_here", "enemy_maker_scripts"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, TOOLS)
-from modloader import steamtunnel  # noqa: E402
+from modloader import roomsetup  # noqa: E402
 from cdpshot import WS, EDGE  # noqa: E402
 from test_charviewer_page import free_port, wait_for  # noqa: E402
 
@@ -63,13 +62,13 @@ JS = r"""
   for (let i = 0; i < 40 && !document.getElementById('status').textContent.includes(U); i++) await new Promise(r => setTimeout(r, 100));
   out.afterCopy = document.getElementById("status").textContent;
   out.copyAttr = box.querySelector('[data-copy]').dataset.copy;
-  const row = (o) => Object.assign({address: '127.66.0.1', placed: true, me: false, host: false, lacks: null,
-                                   characters: [], ping: 20}, o);
-  renderOnline({steam: {dll: true, running: true, signed_in: true}, phase: 'joined', code: 'X', own_address: '1',
-    players: [row({name: 'Me', me: true, host: true, characters: __MARKS__}),
-              row({name: 'Other', address: '127.66.0.2', characters: __MARKS__})]});
-  out.rows = Array.from(document.querySelectorAll('#on-players tr')).map((tr) => ({
-    first: tr.cells[0].textContent, marks: Array.from(tr.cells[0].querySelectorAll('div.warn')).map((d) => d.textContent)}));
+  const real = window.fetch;
+  window.fetch = async (u, o) => String(u).startsWith('/api/forkonline/') ? new Response(JSON.stringify({ fork: true, settings: {}, games: { 1: {
+    connected: true, choice: { mode: 'ip-host' }, notices: [], refused: '', online: { mode: 'ip-host', state: 'in', members: [] },
+    room: { host: true, share_on: false, members: { a: { name: 'Other', host: false, known: true, same: true, differences: [], chars: __MARKS__ } } } } } })) : real(u, o);
+  if (document.getElementById('dlg-setup').open) document.getElementById('dlg-setup').close();
+  await document.getElementById('btn-online').onclick();
+  out.marks = Array.from(document.querySelectorAll('#fo-room-diff div.warn')).map((d) => d.textContent);
   return JSON.stringify(out);
 })()
 """
@@ -104,11 +103,11 @@ def main():
             if r.get("result", {}).get("value") == "function":
                 break
             time.sleep(0.3)
-        mine = steamtunnel.setup_summary([], [{"id": "hero", "sha256": "b" * 64, "title": "Hero", "_chars": [[
+        mine = roomsetup.setup_summary([], [{"id": "hero", "sha256": "b" * 64, "title": "Hero", "_chars": [[
             "00000000-0000-4000-8000-000000000001", 13, "Hero"]]}])
-        theirs = steamtunnel.setup_summary([], [{"id": "villa", "sha256": "c" * 64, "title": "Villa", "_chars": [[
+        theirs = roomsetup.setup_summary([], [{"id": "villa", "sha256": "c" * 64, "title": "Villa", "_chars": [[
             "00000000-0000-4000-8000-000000000002", 13, "<i>Villa</i>"]]}])
-        marks = steamtunnel.char_lines(mine, steamtunnel.read_summary(json.dumps(theirs)))
+        marks = roomsetup.char_lines(mine, roomsetup.read_summary(json.dumps(theirs)))
         r = ws.call("Runtime.evaluate", expression=JS.replace("__MARKS__", json.dumps(marks)), awaitPromise=True, returnByValue=True, timeout=30000)
         val = r.get("result", {}).get("value")
         if not isinstance(val, str):
@@ -129,12 +128,9 @@ def main():
         check(o["none"] == "", "no characters: nothing drawn")
         check(o["copyAttr"] == U and ("Copied " + U in o["afterCopy"] or "UUID: " + U in o["afterCopy"]),
               "the Copy button reaches the status line with the full uuid")
-        rows = o["rows"]
-        check(len(marks) == 1 and "you don't have: <i>Villa</i> (id 13); your game shows Hero in its place" in marks[0],
+        check(len(marks) == 1 and "you don't have: <i>Villa</i>; you see Axe Armor in its place" in marks[0],
               "char_lines words the other player's character (%s)" % marks)
-        check(len(rows) == 2 and rows[1]["first"].startswith("Other") and rows[1]["marks"] == marks,
-              "online room: the mark is under the other player's name, escaped (%s)" % rows)
-        check(rows[0]["marks"] == [], "online room: no mark under your own name")
+        check(o["marks"] == ["Other " + m for m in marks], "online room: the mark is at the other player's name, escaped (%s)" % o["marks"])
     finally:
         for p in (edge, proc):
             if p:

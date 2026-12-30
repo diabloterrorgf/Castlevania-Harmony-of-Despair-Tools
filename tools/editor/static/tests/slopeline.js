@@ -203,8 +203,15 @@
     const before = p.hit.slice(), uF = S.undo.length;
     S.slopeFrom = null;
     slopeClick({ x: X * CELL, y: (Y + 3) * CELL }); slopeClick({ x: (X + 1) * CELL, y: (Y + 2) * CELL });
-    ok('a full room: the player-only line is refused, nothing changed, no undo step', S.undo.length === uF && p.hit.every((v, i) => v === before[i]) &&
-       $('status').classList.contains('err'), $('status').textContent);
+    if (onOpenHoD()) {   // (more than 16 shapes in a room: the ones past its codes are kept per cell)
+      const c = at(X, Y + 2), drawn = shapeKeyOfCell(p, p.hit[c], c);
+      ok('a full room: OpenHoD draws the player-only line all the same, one undo step', S.undo.length === uF + 1 && drawn && drawn !== `${SHAPE_ELEF}/oneway-ceiling` &&
+         cellShapeLive(p, c) && !$('status').classList.contains('err'), [drawn, $('status').textContent]);
+      delete p.collision_shape_cells;
+    } else {
+      ok('a full room: the player-only line is refused, nothing changed, no undo step', S.undo.length === uF && p.hit.every((v, i) => v === before[i]) &&
+         $('status').classList.contains('err'), $('status').textContent);
+    }
     p.hit = saveHit; p.collision_shapes = fill16.slice(0, rowsP); if (!p.collision_shapes.length) delete p.collision_shapes;
     S.slopeFrom = null;
     if (extWas) p.collision_ext = true; else delete p.collision_ext;

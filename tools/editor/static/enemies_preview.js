@@ -12,6 +12,7 @@ async function gpApi(path, body) {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
   const j = await r.json().catch(() => ({ error: 'HTTP ' + r.status }));
   if (!r.ok && !j.error) j.error = 'HTTP ' + r.status;
+  msRuntime.saw(j.error);
   return j;
 }
 function gpPrefs() { try { return JSON.parse(localStorage.getItem(GP_KEY) || '{}') || {}; } catch (e) { return {}; } }
@@ -47,8 +48,9 @@ function gpRender() {
       : 'Uses the character the menus pick (the save\'s own).') + ' Uses the Play slot (chapter 32).';
   }
   const b = $('ai-preview-game');
-  b.disabled = GP.busy || !!busy || !S.cur || !GP.opts;
-  b.title = busy ? (busy === 'kit' ? 'Clone building is being set up: wait for it' : 'A module build is running: wait for it')
+  const stop = typeof luaBlocked === 'function' ? luaBlocked() : '';
+  b.disabled = GP.busy || !!busy || !S.cur || !GP.opts || !!stop;
+  b.title = stop && !busy ? stop : busy ? 'A module build is running: wait for it'
     : 'Start the game in a small room of this layout with this enemy and your character (saves first; uses the Play slot, chapter 32)';
 }
 function gpStatus(msg, err) { $('ai-game-status').textContent = msg; $('ai-game-status').classList.toggle('err', !!err); }
@@ -61,7 +63,7 @@ async function gpStart() {
   const e = S.cur, sc = gpScenario();
   if (!e || !sc) return;
   const busy = emBusy();
-  if (busy) { gpStatus(busy === 'kit' ? 'Clone building is being set up: preview once it is done' : 'A module build is running: preview once it is done', true); return; }
+  if (busy) { gpStatus('A module build is running: preview once it is done', true); return; }
   const ch = gpCharName() || 'the character the menus pick';
   if (!confirm(`Start the game in a "${sc.name}" room with ${e.name}, playing as ${ch}?\n\n` +
       `This uses the Play slot: the level editor's Play copy (chapter 32) is replaced by this room.` +
@@ -69,7 +71,7 @@ async function gpStart() {
   GP.busy = true; gpRender();
   try {
     if (S.dirty) await save();
-    const req = gpRequest();
+    const req = Object.assign(gpRequest(), { id: e.id });   // (another enemy may be picked while it saves)
     gpStatus('Checking…');
     let r = await gpApi('/api/enemylib/preview_in_game', req);
     if (r.code === 'game_running') {
@@ -90,7 +92,7 @@ async function gpFollow(name, title, ch) {
     if (st.error) { gpStatus(st.error, true); return; }
     const res = st.result || {}, warn = (res.warnings || []).join(' '), draft = res.draft ? ` (${res.draft})` : '';
     const play = st.play || {};
-    if (play.running) { gpStatus(`Starting the game straight into the room (about 11-13 s): leave the game window alone until the stage loads.${draft}${warn ? ' ' + warn : ''}`, !!warn); continue; }
+    if (play.running) { gpStatus(`${res.replay ? 'Restarting the stage with the room in the running game: switch to the game window.' : 'Starting the game straight into the room (about 11-13 s): leave the game window alone until the stage loads.'}${draft}${warn ? ' ' + warn : ''}`, !!warn); continue; }
     if (play.code === 0) gpStatus(`In the game: ${name} in the "${title}" room, playing as ${ch}.${draft}${warn ? ' ' + warn : ''}`, !!warn);
     else gpStatus(`Play could not start the stage: ${play.last || play.error || (play.stopped ? 'it was stopped' : 'the script stopped')}${draft}`, true);
     return;

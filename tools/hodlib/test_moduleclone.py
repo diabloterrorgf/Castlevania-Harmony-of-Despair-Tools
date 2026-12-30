@@ -5,11 +5,13 @@ Always: the ten modules' table (names pass the Enemy Maker's clone rule or the d
 name, fixed slots in the clone range, renames no longer than the old strings, PE names fit), from_dana, the readers'
 refusals, a fake template (a small XEX2 with the template's strings and words, its pin swapped in) cloned end to end
 for a code-word and a pointer-word module, every refusal of clone_module, and enemymodule.check_extra's refusals
-(build() refuses before looking for the recomp). With the player's DLC 02 and 04 in the Wrexxial game's content
+(build() refuses before looking for the recomp). With the player's DLC 02 and 04 in the older game's content
 folder and tools/bin/hodxex.exe: each of the ten modules cloned from the real templates (strings, words, layout,
 pinned result sha256), a case flip, a changed template refused. When the game is missing, a SKIPPED line says so.
 With --build and the clone tools (codegen, build tree, MSVC): a real build of dllshotPWorm with an empty extra source
 into a temporary folder (its work folder work/enemy_modules/<profile>/dllshotPWorm is removed afterwards).
+A clone without a slot (T-recomp-fork-enemy-slots step 6): its params, and that its module moved to a slot's address is
+byte for byte the module made there, its shot number apart (a fake template always, the real ones with the DLC).
 Nothing is written to the game folder; unpacking writes two temporary files to a private temp folder.
 """
 import hashlib
@@ -23,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from hodlib import enemyclone, enemymodule, moduleclone as mc  # noqa: E402
+from hodlib import enemyclone, enemymodule, moduleclone as mc, modulelib, relocmodule  # noqa: E402
 
 FAILS = []
 E = mc.ModuleCloneError
@@ -95,7 +97,7 @@ def table():
     check(mc.guest_path("dllshotLearnCerbs") == "dll/shot/dllshotlearncerbs.dll" and
           mc.guest_path("DLL_PWorm") == "dll/enemy/dll_pworm.dll", "guest paths (lower case)")
     check(mc.modules_line("dllshotPWorm") == "module dll/shot/dllshotpworm.dll|dllshotpworm.dll|"
-          "modules\\harmonyrecomp_dllshotPWorm.dll", "modules.txt line of a kit module")
+          + modulelib.list_path(modulelib.module_file("dllshotPWorm")), "modules.txt line of a kit module")
     check(mc.from_dana("DLL_PWorm", 0x893917E8) == 0x876117E8 and mc.from_dana("DLL_Cerbs", 0x8BF13F90) == 0x87913F90,
           "from_dana moves Dana's addresses to our slot")
     raises(lambda: mc.from_dana("DLL_PWorm", 0x88300000), "from_dana refuses an address outside Dana's module",
@@ -313,9 +315,9 @@ def extra_checks():
                "an unaligned function is refused", "is not code", E2)
         raises(lambda: enemymodule.check_extra({"functions": ["x"]}, "dll/enemy", "DLL_PWorm", ib),
                "a malformed function entry is refused", "bad extra function", E2)
-        raises(lambda: enemymodule.build("wrexxial", src, "DLL_PWorm", ib, d, guest_dir="dll/x"),
+        raises(lambda: enemymodule.build("dojutsu", src, "DLL_PWorm", ib, d, guest_dir="dll/x"),
                "build() refuses a bad guest folder before it builds anything", "guest path must be in", E2)
-        raises(lambda: mc.build_module("wrexxial", "dllshotPWorm", src, d, extra={"bad": 1}),
+        raises(lambda: mc.build_module("dojutsu", "dllshotPWorm", src, d, extra={"bad": 1}),
                "build_module passes the extra to build(), which refuses it", "unknown extra fields", E2)
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -505,6 +507,120 @@ def real_generic(r):
            "a string the template image lacks is refused", "no 'no such text'")
 
 
+def moved_is_slot(name, src, unpack, params, slot, what):
+    """The module of `params` (no slot) made at two bases and moved to `slot` is the module made there from the same params,
+    but for the number in its info function, which is -1."""
+    t = params["template"]
+    here = mc.clone_spec(mc.local_params(params, name))
+    a, rep = mc.clone_module(name, src, unpack=unpack, spec=here)
+    b, _ = mc.clone_module(name, src, unpack=unpack, spec=here, base=relocmodule.other_base(relocmodule.BASE))
+    number = mc.ID_WORDS.get(t)
+    sets = dict(params.get("set") or {}, **({number: 0x1234} if number else {}))
+    if "category" in sets:
+        sets["category"] = 8   # (a spell's)
+    old, _ = mc.clone_module(name, src, unpack=unpack, spec=mc.clone_spec(dict(params, name=name, slot=slot, set=sets)))
+    moved = bytearray(relocmodule.move(a, relocmodule.reloc(a, b), slot))
+    ok = True
+    if number:
+        at = enemyclone._be32(a, 8) + mc.TEMPLATE_WORDS[t][number][0] - mc.TEMPLATES[t][3] + 2
+        ok = moved[at:at + 2] == b"\xff\xff" and old[at:at + 2] == b"\x12\x34"
+        moved[at:at + 2] = b"\x12\x34"
+    check(ok and bytes(moved) == old and rep["relocatable"] is True and rep["layout"] == relocmodule.LAYOUT and
+          rep["image_base"] == "0x%08X" % relocmodule.BASE and enemyclone.image_base(b) != enemyclone.image_base(a),
+          "%s: without a slot, moved to 0x%08X, the same bytes as made there%s" % (
+              what, slot, " (its number -1)" if number else ""))
+
+
+def any_checks():
+    print("-- clones without a slot (OpenHoD)")
+    from hodlib import resrecipes as rr
+    bat = {"template": "DLL_FCbat", "name": "mist-bat", "art": "template", "strings": {
+        "sprite": "data/enemy/{name}/p_FCbat.opd", "common_sprite": "data/enemy/{name}/p_none.opd", "module_name": "{name}"}}
+    ball = {"template": "dllshotRegionHuman", "name": "mist-ball", "set": {"attack": 0x404A}}
+    soul = {"template": "dllshotSoulFCzombi", "name": "Mist_Soul", "set": {"category": "spell"}}
+    sp = mc.clone_spec(ball)
+    check(sp["slot"] is None and sp["what"] == "mist-ball" and
+          [w[2] for w in sp["words"]] == [mc._li(7, -1), 0x6108404A] and mc._li(7, -1) == 0x38E0FFFF,
+          "a shot's number is -1 without being asked for")
+    check([w[2] for w in mc.clone_spec(soul)["words"]] == [mc._li(10, 8), mc._li(11, -1)],
+          "set.category \"spell\" is 8, the soul template's number -1")
+    check(mc.clone_spec(dict(soul, set={}))["words"][0][2] == mc._li(11, -1), "the category may be left out")
+    for bad, part, what in (
+            (dict(ball, set={"shot_id": 5}), "set.shot_id", "set.shot_id"),
+            (dict(soul, set={"soul_id": 5}), "set.soul_id", "set.soul_id"),
+            (dict(soul, set={"category": 8}), "a kind's name", "a category by number"),
+            (dict(soul, set={"category": "weapon"}), "a kind's name", "a kind that fires nothing"),
+            (dict(ball, name="a b"), "the mod's own name", "a name with a space"),
+            (dict(ball, name="a" * 41), "the mod's own name", "a name of 41 characters"),
+            (dict(ball, name="Nul"), "the mod's own name", "a device's name"),
+            (dict(ball, name="my\u017fbat"), "the mod's own name", "a letter that is no ASCII one"),
+            (dict(ball, strings={"sprite": "data/enemy/{name}/" + "a" * 5}), "longer",
+             "a shot's string that fits only a file name shorter than the longest one"),
+            (dict(ball, name="dllshotX", slot=None), "slot is a clone slot", "a null slot"),
+            (dict(ball, slot="auto"), "dllshot", "\"auto\" with a name of the mod's own"),
+            (dict(ball, module="DLL_Abcde"), "no name for its module's file", "an enemy's file name for a shot"),
+            (dict(bat, strings=dict(bat["strings"], module_name="DLL_Abcde")), "{name}", "a module name written out"),
+            (dict(bat, art=None, strings={"sprite": "data/enemy/DLL_Abcde/p.opd"}), "{name}", "a sprite folder written out"),
+            (dict(bat, art=None, strings={"sprite": "data/enemy/{name}/p_FCbatX.opd"}), "longer",
+             "a string too long with a local name in it")):
+        raises(lambda b=bad: mc.clone_spec({k: v for k, v in b.items() if k != "art" or v}), "refused: %s" % what, part)
+    q = rr.parse("module-clone", bat)
+    check("slot" not in q and q["name"] == "mist-bat", "the recipe's params keep no slot")
+    raises(lambda: rr.parse("module-clone", dict(bat, module="DLL_Abcde")), "a manifest never names the file",
+           "unknown key module", kind=rr.RecipeError)
+    raises(lambda: rr.run("module-clone", q, None, lambda p: b""), "nothing is made before the file has a name",
+           "no file name on this PC yet", kind=rr.RecipeError)
+    here = mc.local_params(q, "DLL_QW3RT")
+    check(rr.output("module-clone", here, "DLL_QW3RT.dll") == ("kit", "mist-bat/module/DLL_QW3RT.dll") and
+          rr.output("module-clone", here, "c_FCbat.col") == ("kit", "mist-bat/sprites/DLL_QW3RT/c_FCbat.col") and
+          rr.output("module-clone", mc.local_params(ball, "dllshotQWERTYUIOP"), "dllshotQWERTYUIOP.dll") ==
+          ("package", "dll/shot/dllshotQWERTYUIOP.dll"), "its files have this PC's name, in the folder of the mod's")
+    check(mc.local_params(params_of("DLL_PWorm"), "DLL_Other") == params_of("DLL_PWorm") and
+          mc.module_name(params_of("DLL_PWorm")) == "DLL_PWorm" and mc.module_name(dict(bat, name="DLL_ExBat")) == "DLL_ExBat"
+          and mc.module_name(bat) is None, "a clone with a slot keeps its one name")
+    real_t = dict(mc.TEMPLATES)
+    try:
+        tb = 0x83880000
+        x, _ = fake_template(tb, {0x1D60: mc.REGION_SPRITE}, {mc.SHOT_ID: 0x38E00065, mc.SHOT_ATTR: 0x6108004A},
+                             "dllshotRegionHuman.dll")
+        x = bytearray(x)
+        struct.pack_into("<I", x, PE_OFF + 0x80 + 24 + 56, IMG)   # (SizeOfImage: relocmodule reads it)
+        x = bytes(x)
+        mc.TEMPLATES["dllshotRegionHuman"] = real_t["dllshotRegionHuman"][:2] + (sha(x), tb)
+        moved_is_slot("dllshotQWERTYUIOP", x, lambda s: s[PE_OFF:], dict(ball, strings={
+            "sprite": "data/enemy/x/p_x.opd"}), 0x8BE00000, "fake shot")
+        raises(lambda: mc.clone_module("dllshotPWorm", x, unpack=lambda s: s[PE_OFF:], base=0x86000000),
+               "a module with a slot is made nowhere else", "has a slot")
+    finally:
+        mc.TEMPLATES.clear()
+        mc.TEMPLATES.update(real_t)
+    raises(lambda: mc.build_module("hodfork", "dllshotAbc", "x", "y", spec={"kind": "shot", "slot": None}),
+           "a library for any address needs the second image", "two images")
+    keep, got = enemymodule.build, []
+    enemymodule.build = lambda *a, **k: got.append((a, k))
+    try:
+        mc.build_module("hodfork", "dllshotAbc", "x", "y", spec={"kind": "shot", "slot": None}, reloc=b"other")
+        mc.build_module("dojutsu", "dllshotAbc", "x", "y", spec={"kind": "shot", "slot": 0x86100000})
+    finally:
+        enemymodule.build = keep
+    check(got[0][0][3] == relocmodule.BASE and got[0][1]["reloc"] == b"other" and got[0][1]["guest_dir"] == "dll/shot" and
+          got[1][0][3] == 0x86100000 and "reloc" not in got[1][1], "the build: at BASE with the second image, or at the slot")
+
+
+def real_any(r):
+    """Each real template, with every string and number a mod may set."""
+    for t, name, strings, sets in (
+            ("DLL_FCbat", "DLL_QW3RT", {"sprite": "data/enemy/{name}/p_Mist.opd", "module_name": "{name}",
+                                        "common_sprite": "data/enemy/{name}/p_none.opd"}, {}),
+            ("DLL_Region", "DLL_QW3RT", {"sprite": "data/enemy/{name}/p_Mist.opd", "module_name": "{name}",
+                                         "pdb_path": "VX_ENEMY_MIST"}, {}),
+            ("dllshotRegionHuman", "dllshotQWERTYUIOP", {"sprite": "data/enemy/mist/p_ball.opd"}, {"attack": 0x404A}),
+            ("dllshotSoulFCzombi", "dllshotQWERTYUIOP", {"sprite": "data/enemy/mist/p_soul.opd"},
+             {"category": "spell", "attack": 0x402})):
+        moved_is_slot(name, r(mc.template_source(t)), lambda b, t=t: _image(r, t),
+                      {"template": t, "name": "mist", "strings": strings, "set": sets}, 0x89F00000, "real %s" % t)
+
+
 _IMAGES = {}
 
 
@@ -519,7 +635,7 @@ def real_build(got):
     if got is None:
         print("SKIPPED  real build: no real templates")
         return
-    profile = "wrexxial"
+    profile = "harmonyrecomp"
     missing = enemymodule.available(profile)
     if missing:
         print("SKIPPED  real build: %s" % missing)
@@ -560,9 +676,11 @@ def main():
     synthetic()
     extra_checks()
     generic_checks()
+    any_checks()
     got = real()
     if got is not None:
         real_generic(real_reader()[0])
+        real_any(real_reader()[0])
     if "--build" in sys.argv[1:]:
         real_build(got)
     print("\n%d failed" % len(FAILS) if FAILS else "\nall passed")

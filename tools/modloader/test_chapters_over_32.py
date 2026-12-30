@@ -27,14 +27,38 @@ def pk(package, *chapters, kind="mod"):
 
 
 # ---- the top chapter number
-real_ready = hodmods.Mods.chapters_ready
+real_ready, real_fork = hodmods.Mods.chapters_ready, ml.fork_chapters
 try:
+    ml.fork_chapters = lambda cfg=None: False
     hodmods.Mods.chapters_ready = classmethod(lambda cls: True)
     check(ml.top_chapter() == 99, "with the chapters feature mods may go up to chapter 99")
     hodmods.Mods.chapters_ready = classmethod(lambda cls: False)
     check(ml.top_chapter() == 32, "without it, up to 32 as before")
+    ml.fork_chapters = lambda cfg=None: True
+    check(ml.top_chapter() == 99, "an OpenHoD build with chapters-99: up to 99 with no proxy feature")
 finally:
-    hodmods.Mods.chapters_ready = real_ready
+    hodmods.Mods.chapters_ready, ml.fork_chapters = real_ready, real_fork
+# fork_chapters: the stamp's "chapters-99" feature of the chosen game (FORK_HEAP_AND_CHAPTERS_DESIGN.md 2.3)
+from hodlib import enemyproxy  # noqa: E402
+real_has = enemyproxy.fork_has_feature
+try:
+    seen = []
+    enemyproxy.fork_has_feature = lambda exe, name: seen.append(name) or name == "chapters-99"
+    check(ml.fork_chapters({"exe": os.path.join(HERE, "no_such_game.exe")}) is True and seen == ["chapters-99"],
+          "fork_chapters asks the stamp for chapters-99")
+    check(ml.fork_chapters({}) is False, "fork_chapters: no game chosen, no fork")
+    enemyproxy.fork_has_feature = lambda exe, name: False
+    check(ml.fork_chapters({"exe": os.path.join(HERE, "no_such_game.exe")}) is False, "fork_chapters: a build without it")
+finally:
+    enemyproxy.fork_has_feature = real_has
+ss0 = inspect.getsource(ml.start_setup)
+check("proxy_high = high if not fork_chapters(cfg) else []" in ss0 and "if proxy_high or long_list:" in ss0
+      and "(proxy_high or long_list) and not os.path.exists(ckeep)" in ss0
+      and "netplay_chapters_check(cfg, high)" in ss0,
+      "Start on a chapters-99 build: no chapters.keep and no proxy for 33-99; online still refuses them (high)")
+check(re.search(r"if proxy_high:[^\n]*\n(?:\s*#[^\n]*\n)*\s+env\[hodmod\.HUB_VAR\][^\n]*\"chapters\"", ss0) is not None
+      and not re.search(r"if high:[^\n]*\n(?:\s*#[^\n]*\n)*\s+env\[hodmod\.HUB_VAR\][^\n]*\"chapters\"", ss0),
+      "Start names the proxy's chapters feature only when the proxy keeps 33-99 (not on a chapters-99 fork)")
 check(ml.MAX_STAGES == 32 and ml.TOP_CHAPTER == 99, "the stage count stays 32; the top number is 99")
 check(hodmods.Mods.CHAPTERS_MARK == b"hodchapters 1", "the proxy mark the Mod Loader looks for")
 src = open(os.path.join(TOOLS, "hodproxy", "chapters.h"), encoding="utf-8").read()
@@ -55,17 +79,36 @@ try:
         check(False, "online refused with chapter 33 installed")
     except RuntimeError as e:
         check("chapter 33 is installed above 32" in str(e), "online refused with chapter 33 installed: %s" % e)
-    st = ml.online_route("/api/online/host", {})
-    check("chapters 1-32" in (st.get("error") or str(st)), "the Online panel's Host answers with the refusal")
     ml.packages = lambda cfg: [pk(21, 12)]
     try:
         ml.online_chapters_check()
         check(True, "online allowed with chapters 1-32 only")
     except RuntimeError as e:
         check(False, "online allowed with chapters 1-32 only (%s)" % e)
+    # an OpenHoD build with online-chapters-99 (OPENHOD_LIMITS.md 4): online takes 33-99, no refusal
+    ml.packages = lambda cfg: [pk(21, 12), pk(40, 33)]
+    real_has2 = enemyproxy.fork_has_feature
+    try:
+        seen = []
+        enemyproxy.fork_has_feature = lambda exe, name: seen.append(name) or name == "online-chapters-99"
+        try:
+            ml.online_chapters_check()
+            check("online-chapters-99" in seen, "online allowed with chapter 33 on an online-chapters-99 build")
+        except RuntimeError as e:
+            check(False, "online allowed with chapter 33 on an online-chapters-99 build (%s)" % e)
+        check(ml.fork_online_chapters({}) is False, "fork_online_chapters: no game chosen, no fork")
+        enemyproxy.fork_has_feature = lambda exe, name: name == "chapters-99"
+        try:
+            ml.online_chapters_check()
+            check(False, "a chapters-99 build without online-chapters-99 still refuses chapter 33 online")
+        except RuntimeError as e:
+            check("chapter 33 is installed above 32" in str(e),
+                  "a chapters-99 build without online-chapters-99 still refuses chapter 33 online")
+    finally:
+        enemyproxy.fork_has_feature = real_has2
 finally:
     ml.config, ml.packages = real_cfg, real_pk
-check("online_chapters_check()" in inspect.getsource(ml._online_launch), "the room's own launch is refused too")
+check("online_chapters_check()" in inspect.getsource(ml.fork_online_route), "the Online window's start is refused too")
 
 # ---- the game's own online play (netplay_enabled in harmonyrecomp.toml): Start refuses a chapter above 32 (F2)
 import tempfile  # noqa: E402
@@ -94,15 +137,39 @@ with tempfile.TemporaryDirectory() as d:
         check(True, "Start allowed with online play on and chapters 1-32 only")
     except Exception as e:
         check(False, "Start allowed with online play on and chapters 1-32 only (%s)" % e)
-check(re.search(r"netplay_chapters_check\(cfg, high\)[^\n]*\n\s+if high or long_list:", inspect.getsource(ml.start_setup)),
+    real_has3 = enemyproxy.fork_has_feature
+    try:
+        enemyproxy.fork_has_feature = lambda exe, name: name == "online-chapters-99"
+        ml.netplay_chapters_check({"exe": exe}, [33, 99])
+        check(True, "Start allowed with online play on and chapters 33, 99 on an online-chapters-99 build")
+    except Exception as e:
+        check(False, "Start allowed with online play on and chapters 33, 99 on an online-chapters-99 build (%s)" % e)
+    finally:
+        enemyproxy.fork_has_feature = real_has3
+check(re.search(r"netplay_chapters_check\(cfg, high\)[^\n]*\n\s+if proxy_high or long_list:", inspect.getsource(ml.start_setup)),
       "Start checks online play before the proxy gates (and before the save remap)")
 
 # ---- Start: the proxy feature and its keep file
 ss = inspect.getsource(ml.start_setup)
 check("high = high_chapters(own)" in ss, "Start looks at the installed chapters (not Play's scratch copy)")
+check(re.search(r"high = high_chapters\(own\)\s+old_build_check\(cfg, high\)", ss), "and first for chapters an older OpenHoD can't keep records for")
+_was = ml.fork_chapters, ml.any_chapters
+try:
+    for fork, new, high, refused in ((True, False, [40, 102], True), (True, False, [33, 99], False), (True, True, [40, 102, 5000], False),
+                                     (False, False, [102], False)):
+        ml.fork_chapters, ml.any_chapters = lambda cfg=None: fork, lambda cfg=None: new
+        try:
+            ml.old_build_check({}, high)
+            said = ""
+        except ml.chapterpack.PackError as e:
+            said = str(e)
+        check(bool(said) == refused and (not refused or ("chapter 102 is above 99" in said and "40" not in said and "update OpenHoD" in said)),
+              "an OpenHoD with%s chapters-any, chapters %s: %s" % ("" if new else "out", high, "refused" if refused else "started"))
+finally:
+    ml.fork_chapters, ml.any_chapters = _was
 check('"chapters.keep"' in ss and "chapters_ready()" in ss and "proxy_current" in ss,
       "Start keeps the proxy placed and refuses without the chapters feature")
-check(re.search(r'if high:[^\n]*\n\s+env\[hodmod\.HUB_VAR\] = [^\n]*\["chapters"\]', ss), "Start names the feature chapters")
+check(re.search(r'if proxy_high:[^\n]*\n(?:\s*#[^\n]*\n)*\s+env\[hodmod\.HUB_VAR\] = [^\n]*\["chapters"\]', ss), "Start names the feature chapters")
 
 # ---- install's range check
 ins = inspect.getsource(ml.install)

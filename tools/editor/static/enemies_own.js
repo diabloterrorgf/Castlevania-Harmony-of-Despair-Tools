@@ -69,18 +69,19 @@ async function ownAddFiles(files) {
   const e = ownCur(); if (!e || !files.length) return;
   const bad = files.filter((f) => !isPng(f));
   if (bad.length) { status(`Frames are PNG pictures: ${bad.map((f) => f.name).join(', ')} ${bad.length > 1 ? 'are' : 'is'} not`, true); return; }
-  if (e.own.sheet && !confirm(`${e.name}'s frames come from a sheet. Use separate pictures instead? The sheet's ${e.own.frames.length} frames are replaced.`)) return;
+  if (e.own.sheet && !confirm(`${e.name}'s frames come from a sheet. Use separate pictures instead? The sheet's ${e.own.frames.filter((fr) => 'src' in fr).length} frames are replaced.`)) return;
   const got = [], fails = [];
   for (const f of files) {   // (one at a time: each is checked and kept on the server)
     try { got.push([f, await post('/api/enemylib/own_import', { name: ownFileName(f.name), data: await readFile(f) })]); }
     catch (err) { fails.push(`${f.name}: ${err.message}`); }
+    if (!S.cur || S.cur.id !== e.id) { status(`The pictures were not added to ${e.name}: another enemy was picked meanwhile`, true); return; }
   }
   if (got.length) {
     edit((x) => {
       const own = x.own;
-      if (own.sheet) {   // (pictures replace the sheet: its frames go, game frames stay)
+      if (own.sheet) {   // (pictures replace the sheet: its frames go, game and ROM frames stay)
         const map = [], keep = [];
-        own.frames.forEach((fr, i) => { if ('game' in fr) { map[i] = keep.length; keep.push(fr); } else map[i] = -1; });
+        own.frames.forEach((fr, i) => { if (!('src' in fr)) { map[i] = keep.length; keep.push(fr); } else map[i] = -1; });
         delete own.sheet; own.images = [];
         ownSetFrames(own, keep, map);
       }
@@ -111,14 +112,14 @@ function ownRemoveSheet() {
   if (!confirm('Remove the sheet and its frames?')) return;
   edit((x) => {
     const own = x.own, map = [], keep = [];
-    own.frames.forEach((fr, k) => { if ('game' in fr) { map[k] = keep.length; keep.push(fr); } else map[k] = -1; });
+    own.frames.forEach((fr, k) => { if (!('src' in fr)) { map[k] = keep.length; keep.push(fr); } else map[k] = -1; });
     delete own.sheet; own.images = [];
     ownSetFrames(own, keep, map);
   });
   ownPics(); ownPackSoon(true);
 }
 // A sheet cut by the grid: frames for its non-empty cells. A frame on a cell that is still there keeps its pivot,
-// boxes and name; game frames stay.
+// boxes and name; game and ROM frames stay.
 function ownApplySheet(r) {
   edit((x) => {
     const own = x.own, old = own.sheet ? own.frames : [], bySrc = {};
@@ -129,7 +130,7 @@ function ownApplySheet(r) {
       if (k !== undefined) { map[k] = frames.length; frames.push(old[k]); }
       else frames.push({ src: nf.src, pivot: nf.pivot, name: `cell ${nf.src}` });
     }
-    own.frames.forEach((fr, k) => { if ('game' in fr) { map[k] = frames.length; frames.push(fr); } });
+    own.frames.forEach((fr, k) => { if (!('src' in fr)) { map[k] = frames.length; frames.push(fr); } });
     delete own.images;
     own.sheet = r.sheet;
     ownSetFrames(own, frames, map);
@@ -196,9 +197,10 @@ function gridDraw() {
   return g;
 }
 async function gridOpen(src, name, data, sheet) {
-  const im = new Image();
+  const im = new Image(), id = S.cur && S.cur.id;
   im.src = src;
   try { await im.decode(); } catch (err) { status('That sheet could not be read: ' + (err.message || err), true); return; }
+  if (!S.cur || S.cur.id !== id) return;   // (another enemy picked meanwhile: its frames are not this sheet's)
   const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
   const cx = c.getContext('2d'); cx.drawImage(im, 0, 0);
   const px = cx.getImageData(0, 0, c.width, c.height).data, alpha = new Uint8Array(c.width * c.height);
@@ -236,6 +238,7 @@ $('own-sheet-file').onchange = async () => {
   if (!isPng(f)) { status(`A sheet is a PNG picture: ${f.name} is not`, true); return; }
   if ((e.own.images || []).length && !confirm(`${e.name}'s frames come from ${e.own.images.length} picture(s). Use a sheet instead? Their frames are replaced.`)) return;
   const data = await readFile(f);
+  if (!S.cur || S.cur.id !== e.id) return;   // (another enemy picked meanwhile)
   await gridOpen(data, ownFileName(f.name), data, null);
 };
 $('own-regrid').onclick = () => { const e = ownCur(); if (e && e.own.sheet) gridOpen('/assets/' + encodeURIComponent(e.own.sheet.image), e.own.sheet.image, null, e.own.sheet); };
@@ -339,9 +342,9 @@ $('own-warn').addEventListener('click', (ev) => {
 
 // ---------------------------------------------------------------- the tabs
 function ownTabShow(tab) {
-  OWN.tab = ['art', 'frames', 'anims', 'behaviour', 'shots'].includes(tab) ? tab : 'art';
+  OWN.tab = ['art', 'frames', 'anims', 'behaviour', 'shots', 'more'].includes(tab) ? tab : 'art';
   for (const b of $('own-tabs').querySelectorAll('button[data-tab]')) b.classList.toggle('on', b.dataset.tab === OWN.tab);
-  for (const t of ['art', 'frames', 'anims', 'behaviour', 'shots']) $('own-' + t).classList.toggle('hidden', t !== OWN.tab);
+  for (const t of ['art', 'frames', 'anims', 'behaviour', 'shots', 'more']) $('own-' + t).classList.toggle('hidden', t !== OWN.tab);
   if (OWN.tab === 'art') ownPackSoon(true);   // (pivots may have moved: the packed view follows)
   ownTabRender();
 }
@@ -351,6 +354,7 @@ function ownTabRender() {
   else if (OWN.tab === 'anims') oaRender();
   else if (OWN.tab === 'behaviour') obRender();
   else if (OWN.tab === 'shots') osRender();
+  else if (OWN.tab === 'more') abRender();   // (enemies_abilities.js)
   cancelAnimationFrame(OWN.raf);
   if (OWN.tab === 'anims') OWN.raf = requestAnimationFrame(oaTick);
 }
@@ -419,7 +423,7 @@ function ownFrameMsgs(e) {
     out.push({ frame: fs[0], level: 'info', text: `${fs.length === 1 ? 'frame ' + fs[0] + ' has' : 'frames ' + fs.join(', ') + ' have'} boxes ${own.attack_box ? '2-3' : '1-3'}: kept for later (the game uses ${own.attack_box ? 'boxes 0 and 1' : 'box 0'} only)` });
   }
   if (own.attack_box && own.frames.length && !own.frames.some((_, i) => ofBoxes(i).length > 1)) out.push({ level: 'info', text: 'the attack box is on but no frame has a box 1 yet: add one to the frames it attacks with' });
-  if (own.touch === false && !own.attack_box) out.push({ level: 'warn', text: "its body doesn't hurt on touch and it has no attack box: it can't hurt anyone (turn the attack box on, or give it shots)" });
+  if (own.touch === false && !own.attack_box && !(own.shots || []).length && !(own.parts || []).some((p) => p.hurts !== false)) out.push({ level: 'warn', text: "its body doesn't hurt on touch and it has no attack box: it can't hurt anyone (turn the attack box on, or give it shots or a part that hurts)" });
   const mv = own.move || {};
   if (mv.box === 'auto' && own.anims && own.anims[0] && own.anims[0].keys.length) {
     const f0 = own.anims[0].keys[0][0];
@@ -698,6 +702,7 @@ function ownAiAnims(script) {
 async function oaAiScript(e) {
   const ai = e.ai;
   if (!ai || !ai.mode || ai.mode === 'original') return '';
+  if (ai.level === 'lua') return '';   // (its script names animations, and its own check says when one is missing)
   if (ai.level === 'script') return ai.script || '';
   const key = JSON.stringify(ai);
   if (OWN.ai.key === key) return OWN.ai.script;
@@ -727,6 +732,14 @@ function ownAnimMsgs(e, script) {
 function oaRemap(own, map) {
   // (M5) its shots follow their animations; one whose animation is deleted falls back to animation 0
   for (const sh of Array.isArray(own.shots) ? own.shots : []) if (typeof sh.anim === 'number') sh.anim = sh.anim < map.length ? Math.max(0, map[sh.anim]) : 0;
+  if (own.object && own.object.break != null) {   // (a thing's breaking pictures; its first animation is how it stands)
+    const to = own.object.break < map.length ? map[own.object.break] : -1;
+    own.object = Object.assign({}, own.object, { break: to > 0 ? to : null });
+  }
+  if (own.death_anim != null) {   // (what it shows when it dies: never its first animation)
+    const to = own.death_anim < map.length ? map[own.death_anim] : -1;
+    if (to > 0) own.death_anim = to; else delete own.death_anim;
+  }
   const pt = own.move && own.move.patrol; if (!pt) return;
   for (const k of ['idle', 'walk']) if (typeof pt[k] === 'number' && pt[k] < map.length) pt[k] = Math.max(0, map[pt[k]]);
 }
@@ -736,7 +749,7 @@ function oaRender() {
   const anims = own.anims, nf = own.frames.length;
   OWN.anim = Math.max(0, Math.min(OWN.anim, anims.length - 1));
   $('oa-list').innerHTML = anims.map((a, i) => `<li data-anim="${i}" class="${i === OWN.anim ? 'on' : ''}"><b>${i}</b> ${esc(a.name)} ` +
-    `<span class="muted">${ownPlural(a.keys.length, 'key')}, ${a.loop ? 'loops' : 'once'}${i === 0 ? ', plays first' : ''}</span></li>`).join('') ||
+    `<span class="muted">${ownPlural(a.keys.length, 'key')}, ${a.loop ? 'loops' : 'once'}${i === 0 ? ', plays first' : own.death_anim === i ? ', its death' : ''}</span></li>`).join('') ||
     '<li class="muted">No animations yet.</li>';
   const a = anims[OWN.anim];
   for (const id of ['oa-name', 'oa-loop', 'oa-addkey', 'oa-del', 'oa-up', 'oa-down', 'oa-play', 'oa-restart']) $(id).disabled = !a;
@@ -766,6 +779,7 @@ async function oaMsgs(e) {
   };
   const ai = e.ai;
   if (!ai || !ai.mode || ai.mode === 'original') { draw(''); return; }   // (drawn at once when nothing is asked)
+  if (ai.level === 'lua') { draw(''); return; }
   if (ai.level === 'script') { draw(ai.script || ''); return; }
   if (OWN.ai.key === JSON.stringify(ai)) { draw(OWN.ai.script); return; }
   draw('');
@@ -827,13 +841,15 @@ $('oa-add').onclick = () => {
 $('oa-del').onclick = () => {
   const e = ownCur(), i = OWN.anim, a = e && e.own.anims[i]; if (!a) return;
   const n = e.own.anims.length;
-  if (!confirm(`Delete animation ${i} (${a.name})?` + (i < n - 1 ? ` Animations ${i + 1}-${n - 1} move down by one: the AI's anim numbers are not changed (its shots and patrol follow).` : '') + (osShots(ownCur().own).some((s) => s.anim === i) ? ' A projectile drawn with it moves to animation 0.' : ''))) return;
+  if (!confirm(`Delete animation ${i} (${a.name})?` + (i < n - 1 ? ` Animations ${i + 1}-${n - 1} move down by one: the AI's anim numbers are not changed (its shots and patrol follow).` : '') + (osShots(ownCur().own).some((s) => s.anim === i) ? ' A projectile drawn with it moves to animation 0.' : '') + (abParts(e.own).some((p) => abPartHas(p, i)) ? ' One of its parts is drawn with it.' : '') + (e.own.death_anim === i ? ' It is what the enemy shows when it dies: without it the enemy is gone at once.' : ''))) return;
   edit((x) => { x.own.anims.splice(i, 1); oaRemap(x.own, Array.from({ length: n }, (_, k) => (k < i ? k : k === i ? -1 : k - 1))); });
   OWN.anim = Math.max(0, Math.min(i, n - 2)); oaRestart(); oaRender();
 };
 function oaMove(d) {
   const e = ownCur(), i = OWN.anim, j = i + d; if (!e || j < 0 || j >= e.own.anims.length) return;
-  const n = e.own.anims.length;
+  const n = e.own.anims.length, k = e.own.death_anim;
+  if (k != null && (i === k && !j || j === k && !i)) { status(`Not moved: animation ${k} is what the enemy shows when it dies, and the first one is how it stands`, true); return; }
+  const no = abNoMove(e.own, i, j); if (no) { status(`Not moved: ${no}`, true); return; }
   edit((x) => { const an = x.own.anims; [an[i], an[j]] = [an[j], an[i]]; oaRemap(x.own, Array.from({ length: n }, (_, k) => (k === i ? j : k === j ? i : k))); });
   OWN.anim = j; oaRender();
   status(`Animation ${i} is now ${j}: the AI's anim numbers are not changed`);
@@ -881,14 +897,16 @@ $('oa-msgs').addEventListener('click', (ev) => {
 // patrol or an AI needs gravity on and a collision box; gravity needs a box). "My AI" is the enemy's `ai`, compiled by
 // aicomp ("only my AI", no projectiles yet), edited in the page's AI editor, which moves into this tab for it.
 const OB_PATROL = { speed: 40, ledges: 'turn', pause_chance: 3, pauses: [0.5, 0.8, 1.1, 1.4], idle: 0, walk: 1, cooldown: 0.2 };   // (walker.Patrol's defaults)
+// The animation a new patrol walks with: the first after animation 0 that isn't its death (the save refuses that one), else 0
+const obWalkOf = (own) => Math.max(0, (own.anims || []).findIndex((a, i) => i > 0 && i !== own.death_anim));
 const OB_WALKER_HALF = 10;   // (walker.WALKER_HALF_MAX: a wider walker can take the top of a 45° slope for a ledge)
 const OB_AI_HOME = { parent: $('ai-sec').parentNode, next: $('ai-sec').nextElementSibling };
 const OB_NOTE = {
   idle: 'It stays where it is placed and plays animation 0 (round and round, or once and then holds its last frame). Players hit its box 0 and are hurt by touching it.',
   patrol: 'The built-in walker: it walks at its speed, turns back at walls (and at ledges, or walks off them), and pauses now and then, playing its standing and walking animations. ' +
     'Draw its frames facing left: the game mirrors them when it walks right. Players hit its box 0 and are hurt by touching it.',
-  ai: 'Your AI runs it, compiled into its own module: rules, a state machine or HoD Script, as for a cloned enemy, with "Only my AI" (there is no base AI to run beside). ' +
-    'It stands on floors with gravity; `anim N` / `attack N` play its animations by number (a one-shot ends with anim_done). Draw its frames facing left. Players hit its box 0 and are hurt by touching it.',
+  ai: 'Your AI runs it: rules, a state machine, a timeline or a script in Lua, always with "Only my AI" (there is no base AI to run beside). ' +
+    'It stands on floors with gravity; A script plays its animations by their names. Draw its frames facing left. Players hit its box 0 and are hurt by touching it.',
 };
 // The AI editor's place: here for an enemy made from scratch, in the form for the others (enemies_ai.js shows or hides it).
 function obPlaceAi(own) {
@@ -909,7 +927,7 @@ function obAutoBox(own) {
 }
 const obClampBox = (b) => b.map((v) => Math.max(-255, Math.min(255, Math.round(v))));
 // ---------------------------------------------------------------- the Shots tab (M5: its own projectiles)
-const OS_MAX = 8, OS_NAME = /^[a-z0-9][a-z0-9 ]{0,14}$/;
+const OS_MAX = 64, OS_NAME = /^[a-z0-9][a-z0-9 ]{0,14}$/;
 function osShots(own) { return Array.isArray(own.shots) ? own.shots : []; }
 function osRender() {
   const e = ownCur(); if (!e) return;
@@ -919,12 +937,16 @@ function osRender() {
   $('os-add').title = anims.length ? 'A new projectile, drawn with animation 0' : 'Make an animation first (the Animations tab)';
   const opt = (v, cur, label) => `<option value="${esc(String(v))}"${String(v) === String(cur) ? ' selected' : ''}>${esc(label)}</option>`;
   const num = (i, k, v, a) => `<input type="number" data-i="${i}" data-k="${k}" value="${esc(String(v))}" ${a}>`;
+  // (only for a game that knows them; also where an enemy has them already, so they can be seen and taken out)
+  const falls = S.lib.shot_fall || shots.some((s) => s.gravity || (s.power ?? 1) !== 1);
   $('os-list').innerHTML = !shots.length ? '' : '<tr><th>Name</th><th>Animation</th><th title="Where it starts: px ahead of where the enemy faces, and down">Start (ahead, down)</th>' +
-    '<th title="Seconds until it ends by itself">Lasts (s)</th><th title="At a wall">Walls</th><th title="When it hits a player">On a hit</th><th title="Played when it is fired: one of the enemy\'s own sounds or a game sound by number">Sound</th><th></th></tr>' +
+    '<th title="Seconds until it ends by itself">Lasts (s)</th>' + (falls ? '<th title="How much faster it falls each second, in px a second: 0 flies straight, 400 is a thrown bone. Needs an OpenHoD that knows it">Falls</th><th title="Its attack, times the enemy\'s own: 1 the same, 0.5 half. Needs an OpenHoD that knows it">Strength</th>' : '') + '<th title="At a wall">Walls</th><th title="When it hits a player">On a hit</th><th title="Played when it is fired: one of the enemy\'s own sounds or a game sound by number">Sound</th><th></th></tr>' +
     shots.map((s, i) => `<tr><td><input type="text" data-i="${i}" data-k="name" value="${esc(s.name || '')}" size="14" maxlength="15"></td>` +
       `<td><select data-i="${i}" data-k="anim">${anims.map((a, k) => opt(k, s.anim ?? 0, `${k}: ${a.name || 'anim' + k}`)).join('')}</select></td>` +
       `<td>${num(i, 'at0', (s.at || [0, 0])[0], 'min="-256" max="256" step="1" style="width:4.5em"')} ${num(i, 'at1', (s.at || [0, 0])[1], 'min="-256" max="256" step="1" style="width:4.5em"')}</td>` +
       `<td>${num(i, 'life', s.life ?? 3, 'min="0.1" max="30" step="0.1" style="width:4.5em"')}</td>` +
+      (falls ? `<td>${num(i, 'gravity', s.gravity ?? 0, 'min="-36000" max="36000" step="any" style="width:5em"')}</td>` +
+        `<td>${num(i, 'power', s.power ?? 1, 'min="0" max="1000" step="any" style="width:4.5em"')}</td>` : '') +
       `<td><select data-i="${i}" data-k="walls">${opt('end', s.walls || 'end', 'ends')}${opt('pass', s.walls || 'end', 'flies through')}</select></td>` +
       `<td><select data-i="${i}" data-k="hit">${opt('end', s.hit || 'end', 'ends')}${opt('pass', s.hit || 'end', 'flies on')}</select></td>` +
       `<td class="osnd">${osndPick(`data-i="${i}" data-k="sound"`, s.sound)}</td>` +
@@ -957,6 +979,8 @@ $('os-list').addEventListener('change', (ev) => {
     else if (k === 'anim') s.anim = +t.value;
     else if (k === 'at0' || k === 'at1') { s.at = (s.at || [0, 0]).slice(); s.at[k === 'at0' ? 0 : 1] = Math.max(-256, Math.min(256, Math.round(+t.value || 0))); }
     else if (k === 'life') s.life = Math.max(0.1, Math.min(30, +t.value || 3));
+    else if (k === 'gravity') { const v = Math.max(-36000, Math.min(36000, +t.value || 0)); if (v) s.gravity = v; else delete s.gravity; }
+    else if (k === 'power') { const v = t.value.trim() === '' || Number.isNaN(+t.value) ? 1 : Math.max(0, Math.min(1000, +t.value)); if (v !== 1) s.power = v; else delete s.power; }
     else s[k] = t.value;
   });
   osRender();
@@ -1090,8 +1114,9 @@ function obMsgs(e) {
   }
   if (t === 'ai') {
     const once = anims.map((a, i) => (a.loop ? -1 : i)).filter((i) => i >= 0);
-    if (once.length) out.push({ level: 'info', anim: once[0], text: `${once.length === 1 ? 'animation ' + once[0] + ' plays' : 'animations ' + once.join(', ') + ' play'} once: anim_done turns true at its end (the AI can wait for it), and it holds its last frame` });
-    const no = (typeof AI !== 'undefined' && AI.ownRefusals && AI.ownRefusals.shoot) || '';
+    if (once.length) out.push({ level: 'info', anim: once[0], text: `${once.length === 1 ? 'animation ' + once[0] + ' plays' : 'animations ' + once.join(', ') + ' play'} once: it holds its last frame, and the AI can wait for its end` });
+    // (where the game runs it from its script, the script may fire the game's own shots)
+    const no = !S.lib.script_enemies && (typeof AI !== 'undefined' && AI.ownRefusals && AI.ownRefusals.shoot) || '';
     if (no) out.push({ level: 'info', text: no });
   }
   $('ob-msgs').innerHTML = out.length ? '<ul>' + ownMsgsHtml(out) + '</ul>' : '';
@@ -1102,13 +1127,13 @@ function obSetThink(t) {
     const mv = x.own.move = Object.assign({ think: 'idle', gravity: false, box: null }, x.own.move || {});
     mv.think = t;
     if (t !== 'idle') { mv.gravity = true; if (mv.box == null) mv.box = 'auto'; }
-    if (t === 'patrol' && !mv.patrol) mv.patrol = Object.assign({}, OB_PATROL, { pauses: OB_PATROL.pauses.slice(), walk: (x.own.anims || []).length > 1 ? 1 : 0 });
+    if (t === 'patrol' && !mv.patrol) mv.patrol = Object.assign({}, OB_PATROL, { pauses: OB_PATROL.pauses.slice(), walk: obWalkOf(x.own) });
     // ("only my AI": the one mode an enemy made from scratch has; a new AI starts as rules)
     if (t === 'ai' && (!x.ai || x.ai.mode !== 'replace')) x.ai = Object.assign({ level: 'rules', rules: { setup: [], rules: [] } }, x.ai || {}, { mode: 'replace' });
   });
   obRender();
   if (typeof aiRender === 'function') aiRender();
-  status(t === 'idle' ? 'It stands still' : t === 'patrol' ? 'It patrols (the built-in walker): set its speed, ledges and pauses below' : 'It runs your AI: write it below (rules, a state machine or HoD Script)');
+  status(t === 'idle' ? 'It stands still' : t === 'patrol' ? 'It patrols (the built-in walker): set its speed, ledges and pauses below' : 'It runs your AI: write it below (rules, a state machine or a script)');
 }
 $('ob-think').addEventListener('change', (ev) => { if (ev.target.name === 'ob-think' && ev.target.checked) obSetThink(ev.target.value); });
 $('ob-gravity').addEventListener('change', () => {
@@ -1163,7 +1188,7 @@ $('ob-patrol').addEventListener('change', (ev) => {
 });
 $('ob-p-reset').onclick = () => {
   const e = ownCur(); if (!e) return;
-  edit((x) => { x.own.move.patrol = Object.assign({}, OB_PATROL, { pauses: OB_PATROL.pauses.slice(), walk: (x.own.anims || []).length > 1 ? 1 : 0 }); });
+  edit((x) => { x.own.move.patrol = Object.assign({}, OB_PATROL, { pauses: OB_PATROL.pauses.slice(), walk: obWalkOf(x.own) }); });
   obRender();
 };
 $('ob-msgs').addEventListener('click', (ev) => {
@@ -1241,15 +1266,17 @@ ownTabShow = function (tab) { _ownStartTabShow(tab); ownStartRender(); };   // e
 // and Use replaces its art (frames and animations) with that enemy's, drawn from each player's own copy, never shared
 // (asked first, like Start from…). Sounds: one of the ROM's sounds (OoE: its STRM_EN_* streams by name; CotM: an m4a
 // song number) listened to and added to its Sounds list as {name, rom}.
-const OWN_ROM = { tables: [], table: '', sounds: null, tok: 0 };
+// Import makes a new enemy of the library, with its behaviour (hodlib/enemyimport.py; op own_rom_import): only for those whose
+// behaviour is written. The window opens from the top of the page too, without an enemy: then there is no Use.
+const OWN_ROM = { tables: [], table: '', sounds: null, tok: 0, importing: false };
 function ownRomTable() { return OWN_ROM.tables.find((t) => t.table === OWN_ROM.table) || null; }
 async function ownRomOpen(soundsFirst) {
-  const e = ownCur(); if (!e) return;
+  const e = ownCur();
   try { OWN_ROM.tables = (await post('/api/enemylib/own_rom_games', {})).tables || []; }
   catch (err) { status('From a ROM: ' + err.message, true); return; }
-  const mine = e.own.rom && e.own.rom.table;
+  const mine = e && e.own.rom && e.own.rom.table;
   if (mine && OWN_ROM.tables.some((t) => t.table === mine)) OWN_ROM.table = mine;
-  else if (!OWN_ROM.tables.some((t) => t.table === OWN_ROM.table)) OWN_ROM.table = (OWN_ROM.tables.find((t) => !t.error) || {}).table || '';
+  else if (!OWN_ROM.tables.some((t) => t.table === OWN_ROM.table)) OWN_ROM.table = (OWN_ROM.tables.find((t) => t.imports) || OWN_ROM.tables.find((t) => !t.error) || {}).table || '';
   $('rom-table').innerHTML = OWN_ROM.tables.map((t) => `<option value="${esc(t.table)}"${t.error ? ' disabled' : ''}>${esc(t.error ? t.table + ' (damaged: ' + t.error + ')' : t.label + ' · ' + t.enemies + ' enemies')}</option>`).join('');
   $('rom-table').value = OWN_ROM.table;
   if (!$('own-rom-dlg').open) $('own-rom-dlg').showModal();
@@ -1258,26 +1285,41 @@ async function ownRomOpen(soundsFirst) {
 }
 async function ownRomShow() {
   const t = ownRomTable(), tok = ++OWN_ROM.tok;
+  let why = '';
   $('rom-enemies').innerHTML = '';
   $('rom-snd').classList.add('hidden');
   if (!t) { $('rom-state').textContent = 'No ROM tables found'; return; }
-  $('rom-state').textContent = t.ready ? 'Your copy is here' : 'Choose your copy of the game first';
+  if (!t.ready && t.linked && !t.tried) {   // (linked in Settings > Your games: taken without asking, once)
+    t.tried = true;
+    $('rom-state').classList.remove('err');
+    $('rom-state').textContent = `Reading your linked copy, ${t.linked}…`;
+    try { t.ready = !!(await post('/api/enemylib/own_rom_take', { table: t.table, linked: true })).ready; }
+    catch (err) { why = `Your linked copy, ${t.linked}, can't be used: ${err.message} `; }
+    if (tok !== OWN_ROM.tok) return;
+  }
+  $('rom-state').textContent = t.ready ? 'Your copy is here' : why + 'Choose your copy of the game first';
   $('rom-state').classList.toggle('err', !t.ready);
-  $('rom-take').textContent = t.ready ? 'Choose it again…' : 'Choose your copy…';
+  $('rom-take').textContent = t.ready ? 'Choose another…' : 'Choose your copy…';
   let r;
   try { r = await post('/api/enemylib/own_rom_enemies', { table: t.table }); }
   catch (err) { if (tok === OWN_ROM.tok) $('rom-state').textContent = err.message; return; }
   if (tok !== OWN_ROM.tok) return;
-  $('rom-enemies').innerHTML = r.enemies.map((x) => `<figure data-id="${esc(x.id)}" title="${esc(x.name + ': ' + x.frames + ' frames, ' + x.anims + ' animations' + (x.error ? ' · ' + x.error : ''))}">` +
+  const cur = ownCur(), can = r.enemies.some((x) => x.behaviour);
+  $('rom-strength-l').classList.toggle('hidden', !can);
+  r.enemies.sort((a, b) => (b.behaviour ? 1 : 0) - (a.behaviour ? 1 : 0));   // (the ready ones first, else as in the game)
+  $('rom-enemies').innerHTML = (cur || can ? '' : '<p class="small rom-hint">This game\'s enemies bring their looks only. To use them, close this window, open an enemy made from scratch, and press From a ROM… there.</p>') +
+    r.enemies.map((x) => `<figure data-id="${esc(x.id)}" title="${esc(x.name + ': ' + x.frames + ' frames, ' + x.anims + ' animations' + (x.error ? ' · ' + x.error : ''))}">` +
     (x.picture ? `<img src="${x.picture}" alt="">` : `<div class="none muted small">${x.error ? 'can\'t draw' : 'no picture yet'}</div>`) +
-    `<figcaption>${esc(x.name)}</figcaption><button type="button" class="ghost small" data-use="${esc(x.id)}"${r.ready ? '' : ' disabled'}>Use</button></figure>`).join('');
+    `<figcaption>${esc(x.name)}</figcaption><div class="rom-kind small ${x.behaviour ? 'ok' : 'muted'}">${x.behaviour ? 'Ready' : 'Looks only'}</div>` +
+    (x.behaviour ? `<button type="button" class="small primary" data-import="${esc(x.id)}"${r.ready && !OWN_ROM.importing ? '' : ' disabled'} title="A new enemy in your list, with its behaviour">Import</button>` : '') +
+    (cur ? `<button type="button" class="ghost small" data-use="${esc(x.id)}"${r.ready ? '' : ' disabled'} title="Only its pictures and animations, for ${esc(cur.name)}">Use</button>` : '') + '</figure>').join('');
   await ownRomSounds();
 }
 async function ownRomSounds() {
   const e = ownCur(), t = ownRomTable();
   const mine = e && e.own.rom && e.own.rom.table === (t && t.table);
-  $('rom-snd').classList.toggle('hidden', !t);
-  if (!t) return;
+  $('rom-snd').classList.toggle('hidden', !t || !e);
+  if (!t || !e) return;
   let s;
   try { s = OWN_ROM.sounds = await post('/api/enemylib/own_rom_sounds', { table: t.table }); }
   catch (err) { $('rom-snd-note').textContent = err.message; return; }
@@ -1301,6 +1343,44 @@ function ownRomPick() {
   const n = Math.round(+$('rom-snd-song').value);
   return $('rom-snd-song').value === '' || !Number.isFinite(n) ? null : n;
 }
+async function ownRomImport(id, name) {
+  if (OWN_ROM.importing || (S.dirty && !confirm(`${S.cur.name} has unsaved changes. Leave them?`))) return;
+  OWN_ROM.importing = true;
+  const edits = S.edits;
+  const bar = $('rom-import-bar'), text = $('rom-import-text');
+  bar.removeAttribute('value');
+  text.textContent = `Importing ${name}: reading it from your copy, up to a minute the first time…`;
+  $('rom-import').classList.remove('hidden');
+  $('rom-import-stop').disabled = false;
+  for (const b of $('rom-enemies').querySelectorAll('button[data-import]')) b.disabled = true;
+  const look = setInterval(async () => {
+    try { const s = await post('/api/enemylib/own_rom_import_state', {}); if (s.steps) { bar.max = s.steps; bar.value = s.done; } } catch (err) { /* the import itself says it */ }
+  }, 700);
+  let made = false;
+  try {
+    const r = await post('/api/enemylib/own_rom_import', { table: OWN_ROM.table, id, strength: $('rom-strength').value });
+    if (r.stopped) { status(`${name} was not imported`); return; }
+    made = true;
+    await loadLib();
+    if (S.edits === edits) S.dirty = false;                 // (what was typed since is asked about, as with any other enemy)
+    await select(r.enemy.id);
+    $('own-rom-dlg').close();
+    status(`${r.enemy.name} is in your list, with its behaviour.` + (r.old_game ? ' To play it you need a newer OpenHoD.' : '') +
+      (r.left_out.length ? ` Not brought along: ${r.left_out.join('; ')}.` : ''));
+  } catch (err) { status(made ? `${name} is in your list, but it can't be opened: ${err.message}` : `${name} could not be imported: ${err.message}`, true); $('rom-state').textContent = err.message; $('rom-state').classList.add('err'); }
+  finally {
+    clearInterval(look);
+    OWN_ROM.importing = false;
+    $('rom-import').classList.add('hidden');
+    for (const b of $('rom-enemies').querySelectorAll('button[data-import]')) b.disabled = !(ownRomTable() || {}).ready;
+  }
+}
+$('rom-import-stop').onclick = () => { $('rom-import-stop').disabled = true; post('/api/enemylib/own_rom_import_state', { stop: true }).catch(() => {}); };
+$('rom-enemies').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button[data-import]');
+  if (b) ownRomImport(b.dataset.import, b.closest('figure').querySelector('figcaption').textContent);
+});
+$('em-rom').onclick = () => ownRomOpen(false);
 $('own-rom-open').onclick = () => ownRomOpen(false);
 $('f-snd-rom').onclick = () => ownRomOpen(true);
 $('rom-close').onclick = () => $('own-rom-dlg').close();

@@ -1,5 +1,5 @@
 r"""Offline checks of the HoD proxy's "stage-list-99" (Select a Chapter holds 99 entries, docs/research/DLC_99_AND_HODPATCH.md
-§7.2 and §11.3 step 5): the site table in tools/hodproxy/stagelist.h against Wrexxial v0.6.0's harmonyrecomp.exe (each
+§7.2 and §11.3 step 5): the site table in tools/hodproxy/stagelist.h against HarmonyRecomp v0.6.0's harmonyrecomp.exe (each
 form counted in its function's unwind range, as the proxy counts it), the wiring in hodproxy.cpp, hub.h and the Mod
 Loader, then tools/hodproxy/test_stagelist.cpp built with the portable clang and run.
 
@@ -15,8 +15,10 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
-EXE = os.path.join(ROOT, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
-MAP = os.path.join(ROOT, "recomps", "wrexxial", "game", "harmonyrecomp.map")
+sys.path.insert(0, TOOLS)
+from hodlib import gamefiles  # noqa: E402
+EXE = gamefiles.STOCK_EXE
+MAP = os.path.join(gamefiles.STOCK, "harmonyrecomp.map")
 out = []
 
 
@@ -61,7 +63,7 @@ if os.path.exists(EXE) and os.path.exists(MAP):
             ok("sub_%08X %s (%s): %d in its unwind range, as the table says" % (g, what, b.hex(), cnt),
                len(hits) == cnt and all(h >= 16 for h in hits), hits)
 else:
-    print("(no Wrexxial v0.6.0 exe and map in recomps\\wrexxial\\game: the table is not checked against them)")
+    print("(no HarmonyRecomp v0.6.0 exe and map in recomps\\gamefiles\\stock_v060: the table is not checked against them)")
 
 # ---------------------------------------------------------------- the wiring
 cpp = open(os.path.join(TOOLS, "hodproxy", "hodproxy.cpp"), encoding="utf-8").read()

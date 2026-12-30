@@ -1,21 +1,11 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "example-solid-cells",
  "uuid": "03ed331d-21bb-41d0-8b27-21be059de998",
- "version": 1,
+ "version": 2,
  "title": "Example: script-made solid cells",
  "summary": "Example for mod makers: a platform made with hod.solid_box. Not a finished mod.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": ["behaviour"],
- "builds": [
-  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
-  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
- ],
- "behaviour": {
-  "api": 1,
-  "families": ["wrexxial"],
-  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
- }
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
 }

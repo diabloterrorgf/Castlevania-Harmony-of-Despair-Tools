@@ -29,6 +29,8 @@ def is_shot_obj(sn, h, tab):
     """True when handle h is a shot object (entity-table type +16 == 0x30000). tab: {} filled once per sample."""
     if not h:
         return False
+    if getattr(sn, "api", None) is not None:   # (OpenHoD: stage.records gives the source's kind; see _snap_api)
+        return False
     if not tab:
         tab.update(sn.table())
         tab.setdefault(0, 0)   # (marks the table read, even when empty)
@@ -37,19 +39,21 @@ def is_shot_obj(sn, h, tab):
 
 
 def snap(sn, fr):
+    if getattr(sn, "api", None) is not None:
+        return _snap_api(fr)
     mem = sn.mem
     mg = mem.u32(STAGE_MGR)
     gt = mem.f32(mg + 0x50) if hs.is_ptr(mg) else float("nan")
     ents, tab = {}, {}
     for e in fr["entities"]:
         hb, _ = hs.hurt_box(e)
-        # (a shot's record has its own handle as owner and the firer as source, so it is filed under the firer: these
-        # boxes tell a shot's hit from the firer's body or swing)
+        # (a shot's record has the shot's own handle as source (+16) and the firer as owner (+20) [code 82484180], so it
+        # is filed under the firer: these boxes tell a shot's hit from the firer's body or swing)
         fired = [r for r in e["boxes"] if r.get("owner") != r.get("src")]
-        # (of those, the ones whose owner is a shot object in the entity table, type +16 == 0x30000 as hs_clone.shots:
+        # (of those, the ones whose source is a shot object in the entity table, type +16 == 0x30000 as hs_clone.shots:
         # a real shot; the rest are boxes the exe files under another owner, e.g. an attack-shape rect from the
-        # object's +396 vector (`hitbox`, a DLC base's own rect): resolved now, as a shot may be gone by the hit)
-        objs = [r for r in fired if is_shot_obj(sn, r.get("owner"), tab)] if fired else []
+        # object's +396 vector (`hitbox`, a DLC base's own rect; source the enemy, no owner [code 822575F8]): resolved now, as a shot may be gone by the hit)
+        objs = [r for r in fired if is_shot_obj(sn, r.get("src"), tab)] if fired else []
         d = dict(tag=e["tag"], name=e["name"], kind=e["kind"], hp=e["hp"], hurt=hb, atk=hs.attack_boxes(e),
                  shot=hs.attack_boxes(dict(boxes=fired)), shot_obj=hs.attack_boxes(dict(boxes=objs)),
                  dead=e["dead"], state=e["state"], handle=e["handle"])
@@ -61,6 +65,26 @@ def snap(sn, fr):
             d.update(pending=mem.f32(e["obj"] + 576), net=mem.raw(e["obj"] + 552, 2))
         ents[e["handle"]] = d
     return dict(t=fr["t"], gt=gt, ents=ents)
+
+
+def _snap_api(fr):
+    """snap() on hs_api.ApiSense's frame: the same dict; the per-kind extras came with the entity reads and a shot
+    object is a record whose source is neither a player nor an enemy (stage.records gives a type word only for the
+    owner, which is the firer)."""
+    ents = {}
+    for e in fr["entities"]:
+        hb, _ = hs.hurt_box(e)
+        fired = [r for r in e["boxes"] if r.get("owner") != r.get("src")]
+        objs = [r for r in fired if r.get("src_kind") == "a"]
+        d = dict(tag=e["tag"], name=e["name"], kind=e["kind"], hp=e["hp"], hurt=hb, atk=hs.attack_boxes(e),
+                 shot=hs.attack_boxes(dict(boxes=fired)), shot_obj=hs.attack_boxes(dict(boxes=objs)),
+                 dead=e["dead"], state=e["state"], handle=e["handle"])
+        if e["kind"] == "P":
+            d.update(mp=e.get("mp", float("nan")), lock=e.get("lock", 0), hurt_kind=e.get("hurt_kind", 0))
+        else:
+            d.update(pending=e.get("pending", float("nan")), net=e.get("net"))
+        ents[e["handle"]] = d
+    return dict(t=fr["t"], gt=fr.get("gt", float("nan")), ents=ents)
 
 
 def attackers(victim, now, prev, boxes="atk"):
@@ -195,9 +219,9 @@ def selftest():
     assert ("hit", "P1", dict(damage=30.0, hp=290.0, by="E9")) in seen, seen
     assert any(k == "hurt" and w == "P1" for k, w, _ in seen), seen
     assert any(k == "sound" for k, _, _ in seen), seen
-    # the zombie's attack box filed under another owner that is no shot object (a `hitbox` rect): shot, kind "record";
-    # then that owner a shot object in the table (type +16 == 0x30000): kind "object"
-    m.put(rec + 0x200 + 20, ">I", 0x000B000B)
+    # an attack box the zombie owns whose source is another object, no shot (a `hitbox` rect): shot, kind "record"; then
+    # that source a shot object in the table (type +16 == 0x30000), as 82484180 files a projectile: kind "object"
+    m.put(rec + 0x200 + 16, ">I", 0x000B000B)
     m.put(a["PB"] + 4, ">f", 280.0)
     step(1.12)
     assert ("hit", "P1", dict(damage=10.0, hp=280.0, by="E9", shot="E9", shot_kind="record")) in seen, seen
@@ -208,7 +232,7 @@ def selftest():
     m.put(a["PB"] + 4, ">f", 270.0)
     step(1.14)
     assert ("hit", "P1", dict(damage=10.0, hp=270.0, by="E9", shot="E9", shot_kind="object")) in seen, seen
-    m.put(rec + 0x200 + 20, ">I", 0x00070009)
+    m.put(rec + 0x200 + 16, ">I", 0x00070009)
     m.put(0x40100000 + 11 * 16, ">II", 0, 0)
     # MP spent (a subweapon), then the zombie dies with no attack box seen; then it is removed
     m.put(a["PB"] + 8, ">f", 50.0)

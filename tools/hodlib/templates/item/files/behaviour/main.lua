@@ -4,9 +4,8 @@
 -- after load are dropped when a stage ends, so stage_start forgets them and the next update makes them again.
 
 local S = hod.data("settings")
-local IT = hod.data("items")   -- this start's numbers for the mod's item_slots (the Mod Loader writes them)
-local BOOTS = IT.boots and IT.boots.id
-assert(math.type(BOOTS) == "integer", "items: boots, the item's game id")
+local BOOTS = hod.item("boots")   -- the mod's item (its "id" in hodmod.json): a value, compared with ==
+assert(BOOTS, "items: boots")
 assert(type(S.atk_bonus) == "number", "settings: atk_bonus")
 
 local function wearing(p)

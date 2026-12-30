@@ -1,0 +1,43 @@
+{
+ "tackle": {
+  "windup_seconds": 0.066667,
+  "seconds": 1.083333,
+  "dash_seconds": 0.35,
+  "speed_walks": 4.0,
+  "brake_walks": 6.0,
+  "power": 1.0,
+  "hit_half_width": 18,
+  "hit_half_height": 22,
+  "hit_ahead": 14,
+  "hit_up": 24,
+  "repeat_seconds": 1.0,
+  "sound": 105
+ },
+ "walk_base_default": 90.0,
+ "sounds": {
+  "cue": "VX_NAT_S%03d",
+  "jump": 101,
+  "air_jump": 102,
+  "land": 103,
+  "death": 106,
+  "hurt": [
+   421,
+   422
+  ],
+  "spin": 108,
+  "spin_ticks": 8,
+  "swing": [
+   418,
+   419,
+   420
+  ],
+  "swing_every": 3,
+  "motion": {
+   "24": 120,
+   "25": 120,
+   "27": 120,
+   "42": 105
+  }
+ },
+ "cotm_hz": 59.7275
+}

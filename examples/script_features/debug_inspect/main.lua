@@ -1,5 +1,5 @@
--- Example: looking inside a script mod (Behaviour API follow-up B). Needs a HoD proxy and tools newer than
--- 0.7.3-SUPERALPHA. Turn the mod's Debug option on in the Mod Loader and open Mod log... while the game runs.
+-- Example: looking inside a script mod while the game runs. Turn the mod's Debug option on in the Mod Loader and open
+-- Mod log...
 --
 --   hod.debug.fields(p)      every field hod.get can read on p now, its value and whether hod.set may write it
 --   hod.debug.hooks(base)    a character module's fingerprinted functions on this build: ok / missing / unchecked

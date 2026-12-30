@@ -15,7 +15,7 @@ import zipfile
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from hodlib import chapterpack, music, musicpack, stfs, txrc, xact, xmatracks  # noqa: E402
+from hodlib import chapterpack, gamefiles, library, music, musicpack, stfs, titlepack, txrc, xact, xmatracks  # noqa: E402
 
 EXAMPLE = os.path.join(ROOT, "examples", "CVHD Blue Custom Music Pack 1 V2.zip")
 ok = fails = 0
@@ -194,7 +194,17 @@ def main():
         d = open(os.path.join(inst["folder"], "data", "sound", "bgm12_def.dat"), "rb").read()
         check(struct.unpack_from(">I", d, 36)[0] == chapterpack.text_bank(12) | 0x0C << 16 | 1, "text ids renumbered")
         check([t["cue"] for t in musicpack.installed_tracks(content)][:1] == ["BGM_MP46_01"], "tracks for levels")
-        raises(lambda: musicpack.install(out, content, headers, 64, hdr), "1-63", "package 64 refused")
+        raises(lambda: musicpack.install(out, content, headers, 100, hdr), "1-99", "package 100 refused")
+        # above 63 (a game with "wide-text-banks"): the Mod Loader's title sync puts the ids right, and back
+        inst = musicpack.install(out, content, headers, 77, hdr)
+        bgm = os.path.join(inst["folder"], "data", "sound", "bgm77_def.dat")
+        first = open(bgm, "rb").read()
+        titlepack.sync(content, headers, [], None, wide=True)
+        d = open(bgm, "rb").read()
+        check(struct.unpack_from(">I", d, 36)[0] == 0x350C0001 == chapterpack.wide_bank(77) | 0x0C << 16 | 1,
+              "package 77: its tracks name its own text on a game with wide text banks")
+        check(titlepack.as_installed(inst["folder"], "data/sound/bgm77_def.dat") == first, "package 77: the pack's own bytes are kept")
+        check(musicpack.uninstall(content, headers, 77), "package 77 goes")
         check(musicpack.uninstall(content, headers, 46) and musicpack.uninstall(content, headers, 12), "uninstall")
         # drafts
         d = musicpack.convert(zdata, "CVHD Blue Custom Music Pack 1 V2.zip")
@@ -228,7 +238,7 @@ def main():
         check(t2["codec"] == "XMA", "XMA2 file imported")
         raises(lambda: xmatracks.entry_from_riff(xmatracks.entry_to_riff(e).replace(b"seek", b"junk")), "seek table",
                "no seek table refused")
-        # round 1 of reviews: music packs are ours (listed for Wrexxial's prune, never official DLC)
+        # round 1 of reviews: music packs are ours (listed for the older PC build's prune, never official DLC)
         from hodlib import gamepaths
         check(gamepaths.OUR_PACKAGE_RE.match("HoDMusic_63") and not gamepaths.is_official("HoDMusic_63"),
               "HoDMusic_NN is one of ours")
@@ -260,7 +270,11 @@ def main():
         raises(lambda: musicpack.read_source(zf.getvalue()), "chapter or game mod", "a .hodchapter is named")
         # XMA: shipped names refused
         raises(lambda: xmatracks.import_xma(xwb, "x.xwb", "x", cue="BGM_1_1"), "shipped", "shipped cue refused")
-        # sound memory: what a track needs, and the warning that names the game mod
+        # sound memory: OpenHoD's grows by itself; the stock game needs the game mod, which the warning names
+        library.PATHS["exe"] = gamefiles.EXE
+        check(music.heap_note(30_000_000) == "" and music.heap_note(300_000_000) != "",
+              "OpenHoD holds 30 MB as it is, not 300 MB")
+        gamefiles.use_stock()
         check(music.heap_needed(5_000_000) == 16 and music.heap_needed(6_000_000) == 32 and music.heap_needed(10 ** 9) is None,
               "heap sizes")
         check("Bigger sound and object memory" in music.heap_note(30_000_000) and "48 MiB" in music.heap_note(30_000_000),

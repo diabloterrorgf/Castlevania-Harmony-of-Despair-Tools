@@ -1,8 +1,9 @@
 """Music picks for chapters 33-99 (docs/research/DLC_99_AND_HODPATCH.md section 11.7).
 
-The game's own music menu (and hodlib/savemusic.py) covers chapters 1-32. For 33-99 the Mod Loader keeps the picks in
-<content root>/hodmods/_chapters/music.json, which the HoD proxy reads at boot (hook F gets these cue names, hashed,
-instead of zeros). Only the Mod Loader writes the file, and only while the game is not running.
+The Mod Loader and the Android app keep the picks in <content root>/hodmods/_chapters/music.json. OpenHoD reads it at each
+start (src/hod/ports/chapter_music.h) and keeps the picks in memory: slot by slot they count before the choice of the game's
+own music menu, which is in the save. The old HoD proxy read the same file. Only the tools write it, and only while the game is
+not running.
 
   {"format": 1, "chapters": {"33": {"stage": "BGM_3_1", "boss": "", "extra": ""}}}
 
@@ -15,8 +16,10 @@ import os
 import re
 import stat
 
+from . import toolcaps
+
 FORMAT = 1
-FIRST, LAST = 33, 99
+FIRST, LAST = 33, toolcaps.LAST_NUMBER   # (a game that ends at 99 has none above)
 SLOTS = ("stage", "boss", "extra")
 CUE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,31}$")
 FILE = "music.json"

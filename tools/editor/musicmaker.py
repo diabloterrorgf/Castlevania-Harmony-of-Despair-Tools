@@ -66,7 +66,7 @@ def state():
 def _known_roms():
     """The copies of games this PC's Music tab was given (soundtrack packs): [{code, name, path}]."""
     from hodlib import romsound
-    return [{"code": k, "name": romsound.ROMS[k]["name"], "path": v} for k, v in sorted(musicpack.rom_paths().items())
+    return [{"code": k, "name": romsound.ROMS[k]["name"], "path": v} for k, v in sorted(musicpack.rom_paths(single=True).items())
             if k in romsound.ROMS and os.path.isfile(v)]
 
 
@@ -325,7 +325,10 @@ def handle_get(h, url, q):
     if url.path == "/api/musicpacks/track":   # ?id=&cue=: a pack track's loop, length and volume (its editor)
         try:
             d = musicpack.load_draft(str((q.get("id") or [""])[0]))
-            out = musicpack.bank_info(*musicpack.track_banks(d, (q.get("cue") or [""])[0]))
+            cue = (q.get("cue") or [""])[0]
+            out = musicpack.bank_info(*musicpack.track_banks(d, cue))
+            # (which sound this is: an edit made with it is saved for it, however old the page's own copy is)
+            out["audio"] = next((t.get("audio") for t in d["tracks"] if t["cue"].lower() == cue.lower()), None)
             h.send_json(out)
         except (FileNotFoundError, musicpack.MusicPackError, ValueError, IndexError, KeyError, struct.error) as e:
             h.send_json({"error": str(e) or "that track can't be read"}, 404)

@@ -401,7 +401,7 @@ def golden(tmp):
                  for yy in range(icon[2][1]) for xx in range(icon[2][0]))
         check(ok, "%s: the icon is Pillow's nearest-neighbour shrink of %s %s, centred" % (exe, icon[0], icon[1]))
         if read is None:
-            print("skip: the dev Wrexxial game is not here: the rom-sprite run needs its template")
+            print("skip: the older PC build is not here: the rom-sprite run needs its template")
             continue
         for mode in ("sheet", "cell"):
             src = {"format": "dxlib-cells", "file": sheet, "cell": cell, "palette": mode}

@@ -1,0 +1,80 @@
+diff --git a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.cpp b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.cpp
+index e5a4814..15be215 100644
+--- a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.cpp
++++ b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.cpp
+@@ -1106,7 +1106,12 @@ void ICESessionInterface::QueueRefreshRequest( RecvSTUNPacketCallback_t cb, int
+ bool ICESessionInterface::SendPacketGather( int nChunks, const iovec *pChunks, int cbPayload, const netadr_t &addrPeer, const netadr_t &addrRelay )
+ {
+     if ( !addrRelay.IsValid() )
++    {
++        // OpenHoD: relay only means that no packet goes straight to an address the peer named.
++        if ( m_session.BRelayOnly() && !m_session.BIsTURNServer( addrPeer ) )
++            return false;
+         return m_pSocket->BSendRawPacketGather( nChunks, pChunks, addrPeer );
++    }
+ 
+     // Relay: wrap in a TURN Send Indication.
+     if ( nChunks > 3 )
+@@ -1577,6 +1582,11 @@ void CSteamNetworkingICESession::OnPacketReceived( const RecvPktInfo_t &info, IC
+ {
+ 	SteamNetworkingGlobalLock::AssertHeldByCurrentThread( "CSteamNetworkingICESession::OnPacketReceived" );
+ 
++    // OpenHoD: relay only means that a packet that didn't come through our relay gets no answer of any kind
++    // and leaves no candidate behind.
++    if ( !pAddrRelay && BRelayOnly() && !BIsTURNServer( info.m_adrFrom ) )
++        return;
++
+     //
+     // Quick check if packet might be a STUN packet, and unpacket the header
+     //
+@@ -2025,6 +2035,7 @@ void CSteamNetworkingICESession::STUNRequestCallback_AllocateRelay( const RecvST
+                 pIntf->m_addrTURNServer = info.m_pRequest->m_remoteAddr;
+                 pIntf->m_addrRelayed = addrRelayed;
+                 pIntf->m_bRelayFailed = false;
++                m_bCandidatePairsNeedUpdate = true; // OpenHoD: the peer's candidates may have come first, and relay only has no other pairs
+ 
+                 // Parse the LIFETIME attribute to schedule the first refresh.
+                 const STUNAttribute *pLifetimeAttr = FindAttributeOfType( info.m_pAttributes, info.m_nAttributes, k_nTURN_Attr_Lifetime );
+@@ -2385,8 +2396,9 @@ void CSteamNetworkingICESession::Think_TestPeerConnectivity()
+             ICELocalCandidate localCandidates[2];
+             int nLocalCandidates = 0;
+ 
+-            // Host candidate -- always present.
+-            localCandidates[nLocalCandidates++] = { pIntf.get(), {} };
++            // Host candidate -- always present, except when only relays are allowed (OpenHoD).
++            if ( !BRelayOnly() )
++                localCandidates[nLocalCandidates++] = { pIntf.get(), {} };
+ 
+             // Relay candidate -- only when an allocation has succeeded.
+             if ( pIntf->m_addrTURNServer.IsValid() && !pIntf->m_bRelayFailed )
+@@ -2682,6 +2694,13 @@ void ICESessionInterface::NotifyLocalCandidateDiscovered( ICECandidateKind kind,
+       same type, share the same base, and come from the same STUN
+       server.*/
+     uint32 nFoundation = 0;
++    if ( m_session.BRelayOnly() )
++    {
++        // OpenHoD: the sum below is made from the local address and port, and the peer gets it.  The interface's
++        // place in the list tells the candidates apart just as well.
++        nFoundation = ( 65535u - ( m_nPriority & 0xFFFF ) ) * 8u + (uint32)kind;
++    }
++    else
+     {
+         uint8 baseIPv6[16], stunIPv6[16];
+         m_boundAddr.GetIPV6( baseIPv6 );
+diff --git a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.h b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.h
+index f4a2db4..2a09e34 100644
+--- a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.h
++++ b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.h
+@@ -310,6 +310,12 @@ namespace SteamNetworkingSocketsLib {
+ 
+         bool SendPacketGather( int nChunks, const iovec *pChunks, int cbSendTotal );
+ 
++        // OpenHoD: true when relay candidates are the only kind allowed.  The peer must then never learn
++        // any address of ours, whatever it sends us: packets go to our TURN servers only and are taken
++        // from them only, and nothing in our signals is computed from a local address.
++        bool BRelayOnly() const { return m_nPermittedCandidateTypes != 0 && ( m_nPermittedCandidateTypes & ~k_EICECandidate_Any_Relay ) == 0; }
++        bool BIsTURNServer( const netadr_t &addr ) const { return index_of( m_vecTURNServers, addr ) >= 0; }
++
+     protected:
+         void Think( SteamNetworkingMicroseconds usecNow ) override;
+ 

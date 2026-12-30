@@ -14,7 +14,8 @@ The block (in hodmod.json, capability "packages"):
                 "add": {"data/opd/weapon/ar/T_ARSW1B.CSR": "res:raw/sotn/T_ARSW1B.CSR"}}]
 
 files/packages/<id>/... in the mod are the package's own files (data/... and 000info/...); 000info/package<NN>.dat is
-written by the loader. max_package: the highest number the package may get (enemy packages: 20, their Compendium keys).
+written by the loader. max_package: the highest number the package may get (enemy packages: 20, their Compendium keys; 63, the default: no limit of
+its own, so 99 on a game with "wide-text-banks", chapterpack.top_package).
 
 "make": {path in the package: {kind, params}}: files made on the player's machine. A table-row, text-bank or def-clone
 recipe (hodlib/recipes.py) makes the one file it is named for, its text ids taking the package's own number. A package
@@ -54,19 +55,21 @@ its enemy kit (the Mod Loader's hodmods.Mods.scan says why otherwise: their host
 which hodlib/enemyproxy.py registers from <package>/hodmods/<profile>/, beside the module in dll/shot/).
 spec["shot_modules"] lists the make entries that name them (empty without any).
 """
+import functools
 import hashlib
 import json
 import os
 import re
 import shutil
+import struct
 import tempfile
 import time
 import uuid
 
-from . import chapterpack, gamepaths, recipes, resources, resrecipes
+from . import chapterpack, gamepaths, pkgnum, recipes, resources, resrecipes, saveio
 
 PREFIX = "HoDGameMod_"
-FOLDER_RE = re.compile(r"^HoDGameMod_[0-9]{2}\Z")
+FOLDER_RE = re.compile(r"^HoDGameMod_%s\Z" % pkgnum.NUM)
 TITLE_PREFIX = "HoD Game Mod: "
 MAX_PACKAGES = 4
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}\Z")
@@ -75,10 +78,10 @@ SHOT_DIR = "dll/shot/"
 SHOT_RE = re.compile(r"^dll/shot/(dllshot[A-Za-z0-9]{1,13})\.dll\Z")   # (a shot module a package kind makes, L6)
 # names that carry the package number (only these are renamed): 000info/packageNN.dat, textresNN_xx.txrc,
 # <table>_dlcNN.dat, iconNN_<sheet>.dds, EnemyParamNN.dat, bgmNN_def.dat
-NUMBERED = [re.compile(p, re.I) for p in (r"^(package)(\d\d)(\.dat)\Z", r"^(textres)(\d\d)(_[a-z]{2}\.txrc)\Z",
-                                          r"^(.+_dlc)(\d\d)(\.dat)\Z", r"^(icon)(\d\d)(_[a-z]+\.dds)\Z",
-                                          r"^(EnemyParam)(\d\d)(\.dat)\Z", r"^(bgm)(\d\d)(_def\.dat)\Z",
-                                          r"^(enemy)(\d\d)(_def\.dat)\Z", r"^(enemy_)(\d\d)(_[a-z0-9_]+\.dds)\Z")]
+NUMBERED = [re.compile(p.replace("NN", pkgnum.NUM), re.I) for p in (r"^(package)(NN)(\.dat)\Z", r"^(textres)(NN)(_[a-z]{2}\.txrc)\Z",
+                                          r"^(.+_dlc)(NN)(\.dat)\Z", r"^(icon)(NN)(_[a-z]+\.dds)\Z",
+                                          r"^(EnemyParam)(NN)(\.dat)\Z", r"^(bgm)(NN)(_def\.dat)\Z",
+                                          r"^(enemy)(NN)(_def\.dat)\Z", r"^(enemy_)(NN)(_[a-z0-9_]+\.dds)\Z")]
 # a chapter's files: chapters are installed as chapters (.hodchapter), never inside a game mod's package
 CHAPTER_RE = re.compile(r"^data/(stage/|arc/stage|map/)", re.I)
 # files the Mod Loader or the HoD proxy act on (custom enemies run in the proxy): not standalone content either
@@ -120,12 +123,12 @@ def parse(block, names=()):
             raise ModPackageError("package %s: title of 1 to 60 characters" % pid)
         built = p.get("built_package")
         mx = p.get("max_package", chapterpack.NAMED_PACKAGES)
-        for v, w in ((built, "built_package"), (mx, "max_package")):   # (above 63 a package's text shows another's)
+        for v, w in ((built, "built_package"), (mx, "max_package")):   # (63 also stands for no limit: top_package)
             if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= chapterpack.NAMED_PACKAGES:
                 raise ModPackageError("package %s: %s is a number from 1 to %d" % (pid, w, chapterpack.NAMED_PACKAGES))
         prefix = "files/packages/%s/" % pid
         own = sorted(n[len(prefix):] for n in names if n.startswith(prefix)
-                     and not re.fullmatch(r"000info/package\d\d\.dat", n[len(prefix):], re.I))   # (the loader writes it)
+                     and not re.fullmatch(r"000info/package%s\.dat" % pkgnum.NUM, n[len(prefix):], re.I))   # (the loader writes it)
         for rel in own:
             _rel(rel, "package %s file %s" % (pid, rel))
             if rel.lower().startswith("000info/"):
@@ -142,14 +145,16 @@ def parse(block, names=()):
                 raise ModPackageError("package %s add %s: res:<one of the mod's resources>" % (pid, rel))
             added[rel] = src[4:]
         mk = p.get("make", {})
-        if not isinstance(mk, dict) or len(mk) > 64:
+        if not isinstance(mk, dict) or sum(not _own_shot(rel, r) for rel, r in mk.items()) > 64:   # (shots without a
+            # slot are not counted)
             raise ModPackageError("package %s: make is {path in the package: {kind, params}}" % pid)
         made = {}
         for rel, r in mk.items():
             folder = isinstance(rel, str) and rel.endswith("/")   # (a package kind's outputs in that folder, all)
             if isinstance(rel, str) and rel.lower().startswith("dll/"):   # (a shot module made by the mod's build:
                 # a package kind's, never an official module's name)
-                _shot_name_ok(pid, rel)
+                if not _own_shot(rel, r):   # (one without a slot has the mod's own name here, this PC's in the installed
+                    _shot_name_ok(pid, rel)   # package: cotmkit.local_package)
                 if not isinstance(r, dict) or set(r) != {"kind", "params"} or r["kind"] not in resrecipes.PACKAGE_KINDS:
                     raise ModPackageError("package %s make %s: a shot module is made by one of the mod's build kinds "
                                           "(%s)" % (pid, rel, ", ".join(resrecipes.PACKAGE_KINDS) or "none yet"))
@@ -258,7 +263,7 @@ def parse(block, names=()):
         out.append({"id": pid, "title": title, "built_package": built, "max_package": mx, "own": own, "add": added,
                     "make": made, "player_module": pm, "seat": next(iter(seats), None), "seat_files": seat_files,
                     "seat_folders": seat_folders,
-                    "shot_modules": sorted(r for r in made if r == SHOT_DIR or SHOT_RE.match(r))})
+                    "shot_modules": sorted(r for r in made if r.startswith(SHOT_DIR))})
     return out
 
 
@@ -331,7 +336,7 @@ def _seat_maps(pid, on, own, made, seat, token=None):
             out[rel] = moved.replace("{seat}", tok) + base
     if not out and not folders:
         raise ModPackageError("package %s: seat_names, but it carries none of host %s's per-seat files (%s)" % (
-            pid, next(iter(hosts)), ", ".join(sorted(v[1].replace("{seat}", "") for v in names.values()))))
+            pid, next(iter(hosts)), ", ".join(sorted(names))))
     taken = {r.lower() for r in list(own) + list(made) if r not in out and r not in folders}
     clash = sorted(v for v in list(out.values()) + list(folders.values()) if v.lower() in taken)
     if clash:
@@ -520,6 +525,228 @@ def bench_module(out, spec):
     return dict(out, **{rel: bytes(BENCH_MODULE_SIZE)})
 
 
+# ------------------------------------------------------------------ seatless characters (OpenHoD "char-modules")
+SEATLESS_DEF_ID = 32   # (E-5: a non-official record's def id placeholder in 32-63, whose 1 << id is no mask bit; the
+#                        fork's F3 wrapper gives each matched record its build-time id)
+
+
+def seatless(spec, u, template, short_art=False):
+    """A parsed package of a host character as a seatless character's on an OpenHoD build with "char-modules"
+    (docs/research/OPENHOD_CHAR_MODULES.md T-2; hodlib/charmodules.py): its def file data/player/player_c<TAG>.def,
+    the def's id the placeholder SEATLESS_DEF_ID and its module name H<template>, its fields named for the seat
+    (+0x7C model folder, ...) at the tag's names, its seat_names files (body, banks) at the tag's names, the files in
+    a placeholder's folder in data/opd/player/c/ (their pages renamed <TAG><nnn> by seatless_body), and its menu art in
+    data/menu/chara/ (seatless_art; short_art: charmodules.names). The spec gets "seatless" {"uuid", "tag", "template",
+    "names"}. A package without a host def-clone is returned as it is. Raises ModPackageError."""
+    from . import charmodules, behaviourmod
+    if spec.get("seat") is None or spec.get("player_module") is not None:
+        return spec
+    try:
+        n = charmodules.names(u, template, short_art)
+    except (charmodules.CharModuleError, ValueError) as e:
+        raise ModPackageError("package %s: %s" % (spec["id"], e)) from None
+    made = {}
+    found = False
+    for rel, r in spec["make"].items():
+        p = r["params"]
+        if r["kind"] == "def-clone" and "seat" in p:
+            found = True
+            p = dict(p, parking=SEATLESS_DEF_ID, module_name=n["def_module"])
+            if p.get("host"):
+                try:
+                    t = behaviourmod.host_template(p["host"])
+                    tm = behaviourmod.charhost_template()
+                    rules = {off: rule for _n, off, _t, _s, rule in tm.def_rows(t)
+                             if isinstance(rule, str) and "{seat}" in rule and off != recipes.SEAT_NAME_AT}
+                    p["set"] = [[o, ty, charmodules.seat_pattern_value(rules[o], u, template)] if o in rules
+                                else [o, ty, v] for o, ty, v in p.get("set") or []]
+                except (behaviourmod.BehaviourError, charmodules.CharModuleError) as e:
+                    raise ModPackageError("package %s make %s: %s" % (spec["id"], rel, e)) from None
+            if SEAT_DEF_RE.match(rel):
+                rel = n["def"]
+        made[rel] = dict(r, params=p)
+    if not found:
+        return spec
+    if len({k.lower() for k in made}) != len(made) or {k.lower() for k in made} & {
+            k.lower() for k in spec["own"] + list(spec["add"]) if k not in (spec.get("seat_files") or {})}:
+        raise ModPackageError("package %s: its record's seatless name is a file it carries already" % spec["id"])
+    out = dict(spec, make=made, seatless={"uuid": charmodules.identity.parse(u), "tag": n["tag"],
+                                          "template": template, "names": n})
+    if spec.get("seat_files") or spec.get("seat_folders"):
+        out["seat_files"], out["seat_folders"] = _seatless_maps(spec, made, u, template)
+    return out
+
+
+def _seatless_maps(spec, made, u, template):
+    """seatless's counterpart of _seat_maps: ({own or taken path: its seatless path}, {folder entry: folder})."""
+    from . import charmodules, behaviourmod
+    hosts = {r["params"]["host"] for r in made.values() if r["kind"] == "def-clone" and r["params"].get("host")}
+    if len(hosts) != 1:
+        raise ModPackageError("package %s: seat_names goes with one def-clone from a character host" % spec["id"])
+    t = behaviourmod.host_template(next(iter(hosts)))
+    names = seat_placeholders(t)
+    dirs = seat_folders(t)
+    body_dir = charmodules.names(u, template)["body_folder"]
+    files, folders = {}, {}
+    for rel in list(spec["own"]) + [k for k, r in made.items() if r.get("take")]:
+        hit = names.get(rel.lower())
+        head, _, base = rel.rpartition("/")
+        moved = dirs.get(head.lower() + "/") if head else None
+        try:
+            if hit:
+                files[rel] = charmodules.seat_pattern_value(hit[1], u, template)
+            elif moved and not base:
+                folders[rel] = body_dir
+            elif moved:
+                files[rel] = body_dir + base
+        except charmodules.CharModuleError as e:
+            raise ModPackageError("package %s: %s" % (spec["id"], e)) from None
+    return files, folders
+
+
+@functools.lru_cache(maxsize=4096)   # (every scan asks for every mod's)
+def _body_names(blob):
+    from . import hostparts
+    try:
+        pages, palettes = hostparts.opd_names(blob)
+        renamed = _opd_with_names(blob, lambda n: "x")[1]   # (a name too long for the .opd's field keeps its name and file)
+    except (hostparts.HostPartsError, ModPackageError, ValueError, OSError):   # (never a reason to stop a scan)
+        return (), ()
+    return tuple(n for n in pages if n in renamed), tuple(n for n in palettes if n in renamed)
+
+
+def body_problem(files, opd):
+    """Why a seatless character with the body .opd at `opd` in files ({path: bytes}) would be drawn wrong or not at all, or
+    "": its palette, or every one of its pages, isn't beside it, and the game looks for them only there, under the
+    character's own names. (One page of several may be missing: some of the game's own bodies name one it doesn't have.)"""
+    pages, palettes = _body_names(bytes(files[opd]))
+    head, have = opd.rpartition("/")[0].lower() + "/", {k.lower() for k in files}
+
+    def here(n):
+        return head + n.lower() in have or head + n.lower() + ".csr" in have
+    miss = [n for n in palettes if not here(n)] + ([] if not pages or any(map(here, pages)) else list(pages[:1]))
+    return "its character's body needs %s, which the mod doesn't carry beside it: the character would be invisible" % (
+        " and ".join(miss)) if miss else ""
+
+
+def own_body_problem(spec, patch_files):
+    """body_problem of a parsed package's body before anything is made or installed, "" when only its assembled files can
+    tell (the body or files beside it are made on this PC). patch_files: the mod's files ("files/packages/<id>/...")."""
+    if not spec.get("seat_files") or spec.get("player_module"):   # (an own player module's package goes in as made)
+        return ""
+    pre = "files/packages/%s/" % spec["id"]
+    own = {rel: patch_files[pre + rel] for rel in spec["own"] if pre + rel in patch_files}
+    for rel in own:
+        head = rel.rpartition("/")[0] + "/"
+        if rel.lower().endswith("/p_body.opd") and not any(k.startswith(head) for k in list(spec["make"]) + list(spec["add"])):
+            return body_problem(own, rel)
+    return ""
+
+
+def seatless_body(out, spec):
+    """assemble's last step for a seatless package: the pages and palette of its body .opd, which share the folder
+    data/opd/player/c/ with every other seatless character's, named <TAG> + a number (the game keeps pages by
+    name: OPENHOD_CHAR_MODULES.md §4), the .opd's name fields and the files renamed to match."""
+    sl = spec.get("seatless")
+    if not sl:
+        return out
+    body = sl["names"]["body"].lower()
+    given = {}
+
+    def name(nm):   # (<TAG> + a 3-hex number, the extension kept: 15 letters at most, never two alike, any count)
+        key = nm.lower()
+        if key not in given:
+            ext = nm[-4:] if key.endswith((".col", ".csr")) else ""
+            given[key] = "%s%03X%s" % (sl["tag"], len(given), ext)
+        return given[key]
+    res = dict(out)
+    for k in [k for k in out if k.lower() == body]:
+        b, used = _opd_with_names(out[k], name)
+        res[k] = b
+        head = k.rpartition("/")[0] + "/"
+        for old, new in used.items():
+            for o, nn in ((old, new), (old + ".csr", new + ".csr")):
+                hit = next((x for x in res if x.lower() == (head + o).lower()), None)
+                if hit is not None and o.lower() != nn.lower():
+                    res[head + nn] = res.pop(hit)
+    if len({k.lower() for k in res}) != len(res):
+        raise ModPackageError("package %s: its page names clash with a file it carries" % spec["id"])
+    return res
+
+
+def seatless_art(out, spec):
+    """assemble's last step for a seatless package: its menu art named for its seat (chara_SEL<NN>.dds, ...) moved to
+    data/menu/chara/c<TAG>_<kind>.dds, or <uuid32>/<kind>.dds for an older build (T-2; NN = the seat it was made with
+    - 1): the stock file's kind name without its number (chara_SEL.dds, ui_chara.dds, ui_face.dds, g_face.dds), as the
+    fork looks it up (OPENHOD_UUID_CONTENT.md §4c.2, select.cpp OwnArtPath)."""
+    sl = spec.get("seatless")
+    if not sl:
+        return out
+    old = "%02d" % (spec["seat"] - 1)
+    res = {}
+    for k, v in out.items():
+        m = BENCH_ART_RE.match(k)
+        res[sl["names"]["menu_art"] + m.group(1).rpartition("/")[2] + m.group(3) if m and m.group(2) == old
+            else k] = v
+    return res
+
+
+SEATLESS_CUE_RE = re.compile(r"^(VXJ?_)CH?(\d{2})([1-6]?)(_.*)\Z")   # (a seat 12-15, then the player's number)
+
+
+def seatless_voice(out, spec):
+    """assemble's last step for a seatless package: its voice banks (data/sound/VX_C<TAG> / VXJ_C<TAG> .xsb/.xwb, at
+    their tag names by seat_names) made for its seat (host-voice-bank's cues VX_C<seat>_<suffix> / Simon's
+    VX_CH<seat>_DAM, bank names VX_CH<seat>) renamed inside to the tag's: cues VX_C<TAG>_<suffix> (the fork's CueOf,
+    vt 276's answer), the ones a stage plays with their player's number (VX_C<seat><n>_<suffix> ->
+    VX_C<TAG><n>_<suffix>), and the sound / wave bank names VX_C<TAG> (OPENHOD_CHAR_MODULES.md §4). Cues of another
+    form, and a file that is no sound bank, are kept."""
+    sl = spec.get("seatless")
+    if not sl:
+        return out
+    from . import hostparts, xact
+    seat = spec.get("seat")
+    res = dict(out)
+    for key in ("bank_en", "bank_ja"):
+        stem = sl["names"][key]
+        new = stem.rpartition("/")[2]
+        xsb = next((k for k in out if k.lower() == (stem + ".xsb").lower()), None)
+        xwb = next((k for k in out if k.lower() == (stem + ".xwb").lower()), None)
+        if xsb is None:
+            continue
+        try:
+            sb = xact.read_soundbank(out[xsb], check_crc=False)
+        except (ValueError, struct.error, LookupError):   # (not a sound bank: carried as it is, as the seat route
+            continue                                       # does; it plays nothing either way)
+        taken = {c.name for c in sb.cues}
+        for c in sb.cues:
+            m = SEATLESS_CUE_RE.match(c.name or "")
+            if m and int(m.group(2)) == seat:
+                n = "%sC%s%s%s" % (m.group(1), sl["tag"], m.group(3), m.group(4))
+                if n in taken:
+                    raise ModPackageError("package %s: two cues would be named %s" % (spec["id"], n))
+                taken.discard(c.name)
+                taken.add(n)
+                c.name = n
+        xact.forget_hash(sb)
+        if len(sb.wavebank_names) == 1:
+            sb.wavebank_names = [new]
+        sb.name = new
+        res[xsb] = xact.write_soundbank(sb)
+        if xwb is not None:
+            try:
+                res[xwb] = hostparts._rename_wavebank(out[xwb], new)
+            except hostparts.HostPartsError as e:
+                raise ModPackageError("package %s: %s: %s" % (spec["id"], xwb, e)) from None
+    return res
+
+
+def _own_shot(rel, r):
+    """Whether the make entry r at rel is a module-clone without a slot at dll/shot/<its own name>.dll."""
+    p = r.get("params") if isinstance(r, dict) and r.get("kind") == "module-clone" else None
+    return isinstance(p, dict) and "slot" not in p and rel == "%s%s.dll" % (SHOT_DIR, p.get("name"))
+
+
 def _shot_name_ok(pid, rel):
     """A shot module's path in the package: dll/shot/dllshot<name>.dll, its name never an official module's."""
     from . import enemyproxy
@@ -562,6 +789,10 @@ def _resource_make(pid, rel, r, folder, names):
         elif folder:
             if rel not in resrecipes.package_folders(kind, params):
                 raise resrecipes.RecipeError("its folders are %s" % ", ".join(resrecipes.package_folders(kind, params)))
+        elif _own_shot(rel, r):   # (its file gets its name on this PC: no run of these params names it yet)
+            from . import moduleclone
+            if moduleclone.template_kind(params["template"]) != "shot":
+                raise resrecipes.RecipeError("it does not make %s" % rel)
         elif resrecipes.output(kind, params, rel.rpartition("/")[2]) != ("package", rel):
             raise resrecipes.RecipeError("it does not make %s" % rel)
     except resrecipes.RecipeError as e:
@@ -604,8 +835,11 @@ def assemble(spec, patch_files, res, pkg, read=None, mod_id=None):
     prefix = "files/packages/%s/" % spec["id"]
     out, count = {}, 0
     for rel in spec["own"]:   # (seat_files: a host character's files at its seat's names)
-        out[renumber((spec.get("seat_files") or {}).get(rel, rel), spec["built_package"], pkg)] = \
-            patch_files[prefix + rel]
+        b = patch_files[prefix + rel]
+        if rel.lower().startswith("data/sound/") and rel.lower().endswith(".xsb"):   # (a finished bank of the mod's: its
+            from . import hostparts                                                  # stage sounds fade with the distance)
+            b = hostparts.near_bank(b)[0]
+        out[renumber((spec.get("seat_files") or {}).get(rel, rel), spec["built_package"], pkg)] = b
     runs, claimed, headers, whole = {}, {}, {}, set()   # (a package kind runs once for every make entry naming it with the same
     # params)
     named = {}   # (run key -> the outputs entries take by name: a folder take leaves them to those entries)
@@ -688,6 +922,8 @@ def assemble(spec, patch_files, res, pkg, read=None, mod_id=None):
         raise ModPackageError("package %s: two of its files get the same name for package %d" % (spec["id"], pkg))
     out = bench_module(bench_body(bench_art(out, spec), spec), spec)   # (a benched package: its art and pages named
     # for it, and the stand-in module file its record needs)
+    out = seatless_voice(seatless_body(seatless_art(out, spec), spec), spec)   # (a seatless one's: by its tag; its
+    # template image comes at the start, playerhost.place_image, and no stand-in module file: the game would load it)
     out = {k: v for k, v in out.items() if not re.fullmatch(r"000info/package\d+\.dat", k, re.I)}
     out["000info/package%02d.dat" % pkg] = b"PackageInfo\r\n"
     pm = spec.get("player_module")
@@ -756,6 +992,42 @@ def sweep_old(content_dir):
             shutil.rmtree(os.path.join(content_dir, d), ignore_errors=True)
 
 
+SPRITE_EXTS = (".opd", ".csr", ".col")
+
+
+def shared_sprites(mine, others=()):
+    """[(sprite file, folder, the other folder)]: sprites of the installed packages `mine` (folders) that another of them, or one
+    of `others` (installed levels), has under the same name with other bytes. The game keeps a loaded sprite, page or palette by
+    its bare file name (docs/research/ENEMY_DLLS.md, "Per-copy sprite sets"), and a mod's own packages stay loaded beside any
+    level (B-tools-format1-sprite-names). Two levels are never compared: their sprites go with their stage. A file at the
+    same path is not told here (the package's install refuses it)."""
+    import hashlib
+    have, out = {}, []
+    for folder in list(mine) + [d for d in others if d not in mine]:
+        for d, _dirs, names in os.walk(os.path.join(folder, "data")):
+            for n in names:
+                if n.lower().endswith(SPRITE_EXTS):
+                    have.setdefault(n.lower(), []).append((folder, os.path.join(d, n)))
+
+    def sha(p):
+        try:
+            with open(p, "rb") as f:
+                return hashlib.sha256(f.read()).digest()
+        except OSError:
+            return None
+    for n in sorted(have):
+        first, told = have[n], set()
+        for i, (a, p) in enumerate(first):
+            for b, q in first[i + 1:]:
+                if a == b or a not in mine or (a, b) in told or os.path.relpath(p, a).lower() == os.path.relpath(q, b).lower():
+                    continue
+                x, y = sha(p), sha(q)
+                if x and y and x != y:
+                    told.add((a, b))
+                    out.append((os.path.basename(p), a, b))
+    return out
+
+
 def installed(content_dir, duplicates=None):
     """{(mod id, package id): {"package", "folder", "sha256", "name"}} of the game mods' packages in the content folder.
     duplicates: a list that gets every further folder with a key already seen (or an unreadable mod.json)."""
@@ -782,10 +1054,24 @@ def installed(content_dir, duplicates=None):
     return out
 
 
+def make_header(template, content_id, title):
+    """The content header of package folder content_id, from an official DLC's header (its bytes)."""
+    hdr = bytearray(template)
+    if len(hdr) != chapterpack.HEADER_SIZE:
+        raise ModPackageError("the DLC header used as a base is not a content header")
+    name16 = (TITLE_PREFIX + title).encode("utf-16-be")[:254]
+    if len(name16) >= 2 and 0xD8 <= name16[-2] <= 0xDB:
+        name16 = name16[:-2]
+    hdr[8:8 + 256] = name16.ljust(256, b"\0")
+    hdr[0x108:0x108 + 42] = content_id.encode().ljust(42, b"\0")
+    return bytes(hdr)
+
+
 def install(files, content_dir, headers_dir, pkg, header_template, mod_id, spec, extra=None):
     """Install the assembled files as <content_dir>/HoDGameMod_<pkg> with its header. -> its mod.json (with "folder")."""
-    if not 1 <= pkg <= min(spec["max_package"], chapterpack.NAMED_PACKAGES):
-        raise ModPackageError("package %s needs a number from 1 to %d" % (spec["id"], spec["max_package"]))
+    top = chapterpack.top_package(True, spec["max_package"])   # (the Mod Loader keeps to 63 on a game without wide text banks)
+    if not 1 <= pkg <= top:
+        raise ModPackageError("package %s needs a number from 1 to %d" % (spec["id"], top))
     content_id = "%s%02d" % (PREFIX, pkg)
     final = os.path.join(content_dir, content_id)
     os.makedirs(content_dir, exist_ok=True)
@@ -808,19 +1094,11 @@ def install(files, content_dir, headers_dir, pkg, header_template, mod_id, spec,
         with open(os.path.join(dst, "mod.json"), "w", encoding="utf-8") as f:
             json.dump(info, f, indent=1, ensure_ascii=False)
         with open(header_template, "rb") as f:
-            hdr = bytearray(f.read())
-        if len(hdr) != chapterpack.HEADER_SIZE:
-            raise ModPackageError("the DLC header used as a base is not a content header")
-        name16 = (TITLE_PREFIX + spec["title"]).encode("utf-16-be")[:254]
-        if len(name16) >= 2 and 0xD8 <= name16[-2] <= 0xDB:
-            name16 = name16[:-2]
-        hdr[8:8 + 256] = name16.ljust(256, b"\0")
-        hdr[0x108:0x108 + 42] = content_id.encode().ljust(42, b"\0")
+            hdr = make_header(f.read(), content_id, spec["title"])
         os.makedirs(headers_dir, exist_ok=True)
         header = os.path.join(headers_dir, content_id + ".header")
         old_header = open(header, "rb").read() if os.path.exists(header) else None
-        with open(header, "wb") as f:
-            f.write(hdr)
+        saveio.write_whole(header, hdr)
         backup = None
         if os.path.exists(final):
             backup = "%s.%s.old" % (final, uuid.uuid4().hex[:6])

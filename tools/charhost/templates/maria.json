@@ -1151,6 +1151,113 @@
       "note": "keeps the buttons, drops state 53 (as Simon's): its enter asks for the idle state (setState 1)"
     }
   ],
+  "commands": [
+    {"state": 37, "kind": "martial_art", "art": 3, "input": ["0x40", 2, 8, 1, 4]}
+  ],
+  "groups": [
+    {
+      "group": "skills",
+      "title": "Skills",
+      "states": [
+        {
+          "state": 23,
+          "motions": [
+            239,
+            222
+          ]
+        },
+        {
+          "state": 25,
+          "motions": [
+            240
+          ]
+        }
+      ],
+      "casts": {
+        "class": 8,
+        "ground": 23,
+        "air": 25,
+        "air_rule": {
+          "not": [
+            4
+          ]
+        },
+        "plays": [
+         {"state": 23, "motion": 239, "not": [4]},
+         {"state": 23, "motion": 222, "only": [4]},
+         {"state": 25, "motion": 240, "not": [4]}
+        ]
+      },
+      "tag": "code",
+      "note": "index 4 plays 222"
+    },
+    {
+      "group": "beasts",
+      "title": "Beast summon",
+      "states": [
+        {
+          "state": 38,
+          "motions": [
+            234
+          ],
+          "remap": {
+            "39": "@39"
+          }
+        },
+        {
+          "state": 39,
+          "motions": [
+            235
+          ],
+          "remap": {
+            "38": "@38"
+          }
+        }
+      ],
+      "trigger": {
+        "kind": "press",
+        "button": "0x100",
+        "ground": "@38",
+        "air": "@39",
+        "from": {
+          "ground": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            17,
+            18,
+            19,
+            20,
+            21
+          ],
+          "air": [
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        }
+      },
+      "tag": "code",
+      "note": "0x1B148. Open (the design's R8, R9): what the states produce, and the cost (her init sets no cost item, so none is given)"
+    },
+    {
+      "group": "guardian_knuckle",
+      "title": "Guardian Knuckle",
+      "caps": "0x1",
+      "states": [{"state": 37, "motions": [217]}],
+      "trigger": {"kind": "command"},
+      "tag": "code"
+    }
+  ],
   "patches": [
     {
       "name": "id",

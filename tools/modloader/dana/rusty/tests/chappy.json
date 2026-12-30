@@ -1,0 +1,79 @@
+{
+ "name": "chappy",
+ "fields": {
+  "hp": 100,
+  "is_local": true,
+  "alive": true,
+  "x": 500,
+  "y": 300,
+  "facing": 1,
+  "state": 1,
+  "skill_power": 20,
+  "handle": 7,
+  "motion": 0,
+  "body.frame": 0,
+  "air_mode": 0
+ },
+ "steps": [
+  {
+   "event": "cast",
+   "item": "chappy",
+   "level": 2,
+   "expect": {
+    "result": "handled"
+   }
+  },
+  {
+   "event": "update",
+   "repeat": 5,
+   "expect": {
+    "no_log": [
+     "warn",
+     "ERROR"
+    ],
+    "log": [
+     "cast chappy level 2"
+    ],
+    "no_calls": [
+     "strike"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "repeat": 20,
+   "expect": {
+    "no_log": [
+     "warn",
+     "ERROR"
+    ],
+    "calls": [
+     "strike power=20"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "repeat": 160,
+   "expect": {
+    "no_log": [
+     "warn",
+     "ERROR"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "repeat": 5,
+   "expect": {
+    "no_log": [
+     "warn",
+     "ERROR"
+    ],
+    "no_calls": [
+     "strike"
+    ]
+   }
+  }
+ ]
+}

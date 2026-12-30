@@ -2,7 +2,13 @@
 // .aot is made from exactly the bytes the proxy keys (WASM_LOADTIME_COMPILE.md C2). Dev only.
 //   hodwasmprep [--pure] <module.wasm> <out folder>   (--pure: the pure pool's copy, wasm_inject_pure) writes <out folder>\<key>.wasm and prints the key
 // wamr\make_aot.py then compiles every <key>.wasm in the folder to <key>.aot + <key>.aot.fnv.
+#ifdef _WIN32
 #include <windows.h>
+#define SEP "\\"
+#else   // (Linux: tools/build_linux_helpers.sh; the same bytes, so the same keys)
+#define MAX_PATH 4096
+#define SEP "/"
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -32,7 +38,7 @@ int main(int argc, char** argv) {
   if (!p) return fprintf(stderr, "hodwasmprep: %s\n", err), 1;
   unsigned long long key = (unsigned long long)bh::wi_fnv64(p, plen);
   char out[MAX_PATH + 32];
-  snprintf(out, sizeof out, "%s\\%016llx.wasm", argv[2], key);
+  snprintf(out, sizeof out, "%s" SEP "%016llx.wasm", argv[2], key);
   FILE* o = fopen(out, "wb");
   if (!o || fwrite(p, 1, plen, o) != plen) return fprintf(stderr, "hodwasmprep: can't write %s\n", out), 1;
   fclose(o);

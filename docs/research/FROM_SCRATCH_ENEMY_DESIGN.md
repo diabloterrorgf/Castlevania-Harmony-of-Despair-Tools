@@ -246,7 +246,7 @@ What any option must provide (contract from 1.2-1.3):
   `kernel_state.cpp`]:
   - `ReXModule_Register(IModuleRegistrar*)`: calls `registrar->SetFunction(addr, fn)`, which is the only virtual
     (slot 0, the same in both SDKs: `external/rexglue-sdk/include/rex/system/function_dispatcher.h:41`,
-    `recomps/wrexxial/rexglue-sdk/include/rex/system/function_dispatcher.h:41`);
+    `rexglue-sdk/include/rex/system/function_dispatcher.h:41`);
   - `ReXModule_GetImageInfo()`: returns `PPCImageInfo` (code base and size, image base and size, the table base, the
     mappings).
   - A guest function is any host function `void f(PPCContext& ctx, uint8_t* base)`. Guest memory is `base + addr`,
@@ -254,9 +254,9 @@ What any option must provide (contract from 1.2-1.3):
 - **Calling the exe from native code is one runtime import.** The exe's services (the pointers at +72..+92,
   +17392..+17404, +17524/+17528/+17564) and the allocator are reached through
   `rex::runtime::ResolveIndirectFunction(u32)`. Both runtimes export it under the same name
-  (`?ResolveIndirectFunction@runtime@rex@@YAP6AXAEAUPPCContext@@PEAE@ZI@Z`: checked in Wrexxial v0.6.0's
+  (`?ResolveIndirectFunction@runtime@rex@@YAP6AXAEAUPPCContext@@PEAE@ZI@Z`: checked in HarmonyRecomp v0.6.0's
   `rexruntime.dll` and Dojutsu's release `rexruntimerd.dll`). Dojutsu's generated modules call it for every indirect
-  call. Wrexxial's read a guest table first and fall back to it. The call itself is the same frame discipline
+  call. The older PC build reads a guest table first and fall back to it. The call itself is the same frame discipline
   `hodai_engine.cpp`'s `Lib` already uses: r1 lowered, arguments in r3.. and f1.., the context saved and put back.
 - **The library to write ("HoD enemy base", our code)** covers:
   - the base constructor's initial state (vectors empty, sync masks −1, +17404 = −1, the attack descriptor
@@ -281,7 +281,7 @@ What any option must provide (contract from 1.2-1.3):
 - **The AI as C++:** the Enemy Maker's three ways of writing an AI (rules, state machine, HoD Script) already go
   through one front end (`hodlib/enemyai.py` → the VM's program). A second back end emits C++ that calls the library
   API instead of emitting bytecode. That is a transpiler, not an interpreter. Its output is compiled into the module.
-- **What the author's machine needs:** clang++ and lld-link (LLVM; the clone kit already downloads Wrexxial's LLVM 20
+- **What the author's machine needs:** clang++ and lld-link (LLVM; the clone kit already downloads the older PC build's LLVM 20
   toolchain zip). No codegen, no SDK build, no game build tree. Two further cuts are possible:
   - **Freestanding** [unverified]: if the module is built with `-ffreestanding -nostdlib` and its own
     `_DllMainCRTStartup`, memcpy, memset and float helpers (no C++ exceptions, no static constructors), it needs no
@@ -289,7 +289,7 @@ What any option must provide (contract from 1.2-1.3):
     of about 150 MB once pruned.
   - **One binary for both recomps** [unverified]: the two SDKs' `PPCImageInfo` differ:
     - Dojutsu: `function_table_base` after `image_size`, then the pointer;
-    - Wrexxial: the pointer after `image_size`, and `table_base` at the end.
+    - the older PC build: the pointer after `image_size`, and `table_base` at the end.
     `ReXModule_GetImageInfo` can return the layout of the runtime it was loaded into: check whether
     `rexruntimerd.dll` or `rexruntime.dll` is loaded, or which one exports a symbol only one has. With
     `ResolveIndirectFunction` resolved by `GetProcAddress` instead of a link-time import, one DLL would serve both.
@@ -349,7 +349,7 @@ LLVM only (if freestanding works), one binary for both recomps if the image-info
   - imports: none needed [unverified].
   - The XEX2 header: plain format (no encryption, no compression: our clones already use it, and both loaders accept
     it), the image base, the entry point, and the export and resource info the loader reads.
-  - The loader's exact requirements come from `external/rexglue-sdk/src/system/xex_module.cpp` and Wrexxial's copy
+  - The loader's exact requirements come from `external/rexglue-sdk/src/system/xex_module.cpp` and the older PC build's copy
     (phase 0). The existing XEX code in `enemyclone.py` / `tools/hodxex` already reads and writes most of these
     fields.
 - **Address slots:** the image is a few KB. Today's 1 MB slots from 0x86000000 (image, AI area, call table: ENEMY_DLLS
@@ -563,7 +563,7 @@ The machine-readable contract is `docs/research/enemy_contract.json`.
 - **Can our own XEX go through the clone pipeline? Yes [tested].**
   - `xex_proto/make_xex.py` writes an XEX2 DLL from nothing: hand-assembled PPC, our own PE and XEX2 writer, a
     309-slot vtable, export 1, `.pdata`.
-  - Both recomps' codegens accepted it (Dojutsu `rexgluerd.exe`, and the clone kit's Wrexxial v0.6.0
+  - Both recomps' codegens accepted it (Dojutsu `rexgluerd.exe`, and the clone kit's HarmonyRecomp v0.6.0
     `rexglue.exe`) and produced correct C++ for every function.
   - `hodlib/enemymodule.build()` then built a host library from it for **both** recomps, unchanged (10 KB and
     15 KB).
@@ -769,7 +769,7 @@ library bodies.
 
 ### P0.3 The XEX
 
-**What both loaders require** [seen: `external/rexglue-sdk/src/system/xex_module.cpp`, `user_module.cpp`; Wrexxial's
+**What both loaders require** [seen: `external/rexglue-sdk/src/system/xex_module.cpp`, `user_module.cpp`; the older PC build's
 copy is the same code]:
 
 - **XEX2 header:**
@@ -1063,7 +1063,7 @@ the owed-tests list). Tags as above. Nothing here is user-visible in the editor 
   libraries for both. Not one byte comes from the game or a DLC module.
 - **Both codegens report 0 analysis problems for our module** and generate all 315 functions. Every "unresolved" line
   in their logs is in the game's own entrypoint (0x822xxxxx-0x826xxxxx).
-- **Host builds (the clone-kit path):** Dojutsu (its source tree) 22.5 s, Wrexxial v0.6.0 through the clone kit
+- **Host builds (the clone-kit path):** Dojutsu (its source tree) 22.5 s, HarmonyRecomp v0.6.0 through the clone kit
   19.7 s; about 17-19 s of each is codegen. Host libraries of 69 632 and 67 072 bytes. Their only import is
   `ResolveIndirectFunction` (Dojutsu adds its perf counter), as in phase 0.
 - **The generated library behaves exactly like the DLC library** for every slot it implements. A differential test
@@ -1201,7 +1201,7 @@ Regression for the shared edits:
    index 246 for package 20: 56 + 19 x 10 + 0).
 7. Leave and start the stage again, then a different stage, then back: no crash, and the slimes appear again (the
    module is unloaded and reloaded through s10).
-8. The same on the other recomp (Dojutsu release runtime and Wrexxial v0.6.0).
+8. The same on the other recomp (Dojutsu release runtime and HarmonyRecomp v0.6.0).
 9. Optional memory reads (fast): the DLL object (stand-in +62424) has our vtable at +0 (an address in
    0x87F01000-0x87F02000) and +56 -> "DLL_Gloop"; the main descriptor +17452 gets a box id >= 0 each frame; after the
    death part 0's +41 = 0.
@@ -1245,7 +1245,7 @@ as for M1).
   - the exe's services, called from our PowerPC with the Xbox ABI through the pointers the exe gave the object:
     the map queries and RandInt.
 - **Both codegens: 0 analysis problems** in our range, all 326 functions generated.
-- **Both host builds:** Dojutsu 19.4 s (86 016 bytes), Wrexxial v0.6.0 through the clone kit 17.8 s (83 456 bytes).
+- **Both host builds:** Dojutsu 19.4 s (86 016 bytes), HarmonyRecomp v0.6.0 through the clone kit 17.8 s (83 456 bytes).
   The only runtime import is `ResolveIndirectFunction`; Dojutsu adds its perf counter.
 - **Offline tests:** the selftest passes 15 of 15 (M1's 9 plus 6 new). The module's own wall and ledge routines give
   the same answer as the DLC engine's rules in 3 000 of 3 000 probes.
@@ -1397,9 +1397,9 @@ Regression:
 ### M2.6 In-game check (both recomps; owed)
 
 **Keys (`--mnk_mode`):** from each SDK's `mnk_input_driver.cpp` defaults. Neither game has a keybind override:
-there is no `keybind_` line in Wrexxial's `harmonyrecomp.toml` and no config next to Dojutsu's exe.
+there is no `keybind_` line in the older PC build's `harmonyrecomp.toml` and no config next to Dojutsu's exe.
 
-| Action (pad button) | Dojutsu | Wrexxial |
+| Action (pad button) | Dojutsu | the older PC build |
 | --- | --- | --- |
 | walk | A / D | A / D |
 | jump (A) | Space or ; | Space |
@@ -1408,7 +1408,7 @@ there is no `keybind_` line in Wrexxial's `harmonyrecomp.toml` and no config nex
 | zoom toggle (right-stick press) | K | middle mouse |
 
 - On Dojutsu, K toggling the zoom explains M1's note that J/K toggled the whole-stage zoom, and X there is Start.
-  ENEMY_DLLS.md already noted "attack is R" for Wrexxial.
+  ENEMY_DLLS.md already noted "attack is R" for the older PC build.
 
 **Steps:**
 1. Install `projects/zz_test_scratch_m2.json` with Play or `build_package.build`, as package 19 (free here).
@@ -1426,7 +1426,7 @@ there is no `keybind_` line in Wrexxial's `harmonyrecomp.toml` and no config nex
    slope. This takes about 80 s for the whole loop.
 6. **M1's unfinished checks, on Fungo:**
    - **Touch:** walking into one hurts (contact damage, knockback).
-   - **The full kill:** attack with L (Dojutsu) or R (Wrexxial). Soma did 9 a hit to Gloop, so about 4 hits kill
+   - **The full kill:** attack with L (Dojutsu) or R (the older PC build). Soma did 9 a hit to Gloop, so about 4 hits kill
      a 30-HP Fungo. It vanishes, drops a Potion and gives 150 points (the score goes up).
    - **No leftover box after death:** walk through the spot and swing at it. No damage taken, no hit lands.
    - **It stops on death:** nothing slides or falls.
@@ -1434,7 +1434,7 @@ there is no `keybind_` line in Wrexxial's `harmonyrecomp.toml` and no config nex
    each kill (record index 236 for package 19).
 8. **A second stage and back:** restart the stage, then another stage, then back. No crash, and the Fungos appear
    and walk again (the module is released with s10 and reloaded).
-9. **Wrexxial:** steps 1-8 again, with touch and the kill at least (M1 never got input there; attack is R).
+9. **The older PC build:** steps 1-8 again, with touch and the kill at least (M1 never got input there; attack is R).
 10. **Optional memory reads (fast):** the DLL object (stand-in +62424):
 
     | Field | Expected |
@@ -1523,7 +1523,7 @@ Tags as above. Nothing here is user-visible in the editor yet (no CHANGELOG line
   - 300 generated scripts × 600 frames = 180 000 frames, covering every instruction kind but the projectile ones;
   - two bugs planted on purpose in the compiler (`<=` as `<`, min/max swapped) are caught (in 6 and 47 scripts).
 - **Both codegens: 0 analysis problems** in our range, all 369 functions generated. **Both host builds:** Dojutsu
-  20.2 s (154 112 bytes), Wrexxial v0.6.0 through the clone kit 18.2 s (152 064 bytes).
+  20.2 s (154 112 bytes), HarmonyRecomp v0.6.0 through the clone kit 18.2 s (152 064 bytes).
 - **The example "Snort"**, an original boar, is made end to end. Its AI is an ordinary HoD Script (`m3.SCRIPT`,
   10 states): it paces, notices, squeals, chases, bites, rests and goes home.
 - **Selftest: 27 of 27** (M1's 9, M2's 6 plus the new `m2perch`, M3's 11 including the S1 check).
@@ -1672,7 +1672,7 @@ The walker's fields stay at +17600..+17627; +17600 is the side, s32 −1 / +1. T
 - **Level `projects/zz_test_scratch_m3.json`** (package 19, stage19_00, 200 × 68 cells, Chapter 1's tiles):
   - player starts at x 160;
   - **P (x 328) penned in** by two 2-cell blocks at cols 16 and 24, for the kill check: stand at the left block and
-    attack (L on Dojutsu, R on Wrexxial);
+    attack (L on Dojutsu, R on the older PC build);
   - **A (x 900)** on the open floor;
   - **B (x 2000)** on a platform at cols 110-139, 4 cells up;
   - a closing wall at cols 198-199.
@@ -1744,7 +1744,7 @@ Regression:
 
 ### M3.9 In-game test (2026-11-16, both recomps, 8 starts, no crash)
 
-- **Passed, same on Dojutsu and Wrexxial:** loads (369 functions); A paces within ~97 px of home, B stays on its
+- **Passed, same on Dojutsu and the older PC build:** loads (369 functions); A paces within ~97 px of home, B stays on its
   platform; notice shows "!", charges at vx 96 after 0.5 s; bite 0.64 s, player HP 303 -> 291, rest 1 s, chase
   again; leash: chased to 322 px, rested, trotted home at vx -48, paced; penned kill 5 hits (40 -> -5), Potion,
   nothing hittable after, the AI clock stops at death; memory fields as designed.
@@ -1752,7 +1752,7 @@ Regression:
 - **M2 Fungo re-check:** the rebuilt pause rule pauses only on the floor, never perched at the slope foot.
 - **Leftovers (part 19, 9 starts, no crash):** ledge give-up passed on both (rests, goes home, no freeze at the
   base); the >64 px-up give-up passed; the >260 px walk-away can't be reached on foot (Snort runs 96 px/s, the player
-  walks ~100); second stage and back passed on Dojutsu (new objects, AI restarts); not done on Wrexxial (the Exit
+  walks ~100); second stage and back passed on Dojutsu (new objects, AI restarts); not done on the older PC build (the Exit
   Game box would not confirm by keys).
 - **Not run:** the compendium (probably behind the lobby; the save's kill-count array did not change for our
   kills, so own enemies probably have no compendium id), Xenia.
@@ -2312,16 +2312,16 @@ Offline only; built while the user slept (Opus decided; nothing game-tested yet)
   doubt): the attack box must hurt, a hit on it must do nothing, the body must still be hit; touch off must not hurt.
   Fallback if the bits are wrong: +476 back to 0, the ghost hittable (its hits only drain its own descriptor HP).
 
-### Own projectiles (own `"shots"`, `"shot_base"`)
+### Own projectiles (own `"shots"`, `"shot_id"` or `"shot_base"`)
 
 - **The contract:** `docs/research/SHOT_MODULE_CONTRACT.md` and `shot_contract.json` (356 slots; 210 exe-called).
   The exe moves a shot (pos += vel·dt, 600 px/s cap), draws its parts, submits every box of its current opd frame as
   an attack area while +0x208 is on, runs up to 4 map probes, and removes it once +0x1F0 is set. The module decides
   when it ends.
 - **One shot module per enemy** (`hodlib/scratch/shotlib.py`, real PPC, none of it copied): `dllshot<its 5 letters>`
-  in `dll/shot/` of its package, at a guest slot of its own (`shot_base`, given by `enemylib.save` with the first
-  shot, kept after). The boot scan registers it under **(11, 0x6000 + the enemy's slot number)** (slots are unique per
-  install, so keys are too). 174 accessors are generated from the contract's role lines (equal to dllshotFCbone's
+  in `dll/shot/` of its package. The boot scan registers it under **(11, an id from the enemy's UUID)** (`shot_id`,
+  given by `enemylib.save`; OpenHoD, since 2026-12-20). An enemy made before that, or for another game, has a guest slot
+  for it (`shot_base`) and the id 0x6000 + the enemy's slot number. 174 accessors are generated from the contract's role lines (equal to dllshotFCbone's
   library on 582 random runs, the reference only as a test oracle); 40 are hand-written: the factory and base state
   (the reference factory run in ppcsim), destroy, the resource (the enemy's own .opd, package-relative), GetInfo,
   Setup, Update, the hit, Kill, AddPart, the part pushes, mailboxes, queue clears, iterators, ShouldSync, services.
@@ -2356,7 +2356,7 @@ Offline only; built while the user slept (Opus decided; nothing game-tested yet)
 
 `python -m hodlib.scratch.selftest m5attack m5shotlib m5shoot`; browser suite `tests/ownshots.js`.
 
-### Game test 2026-11-30 (Wrexxial v0.6.0, release proxy with 07c6b60)
+### Game test 2026-11-30 (HarmonyRecomp v0.6.0, release proxy with 07c6b60)
 
 Scripts: `docs/start_here/enemy_maker_scripts/m5_test_enemies.py` (builds DLL_M5atk / DLL_M5sht), `m5_bite_walk.py`,
 `m5_shots.py`. Night runner's first pass: `side-session-notes\local_6bf31d7f-…\m5_attack_box_results.md`.

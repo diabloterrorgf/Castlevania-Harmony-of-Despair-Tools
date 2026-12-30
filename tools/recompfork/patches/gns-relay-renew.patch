@@ -1,0 +1,547 @@
+diff --git a/include/steam/steamnetworkingsockets.h b/include/steam/steamnetworkingsockets.h
+--- a/include/steam/steamnetworkingsockets.h
++++ b/include/steam/steamnetworkingsockets.h
+@@ -11,6 +11,10 @@
+ #endif
+ 
+ #include "isteamnetworkingsockets.h"
++
++// OpenHoD: this library has our relay patches: relay only, renewal, new passes, a broken way built anew, signed messages only.
++// Without them a player's address could reach the others, so the game doesn't build without this line.
++#define HOD_GNS_RELAY 2
+ 
+ extern "C" {
+ 
+diff --git a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.cpp b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.cpp
+--- a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.cpp
++++ b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.cpp
+@@ -396,6 +396,17 @@
+ 
+ // Parse STUN attributes and verify message integrity/fingerprint.
+ // pubKey/cubKey may be null/0 to skip integrity verification.
++// OpenHoD: whether a message carries a signature.  (ParseSTUNAttributes checks one that is there, and accepts a message without.)
++static bool BHasIntegrity( const STUNAttribute *pAttributes, int nAttributes )
++{
++    for ( int i = 0; i < nAttributes; ++i )
++    {
++        if ( pAttributes[i].m_nType == k_nSTUN_Attr_MessageIntegrity || pAttributes[i].m_nType == k_nSTUN_Attr_MessageIntegrity_SHA256 )
++            return true;
++    }
++    return false;
++}
++
+ static bool ParseSTUNAttributes( const RecvPktInfo_t &info, const uint8 *pubKey, uint32 cubKey, CUtlVector< STUNAttribute >* pVecAttrs )
+ {
+     const uint32 * const pMessage = reinterpret_cast< const uint32* >( info.m_pPkt );
+@@ -992,6 +1003,10 @@
+         return;
+     }
+ 
++    // OpenHoD: the same for the peer's answers.
++    if ( m_nMessageType == k_nSTUN_BindingRequest && m_pInterface->m_session.BRelayOnly() && !BHasIntegrity( vecAttributes.Base(), vecAttributes.Count() ) )
++        return;
++
+     if ( header.m_nMessageType == k_nSTUN_BindingResponse )
+         ++TEST_ICE_ctr_binding_resp_recv;
+ 
+@@ -1098,6 +1113,30 @@
+     Assert( m_addrTURNServer.IsValid() );
+ 
+     QueueTURNRequest( k_nTURN_RefreshRequest, nEncoding, m_addrTURNServer, cb, nullptr, 0 );
++}
++
++// OpenHoD: the code of an error answer, 0 if there is none.
++static int GetSTUNErrorCode( const RecvSTUNPktInfo_t &info )
++{
++    const STUNAttribute *pErrorAttr = FindAttributeOfType( info.m_pAttributes, info.m_nAttributes, k_nSTUN_Attr_ErrorCode );
++    if ( pErrorAttr == nullptr || pErrorAttr->m_nLength < 4 )
++        return 0;
++    const uint8 *pErrBytes = reinterpret_cast<const uint8*>( pErrorAttr->m_pData );
++    return ( pErrBytes[2] & 7 ) * 100 + pErrBytes[3];
++}
++
++bool ICESessionInterface::BTakeNewNonce( const RecvSTUNPktInfo_t &info )
++{
++    if ( m_strTURNRealm.empty() || GetSTUNErrorCode( info ) != 438 )
++        return false;
++    const STUNAttribute *pNonceAttr = FindAttributeOfType( info.m_pAttributes, info.m_nAttributes, k_nSTUN_Attr_Nonce );
++    if ( pNonceAttr == nullptr || ++m_nStaleNonces > 3 )
++    {
++        m_nStaleNonces = 0;
++        return false;
++    }
++    m_strTURNNonce.assign( reinterpret_cast<const char*>( pNonceAttr->m_pData ), pNonceAttr->m_nLength );
++    return true;
+ }
+ 
+ // Send a gathered packet to the pair, routing via TURN Send Indication if the
+@@ -1252,6 +1291,7 @@
+ 			TURNCredentials cred;
+ 			cred.m_strUsername = pszUsername;
+ 			cred.m_strPassword = pszPassword;
++			cred.m_nListed = i;
+ 			m_vecTURNCredentials.push_back( std::move( cred ) );
+ 		}
+ 	}
+@@ -1341,6 +1381,35 @@
+             CUtlNetAdrRender( attr.address ).String() );
+         return k_EICECandidate_Invalid;
+     }
++
++	// OpenHoD: with relays only, each adapter of the peer has one place at the relay.  A new one with the same number
++	// takes the old one's place, and tells that the peer heard nothing from us: our own way may be the broken one.
++	if ( BRelayOnly() )
++	{
++		for ( int i = len( m_vecPeerCandidates ) - 1; i >= 0; --i )
++		{
++			if ( m_vecPeerCandidates[i].m_addr == candidate.m_addr || V_strcmp( m_vecPeerCandidates[i].m_sFoundation.c_str(), pszFoundation ) != 0 )
++				continue;
++			const netadr_t addrOld = m_vecPeerCandidates[i].m_addr;
++			DeletePairsWithRemote( addrOld );
++			erase_at( m_vecPeerCandidates, i );
++
++			// (the relay is asked for the first ten permissions only: old ones make room)
++			const CIPAddress ipOld = static_cast< const CIPAddress & >( addrOld );
++			bool bStillUsed = false;
++			for ( const ICEPeerCandidate &c : m_vecPeerCandidates )
++				bStillUsed = bStillUsed || static_cast< const CIPAddress & >( c.m_addr ) == ipOld;
++			std_vector<CIPAddress> &vecOldPermitted = ipOld.GetType() == k_EIPTypeV4 ? m_vecTURNPermittedIPv4 : m_vecTURNPermittedIPv6;
++			for ( int k = len( vecOldPermitted ) - 1; k >= 0 && !bStillUsed; --k )
++			{
++				if ( vecOldPermitted[k] == ipOld )
++					erase_at( vecOldPermitted, k );
++			}
++			const SteamNetworkingMicroseconds usecNow = SteamNetworkingSockets_GetLocalTimestamp();
++			if ( m_bWasSelected && usecNow - m_usecLastRebuild > k_usecRebuildForPeer )
++				RebuildRelayPath( usecNow, "the peer has a new place at the relay" );
++		}
++	}
+ 
+     // Do we already have a candidate for this peer? If so, just update the foundation and move on.
+ 	bool bNeedsNewEntry = true;
+@@ -1430,6 +1499,7 @@
+             CUtlNetAdrRender( pPair->m_remoteCandidate.m_addr ).String() );
+     }
+     m_pSelectedCandidatePair = pPair;
++    m_bWasSelected = true; // OpenHoD
+     if ( m_pCallbacks )
+         m_pCallbacks->OnConnectionSelected( pPair->m_localCandidate, pPair->m_remoteCandidate );
+ }
+@@ -1586,6 +1656,19 @@
+     // and leaves no candidate behind.
+     if ( !pAddrRelay && BRelayOnly() && !BIsTURNServer( info.m_adrFrom ) )
+         return;
++    if ( pAddrRelay )
++    {
++        // (only from the peer's own places: the relay also lets in others who have one on the same address)
++        for ( const ICEPeerCandidate &c : m_vecPeerCandidates )
++        {
++            if ( c.m_addr == info.m_adrFrom )
++            {
++                m_usecLastFromPeer = info.m_usecNow;
++                m_nRebuilds = 0;
++                break;
++            }
++        }
++    }
+ 
+     //
+     // Quick check if packet might be a STUN packet, and unpacket the header
+@@ -1717,6 +1800,13 @@
+     if ( !ParseSTUNAttributes( info, (const uint8*)m_strLocalPassword.c_str(), (uint32)m_strLocalPassword.size(), &vecAttrs ) )
+     {
+         SpewVerboseGroup( nLogLevel, "ICE: Dropping binding request: attribute parse or integrity failure.\n" );
++        return;
++    }
++
++    // OpenHoD: the peer signs each question.  One without a signature is a stranger's, who has a place at the same relay.
++    if ( BRelayOnly() && !BHasIntegrity( vecAttrs.Base(), vecAttrs.Count() ) )
++    {
++        SpewVerboseGroup( nLogLevel, "ICE: Dropping binding request without a signature.\n" );
+         return;
+     }
+ 
+@@ -1950,8 +2040,13 @@
+             return;
+     }
+ 
++    Think_SilentPeer( usecNow ); // OpenHoD
++    if ( m_bInterfaceListStale )
++        return; // (the next sweep opens the new port)
++
+     Think_KeepAliveOnCandidates( usecNow );
+     Think_DiscoverServerReflexiveCandidates();
++    Think_NewTURNCredentials(); // OpenHoD: before the two that use them
+     Think_DiscoverRelayCandidate();
+     Think_TURNMaintenance( usecNow );
+ 
+@@ -2093,6 +2188,13 @@
+             }
+         }
+ 
++        // OpenHoD: a new allocation, asked for with the nonce of an earlier one.
++        if ( pIntf->BTakeNewNonce( info ) )
++        {
++            pIntf->QueueAllocateRequest( info.m_pRequest->m_remoteAddr, &CSteamNetworkingICESession::STUNRequestCallback_AllocateRelay, m_nEncoding );
++            return;
++        }
++
+         // Response received but no usable relay address -- error response.
+         pIntf->m_addrTURNServer = info.m_pRequest->m_remoteAddr;
+         pIntf->m_bRelayFailed = true;
+@@ -2110,7 +2212,8 @@
+         return;
+     }
+ 
+-    // Try the next TURN server.
++    // Try the next TURN server.  (OpenHoD: it has a realm and a nonce of its own.)
++    pIntf->m_strTURNRealm.clear();
+     pIntf->QueueAllocateRequest( m_vecTURNServers[nNextTURNServerIdx], &CSteamNetworkingICESession::STUNRequestCallback_AllocateRelay, m_nEncoding );
+ }
+ 
+@@ -2119,8 +2222,26 @@
+     ICESessionInterface * const pIntf = info.m_pRequest->m_pInterface;
+     pIntf->m_pPendingSTUNRequest = nullptr;
+ 
+-    if ( info.m_pHeader != nullptr )
+-    {
++    // OpenHoD: an error is no success.  437 = the relay doesn't know our allocation any more: the same as no answer.
++    if ( info.m_pHeader != nullptr && info.m_pHeader->m_nMessageType != k_nTURN_RefreshSuccess )
++    {
++        if ( pIntf->BTakeNewNonce( info ) )
++        {
++            pIntf->QueueRefreshRequest( &CSteamNetworkingICESession::STUNRequestCallback_RefreshAllocation, m_nEncoding );
++            return;
++        }
++        const int nErrorCode = GetSTUNErrorCode( info );
++        SpewMsg( "ICE: TURN Refresh refused, error %d\n", nErrorCode );
++        if ( nErrorCode != 437 )
++        {
++            pIntf->m_usecRefreshAfter = info.m_usecNow + k_usecTURNRetryAfterError;
++            return;
++        }
++    }
++    else if ( info.m_pHeader != nullptr )
++    {
++        pIntf->m_nStaleNonces = 0;
++
+         // Refresh succeeded -- parse the returned LIFETIME and schedule the next one.
+         const STUNAttribute *pLifetimeAttr = FindAttributeOfType( info.m_pAttributes, info.m_nAttributes, k_nTURN_Attr_Lifetime );
+         if ( pLifetimeAttr != nullptr && pLifetimeAttr->m_nLength == 4 )
+@@ -2134,7 +2255,7 @@
+     // Refresh timed out -- the allocation is gone.  Tear down relay state so
+     // Think_DiscoverRelayCandidate will re-allocate, and remove all candidate
+     // pairs that depended on this relay.
+-    SpewMsg( "ICE: TURN Refresh timed out for %s -- tearing down relay allocation\n",
++    SpewMsg( "ICE: TURN allocation on %s is gone -- tearing down relay allocation\n",
+         CUtlNetAdrRender( pIntf->m_addrTURNServer ).String() );
+ 
+     for ( int j = len( m_vecCandidatePairs ) - 1; j >= 0; --j )
+@@ -2151,7 +2272,132 @@
+     pIntf->m_addrTURNServer.Clear();   // clears "discovery done" signal; re-allocation starts next tick
+     pIntf->m_usecRefreshAfter  = 0;
+     pIntf->m_nTURNPermissionRevision = 0;
++    pIntf->m_usecPermissionRefreshAfter = 0;
++    pIntf->m_strTURNRealm.clear(); // OpenHoD: the new allocation starts with the first server again, and asks it for its own realm and nonce
++    pIntf->m_nStaleNonces = 0;
+     // Leave m_bRelayFailed = false so Think_DiscoverRelayCandidate retries.
++}
++
++void CSteamNetworkingICESession::DeletePairsWithRemote( const netadr_t &addrRemote )
++{
++    for ( int j = len( m_vecCandidatePairs ) - 1; j >= 0; --j )
++    {
++        ICECandidatePair *pPair = m_vecCandidatePairs[j];
++        if ( pPair->m_remoteCandidate.m_addr == addrRemote )
++        {
++            InternalDeleteCandidatePair( pPair );
++            erase_at( m_vecCandidatePairs, j );
++        }
++    }
++}
++
++void CSteamNetworkingICESession::RebuildRelayPath( SteamNetworkingMicroseconds usecNow, const char *pszWhy )
++{
++    SpewMsg( "ICE: building the way through the relay anew: %s\n", pszWhy );
++    m_usecLastRebuild = usecNow;
++    ++m_nRebuilds;
++    for ( ICECandidatePair *pPair : m_vecCandidatePairs )
++        InternalDeleteCandidatePair( pPair );
++    m_vecCandidatePairs.clear();
++    for ( const std::unique_ptr<ICESessionInterface> &pIntf : m_vecInterfaces )
++    {
++        delete pIntf->m_pPendingSTUNRequest;
++        pIntf->m_pPendingSTUNRequest = nullptr;
++    }
++    m_vecInterfaces.clear();      // (closes the ports; the old places at the relay end by themselves)
++    m_bInterfaceListStale = true; // the next Think() opens new ones, asks for places and tells the peer
++    m_bCandidatePairsNeedUpdate = true;
++    SetNextThinkTimeASAP();
++}
++
++void CSteamNetworkingICESession::Think_SilentPeer( SteamNetworkingMicroseconds usecNow )
++{
++    if ( !BRelayOnly() || !m_bWasSelected )
++        return;
++    const SteamNetworkingMicroseconds usecSilent = usecNow - m_usecLastFromPeer;
++    if ( usecSilent < k_usecSilentAsk )
++        return;
++    if ( usecSilent >= k_usecSilentRebuild )
++    {
++        if ( usecNow - m_usecLastRebuild > ( m_nRebuilds < 2 ? k_usecRebuildAgain : k_usecRebuildLater ) )
++        {
++            char szWhy[ 64 ];
++            V_snprintf( szWhy, sizeof( szWhy ), "nothing from the peer for %.1f s", usecSilent * 1e-6 );
++            RebuildRelayPath( usecNow, szWhy );
++        }
++        return;
++    }
++    // Ask on the way in use.  Any packet is an answer, and a quiet game has nothing else to say.
++    ICECandidatePair *pPair = m_pSelectedCandidatePair;
++    if ( pPair == nullptr || usecNow - m_usecLastProbe < k_usecSilentAskAgain )
++        return;
++    m_usecLastProbe = usecNow;
++    if ( pPair->m_pPeerRequest != nullptr )
++    {
++        pPair->m_pPeerRequest->RetriggerNow();
++    }
++    else if ( !has_element( m_vecTriggeredCheckQueue, pPair ) )
++    {
++        pPair->m_nState = kICECandidatePairState_Waiting;
++        m_vecTriggeredCheckQueue.push_back( pPair );
++    }
++}
++
++// OpenHoD: takes over a user name and password that were changed on the connection (P2P_TURN_UserList, P2P_TURN_PassList).
++// They are good for a limited time only, and a connection may live longer.
++void CSteamNetworkingICESession::Think_NewTURNCredentials()
++{
++    std::string strUsers, strPasses;
++    if ( m_vecTURNServers.empty() || m_pCallbacks == nullptr || !m_pCallbacks->GetTURNCredentials( &strUsers, &strPasses ) )
++        return;
++
++    auto Listed = []( const std::string &s, int n ) -> std::string
++    {
++        size_t nBegin = 0;
++        for ( ; n > 0; --n )
++        {
++            nBegin = s.find( ',', nBegin );
++            if ( nBegin == std::string::npos )
++                return std::string();
++            ++nBegin;
++        }
++        const size_t nEnd = s.find( ',', nBegin );
++        return s.substr( nBegin, nEnd == std::string::npos ? nEnd : nEnd - nBegin );
++    };
++
++    for ( int i = 0; i < len( m_vecTURNCredentials ); ++i )
++    {
++        TURNCredentials &cred = m_vecTURNCredentials[i];
++        std::string strUser = Listed( strUsers, cred.m_nListed ), strPass = Listed( strPasses, cred.m_nListed );
++        // (one of the two is set first: a pair that is half new would only be refused, once more with the other half)
++        if ( strUser.empty() || strPass.empty() || strUser == cred.m_strUsername || strPass == cred.m_strPassword )
++            continue;
++        cred.m_strUsername = std::move( strUser );
++        cred.m_strPassword = std::move( strPass );
++
++        for ( const std::unique_ptr<ICESessionInterface> &pIntf : m_vecInterfaces )
++        {
++            if ( pIntf->m_bRelayFailed )
++            {
++                // It was refused, or found nobody: ask again from the start.
++                pIntf->m_bRelayFailed = false;
++                pIntf->m_addrTURNServer.Clear();
++                pIntf->m_strTURNRealm.clear();
++                pIntf->m_nStaleNonces = 0;
++                continue;
++            }
++            if ( pIntf->m_strTURNRealm.empty() )
++                continue; // not asked for a password yet
++            const netadr_t &addrServer = pIntf->m_addrTURNServer.IsValid() ? pIntf->m_addrTURNServer
++                : pIntf->m_pPendingSTUNRequest != nullptr ? pIntf->m_pPendingSTUNRequest->m_remoteAddr : m_vecTURNServers[i];
++            if ( addrServer != m_vecTURNServers[i] )
++                continue;
++            const std::string strKeyInput = cred.m_strUsername + ":" + pIntf->m_strTURNRealm + ":" + cred.m_strPassword;
++            CCrypto::GenerateMD5Digest( strKeyInput.c_str(), strKeyInput.size(), &pIntf->m_arrTURNKey );
++            pIntf->m_nStaleNonces = 0;
++            pIntf->m_bNewCredentials = true;
++        }
++    }
+ }
+ 
+ void CSteamNetworkingICESession::Think_TURNMaintenance( SteamNetworkingMicroseconds usecNow )
+@@ -2164,6 +2410,15 @@
+         if ( pIntf->m_pPendingSTUNRequest != nullptr )
+             continue;
+ 
++        // OpenHoD: an open allocation takes new credentials with a refresh, and its permissions with the request after it.
++        if ( pIntf->m_bNewCredentials )
++        {
++            pIntf->m_bNewCredentials = false;
++            pIntf->m_usecRefreshAfter = usecNow;
++            if ( pIntf->m_usecPermissionRefreshAfter != 0 )
++                pIntf->m_usecPermissionRefreshAfter = usecNow;
++        }
++
+         // Refresh takes priority over CreatePermission.
+         if ( pIntf->m_usecRefreshAfter != 0 && usecNow >= pIntf->m_usecRefreshAfter )
+         {
+@@ -2176,7 +2431,8 @@
+         const std_vector<CIPAddress> &vecPermitted = bIsIPv4 ? m_vecTURNPermittedIPv4 : m_vecTURNPermittedIPv6;
+         int nSessionRevision = bIsIPv4 ? m_nTURNPermissionRevisionIPv4 : m_nTURNPermissionRevisionIPv6;
+ 
+-        if ( pIntf->m_nTURNPermissionRevision >= nSessionRevision || vecPermitted.empty() )
++        const bool bRenewPermissions = pIntf->m_usecPermissionRefreshAfter != 0 && usecNow >= pIntf->m_usecPermissionRefreshAfter; // OpenHoD
++        if ( ( pIntf->m_nTURNPermissionRevision >= nSessionRevision && !bRenewPermissions ) || vecPermitted.empty() )
+             continue;
+ 
+         // Build one XOR-PEER-ADDRESS attribute per permitted IP.
+@@ -2275,9 +2531,26 @@
+ 
+     if ( info.m_pHeader == nullptr )
+     {
+-        // Timed out.  m_nTURNPermissionRevision is still stale, so Think_TURNMaintenance
+-        // will retry on the next Think() sweep.
+-        return;
++        // Timed out.  m_nTURNPermissionRevision is still stale (OpenHoD: or the renewal is still due), so
++        // Think_TURNMaintenance will retry on the next Think() sweep.
++        return;
++    }
++
++    // OpenHoD: renew in time.  After a stale nonce the request is still due, and the next Think() sweep sends it again.
++    if ( info.m_pHeader->m_nMessageType == k_nTURN_CreatePermissionSuccess )
++    {
++        pIntf->m_nStaleNonces = 0;
++        pIntf->m_usecPermissionRefreshAfter = info.m_usecNow + k_usecTURNPermissionRefresh;
++    }
++    else
++    {
++        if ( pIntf->BTakeNewNonce( info ) )
++            return;
++        const int nErrorCode = GetSTUNErrorCode( info );
++        SpewMsg( "ICE: TURN CreatePermission refused, error %d\n", nErrorCode );
++        pIntf->m_usecPermissionRefreshAfter = info.m_usecNow + k_usecTURNRetryAfterError;
++        if ( nErrorCode == 437 )
++            pIntf->m_usecRefreshAfter = info.m_usecNow; // no allocation any more: the refresh finds out and makes a new one
+     }
+ 
+     // Advance to the revision that was current when we sent this request.
+@@ -2605,6 +2878,10 @@
+     }
+     pPair->m_nState = kICECandidatePairState_Succeeded;
+ 
++    // OpenHoD: only an answer to Think_SilentPeer's question.
++    if ( BRelayOnly() && m_pSelectedCandidatePair == pPair )
++        return;
++
+     // Don't nominate or upgrade to a pair that isn't a better route than the current
+     // selection -- it can't improve our path.  "Better" prefers same-subnet, then priority.
+     if ( m_pSelectedCandidatePair != nullptr && m_pSelectedCandidatePair != pPair
+@@ -2935,6 +3212,14 @@
+     Connection().TransportEndToEndConnectivityChanged( this, SteamNetworkingSockets_GetLocalTimestamp() );
+ }
+ 
++bool CConnectionTransportP2PICE_Valve::GetTURNCredentials( std::string *pUsers, std::string *pPasses ) const
++{
++    // (whoever sets a config value holds the global lock, too)
++    *pUsers = Connection().m_connectionConfig.P2P_TURN_UserList.Get();
++    *pPasses = Connection().m_connectionConfig.P2P_TURN_PassList.Get();
++    return true;
++}
++
+ void CConnectionTransportP2PICE_Valve::OnPacketReceived( const RecvPktInfo_t &info )
+ {
+     ConnectionScopeLock lock( Connection(), "CConnectionTransportP2PICE_Valve::OnPacketReceived");
+diff --git a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.h b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.h
+--- a/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.h
++++ b/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_ice_client.h
+@@ -116,6 +116,20 @@
+         // When less than the session's m_nTURNPermissionRevision[v4/v6] for our family, a
+         // new CreatePermission sweep is needed.
+         int m_nTURNPermissionRevision = 0;
++
++        // OpenHoD: when to ask for the same permissions again.  The relay drops them after 5 minutes
++        // (RFC 8656 section 9), however much data passes.  Zero means none granted yet.
++        SteamNetworkingMicroseconds m_usecPermissionRefreshAfter = 0;
++
++        // OpenHoD: how many times in a row the relay called our nonce stale.
++        int m_nStaleNonces = 0;
++
++        // OpenHoD: the user name and password changed: tell the relay with the next request.
++        bool m_bNewCredentials = false;
++
++        // OpenHoD: if the relay answered 438 (Stale Nonce), take the nonce it sent and return true: the
++        // caller then asks again.  False for any other answer, or when the relay keeps on saying it.
++        bool BTakeNewNonce( const RecvSTUNPktInfo_t &info );
+ 
+         /// Send a packet through this interface to the destination remote address.
+         /// If relay address is non-zero, send via Send Indication to the TURN server
+@@ -204,6 +218,22 @@
+     const uint32 k_nTURN_RefreshSuccess          = 0x0104;
+     const uint32 k_nTURN_CreatePermissionRequest = 0x0008;
+     const uint32 k_nTURN_CreatePermissionSuccess = 0x0108;
++
++    // OpenHoD: a permission lasts 300 seconds; ask again well before, so that several tries fit in.
++    const SteamNetworkingMicroseconds k_usecTURNPermissionRefresh = 240 * (SteamNetworkingMicroseconds)1000000;
++    // OpenHoD: pause after the relay refused a request for a reason that asking at once can't help.
++    const SteamNetworkingMicroseconds k_usecTURNRetryAfterError = 30 * (SteamNetworkingMicroseconds)1000000;
++
++    // OpenHoD: a peer that is silent for so long is asked, and for so long the way is built anew; the next time not before
++    // k_usecRebuildAgain, as a new way needs its time, and the peer builds its own then.  (Short: the game's own
++    // network code drops a player who is silent for 5 seconds.)
++    const SteamNetworkingMicroseconds k_usecSilentAsk = 700 * (SteamNetworkingMicroseconds)1000;
++    const SteamNetworkingMicroseconds k_usecSilentAskAgain = 300 * (SteamNetworkingMicroseconds)1000;
++    const SteamNetworkingMicroseconds k_usecSilentRebuild = 2000 * (SteamNetworkingMicroseconds)1000;
++    const SteamNetworkingMicroseconds k_usecRebuildAgain = 2500 * (SteamNetworkingMicroseconds)1000;
++    const SteamNetworkingMicroseconds k_usecRebuildForPeer = 10 * (SteamNetworkingMicroseconds)1000000; // because the peer did: else two ends on a slow line tear down each other's new way
++    const SteamNetworkingMicroseconds k_usecRebuildLater = 6 * (SteamNetworkingMicroseconds)1000000; // from the third on: a slow line may need it
++
+     const uint32 k_nTURN_SendIndication          = 0x0016;
+     const uint32 k_nTURN_DataIndication          = 0x0017;
+ 
+@@ -449,7 +479,8 @@
+ 
+         // Per-server TURN long-term credentials, parallel to m_vecTURNServers.
+         // Empty strings = no auth required for that server.
+-        struct TURNCredentials { std::string m_strUsername; std::string m_strPassword; };
++        // OpenHoD: m_nListed is the server's place in the connection's list, a name there may stand for several addresses.
++        struct TURNCredentials { std::string m_strUsername; std::string m_strPassword; int m_nListed = 0; };
+         std_vector< TURNCredentials > m_vecTURNCredentials;
+ 
+         // True if any configured TURN server is on a LAN/private IP.  This doesn't
+@@ -495,6 +526,18 @@
+         void Think_DiscoverServerReflexiveCandidates();
+         void Think_DiscoverRelayCandidate();
+         void Think_TURNMaintenance( SteamNetworkingMicroseconds usecNow );
++        void Think_NewTURNCredentials(); // OpenHoD
++
++        // OpenHoD, relay only: when the peer goes silent, in both directions or in one, the way through the relay is built
++        // anew, on a new local port and with a new allocation, while the connection above it lives on.
++        void Think_SilentPeer( SteamNetworkingMicroseconds usecNow );
++        void RebuildRelayPath( SteamNetworkingMicroseconds usecNow, const char *pszWhy );
++        void DeletePairsWithRemote( const netadr_t &addrRemote );
++        SteamNetworkingMicroseconds m_usecLastFromPeer = 0;    // the last packet of the peer, of any kind
++        SteamNetworkingMicroseconds m_usecLastProbe = 0;
++        SteamNetworkingMicroseconds m_usecLastRebuild = 0;
++        int m_nRebuilds = 0;                                   // since the peer was last heard
++        bool m_bWasSelected = false;                           // a way has been found before
+         void Think_TestPeerConnectivity();
+ 
+         void SetSelectedCandidatePair( ICECandidatePair *pPair );
+@@ -522,6 +565,8 @@
+     public:
+         virtual void OnLocalCandidateDiscovered( EICECandidateType type, const char *pszCandidateStr ) {}
+         virtual void OnPacketReceived( const RecvPktInfo_t &info ) {}
++        // OpenHoD: the user names and passwords as they are set now, comma-separated.  Global lock held.  False: they never change.
++        virtual bool GetTURNCredentials( std::string *pUsers, std::string *pPasses ) const { return false; }
+         virtual void OnConnectionSelected( const ICELocalCandidate& localCandidate, const CSteamNetworkingICESession::ICECandidateBase& remoteCandidate ) {}
+     };
+ 
+@@ -549,6 +594,7 @@
+     protected:
+         virtual void OnLocalCandidateDiscovered( EICECandidateType type, const char *pszCandidateStr ) override;
+         virtual void OnPacketReceived( const RecvPktInfo_t &info ) override;
++        virtual bool GetTURNCredentials( std::string *pUsers, std::string *pPasses ) const override;
+         virtual void OnConnectionSelected( const ICELocalCandidate& localCandidate, const CSteamNetworkingICESession::ICECandidateBase& remoteCandidate ) override;
+     };
+ 

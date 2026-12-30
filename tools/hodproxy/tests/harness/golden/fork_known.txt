@@ -1,0 +1,4 @@
+# Checks of the engine suites that fail on purpose in one form (run_fork.py): form, suite, the check, why.
+# Both compare an error text that OpenHoD words differently; the suites are written for the proxy's words.
+fork	events	reload: a new hook need fails, the last good version runs again	the text names "hod.strike / hod.grab" (bh_reload.h wants_new)
+fork	game	menu value: character 0, 17 or a string raises	the text adds a mod character's run id (BH_OR_MOD_CHAR)

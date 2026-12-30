@@ -1,368 +1,137 @@
-// The game's own movement rules that both AI engines follow: the HoD proxy's engine on base-game (exe) objects
-// (hodai_exe.h) and the engine compiled into cloned DLC modules (hodai_engine.cpp). Pure arithmetic and the probe
-// logic over a query interface each engine implements with the exe's read-only collision queries; nothing here touches
-// guest memory. Facts: docs/research/ENEMY_AI.md section 4, docs/research/ENEMY_DLLS.md section 7.5 (review round 38,
-// the parity review of 2026-11-14).
-//
-// The game's step (sub_82241F10): position += velocity * dt, the step at most 8 * dt * 59.94 px (constants 0x8291CC3C /
-// 0x8291CC40, 0x821F4974, 0x821C0328): about 8 px a frame, kStepCap px/s. The cap is on the whole step: a longer
-// (vx, vy) * dt is normalised to that length (sub_82454930), so a jump made while moving fast rises slower. Its gravity
-// (sub_82243EA8 0x82244BBC, airborne frames only): vy += k * 600 * dt + k * 0.5 * 0.8 * t^2 (0.8 the float at
-// 0x821C497C), t the air time (+288, dt added first), k = +232 the gravity scale: 1.0 from the base constructor
-// 0x8223FCE8, 0.5 for pros (its first update, vt+8, multiplies it by 0.5 at 0x82342F7C), 0.7 for cyupa (0x822FE254); a custom
-// enemy's own Gravity multiplies it (the HoD proxy and hodai_engine.cpp write the product there: ENEMY_AI.md 4.9); landing
-// zeroes vy and t. A jump is made on the ground: that frame's collision still finds the floor (no gravity), the next
-// ones are airborne.
-// frank is the one class whose step is its own (vt+0x74 = sub_82316CC8; every other class's is sub_82241F10: a scan of
-// the 43 classes' vtables): it has no cap, so the engines neither cap its speed nor solve its jump with the cap
-// (hodexe::ClassInfo::step_cap; the `cap` arguments below, kNoCap).
-#pragma once
-#include <cmath>
-#include <cstdint>
-#include <cstring>
-
-namespace hodgame {
-
-constexpr double kDt = 1.0 / 60;                               // (the design frame: the engines' jump is worked out on it)
-constexpr double kStepCap = 8 * 59.94;                         // px/s: the most the game moves an enemy (7.99 px a frame)
-constexpr double kGravity = 600.0;                             // px/s^2 (k = 1)
-constexpr double kGravityT2 = 0.5 * 0.8;                       // px/s added per airborne frame per s^2 of air time (k = 1;
-                                                               // 0.8 = *(float *)0x821C497C)
-constexpr double kGravityKMax = 16;                            // (a gravity scale +232 believed: 0 < k <= this, else 1)
-constexpr double kJumpSpeedMax = 3000;                         // px/s: the most the engines write (their kMaxSpeed)
-// px: the highest jump asked for, the most kJumpSpeedMax reaches at k <= 1 at any horizontal speed (1844 px standing,
-// 1725 px moving at the step cap: 1700 is reachable either way). A higher `jump` is cut here; the AI check says so,
-// and also when a stronger gravity (k > 1: an enemy's own Gravity) keeps kJumpSpeedMax below the height asked
-constexpr double kJumpMax = 1700;
-constexpr double kNoCap = 1e300;                               // px/s: a step without the cap (frank's own step)
-
-// a gravity scale as the engines take it: +232 when believable (finite, 0 < k <= kGravityKMax), else 1 (the base's)
-inline double gravity_k(double k) { return std::isfinite(k) && k > 0 && k <= kGravityKMax ? k : 1.0; }
-
-// The peak (px above the start) of a jump with upward speed v (px/s) under the game's gravity (scale k) and step cap,
-// moving sideways at vx px/s all the while: the jump frame moves without gravity, then each airborne frame adds gravity
-// first and moves after, the (vx, vy) step capped at kStepCap * dt as a whole; the peak is where vy turns downward.
-// (step_cap: the cap in px/s; kNoCap for frank's own step. extra: px/s^2 the class's own think adds to vy while it is
-// airborne, beside its own AI (the axe knight's preamble, 500 at 0x821E0180: hodexe::Services::air_g; 1000 in its
-// state 2, whose airborne branch adds it again, 0x822F3B60..0x822F3CCC), unscaled by k; extra_f: px/s the class's own
-// think adds to vy on every airborne frame whatever the frame time (halfh's and matan0's think ends: the vector of 5.0
-// at 0x821F8A10, hodexe::Services::air_f), unscaled; their thinks run before the collision, so they add from the
-// second airborne frame on, when the collision before them has set +294: f >= 2 here)
-inline double jump_peak(double v, double k = 1, double vx = 0, double step_cap = kStepCap, double extra = 0,
-                        double extra_f = 0) {
-  double vy = -v, y = 0, t = 0, peak = 0;
-  const double cap = step_cap * kDt, sx = std::fabs(vx) * kDt;
-  for (int f = 0; f < 4000; f++) {
-    if (f) {
-      t += kDt;
-      vy += k * kGravity * kDt + k * kGravityT2 * t * t;
-      if (f >= 2) vy += extra * kDt + extra_f;
-    }
-    if (vy >= 0) break;
-    double s = vy * kDt, n = std::hypot(sx, s);
-    y += n > cap ? s * cap / n : s;
-    peak = y < peak ? y : peak;
-  }
-  return -peak;
-}
-// The upward speed (px/s, positive) for which jump_peak(., k, vx) is h (h clamped to 0..kJumpMax; at most
-// kJumpSpeedMax): bisection over the game's own rule, so `jump H` rises H px in the game (within a px). NaN or h <= 0: 0
-// (extra / extra_f: as jump_peak's; believed when finite and 0 <= extra <= kAirGMax, 0 <= extra_f <= kAirFMax, else 0)
-constexpr double kAirGMax = 4 * kGravity;
-constexpr double kAirFMax = 4 * kGravity * kDt;   // (px/s a frame: 40, eight times halfh's 5.0)
-inline double jump_speed(double h, double k = 1, double vx = 0, double cap = kStepCap, double extra = 0,
-                         double extra_f = 0) {
-  if (!(h > 0)) return 0;
-  if (h > kJumpMax) h = kJumpMax;
-  k = gravity_k(k);
-  vx = std::isfinite(vx) ? std::fabs(vx) : 0;
-  extra = std::isfinite(extra) && extra > 0 && extra <= kAirGMax ? extra : 0;
-  extra_f = std::isfinite(extra_f) && extra_f > 0 && extra_f <= kAirFMax ? extra_f : 0;
-  if (jump_peak(kJumpSpeedMax, k, vx, cap, extra, extra_f) <= h) return kJumpSpeedMax;   // (as high as the engines go)
-  double lo = 0, hi = 512;
-  while (jump_peak(hi, k, vx, cap, extra, extra_f) < h && hi < kJumpSpeedMax) hi *= 2;
-  hi = hi < kJumpSpeedMax ? hi : kJumpSpeedMax;
-  for (int i = 0; i < 48; i++) {
-    double mid = (lo + hi) / 2;
-    (jump_peak(mid, k, vx, cap, extra, extra_f) < h ? lo : hi) = mid;
-  }
-  return hi;
-}
-// jump_speed with the last answer kept (an AI loop such as `while 1: jump H` asks it every pass, up to hodai's
-// kOpsPerFrame a frame): solved again only when the height, the scale, the horizontal speed, the cap or the extras
-// changed
-struct JumpCache {
-  double h = -1, k = 0, vx = 0, cap = 0, extra = 0, extra_f = 0, v = 0;
-  double speed(double nh, double nk, double nvx, double ncap = kStepCap, double nextra = 0, double nextra_f = 0) {
-    if (!(nh == h && nk == k && nvx == vx && ncap == cap && nextra == extra && nextra_f == extra_f)) {
-      h = nh; k = nk; vx = nvx; cap = ncap; extra = nextra; extra_f = nextra_f;
-      v = jump_speed(nh, nk, nvx, ncap, nextra, nextra_f);
-    }
-    return v;
-  }
-};
-// The engines' own gravity while the AI has walls off (the game's collision, and its gravity with it, is off then):
-// one airborne frame of the game's rule: t += dt, then vy += k * 600 * dt + k * 0.4 * t^2 (k the gravity scale). The
-// callers skip it on the frame of a jump and zero t then (the game's jump frame has no gravity either), so `jump H`
-// with walls off rises H px as with them on. t: the air time the caller keeps (zeroed whenever it does not fall)
-inline double fall(double vy, double k, double dt, double* t) {
-  *t += dt;
-  return vy + k * kGravity * dt + k * kGravityT2 * *t * *t;
-}
-
-// ---- probes: wall_ahead / ledge_ahead from the enemy's own collision points (as sub_82243B90 makes them from a box,
-// or as the exe object holds them), through the exe's read-only queries
-constexpr uint32_t kWallMax = 11, kFeetMax = 3;   // (sub_82243B90: n + 1 wall points with n at most 10; 3 feet points)
-// a wall is asked kWallBeyond px past each wall point on the facing side, at that point's height; the floor ahead
-// kFloorX px ahead, kFloorY px below the floor line (the lowest feet point + 1, where the game stands it)
-constexpr double kFloorX = 12, kFloorY = 6, kWallBeyond = 2, kPtMax = 256;
-// ledge_ahead under a free probe: nothing in the game is steeper than 45 degrees, so a down-slope's floor kFloorX px ahead
-// lies at most kFloorX (+ how far its feet reach behind the position, at most kBackMax) under the floor line: the deep
-// probe asks kFloorY + kLedgeMargin px deeper than that. A floor found there is a ledge only when it is kDrop px or
-// more down and, where a 45 degree slope could reach, neither a slope nor the foot of one
-constexpr double kBackMax = 10, kLedgeMargin = 2, kDrop = 16;
-// (walking down a slope the object is in the air for a frame or a few, its feet points a few px over the floor until
-// the game's gravity brings it down: within kNearGround px of a floor under its position it counts as standing there)
-constexpr double kNearGround = 8;
-
-struct Points {   // px from the position, y down; wall x as magnitudes (the collision multiplies them by the side)
-  uint32_t nw = 0, nf = 0;
-  double wx[kWallMax] = {}, wy[kWallMax] = {}, fx[kFeetMax] = {}, fy[kFeetMax] = {};
-};
-// The exe's queries, as each engine can ask them (false / -1: not asked: no function, no room, out of range)
-struct Query {
-  virtual bool wall(int side, int32_t x, int32_t y, int32_t* push) = 0;   // sub_823C2720 (side > 0) / sub_823C2468
-  virtual bool floor(int32_t x, int32_t y, int32_t* push) = 0;            // sub_823C2D80: negative inside a floor
-  virtual int cell(int32_t x, int32_t y) = 0;                             // sub_823C31D8: the collision byte, -1
-};
-
-inline int floor_div2(int v) { return v >= 0 ? v / 2 : -((1 - v) / 2); }
-// sub_82243B90's points from a box {l, t, r, b} (ints, px from the position, y down): feet (floor((l + r) / 2), b - 1),
-// (max(floor((l - r) / 2), -25), b - 1) and (min(floor((r - l) / 2), 25), b - 1); the wall points' x is hw = |that
-// left foot's x| = min(ceil((r - l) / 2), 25) (one px more than floor((r - l) / 2) for an odd width); wall points
-// n = trunc((|b - t| - 4) / 16) at most 10: n = 0 one at (hw, floor((t + b) / 2)), else (hw, b - 4) and
-// (hw, b - 4 - 16 i) for i = 1..n [ENEMY_AI.md 1, seen]
-inline Points box_points(int l, int t, int r, int b) {
-  Points p;
-  int f1 = floor_div2(l - r), f2 = floor_div2(r - l);
-  f1 = f1 < -25 ? -25 : f1;
-  f2 = f2 > 25 ? 25 : f2;
-  p.nf = 3;
-  p.fx[0] = floor_div2(l + r); p.fx[1] = f1; p.fx[2] = f2;
-  p.fy[0] = p.fy[1] = p.fy[2] = b - 1;
-  int tall = b > t ? b - t : t - b, n = (tall - 4) / 16;
-  n = n > 10 ? 10 : n < 0 ? 0 : n;
-  double hw = f1 < 0 ? -f1 : f1;
-  if (n == 0) {
-    p.nw = 1; p.wx[0] = hw; p.wy[0] = floor_div2(t + b);
-  } else {
-    p.nw = n + 1;
-    for (int i = 0; i <= n; i++) { p.wx[i] = hw; p.wy[i] = b - 4 - 16 * i; }
-  }
-  return p;
-}
-// a box the engines may take as the enemy's (ints of a believable size: l < r, t < b, all within kPtMax)
-inline bool box_ok(int l, int t, int r, int b) {
-  return l < r && t < b && l > -kPtMax && r < kPtMax && t > -kPtMax && b < kPtMax;
-}
-
-// The floor line (px below the position): the lowest feet point + 1. False without feet points
-inline bool feet_line(const Points& p, double* line) {
-  if (!p.nf) return false;
-  double low = p.fy[0];
-  for (uint32_t i = 1; i < p.nf; i++) low = p.fy[i] > low ? p.fy[i] : low;
-  *line = low + 1;
-  return true;
-}
-// a position as the exe's fctiwz makes it (toward 0): false when not a number or out of range
-inline bool to_int(double v, int32_t* out) {
-  if (!std::isfinite(v) || std::fabs(v) > 1e6) return false;
-  *out = int32_t(v);
-  return true;
-}
-// a slope cell, as the wall loop counts one: 0x45, 0x47 and the sets of sub_82245998 / sub_82245A80 [seen]
-inline bool slope(int a) {
-  static const uint8_t kSlopes[] = {0x45, 0x47, 65,  133, 165, 129, 161, 245, 229, 213, 197, 241, 225, 209, 193, 73,
-                                    77,   137,  169, 173, 141, 201, 217, 233, 249, 205, 221, 237, 253, 67,  135, 167,
-                                    131,  163,  247, 231, 215, 199, 243, 227, 211, 195};
-  if (a < 0) return false;
-  for (uint8_t s : kSlopes)
-    if (a == s) return true;
-  return false;
-}
-// sub_82243EA8's wall loop skips a point at (qx, qy) going to side d (0x82244350..0x82244540): its cell a slope; the
-// cell 16 px back a slope; or the cell 16 px back a full block (3) with a slope above it or 16 px further back.
-// -1 when a cell could not be asked (the caller then uses the fallback rule)
-inline int skip(Query& q, int32_t qx, int32_t qy, int d) {
-  int a = q.cell(qx, qy);
-  if (a < 0) return -1;
-  if (slope(a)) return 1;
-  int b = q.cell(qx - 16 * d, qy);
-  if (b < 0) return -1;
-  if (slope(b)) return 1;
-  if (b != 3) return 0;
-  int up = q.cell(qx - 16 * d, qy - 16), back = q.cell(qx - 32 * d, qy);
-  if (up < 0 || back < 0) return -1;
-  return slope(up) || slope(back) ? 1 : 0;
-}
-// r25 of the wall loop: the first feet point's floor push at (x + fx, int(y + fy) + 1) when it is -16..-1, else 0 (-1
-// while it stands: the wall points are asked a px higher)
-inline int push_up(Query& q, double x, double y, const Points& p) {
-  int32_t ix, iy, r;
-  if (p.nf && to_int(x + p.fx[0], &ix) && to_int(y + p.fy[0], &iy) && q.floor(ix, iy + 1, &r) && r >= -16 && r < 0) return r;
-  return 0;
-}
-// A wall on side d past the wall points: each asked kWallBeyond px past it, at its own height plus r25 (`up`; the
-// collision leaves the enemy where one point's x + 1 is on a wall), skipping the points the game's wall loop skips on
-// slopes (skip(), its cells looked up where the game's loop looks them up: 1 px past the point, at that height; without
-// the cell query a point less than its |x| + kWallBeyond above the floor line is skipped instead, the slope a 45 degree
-// floor could put there, except the highest wall point, which is always asked: a box with one wall point (the
-// Panther's walk box, the Nomi's) would never see a wall otherwise; the cost, without the cell query only, is that such
-// a box takes a 45 degree slope up ahead for a wall). A wall when any asked point is solid. (A known limit: rising into
-// a ceiling, the game asks the wall points at the head's ceiling push instead of the feet's, 0x82244194..0x82244234;
-// `up` here is the feet's push only). `beyond`: how far past each point it asks (kWallBeyond; both engines pass that)
-inline bool wall_ahead(Query& q, double x, double y, int d, const Points& p, int up, double beyond = kWallBeyond) {
-  double line = 0;
-  bool feet = feet_line(p, &line);
-  uint32_t top = 0;   // (the highest wall point: never skipped by the fallback rule)
-  for (uint32_t k = 1; k < p.nw && k < kWallMax; k++) top = p.wy[k] < p.wy[top] ? k : top;
-  for (uint32_t k = 0; k < p.nw && k < kWallMax; k++) {
-    int32_t qx, sx, qy, r;
-    if (!to_int(x + d * (p.wx[k] + beyond), &qx) || !to_int(x + d * (p.wx[k] + 1), &sx) || !to_int(y + p.wy[k], &qy))
-      continue;
-    qy += up;
-    int s = skip(q, sx, qy, d);
-    if (s < 0) s = k != top && feet && line - p.wy[k] < p.wx[k] + beyond ? 1 : 0;
-    if (!s && q.wall(d, qx, qy, &r) && r != 0) return true;
-  }
-  return false;
-}
-// Standing on something with no floor ahead (in the air: no ledge). From the floor line (has_line: the lowest feet
-// point + 1; else the position), or, when in the air within kNearGround px over a floor under its position (walking
-// down a slope the game leaves it in the air for a frame or a few), from that floor. kFloorX ahead: kFloorY under that
-// line and the line itself (a ramp up whose underside is open below it: the floor ahead is higher, not lower) free;
-// then any floor less than kDrop px down (an 8 px step down onto a bottom-half platform or half block with open space
-// under it: the game walks down it) is no ledge; then deeper (kFloorX + how far its feet reach behind the position
-// when it stands + kFloorY + kLedgeMargin: a 45 degree down-slope's floor is above that); a ledge when that is free
-// too, or when the floor found there is kDrop px or more down and either deeper than a 45 degree slope from under its
-// rear feet point could put it (kFloorX + that reach + 1) or, within that, neither its cell nor the cell 16 px back just
-// above it is a slope (the foot of a slope); without the cell query only the deeper floor is a ledge. `standing`: the
-// game's on-ground answer; `rising`: in the air going up (vy < 0, a jump or a hop): never a ledge then, so a patrol
-// does not turn at the top of a short hop over a floor it is leaving. `ahead`: how far ahead (kFloorX; both engines pass
-// that)
-inline bool ledge_ahead(Query& q, double x, double y, int d, const Points& p, bool has_line, double line, bool standing,
-                        bool rising = false, double ahead = kFloorX) {
-  int32_t qx, nx, ref, r;
-  if (!to_int(x + d * ahead, &qx) || !to_int(x, &nx) || !to_int(y + (has_line ? line : 0), &ref) ||
-      std::fabs(double(ref)) >= 1e6 - 64)
-    return false;
-  double back = 0;
-  bool stand = standing;
-  if (stand) {
-    for (uint32_t k = 0; k < p.nf && k < kFeetMax; k++) back = -d * p.fx[k] > back ? -d * p.fx[k] : back;
-    back = back < kBackMax ? back : kBackMax;
-  } else if (!rising && q.floor(nx, ref + int32_t(kNearGround), &r) && r < 0 && r >= -16) {
-    stand = true;
-    ref += int32_t(kNearGround) + r + 1;   // (that floor's top row)
-  }
-  int32_t r6 = 0, r0 = 0, rs = 0;
-  if (!(stand && q.floor(qx, ref + int32_t(kFloorY), &r6) && r6 >= 0 && q.floor(qx, ref, &r0) && r0 >= 0)) return false;
-  if (q.floor(qx, ref + int32_t(kDrop) - 1, &rs) && rs < 0) return false;   // (a floor less than kDrop px down)
-  int32_t qy = ref + int32_t(ahead + back + kFloorY + kLedgeMargin);
-  bool ledge = true;   // (the deeper probe not asked: as the first answers)
-  if (q.floor(qx, qy, &r) && r < 0) {
-    // the floor's top row there (r < -16: more than 16 px above the probe, so less than kDrop down)
-    int32_t s = qy + r + 1, drop = s - ref;
-    // (deeper than slope_max: no 45 degree slope from under its feet reaches there, whatever the cell is)
-    int32_t slope_max = int32_t(ahead + back) + 1;
-    ledge = r >= -16 && drop >= kDrop;
-    if (ledge && drop <= slope_max) {
-      int a = q.cell(qx, s), b = a < 0 ? -1 : q.cell(qx - 16 * d, s - 1);
-      if (a < 0 || b < 0 || slope(a) || slope(b)) ledge = false;   // (no cell query: as a slope)
-    }
-  }
-  return ledge;
-}
-
-// A fixed stage x word of a boss's stock room [sl, sr) mapped to a clone's room [l, r) (hodai_engine.cpp RoomXScope,
-// docs/research/BOSS_STAGE_DEPENDENCIES.md section 6.3). Shift (a spot): the stock value moved by the rooms' centres' difference.
-// Scale (a band edge or threshold): the same share of the room as in stock, i.e. the centre's offset scaled by the
-// rooms' widths. For a room of the stock width the scale term is exactly 0, so both give the shift (2026-12-09,
-// B-em-ryukotsu-room-x-rain-no-rocks: a shifted-only rain band covered the middle quarter of a 1856 px room).
-inline float room_x_word(float stock, float sl, float sr, float l, float r, bool scale) {
-  const float cs = (sl + sr) * 0.5f, shift = (l + r) * 0.5f - cs;
-  if (!scale) return stock + shift;
-  return stock + shift + (stock - cs) * ((r - l) - (sr - sl)) / (sr - sl);
-}
-// The bosses whose own code reads fixed stage x (HODAI_ROOM_X = the kind): the stock room's x extent at the boss's row,
-// the words (RVA in the clone's image), their stock values and which ones scale (bit i: word i; the rest shift).
-// Kind 0, Ryukotsuki (DLL_Ryukotsu, stage00_11 room 11 x 3664-4288): 0x1CE0 4055 form 3's move pick (x < it: steps),
-// 0x1CE4 / 0x1CE8 3880 / 4170 the steps' band (8BF14800 turns the step back when the next x leaves it), 0x1D0C / 0x1D10
-// 3710 / 4180 the sword rain's band (8BF15210: a sword at the player's x + k x 60, k = -4..4, only inside it): scaled.
-// 0x1CEC 3724 / 0x1CF0 4160 the vanish spots (3724 + n x 62.29, the step 0x1DA8 kept; 4160 unread): shifted (the
-// engine's own_spots works them out the same way).
-struct RoomXKind {
-  float room_l, room_r;
-  uint8_t n;
-  uint16_t rva[8];
-  float stock[8];
-  uint8_t scale;
-};
-constexpr RoomXKind kRoomX[1] = {
-    {3664.0f, 4288.0f, 7, {0x1CE0, 0x1CE4, 0x1CE8, 0x1CEC, 0x1CF0, 0x1D0C, 0x1D10},
-     {4055.0f, 3880.0f, 4170.0f, 3724.0f, 4160.0f, 3710.0f, 4180.0f}, 0x67},
-};
-inline float room_x_kind_word(const RoomXKind& k, int i, float l, float r) {
-  return room_x_word(k.stock[i], k.room_l, k.room_r, l, r, (k.scale >> i) & 1);
-}
-
-// Wide stages (B-online-wide-map-host-points, ONLINE_SYNC_AND_DESYNC.md §1.7.1): a DLC boss's own code unpacks the
-// points its host packed with 8243F648 (u16 tenths of a pixel each, x in the high half), so past 6553.6 px (409.6 tiles)
-// a point arrives as point mod 6553.6. A clone's module (hodai_engine.cpp HODAI_WIDE_SPOT / HODAI_WIDE_MOVE,
-// enemyclone.WIDE_POINTS) unwraps each to the period nearest the boss's own position. The same rule as the HoD proxy's
-// tools/hodproxy/widemap.h (max_k, unwrap) for the exe's receivers; widepoint_test.cpp checks that they agree.
-constexpr double kWidePeriod = 6553.6;   // 65536 tenths of a pixel
-// The period count an axis of `extent` px can hold: 0 = one period (nothing to unwrap)
-inline int wide_max_k(double extent) {
-  if (!(extent > kWidePeriod) || !std::isfinite(extent)) return 0;
-  return (int)std::floor((extent - 1e-3) / kWidePeriod);
-}
-// The true value nearest `ref` among wire + k * kWidePeriod, k in [-1, kmax]; kmax 0 or a value that isn't a wrapped one:
-// wire unchanged
-inline double wide_unwrap(double wire, double ref, int kmax) {
-  if (kmax <= 0 || !std::isfinite(wire) || !std::isfinite(ref) || wire < -0.05 || wire >= kWidePeriod) return wire;
-  double k = std::floor((ref - wire) / kWidePeriod + 0.5);
-  if (k < 0) k = wire >= kWidePeriod - 256.0 ? -1 : 0;   // (-1 only for a value just under the top: -1 px is 6552.6)
-  if (k > kmax) k = kmax;
-  return wire + k * kWidePeriod;
-}
-inline uint32_t wide_bits(float f) {
-  uint32_t u;
-  std::memcpy(&u, &f, 4);
-  return u;
-}
-inline float wide_float(uint32_t u) {
-  float f;
-  std::memcpy(&f, &u, 4);
-  return f;
-}
-// A point as two float words in one register (x the high word, y the low one: as the Grim Reaper's sickle fire passes
-// its unpacked spot to its shot request), each axis unwrapped against (rx, ry)
-inline uint64_t wide_pair(uint64_t xy, double rx, double ry, int kx, int ky) {
-  const float x = wide_float(uint32_t(xy >> 32)), y = wide_float(uint32_t(xy));
-  const double nx = wide_unwrap(x, rx, kx), ny = wide_unwrap(y, ry, ky);
-  const uint32_t bx = nx != x ? wide_bits(float(nx)) : uint32_t(xy >> 32), by = ny != y ? wide_bits(float(ny)) : uint32_t(xy);
-  return uint64_t(bx) << 32 | by;
-}
-// A float field a call may have written: its bits before and after. Unchanged: false (left as it is, so a value
-// unwrapped earlier is never shifted again); changed: true, *out the new value unwrapped against ref
-inline bool wide_written(uint32_t before, uint32_t after, double ref, int kmax, float* out) {
-  if (before == after) return false;
-  const float v = wide_float(after);
-  const double n = wide_unwrap(v, ref, kmax);
-  if (n == v) return false;
-  *out = float(n);
-  return true;
-}
-
-}  // namespace hodgame
+//@game-copies dd6c2529cc9d7ee8087a8439fad9a6ce2da5ecb4d639bbca33a420a66d82c15f
+//@game-file default sub_823F82A0
+// (499 lines that follow the game's function closely: packed, your own game opens them)
+//@game-like T2lvdSn3cqBe0B6Gyro4y4abJkjyqCJBUd0ss+qkoF6sjzj14DrI8tFrJ0NWu5EX+1YChB/45wUVJlfwzDJzkQhqudBPOjY377lHDnRloKYvPR37cNOZC0py
+//@game-like zEYaCDl30jvirIFo8NGqDx7mmZohhoTj6ADqFmnZ/Jvt0f6ks0XT/D1YtRRHqDJbZrmTNleS0fXGZ1k8z3zoa+acDFDbxHVBll/DVAjRVg/ZvNQuJlA5UpQP
+//@game-like vnPTFZ14vEbJASH1QztLzPy6JZSRVFcqLYs1UO7VaKH71pRRItYRaFxT48Mp7rEcNo+QAI4qZa8Fn6JWkDKuyG2p44Bu/1Vrv3k2PPie7N3J5EJAzjrcPV6D
+//@game-like 3xCxZFhX7Iw2w5CcXFiiZOf0QnSmsnhQ7CVbU7eCtCp5fhUNXYg4Z/DwgqgkD9CDKohAfz8wZ0gD+GKY8ZeEORehdKvGxWrEpdDUaQocamVAt9rC/jTBowwr
+//@game-like hcuUQaruRHOtZ3K/3VXfV532JLG4y3oV5YZP0km/2LRmGydbhqYeJAOLouPAhvPw5vGDoz7TiP7Izv3kc5Ry3pjfxEIv8w17M+gauemOUCzWgK+otxfDGAOF
+//@game-like G1bi37b+pTtVzYM97OYqKjcByg4wPV/gaM/Y9zCr+YRcBHTPbnbXWt3WRZZpUSX9agjiBY9eBl1AtLZzAY8KKBhScc48woM0VWevta0PVIvcP3htzKyyMDEm
+//@game-like sO+G6J5no3HgrdzRciMOIdx9AJkt+P25/3J+h8ocfyni4fNXjYOpib+qVZHr999e2o4kU8IEFqoAjFLB7MTyNVIk52WeR/Wa3+scFRLeiLDrOR9ntLpJM9p/
+//@game-like iFUy8C6MmxuNxY60Fzt9YyiK/m+KSKc00Ce4YXuV20u0AOOJsZNd+pHReKyCyMJ+ASSldOzxIVg4RdFoYY4rnOiv8FxdVYP26ATIcH6SiqhH/87fooGnTk9z
+//@game-like zC/8bwDx++QEO56RejNsb4EwBmfmiBy2lXKNjr+MQ/UFa/jdXNCS7Op8EAp/yQo4yf8KLqft29+ghpHZ5JK1XO1YT6uEgQLokKC3lDpPWdY9/wnpGXTr5WkR
+//@game-like YIuCNVbcwKzRxGhEzgtVb3m6m8wMTGt6cAlbYrNtJQBRwBZvrEdTxupxjSCHis2t5FjXrbuF5bSMSiR9L8N95/ojYPx5hIQTBcYIF9AO9L2Hr6o6oCqI7TNX
+//@game-like E2OYgOF46flN9U+OGOD/26s/auQ8JTVh5UwaUtJRRjsqiNpSY2fKd9VDm51gui5RwBoyFd9L6ljBmd5LSEOw6d2o9CWUaMn2y9moe5Rng9gJS6XESjO9GfCK
+//@game-like fe6+pfFVFxLsFjSqKdWxlrMjGRxwUykfgAwyFwN14lCCy1YbMVUCngLvoPFD38RU5rAiw/KxL5o9t8K5/Tljci08XjBjSYoQr4P3BprvBZn+g3U7gkpuvxuA
+//@game-like 0fHuRDZ/USneerMqsyIb1A3jfEx81Xz1lsHlZBe7pI3T6VzCMPDDWplsIpDWpINsHRz2HivigeESNytwDJ3QJmWlOKRoYTLXdjAfHi7uijBGwfej/QQEoVwZ
+//@game-like eSupj1fRN77UzI7pbbCmMenQRkCEOISQlZcWHkB7f32gkP9qF6x38w8db+4VdzQdfwmxLbWn8zAl8OAlFsiME0j9kR1dcDeTEpC4RX1ZHWxVkLb1v/dBLjCD
+//@game-like Lvf82u9TmUruM7msn04+y3hGruvI127u3diYI87LdFF/Lf3uCAjd/6ZMTGOpQukG4Fhq8cdLflOT2k+qVPCbyAI+dH1B9R2mcIybwwf3SvSxEBxxT73OHO4a
+//@game-like UmCQd7x9wgMJMY2VCiQbl4x//3JKhCNwxV1UyBai0a5x34E+siPlbMBLSwepJb3sCe2VqKg5ezEjfXJsSvAN4NBTQgV5cH71eQdqctGjdcdQGHFjAENdu2X9
+//@game-like XeZDDwqB158uQuLtJE8QQ2er7H+3vvSMuzqpEq7SEVtdV9Yi2JlTWE35FOh6W5lPO1cWH5+IdsRJ800hHoYT1z27Io6NEhnYB1FuwiLeGICyu/LOaEMgeYRe
+//@game-like TmGkQOCm5MJ+thNVJNbZ3gBzHry6CcHG57MgBvhXfGCykn2G9Qe+rtorIYlTTMcxBEu96NXwzAosIWQsbvPdstG8lwe1vsc1SeNJ2FmPI1khBmE/PgsXMHcN
+//@game-like 6kimC72LyDS6OHwym8imHdMth5jta7YMJagmrwpXAdWAzvHPFzGx5sNikwNkr1Ofx2LPnoY7Biduqt/R7HjU6B7ljaiGovLIcT4DhPqNxYt8CcbMwC+qqpeZ
+//@game-like MfZf0rujJ0jgbNJbDFc7rwN59AAqe0ooG/MaXyEo4DKZblp54dIs5X36n858d96MLoCPEh8sQZV6b27zbYOb3fM7k3U3KkWMaFZpkvUcFDZOPWJZICFEjfUp
+//@game-like 8DUWd8rIhc2Qniq6T8w4/VeWH2KBaKSl1IhRGkIXih5AIeJ6dpGnSbUVogU6rPKYC/SJwbfi4A5if40xLqG5J6NZ6u9UEOs76XZA9tDSQYKSPO5+uxhKWSbT
+//@game-like DLsvW4Z4se3NOFs8qQ9KDKw0UoCqNplIjPSfiBShPozDNe/AoBpC6jU0vYWOc5yew6mzj2cMXEumobfy7FL8Bp0z7wIQ7KTSpYxJyZ6ZO8Rc4IAyfyK/n/i3
+//@game-like SvIvjLWf3KUoTkUcnI3FVChFxqIX/+BQcUFTDS2mT8Cws4YE6qZJbHS3HUA1n424TL3BqNo6YKUY9IvjjcIfhxHzkpdCG7F5jYPcC/bUd+UYx9DI1N9fPaaA
+//@game-like uedg0Mzn+DKk6A7eJgIf4U0cTp6zVzmAWUH5nT8t8ZmcoEi3Q/Y0OM1kW+5VJwHxg9T7z3qODSzHpiVbLx7HVYBvttdAVEJ3DAFaUIHrts5kdNmRE4kRMSH1
+//@game-like ThBvpEKRxkxPdQ3Nhv4JuT2yWJP5aSONlRoaRpcNhFYLKgFkkkMy1pGDE9oZHN/nqkPUpKfi020GetzqHwCe63oD4Eix7pXx775sum4uxFnKVZQ9/sIcpGuM
+//@game-like UugcTbYsyMhqSB4qTHvapabtEucuEQ2pvpgiyGhUsA4GuJGXLBT0Ou+VVkAGlo6AK2g+Hyvm8shJjGvv9IVI5qcQsBEZDqAK/GPu5AjdPoO5+lK+HhSvtTdG
+//@game-like 3gm2g0Eh+cNkAND5sLeCUQZJKPn8iwJEA+XHwfPmHYWrcEQWR+6ubJqePSfP56huV6wx/f8atEgxIwN8moZ6nWqeXH84s992vC0ALvdcZV+j4szsWZEd96Wy
+//@game-like 3coAliPCDmY57AQHLT7Tu/lic92IoyHMMyYNSVP1+CHdbL3zb6GmpcDALo1JAKFBN4w42ztLy6vHqYqAXtmhE6kNNlS6j0j43O9bys4gV8q6tYed/a2XCN67
+//@game-like XGSIuZEa1fJ5SXTeanA4gP7liN7fkhcpysfdso/PPYn3GVPVI+hHQ1kBLksClhTA9TbJTAz4Fdh7GUINfihL3RKmUZEk3xMgztbL6coYZmrz+pu5jt4hCmMT
+//@game-like zeCeaZ7T5AtZ9sIx+mrqw4owai6tk2kR4hW1NCVoFdvJQIB72+x041N68eiylzKwAiKJysF1lZO2zCikEAlYOEzqzNHxP8G93RBDUgK3lY2p4xqZyntNDSya
+//@game-like mBTSrbeE3AWgKNW4FzfU0aFel+DPRTvEEULHvY6s4D6f27H1/9fL33F0duCLrEPnTJJO/q+QRD96jZhtR4Y+qRv1u6ewu2lbwrxNA6blyg4Df2YLH+Rq6wzy
+//@game-like X2jyunF/SFqRNKUZsh4fPJ0VAfQF7GwP0jpTtWgAyxmm6BnynT+jiA+VZpHMkhCPJCNcIhgY631eRLYKQij6qkebrGFOBrQZw1F+npkywz7lS+7moBT5Adp6
+//@game-like 3+tsPaK2itSjjUQeH/2HusTNZEyv7/f9AHr3vT5Yqoxv3fuqAXY+TlUdlj8aSKpiK0lv3HoDGti2VrCt3IsxvZROZ1rMDamvSyb9hRlwvmrDkFtki2l/ZYj5
+//@game-like MCnk4HHKg1aC9Aw8GmUoaRTKF22FaKwBLQw/SeERHctUxggDVIUrifhLBthum6Tid0XZ+h+7roi9irlYgUbqpkYbwlNuoxOEcTEfLWKk/Eb44ifnA+H60n1r
+//@game-like uNEMqy4tHE2e/ctGhglSSxZXou4odrXd4UClRLiZxtQtP+yQMrazrieVmbOjtlmX77tHNjWQDTq8gYwDBFIGSV+bLZzIEth5MI/r9dozWydD9zGXfzoDyn+4
+//@game-like pW2qKC3lZqhp043leX+X2m994LV1vXG6LJdo5lrIiu27w5gqp6kiwRIkBSmq+iLWiwM77pRtaAW0f7FyLXwMgPGFQ0ZdHLJycnaVake1WDf6GVipHdPhn88Z
+//@game-like wMjZcCP3kaTla/BLkMOfEh+0IhE8WsO6ioQe2sMkbaVmtx2D/CSb0BUPa1dFi/5O+iFNavYoYdIkYYQSiOJJnybHcb2f9UsUQ9E6d1ng3DNhIeLUs4VNvpjS
+//@game-like 0TC0YwogrxH1IWTL8wjgkxYuFkuNPUTtUXKH9hoW9Hx9D6io3L9paQ1m3cCw0ESxio8r4nJAf/rltJQfwBa5ZLO0Nugv0QvioXF3fIqUCTNH8VMy4W8yXyZU
+//@game-like X1Fv7sUaTFJhga5i9EBYSRxWYHqr12vU03tVGIFDZPrjo8OWp5ap4sectUt3IT/zr9fQI90upN8B7pO30dM56j1TLFiJ08DstJVZ7f/7cKBH2dFgw9ovOGhL
+//@game-like J7KZdv2vi9YV5nZWFlgwZODYNr5snNa3pDH2tDXMTpzixZ1ds2TBJsJlMPpBqhRYMNsUpMwFzabnvXlGPH6fC3bbmV+P+rwYQPu/8LxKZv7yrbHTK/vWMh/A
+//@game-like drE2/3b41aa3XLnGNcajgWTY2JFuWEigASE3j6lr56E4NISTd8196Nvu7iYxPrnPIxLeVNeOk9ucIYloOekx1Slo+l7yMeWDcX7t4mRyj/GWtLHkbYepZUgR
+//@game-like JiZNhWiqbzDxIk1gZjaKE5Je7wn4lYJeV0kbRPAxmnFuQsX9SIzEu1BjP0iqUctqyGJb13eB1HsaltuFrjaYfumxe5aqv9s4Wt55nZTz2cp4INR9iYivi+m4
+//@game-like NHsSTM1XFNukGQWfRVkL9SQEzY9/iDpJymqC0G/R/VJ/x/hFpg1j3RhGOh4g1Wm8elpeWebjDmzP9UsGe3nogMJ6TORK2RQfF7gwZ8XZK/f2SOEBaRtKI6HP
+//@game-like 1EGIGCc1MXx45mntbSsSnZp+MrPbECwJiCV5iPKvIq97IVsC2TWdACnumFLeKEaZ9jL6KaKnEE+2o9emcg8tB/5HXjNeNG4NSzberI0hRfkAP4w2ezGxdiKl
+//@game-like em9/i7IHOAT6/AJwyWW1Cpw1A6Cxs/VDqf2hFoFoj35V5KkoT4LGfHCpeYCTd/RgS3TpbQ2L1m8RiZxMC3U9t4liYPichR1lp+Es8a4E5lx5GDWV9aruT3hu
+//@game-like y1ZeQ0vUvg7G+MxGuOZwGEaz+oNM+uQaXleBH7FrQfmYI/bXH92qddDnxpDSTTz4hp9dzwiCQmEC2AtytpHxzP/xhQXOyVLwk9dNKFXOmJXU/XbrvWjk8bvH
+//@game-like uL6g1/ForWEzG32XaExC3zZO6FmO7RpWW8m5y5bvHX1Bav8ch23Gepfx6scO8rp1iuX9ffKU/25rf+I8hA/Z4sOP07UmaQ90Xe1G3aTvQn4Z/nrbEG9D2HMk
+//@game-like 4nuihkCNoqMGmWIi9sq2jT+pjHf8kp/P5gDqrePCjtnW8z6ffa4+NYBJtbdkDeebsZ1qeNKv4n5xCm406RfmxCw5t/A8SD2uj+QQ9jN+Ka7qqZoZH4pEnt2x
+//@game-like mCBvLBcac2jcRydb1jOJMNlTbb0LlKhXtEZ8bnemvsNY1Rr4WicidK+TX/vH3yTQY1qYE9l5gyY7FmIEAUQGjYm9I/FIVBy0dj53WHM/Sc3ECzGC6i2OnAY5
+//@game-like +5Hgsj/m/gWoueUhYhrAvFRxG61An3A8C/Aza6Cg5UmmuPIGRoby+sSbXIJDVcAFrtdC74KjwmkK4oKZ5A9vPLDK49EFR43rElPJ4TMmFBqBZDHBf0d+hozv
+//@game-like eFPrGXLXZxPWDRUzgBAxWAAPbehpIhVOOEHDFR7KFThJg9YmegETCElnGReIy8PitymEesxvMi3kII79KogVZ/RR/aThYYnuCD3XY+llvSoZBiEjVPMtIGnc
+//@game-like fqiHjb5Um0poeVoty2wrDPbi5jvoshDJcPJzyC3pVjqMqCGgCtwLHOIKqVBFe16+5XtDM55WW72mZvyi7o8FETt+ASLZ3d1g9TvkOi2rPbFCNH2l7jtQA4CR
+//@game-like v6QC6f7EuLNATclAxYOIFxSN9Cy8awh7CbDg0AhIA+UE287Ssv004p8ZlSOboXwofRDPGYin7dj5et3+Hr+ke3AUiC7SO3H208Fk4ti9mfTFe9jXGkLOD8NT
+//@game-like 6JpWsYFGiHwxkM6o+ziyQEGR1z/bFTsgJRvXEvNtNg24zI7Yf6mocXQEGg1aUCSVYuep4eDCD+cXA4XiYOYJXumBe1Pl1q0dpnMZty2zuWkzTplugFl9j0OJ
+//@game-like YGaAvcsikflEcDlD4oyX8u2xsRzm2wPQujP3R/tKAf6WnPKQW1cRX/s5qN2AYa+AglWLSIk+iKWGLEI4+CVIzF0I5TA1aTyRX1yoAYy3oi4qBN0YJhlDLo+R
+//@game-like /WJQJH9TYfEXRAZc7V6zg8yAXMJHPHfEHAmBlaROQZQwXRCVr3TdBRjygz8ftkZwoa9w0goeUd6OYJNbZ6xLvDdupdK8iGVoi4msSEIXLQ+PAaxFPsTgerVQ
+//@game-like Npc3nV+LSW2k51p17nD/5LmkBF7yJtgTfT/O35yWBcO3lAfVdfe9u0BnX2Zt4FXx1yqGhXXOZGIxPCG2B6ZRTySdsIWE9ZxZbqBfc8pOw+4DXBPD4RL7WjrP
+//@game-like QFP8nV0KSVwH697l6pic4ePtuuczl4TEivMt1ohNgH24CO3mJabQ3slr4rlBQqxGPNFzs70NGHe7700DwFKHAdJAL8ufOuALwz3YfFzzsZ8YSUdCz3qa4YY+
+//@game-like 8tGMm6N3YvwSITye4/i7iRNK3cq6XrKeOqmYMrXc7CGuYwICRzuiLRxcun4i7cRDPtFlk8flx53ZAhReHKIX5OyUR3C/m7mRp3UOu9mwDko37DBLNpr8np3J
+//@game-like zy5LKZGRtFu3gtdeOvoWuHZpfSnBxYK8sYQ9+nWFFOZdBWLhf9oug4moMeBzs1EBO5hmGuximlWftMZT7Qib34wlHI2kpShqf38c5ycOenC1GuC6H2OSeTWN
+//@game-like wzMJIYux7cuM6WcttGVl6NkEsKX4V5KUI+sqFqsgvtJc9vkj1bvXvX274C/CvTCQBPIXDhfZ33X5inxwo/QAsKpiUdH6GtLws9obDgVXcuCAitcDhIdtxL0j
+//@game-like jc+myzn8gzrjL0OFfB8hIn6ilxJp4H09JP8NIZ2lLohTJDC62nPBFBed62cGzLwdIKgWa+PVTHI4Yz7jF4G5LzbbwvQ1751ZZ++/byQ2+5Hgy+4AScRzSdOZ
+//@game-like vouIG0S9+yQaq1qmC5q0yfRCYoj7mr7D4a4TsSX3S/iZ+bKm9SojQKYt/yHMyW17xJcGF8vTBgqzPxiU7mU8ORp9O8wKbM76Spbu6ShRhn9DJqG9Kpew3ONe
+//@game-like D8z+ETUfukL21VgARUkmMM7hEp8R7CJpJe+oxweD/jGlCedmCigwhQgmqjTCNyNkhwX+RI53AkKmIqiZqmATE0RJJHDbkTqOTLVUEGVwjBkmXQT8z0zvq2gP
+//@game-like P/H0UUYVO1nXm0CKaMoMUSUOQdNU+wy4oAy24UqUK1GyQSgBqnPyGAAw7rf7JyFiMwsefsHicqfQZSPp2JvqYxp5wWvd+BQtT0NprpIJfKoVDz0P4S+lVy5z
+//@game-like OJJ7Er/5qiTBEhJ5kRAlQo+5x9DjWC+cLJY7RHgyKwx1ZV7qYAiF0kYsONg/ySXp1oiBC5//R5Nd3joxT4+qPTThyxanAf2L7JtAAeRZK6fWRyc3tXATeAmO
+//@game-like 0YYxi3YFKlmOdYbjlJlmN4/C5b0IfXre93tPjXwUvszDsiKBWkRJU/eZ/n5zINqHZwK2hdWtYgSkZIjKZ+d5gSh57i77CgBgARRn/4wDYN5x+j4j/aS4Zjvg
+//@game-like eTP8uLImSU6aTxMWcUyC70/jj0UAIthlMKzVdqbJm2ytsV7L4vSHcpAD4fuSnpv4qmMBmuAiXXdHP/lrrE4rLTUKzXYEn4KUuNZ/7sIK23XPcGmXQ01NgX93
+//@game-like TYz5fN2Yvh3UzfqAEUQa8SuxyS0RLzi3TV6LiMRgONVPmqKwhZ2byiq/pgvhwiOhm+GctOu9PqMI4y/siUWxvn1P1H3hdfiBusqehcZwLj60fWXJZpATNLs7
+//@game-like PhzfJQmfh4otV8Ms8JI4KOrUr8RPmvWIOU+A1Nl6Bf0KO9CqvjSQW/6rQgwTafZAPHZtfXd6CXBO4Pq3o/wvdWByCtdrQkD2HgTeU9vJdstmUtlyOKwucKPx
+//@game-like 5gp0F6eWEYcSeZ384qS81SnmL0JKpiXX7e4LCScVXSvHPxnmEQuhimHQDpl3qDCKyGThm3cux/C0gnXTcDn7DbiAR+LWlUh6IbNffRe7W15XpTj064uwkYBM
+//@game-like SP/OEqtwY9WXtDalCwkg5/H6/UcWULCnjgG0nWbvZP9J7RgwwWKSC6wc564TQ9kr3tEzoSaJBmbF9Y98rRbpmoVZcrt4tCZozhK0/yjqjW5AGTb1SU/s7s8k
+//@game-like hh6e912jcaS7hdpourw4pb6E0/bptNutAgPATC17fPSbHX46hzksKFF6/3MYjm7qQqeICJmIa39IpQqrVwyBUKULpq02Ht54eKZb+y0nJk/8672z9xGnDvJj
+//@game-like O1SwpP1ExhBQVY3cNqQWsLpo1c1YM9n3J8qQrlZs3bo83IYkNsf4SdWG3Gh5EdknyhtvDLRj4ZqLpFd7HCAKqUf0nP7BtSJJO6OK8d33afMeLRK4Abn7gpym
+//@game-like UaI0ZJSbZVZHh15PHX9yGwsZ85CcS6oVRG4RwlYPEA6d7k6CIU+rpv2Fh2dmHp/ucPg1O3CzVKZa1cXUkwbP70G3Amc6nVhKNmxlBmOAI0wHSviREYLwO7dy
+//@game-like Uka4w1uIOnTC+hLKnd7jIoU2r6kIO8YloRTrZzCGzH0iA4PW1OMvDCmvn/ZN1UNAciBFy2oXI48DRtpqbbNx4WQRLTOKVlShHpxix1b3VB0tlSYRQLSpedbh
+//@game-like lJZEg1AgqtOb8QddEBu00WOjHHxmAZYBzBrPjteQS5gFsJAYryNTHg1WW+hS+uvPflx6YkVEPgbbZk9k6sPDNr4QD8Rs1P5KDRkIqNtzQGBRGdFe9BnUCyuw
+//@game-like 7TqNIvHM7hal1uaobpZnEVPeyCaicwFF7i68UKMVirkuk/j4zbOwvvJ6tjwoGEuQgAH7nzul9d8EtGEbLgWw+zLixrndEDfWw8NUS3qCKime8o9UZd45g0KR
+//@game-like WspvE92dZexlWLILYog4xPTqH4inRoNpSNvJ8uBqZ4lNhfbx3BzplFIZa98JVBRnhlfzo5yY547jzXk0lhj26s7yHwhXXKtklAOVzm9NqEzGU2EtCwiPH3a6
+//@game-like ip7lhkl5rpeXLzaKKrPvaokJlBctAH+5gQWxMXOxjW/WLOcvcYGD9XuzsdEKlitgARHxv7cZYk8hj2ZKuDqD0tZ49K5ZRA2yG87WX5twLmZoo/GZ63vCJoxO
+//@game-like 5/vzvRfZqVzMtHhP3t3sEl08H2iR6Q0DRg7x9UneKU+4fPL2mqupi37kuqjvUPNs9V1fAsAU6tqyZm6BTf9lKJYPH0Zewur/9fLvFKGkOTagNi/Pyr8oWFJx
+//@game-like 4/6gbsV6iqP5J5lSnKhEF42Wtvn02PsrkEHUl8e1gRpg+/E+pt8TqziNMJgelGequxEV3cWI3zO+Lo4tqtkw/ppTz8Rl6KveKmVmAAoSbW+ki2Dqv6tBjmUi
+//@game-like 94EGidnCtp3v20es4LtMmYPLbpWVbOCdaU41esOXX856TgBAiQuFxbYCmLsQd0HRnmZs150eq/40RsorZS+SYgVD38IciFf4Qzhdg9h0M5FKKBDF8qvoijR7
+//@game-like 31l1HYIRNXWRZ8fug5YZ5ZksJGVvQBIgWC30fMQDcFV0sWYI3ZYkwtkppTUsVl5NHntoLa0JFORCJ2olwY7OOnCFhWYYcfNPncivnxojKzBxoUGLAoMd6Vow
+//@game-like co5U0NYFiFCWm9N7f3jorcTEXrXuvs7HO7K/YHc4v26oeJuBhoJZ2UaT3xu8YEJGzFcYkQZtBAdvHnfjYYXRPJExmCzenbk3OFi2XG17reZ+zk/UxoxmNbzx
+//@game-like Xgh4m0ZYijJeRsxrmDGhhUG0Q8USYEppvCCSQjsrIWgOEhYMuraBragAwAWQLkKh8ET34GZK7pRFOxA5I9wHDd0NqkCWMIT9BdB/I6JKZrm9COdPKhA585+r
+//@game-like EGg9yriw19ye6+2XzJBTz1Q0s+e2oAjmqyQKAfz0h3aItyzYZw8DWbdVihwFlV/mq7Fyzn3ghiMb5Om8Fe+Y4gd2Svb4my0n3yn0EQXFQ964sFeBYzOPFhxU
+//@game-like RZ0HHnFJYCgoRLAfumRYjsaY2X/w+sVDls0ljr8Ozrip6JOQRaHB4k+9KfWjWKR3iG/DOZcEGFVSvHgZcYcEidyVV4QlMoxC1SfUSrH5r+Z6mYQkowyOntwz
+//@game-like 7yaCNBbv4AdDOnQsut14WCxBmWPInIQHdBh3Xg9an9aPbjo0tEq3wojkZF/S+LAYCoH9MlBwoz+PAu/NfkDgfx10vG+cy9vCqS36sHKL0Pmjc/VvF5+8Aweh
+//@game-like 0iAB8GlXDY2wN6L9LVWrUlTBAD5HDJYD+pLRm53HQ9m9wKt/9iyIFma4vq4jpYC6f24l9wNfAqtUL+rNNRq/45a/JLYEEOmcV/KlSOZgtRf1WwUuYb1lgP63
+//@game-like IsLzWLNCzMVuYmy23XSSbH1w6iPerR3O1M2QSXc0xzvi4pMBTsDPsMA9XHXyy2xawFB+jF8vQIkM7fIhMEbs0Qp5A5Fb8Y0pU6LhysVy50ypcsjaMVVjF0b5
+//@game-like /ZlYG4bRS/HtlvwLHDxsWj0tOMOsesU37kevBiFftFd/JiCHMALr9kFgf0V5Z8ovVlR9Nb1+sFdiOtbUYCYKKjMPIjUA6OPWE+cNVZZ9iH/rKlq/czSNXbcJ
+//@game-like NmijIRMKPUoAyphZ43YigdqAYS2injL6SJGH90SiqU5tfW5q23prApvH2SmSQAsg9Nxs/r1qWpXq87RNMFqtfeK9c5GDu0z2tgVpIWIZ6X4IVYjiMWEEG3Hy
+//@game-like uRHnm1k+CVlDnr/n9jIjzc8e9SueJm4jEFWp17R7gNGHsZmxZB2g/z8Xcqylilzn65XFGhgCmiSGAddMB4ql++LZU5t9g/kRYcZs1Q3lqzNrEliV9+NHDgQH
+//@game-like 8DW1E/NV4+bZ6I4JQ7dVfY7FP3eOLnKxoiP+ICslViKQ2wPrLuxDYM7tU4qbIyjiapNx8fSPj/IBINJ55y1NyKKDtti8kKNUJ82qmOZ89YTzT1bdvuBU4f3x
+//@game-like KsLFRhqiAY/wj2jlhEHx8yB96nhajQQDlJXBylm7lA94tpLCh182HCW9eg6GwudMTwR4yF9bJwXvIeUUax2H75kT448w3AJBcUDthTC7cRUfGjFsz3zjRL15
+//@game-like HhSst3r9FvUJFke7zC8aliBFoFafpY//KgO5gdfklLFZqM6C5z/Z+HmE33O7mR0nuUyIbWcEXenWYpgVNolJUmnPG4l3mxu+cUmmJKcdE4SLCgcYkBNSJiko
+//@game-like nEY2TNuRJTrkCfQHesOs7cGGVmEmQECGnP9kW/jRfmMntXBTbDbWnhJ8yzRNb16bf+ihLjXaVyM8iC5SgGekC5LfUYl7suPz3NXTiuIMx9oLGAvnm6g/fPEk
+//@game-like e2rI+A+/yfvoQCPNNLpdxeJ7SlJv+Pmr5bKGS24KuSbPbr4beOqGTpeiX5ovmX/4adHV2j01XT9W0K+t1+Ae3/GrtgDqIbewa2z874HV9/0izo/TF/zEd8eU
+//@game-like /JM84eM3cFxy/ELrQZki7w0XsWCmDaTd3gnkGcLVLQ920b35JKMquKM2BSo315CuIocdSI4nMFY1KCFQDILhOPAvljscv/6o4ImMT/WStLU0MMdPfVfa9GvO
+//@game-like oaxJIKHUI5ZQv8KZTGQiCbYdB0P82jBDKMjslpaWxb0lrPLL+nOBGKjaD54SsJX9XE79LotlUC0iXAUhnX/VXxc2WockSlwjvqewp7vcxuOtWMAoLzop79hr
+//@game-like /YezlyM7YbyOKmZ/Imy1IACqyS1/KznWpffKW/5SHn996NjpHWd9+rHs/JSRWhpmp6HVekSxqOwlc7EHBKQmuaUf5C2QgEB/FzS3ePsMZV5wVaIwWPsdYVuO
+//@game-like xhfG0rR+QK/NhdFkt+NGkWw8v/T+uIoDTALIZknJP1CWybFT+Tbo+cnnvJDiP/xtvruauipA/1nUw8Gm+vumLT1K9g4WjxENb6FboeFmoiPBe9LMlIYghidk
+//@game-like XgoPtGOeoXvNv3xLd7huWbFlonUfQz7wPCBWPV97d/XJMVJzZND2IG1cyQFle/903YFIkv57IJWHF2dV/RgkUztiYs69QgWA+RcodS1A3CGkpBth/H7wVsPf
+//@game-like pI6IOWfVvYnrJNSzKHDnCi4vLuwOmMstD2U+wbBFdleWZS2dftWQBM/tamGTIs/QbcapqUjRowlSF37DqTRzXbuEPplpBZedDOe/6vM5hHm3kGvTpnxEKm85
+//@game-like is176fHscl7Dll/xDzJ1ayumAJDE/KWwyISBnUiaOAE54NMb7DpcssaIQtTmZMdrTh1MZvNran0rLbNFP9GolMTGTGg2Ja9OiQKfqj88hWPv2EiKr6Tjxy63
+//@game-like OZTWPgv1+4Nv8CUIpSRUZ4UGKN7q20a9dfXAhEm2B64wiK0N1SOW4fFMTXE2AvwKdKqWRjyVNcXv6E7QZ9akbpvH38fClHA1g3pEQ5wbAuhUhNm/EtAkcNe/
+//@game-like Or37h5umBlD88pvUW7ze7WPx6tIiL+yMYuDsViCImJrWjepUPAQQpDAmWYTd9aZriv+KdWfIjXc5UvdTZeyxX6VSl/qrXC8z5E/Y9y3a5XUWRhNZi3Kzw41b
+//@game-like VhRuhKPUDPuOWUSycH0eTXdU/sqbQsZ2OsBrBZ/1KwnM5lgI3UyPrSIrcxycnY21slXz/3JwIwEylZbOVcFtQt7Yx9cxNMXJLCKuHhNSaSgDJQGWLgVnMCj7
+//@game-like KbIYhuSsNO7fWN2jZU6JD9cpMKauXP0J/In4r6Xm0gV+JBZoKRvF/EhFN1bvpSD4ch8Pe8ZKX+UAjZLsAPDveuZAWwC1hPBpS3vVzdaEeMJdTMrauN7WoUdt
+//@game-like v3brgcc6z9SH711lV3h2rwxXFE1Wb0TxFDDXwG6YwmSSDOZyp/4kxLMXCg2fSshk15bYOkIQJRn3cD4kAbhqSIE5F4di3yeYGVu/43BwZWCM+FWO/BohtzeX
+//@game-like JNJjb/nb+V2kHXRNx3dy4GgFUJtKEg7XKQQ+6lC1iHslO+jU4jveBn+wi6nSvOpBat09OWaF2uQ5ptBmjGGg5SpMDGDVLwL8cG4FPxuiNGnSkUZTB+mqLyHY
+//@game-like dqD/wcfVFl3AEh03/4JQYJaT4stPaYvcGCGUBm671Lcjs48XGdSZUGLv5egRCyk6M/Rk1ngX2KRq/WNg2+AMnQ31mBawfbQPfG47L9aEP6KwsZQOll5/mRDS
+//@game-like HDDtTRRau2peuJNOURKpZEsDJ+GBq8v5bYciNqoYSGo/AbnFcTvNwhexTWAEnrAVUUtaYdt3DEEA6Vl/59cn/hFdAHFsj9CzzBvY4pw9iPwf/0g9p5an4tFq
+//@game-like ZLSrKFONVaMf997OHKbekUgjR3/8Fo2JLlPi1TQtxSRuGHLWcrjoH8/Irn8Iqo2frOK5wMHDHy/cpr4ZhpoCPZPejXDg18DqVzdbMzKzaFixk7WHBQdeKHaO
+//@game-like TiwBfaWz27vXQM47hQZGbtLtHJJx3loqyze6EKrHcJEkJr0295KiTWx2WJDtvrMg/wA6Gv3nhIlTMDYsJhyXsWl5KpqWFTueixpD4HyUqAXAN2bhIlbP9yId
+//@game-like Qiauk/eLDrJ++CihOxm3hrdsM/yX2URtF8uNU65IPb2JgJTcO4YjWYcsMPKs61DL+87Fo/3zOOYDMnZSJvVxxy2DNbHiQQSB8bnMnsotFJzoU+KDGwiYXKFt
+//@game-like spsxRPrF9OV3Xt87WsbY0ZPUthkpnFeC+OjlpEWHvYMMk5lq1Wc2ljyseZxQqmv8BGYLmVb/Y6/Vmw15ORx772QNzKyR1L4jQl3Zmoz61Q2QjrrgpNYUWrRF
+//@game-like BqfaaoFuctLzFMPNI0xEXR+/Px1eY00CAhxORTjaWlbX3jqk3WKbaBVMLQm/6HKlfQqs9o111C2gJ50hmOz2qexku/yx95RA8br6VSHpcppy/ywZo3o10w0E
+//@game-like Z2dNArGjOBN3cBj/TjqQGUkYi46AWAAssgWUUjfi5oMxGYF31P6EHnsrTRyFXE81dqgOrEWYzM18L9m1tzUz3GJnMLEjc+vmY/KbDGNA6xfBjOao4SOnwCdA
+//@game-like /Y7EZmft/Yp2g2jQ+UKuA7/ATsMzE8al5oKl2fEexOH3qZ6Am9ybw/dfylfa5eMFZFkqWZ/zduQQkK0MSGktxkIz5Ja8c+/4D42tTNPbbwK5/aVnVTUNcXXM
+//@game-like u4QQvlN2p5uW9p7ZYrqGIJQW1oSnc45c/mwXcbkE7vyYfjUIvrL3AgBhKTivHaKp29dzc9ZIpxRwRARyycuWGgRLpom4is5iEMzwY6ROaKLQbKzDhBbmNoqm
+//@game-like RtJQ/d0hUy3YvwRO+TjeBO0bF+7PJSkXYAlp4I7bz4gbVFbezUw4zVAaeIpH8AcFZ1J0puoq0BBJ2yuO+KCfX6Mewq2aIRboWHNR8O1dY8L6gGeUzKEZM21Z
+//@game-like WKwdOHg/dw8t8nfeQcwTWgTd0/prDZtoElb1mFD9CjzZN6tKZiEbj5hwAQ+IPLBXSNK9+Hf6YVgK/5qAK7i9bNvR6LOnLordo05lE1gvKvmbmaSVjEOWzipV
+//@game-like fO9Lf/49Ax1b0YS908ZabDo/lB/y9Cej+tFx1gucn3KjBR9xcwVe0CX9LuSTqCd0Lt2V1hq0svid8tZgwEVY+NgkenCzMSnWmkqroRr8dZMtDzsMVr5VpvI+
+//@game-like x450GBhhNgKeSXsfL1p/0cbZwEylfjmuca6UmUn151ITxebomTtOkB0zhegnwPNL3vmYv99+y1NCVMSH9CLIErPT0J+a47IFLlwIaNKesdbR7y+p8mAGB2l0
+//@game-like Ay2GpCk/I/h27Dwiw+hokminSqLLAe28rE68ZDSR+EkEzgHsuLy+JupjaV0Krvagb1cgzSkXEgYo8Jy5RScn+GUQs/poRYTmgikp3d6d3MFFWNefTtyQhGeK
+//@game-like TpiZPAp7gFYzSQsGpGeasKy1TmavIDTVG2TzN/Iy6Oy80OarApLmUR6TifPfLgMv0MmtjQp7KumjMnDLrwrSewRxqf/+QgpjyafKPJTkqB8p2JpqO8fGWztU
+//@game-like pbaZjK0Q+IKHzfw2Y2Rst0FiscY6tAc2TQnTeS2pO1lus+2w87KMtURt8R68F/aWSI3tQJ2ion4CRxfgVKB9s7LZChhs9cIOSR/FEcJVzGwjFsW87XBiLOIg
+//@game-like myWXfyUmeBa7FZ9zYR1aYOyXfum071YA+6rC7hS8aagLLEFwPV17dyN6fiY0HRpM2f0AdzX7utmUbuStgvm5lN7wLixlnIey+kWfN3yErR+8NJ0JsnxZwO+l
+//@game-like XV6OuQLQNIDiRP+mJ2ulQHlqaxpfH1Z91MtkN60wTYS3fxQj/wVL+CMDKcyVHaW+Nm2ziUTxsEvJkjKi2wLJ6JCUTeJ5OaXDqC+dbXRAI4dC5MMdDFk9cBvH
+//@game-like YJmvjllEzUfahzqlY9oHAHzaS2aiX++bOzhET1+BGM/8sdWOcJm421/x64GZij4s8mDuKehJ15Xc3tCWdhIma8RYIyu1nppe/GcxZiUrAAm2sgUS/QR6uUIO
+//@game-like r6/loI0bpeIT5TGnJICq/VNmRf7NWgZvV2BKcA+YOQqfLZeZFMS6B+k6apVnzkjfbKXw+GuKeUtaDuS5V1inc1hbQOygKkLSBE5N38gOf3QXTuU+kDWQD02N
+//@game-like GHl5LVm3DqKOmNUCyljiyuFtrv+1pNWR15MWdgsSWTR/L2oWanNlpL14aiUpRRvGNg==

@@ -29,10 +29,33 @@ namespace bh {
 static const int kStatRows = 80, kStatLabel = 16;
 static const int kMeasureMax = 16, kMeasureName = 24;
 static const int kNetNames = 16;
-static const uint32_t kStatNoKey = 0xFFFFFFFFu;   // (a row found by its label, not a handler)
+static const uint64_t kStatNoKey = UINT64_MAX;   // (a row found by its label, not a handler)
+// A handler's row: its module (WASM; 0 for Lua), its event and its rank among the module's handlers of that event
+static inline uint64_t stat_key_of(uint32_t module, uint8_t ev, uint32_t rank) {
+  return (uint64_t)(module & 0xFFFFFF) << 40 | (uint64_t)ev << 32 | rank;
+}
+static inline uint32_t stat_rank(uint64_t key) { return (uint32_t)key; }
+static inline uint32_t stat_module(uint64_t key) { return (uint32_t)(key >> 40); }
+
+// Entry notes (OpenHoD's crash log, T-recomp-fork-crash-context): a host may set these to note each outermost entry
+// into a mod's code (bh_lua.h lm_call, bh_wasm.h wm_call_fn). begin gets the runtime ('L' Lua, 'W' WebAssembly), the
+// mod id and the entry's label (the same label hod.debug.stats uses) and returns a token; end gets the token back when
+// the entry returns. Both run on the entry's thread and must not allocate, lock or raise. Unset (the HoD proxy):
+// nothing is noted.
+struct EntryNotes {
+  uint32_t (*begin)(char runtime, const char* mod_id, const char* label);
+  void (*end)(uint32_t token);
+};
+static EntryNotes g_entry_notes = {nullptr, nullptr};
+static inline uint32_t entry_note_begin(char runtime, const char* mod_id, const char* label) {
+  return g_entry_notes.begin ? g_entry_notes.begin(runtime, mod_id, label) : 0;
+}
+static inline void entry_note_end(uint32_t token) {
+  if (token && g_entry_notes.end) g_entry_notes.end(token);
+}
 
 struct HandlerStat {
-  uint32_t key;              // rt << 24 | module << 16 | event << 8 | rank; kStatNoKey: by label
+  uint64_t key;              // stat_key_of; kStatNoKey: by label
   uint8_t rt;                // 0 Lua, 1 WASM
   char label[kStatLabel];    // the event's name, "timer", "hod_init", ... ("other": the overflow row)
   uint32_t calls;
@@ -169,7 +192,7 @@ static void dstats_frame(const HandlerStat& r, uint32_t f, float* cpu, uint32_t*
 }
 
 // The row of key (or of label when key is kStatNoKey); the last row collects the rest when they are all taken
-static HandlerStat* dstats_row(DebugStats& s, uint32_t key, uint8_t rt, const char* label) {
+static HandlerStat* dstats_row(DebugStats& s, uint64_t key, uint8_t rt, const char* label) {
   char lb[kStatLabel];
   snprintf(lb, sizeof lb, "%s", label ? label : "-");
   size_t n = strlen(lb);
@@ -195,7 +218,7 @@ static HandlerStat* dstats_row(DebugStats& s, uint32_t key, uint8_t rt, const ch
   return &o;
 }
 // One outermost entry ended (the mod's lock held): what it spent
-static void dstats_entry(DebugStats& s, uint32_t key, uint8_t rt, const char* label, int64_t instr, double cpu_ms) {
+static void dstats_entry(DebugStats& s, uint64_t key, uint8_t rt, const char* label, int64_t instr, double cpu_ms) {
   HandlerStat* r = dstats_row(s, key, rt, label);
   if (instr < 0) instr = 0;
   r->calls++;

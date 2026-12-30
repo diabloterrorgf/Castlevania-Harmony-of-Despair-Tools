@@ -49,7 +49,7 @@ hod.on("after_update", function(p)
   if step == 1 then
     e_owner = err(function() hod.solid_box(5, 0, 0, 16, 16, 10) end)
     e_box = err(function() hod.solid_box(p, 16, 0, 16, 16, 10) end)
-    e_big = err(function() hod.solid_box(p, 0, 0, 200, 200, 10) end)
+    e_big = err(function() hod.solid_box(p, 0, 0, 2000, 2000, 10) end)
     e_t0 = err(function() hod.solid_box(p, 0, 0, 16, 16, 0) end)
     e_tbig = err(function() hod.solid_box(p, 0, 0, 16, 16, 3601) end)
     e_tfrac = err(function() hod.solid_box(p, 0, 0, 16, 16, 1.5) end)
@@ -104,11 +104,11 @@ static void test_solid_lua() {
     lua_pop(L, 1);
     return v;
   };
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();   // (step 1; frame mark 1)
   CHECK(gstr(m, "e_owner").find("owner must be a player, enemy, actor or shot") != std::string::npos &&
             gstr(m, "e_box").find("x1 > x0") != std::string::npos &&
-            gstr(m, "e_big").find("more than 64 cells") != std::string::npos &&
+            gstr(m, "e_big").find("more than " BH_SOLID_BOX_MAX " cells") != std::string::npos &&
             gstr(m, "e_t0").find("ticks must be") != std::string::npos &&
             gstr(m, "e_tbig").find("ticks must be") != std::string::npos &&
             gstr(m, "e_tfrac").find("ticks must be") != std::string::npos &&
@@ -142,8 +142,13 @@ static void test_solid_lua() {
   g_ovl_at = 0x40001000;   // (a reloaded map: the stamp differs, nothing is written)
   frame();   // (step 5)
   frame();   // (step 6: the cap)
+#ifdef HOD_FORK_HOST
+  CHECK(num("n_cap1") == 64 && num("n_cap2") == 1, "solid: past 64 cells of a mod (OpenHoD)");
+  CHECK(num("cl_all") == 66 && num("n_after") == 1, "solid: solid_clear(nil) clears the mod's own (OpenHoD)");
+#else
   CHECK(num("n_cap1") == 63 && num("n_cap2") == 0, "solid: 64 cells per mod");
   CHECK(num("cl_all") == 64 && num("n_after") == 1, "solid: solid_clear(nil) clears the mod's own; room again");
+#endif
   CHECK(g_ovl[0][5] == 3, "solid: a cell of another map is never written");
   frame();   // (step 7)
   CHECK(num("n_refill") == 1 && g_solid_n.load() == 1, "solid: the owner's own cell refreshes");
@@ -152,7 +157,13 @@ static void test_solid_lua() {
   CHECK(g_solid_n.load() == 0 && g_ovl[8][16] == 0, "solid: its mod off: its cells go");
   m->mod.off.store(false);
   ev_stage_end();
-  CHECK(has("gsolid: solid cells this stage:") && has("refused (the cap"), "solid: the stage's line");
+  CHECK(has("gsolid: solid cells this stage:") && has(
+#ifdef HOD_FORK_HOST
+            "0 refused (no memory)"
+#else
+            "refused (the cap"
+#endif
+            ), "solid: the stage's line");
   if (g_fail) printf("%s", g_log.c_str());
   // stage end and unload clear
   {
@@ -161,6 +172,7 @@ static void test_solid_lua() {
     g_ovl_at = 0x40000000;
     memset(g_ovl, 0, sizeof g_ovl);
     CHECK(solid_fill(&m->mod, 0, r, 100) == 2 && ovl_count() == 2, "solid: filled again");
+    ev_stage_enter(); ev_stage_start();   // (a stage_end needs a stage_start before it)
     ev_stage_end();
     CHECK(ovl_count() == 0 && g_solid_n.load() == 0, "solid: stage end empties every cell");
     CHECK(solid_fill(&m->mod, 0, r, 100) == 2, "solid: filled once more");
@@ -186,7 +198,7 @@ static void test_solid_wasm() {
   CHECK(run("gsolidw") == 1, "solid wasm: the mod loads");
   LoadedMod* m = find("gsolidw");
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(has("solid: 1 259 1 1 0"), "solid wasm: box, cell (0x103), clear all, the player's box, a stale owner");
   CHECK(g_ovl[3][2] == 0 && g_ovl[4][2] == 3, "solid wasm: the overlay");
@@ -214,7 +226,7 @@ static void test_solid_proof() {
   if (!m || !m->lua) return (void)printf("%s", g_log.c_str());
   int saved_floor = g_floor_at;
   g_floor_at = 0;   // (no floor: it falls)
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   g_p[0].held = 0x40;
   frame();   // (formed)
   frame();   // (still held: no second block)

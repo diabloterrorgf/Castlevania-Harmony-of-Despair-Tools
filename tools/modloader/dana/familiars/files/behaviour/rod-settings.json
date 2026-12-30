@@ -1,0 +1,12 @@
+{
+ "buff_amount": 20,
+ "buff_frames": 4096,
+ "leech_drain_every": 8,
+ "leech_hp": 8,
+ "leech_invulnerable": 96,
+ "leech_mp": 1,
+ "leech_power": 30,
+ "rod_attack_with_shield": 5,
+ "share_x": 320,
+ "share_y": 240
+}

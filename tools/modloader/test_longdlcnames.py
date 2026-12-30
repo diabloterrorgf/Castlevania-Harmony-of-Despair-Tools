@@ -1,4 +1,4 @@
-"""Offline test: DLC package files named over 42 characters (Wrexxial's build reinstalls them at every start).
+"""Offline test: DLC package files named over 42 characters (the older PC build reinstalls them at every start).
 
   .venv/Scripts/python.exe -I tools/modloader/test_longdlcnames.py
 Builds a fake game folder in a temp folder (an exe holding the pruning build's log message, dlc/, dlc_packages.txt)

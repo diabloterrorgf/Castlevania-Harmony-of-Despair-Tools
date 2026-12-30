@@ -22,6 +22,7 @@
 // since 2026-12-06 (srwwait.h), except the roster's table build and save sites, which run with no game section held.
 #pragma once
 
+#include "sehmem.h"    // (HOD_MEM_TRY / HOD_MEM_FAULT: guest memory that may not be there)
 #include "srwwait.h"   // (bounded waits on the SRW locks held across game calls: art, voice language, roster, mcost)
 
 namespace hubcore {
@@ -104,9 +105,9 @@ static bool off_limits(uint32_t a, uint32_t n) {
 // one caught fault, not one per access (every caught fault also goes through the runtime's own handlers)
 static bool readable4(uint8_t* b, uint32_t a) {
   if (off_limits(a, 4)) return false;
-  __try {
+  HOD_MEM_TRY(b + a, 4) {
     (void)raw_ld32(b + a);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  } HOD_MEM_FAULT {
     return false;
   }
   return true;
@@ -126,9 +127,19 @@ __declspec(noinline) static void raw_copy(uint8_t* d, const uint8_t* s, uint32_t
 }
 static bool gcopy(uint8_t* b, uint32_t dst, uint32_t src, uint32_t n) {
   if (off_limits(dst, n) || off_limits(src, n)) return false;
-  __try {
+  HOD_MEM_TRY2(b + dst, b + src, n) {
     raw_copy(b + dst, b + src, n);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  } HOD_MEM_FAULT {
+    return false;
+  }
+  return true;
+}
+// n bytes of guest memory read into the host's own (as they lie there: big-endian), under SEH: false when they fault
+static bool gread(uint8_t* b, void* dst, uint32_t a, uint32_t n) {
+  if (off_limits(a, n)) return false;
+  HOD_MEM_TRY(b + a, n) {
+    raw_copy((uint8_t*)dst, b + a, n);
+  } HOD_MEM_FAULT {
     return false;
   }
   return true;
@@ -143,9 +154,9 @@ __declspec(noinline) static void raw_zero(uint8_t* d, uint32_t n) {
 }
 static bool gzero(uint8_t* b, uint32_t a, uint32_t n) {
   if (off_limits(a, n)) return false;
-  __try {
+  HOD_MEM_TRY(b + a, n) {
     raw_zero(b + a, n);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  } HOD_MEM_FAULT {
     return false;
   }
   return true;
@@ -153,9 +164,9 @@ static bool gzero(uint8_t* b, uint32_t a, uint32_t n) {
 static uint32_t rd(uint8_t* b, uint32_t a) {
   uint32_t v = 0;
   if (off_limits(a, 4)) return 0;
-  __try {
+  HOD_MEM_TRY(b + a, 4) {
     v = raw_ld32(b + a);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  } HOD_MEM_FAULT {
     v = 0;
   }
   return _byteswap_ulong(v);
@@ -163,9 +174,9 @@ static uint32_t rd(uint8_t* b, uint32_t a) {
 static uint16_t rd16(uint8_t* b, uint32_t a) {
   uint16_t v = 0;
   if (off_limits(a, 2)) return 0;
-  __try {
+  HOD_MEM_TRY(b + a, 2) {
     v = raw_ld16(b + a);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  } HOD_MEM_FAULT {
     v = 0;
   }
   return _byteswap_ushort(v);
@@ -173,32 +184,32 @@ static uint16_t rd16(uint8_t* b, uint32_t a) {
 static uint8_t rd8(uint8_t* b, uint32_t a) {
   uint8_t v = 0;
   if (off_limits(a, 1)) return 0;
-  __try {
+  HOD_MEM_TRY(b + a, 1) {
     v = raw_ld8(b + a);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  } HOD_MEM_FAULT {
     v = 0;
   }
   return v;
 }
 static void wr(uint8_t* b, uint32_t a, uint32_t v) {
   if (off_limits(a, 4)) return;
-  __try {
+  HOD_MEM_TRY(b + a, 4) {
     raw_st32(b + a, _byteswap_ulong(v));
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  } HOD_MEM_FAULT {
   }
 }
 static void wr16(uint8_t* b, uint32_t a, uint16_t v) {
   if (off_limits(a, 2)) return;
-  __try {
+  HOD_MEM_TRY(b + a, 2) {
     raw_st16(b + a, _byteswap_ushort(v));
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  } HOD_MEM_FAULT {
   }
 }
 static void wr8(uint8_t* b, uint32_t a, uint8_t v) {
   if (off_limits(a, 1)) return;
-  __try {
+  HOD_MEM_TRY(b + a, 1) {
     raw_st8(b + a, v);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  } HOD_MEM_FAULT {
   }
 }
 // A word inside a loaded module's image (a vtable entry the proxy points at a thunk): the runtime maps those pages

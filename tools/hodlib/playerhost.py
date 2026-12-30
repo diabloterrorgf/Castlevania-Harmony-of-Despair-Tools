@@ -25,13 +25,13 @@ parse() checks the block (modpackage.parse keeps it as spec["player_module"]: No
 native code built here from the package's guest code, so only the mods that come with the tools may carry one
 (hodmods.Mods.scan says why otherwise), and only with a HoD proxy that registers it (proxy_ready).
 
-The build. playermodule.build("wrexxial", ...) picks the development checkout when its build tree is there, else the
-clone kit set up for the game in use (enemymodule.profile; hodlib/clonekit.py). The result is cached here
+The build. playermodule.build(...) uses OpenHoD's development checkout, on a phone the app's own kit
+(enemymodule.profile). The result is cached here
 (work/player_modules/built/<key>/: the library, playermodule's description and entry.json), keyed by the SHA-256 of
-the module file and the builder (checkout or kit and its release) and the game runtime's build (time stamp and size).
+the module file and the builder (checkout or the app's kit) and the game runtime's build (time stamp and size).
 A cached library is used for a module file with the same SHA-256 when every function it imports is exported by the
-game's rexruntime.dll (as hodlib/enemyproxy.py checks the enemy modules), also after the kit is gone. place() copies
-it into the installed package (<package>/hodmods/wrexxial/, its description naming the module file's SHA-256) and lets
+game's rexruntime.dll (as hodlib/enemyproxy.py checks the enemy modules). place() copies
+it into the installed package (<package>/hodmods/harmonyrecomp/, its description naming the module file's SHA-256) and lets
 it in (enemyproxy.approve_files); enemyproxy.sync then copies it next to the game and lists it with exactly its
 seat's line (playermodule.seat_constants(seat)["modules_line"]). Every name (library, description, cache entry) is
 the seat's, so up to four seats' modules live side by side; the cache entry records the seat too.
@@ -43,8 +43,8 @@ player's own copy of a template's official module, made by tools/charhost/build.
 Builds take minutes, so ensure() runs them in the background (one per module file at a time) and says "building";
 the Mod Loader's start waits for "ready". A build is made at most once per run for the same inputs: one the check
 refuses is said, never built again in that run (the loop guard, _again; 0.10.0 built a refused one forever).
-Without a usable cached library and without a builder the mod's status is "needs-clone-building" (status()): the
-Enemy Maker's Set up clone building… (KIT_URL) makes the kit.
+Without a usable cached library and without a builder the mod's status is "needs-clone-building" (status()): it
+needs a library that can't be built on this PC.
 """
 import hashlib
 import json
@@ -56,20 +56,23 @@ import threading
 import time
 import uuid
 
-from . import library, playermodule
+from . import library, modulelib, playermodule
 
 KEY = "player_module"
-PROFILE = "wrexxial"
+PROFILE = "harmonyrecomp"
+FORK_PROFILE = "hodfork"   # (OpenHoD on ReXGlue v0.14: its game's rexkernel.dll; enemymodule.HODFORK, which can
+# build only where the fork's checkout is, or on a phone)
 
 
 def profiles():
-    """The profiles a player module may be built for here: Wrexxial's."""
-    return (PROFILE,)
+    """The games a player module may be for: the older PC build's profile, and OpenHoD's. Whether one can be built here is
+    builder()'s answer: a released copy of the tools has no checkout, and its player still has OpenHoD."""
+    return PROFILE, FORK_PROFILE
 
 
 def profile_for(runtime):
-    """The profile whose libraries load with the game's runtime `runtime` (runtime_of): one of profiles(), else
-    Wrexxial's."""
+    """The profile whose libraries load with the game's runtime `runtime` (runtime_of): OpenHoD's for its
+    rexkernel.dll, else the older PC build's."""
     from . import enemyproxy
     prof = enemyproxy.RUNTIMES.get(os.path.basename(runtime or "").lower())
     return prof if prof in profiles() else PROFILE
@@ -88,10 +91,8 @@ HEADERS = os.path.join(STORE, "headers")       # (<mod id>/<package id>/: a pack
 ENTRY = "entry.json"
 GUEST = "guest.dll"   # (a character host's cache entry: the clone its library was built from)
 HOST_FIELDS = ("host", "template_sha256", "host_key")
-STATUS = "needs-clone-building"
-KIT_URL = "http://localhost:8765/enemies#clone-kit"   # (the editor's Enemy Maker; #clone-kit opens its kit dialog)
-KIT_HINT = ("in the level editor's Enemy Maker, press Set up clone building… (it gets Wrexxial's release build tools, "
-            "with a question before each download), then come back")
+STATUS = "needs-clone-building"   # (the page's word for it: "can't be built here")
+NO_BUILD = "%s can't be built on this PC (%s)"
 PROXY_MARK = b"hodplayermodule dlltest12\0"   # (the explicit mark the HoD proxy's dev (hub) builds carry, whole and
 # NUL-terminated in .rdata, matched as hodmods.Mods.REDIRECT_MARK is; release builds have none)
 PROXY_MARK_SEATS = b"hodplayermodule dlltest12-15\0"   # (builds that register all four seats' modules,
@@ -204,7 +205,7 @@ def extra_for(pm, mod_id, package_id):
 
 def code_missing(pm):
     """Why the block's module code is not in these tools ("": it is, or it has none): its C++ sources (the code's
-    SOURCES and SRC folder), which clone building compiles on this PC."""
+    SOURCES and SRC folder), which are compiled on this PC."""
     if not pm.get("code"):
         return ""
     pkg = CODE[pm["code"]][0]
@@ -224,12 +225,13 @@ def code_missing(pm):
 
 def build_step_files(extra):
     """The Python files whose code shapes a build with `extra` (or without: None): hodlib/playermodule.py (the build
-    steps), hodlib/enemymodule.py (the machinery they run: profiles, flags, defines) and the file of its patch
+    steps), hodlib/enemymodule.py (the machinery they run: profiles, flags, defines), hodlib/moduletarget.py (the link
+    command), hodlib/modulelib.py (reading the built library) and the file of its patch
     function (nathanmodule.py's patch_stubs: the codegen byte patch), so a change there makes a new cache key
     (extra_digest)."""
     import inspect
-    from . import enemymodule
-    out = [inspect.getsourcefile(m) or m.__file__ for m in (playermodule, enemymodule)]
+    from . import enemymodule, modulelib, moduletarget
+    out = [inspect.getsourcefile(m) or m.__file__ for m in (playermodule, enemymodule, moduletarget, modulelib)]
     fn = (extra or {}).get("patch")
     if fn is not None:
         try:
@@ -295,8 +297,8 @@ def _sha_file(path):
 
 
 def runtime_of(exe):
-    """The game's runtime next to its exe, or None: Wrexxial's rexruntime.dll (a runtime of profiles(), the profiles
-    a player module builds for: profile_for)."""
+    """The game's runtime next to its exe, or None: the older PC build's rexruntime.dll, or OpenHoD's rexkernel.dll:
+    the games a player module may be for (profiles)."""
     from . import enemyproxy, gamepaths
     try:
         gx = gamepaths.game_exe(exe) if exe else None
@@ -306,22 +308,29 @@ def runtime_of(exe):
     return os.path.join(os.path.dirname(gx), name) if prof in profiles() else None
 
 
+UNREADABLE = (OSError, struct.error, ValueError)   # (a damaged game: its runtime library is no library; the page still opens)
+
+
 def runtime_key(runtime):
     from . import enemymodule
+    if modulelib.is_elf(runtime):
+        return modulelib.stamp(runtime).partition(":")[2].upper()
     ts, size = enemymodule.runtime_stamp(runtime)
     return "%08X%08X" % (ts, size)
 
 
 def usable_with(lib, runtime):
     """'' when the library `lib` loads with the game's runtime (every function it imports from rexruntime.dll is
-    exported there), else why not."""
+    exported there; OpenHoD's rexkernel.dll: from each rex* library beside it), else why not."""
     from . import enemyproxy
+    if enemyproxy.built_for_other_sdk(runtime, profile_for(runtime), lib):   # (its functions may all be there, and the game
+        return "it was " + enemyproxy.OTHER_SDK                             # still refuses it)
     if not enemyproxy.can_read_pe():
         return ""   # (no pefile in this Python: the library can't be checked, which is no fault of the library)
     rt = os.path.basename(runtime).lower()
     prof = profile_for(runtime)
     prefix = enemyproxy.IMPORT_PREFIX.get(prof)
-    imp = enemyproxy._imports(lib, prefix) if prefix else enemyproxy._imports(lib)
+    imp = enemyproxy._imports(lib, prefix, os.path.dirname(runtime)) if prefix else enemyproxy._imports(lib)
     if not imp or (enemyproxy.foreign_runtime(imp, prof) if prefix else any(k.lower() != rt for k in imp)):
         return "it is damaged or built for another recomp"
     lacking = []
@@ -337,10 +346,15 @@ def usable_with(lib, runtime):
 _PROXY = {"key": None, "val": False}
 
 
-def proxy_ready(proxy=None, seat=12):
+def proxy_ready(proxy=None, seat=12, exe=None):
     """Whether the tools' HoD proxy registers seat `seat`'s player module: seat 12 in its dev builds (PROXY_MARK, or
-    PROXY_MARK_OLD in older ones, or PROXY_MARK_SEATS), seats 13-15 only in those with PROXY_MARK_SEATS."""
+    PROXY_MARK_OLD in older ones, or PROXY_MARK_SEATS), seats 13-15 only in those with PROXY_MARK_SEATS. `exe`: a fork
+    host (enemyproxy.fork_host) has them by its stamp's marks instead."""
     from . import enemyproxy
+    if exe and enemyproxy.fork_host(exe):
+        marks = enemyproxy.fork_marks(exe)
+        return ("hodplayermodule dlltest12" in marks or "hodplayermodule dlltest12-15" in marks) \
+            if seat == playermodule.NATHAN_SEAT else "hodplayermodule dlltest12-15" in marks
     proxy = proxy or enemyproxy.PROXY
     try:
         st = os.stat(proxy)
@@ -359,25 +373,24 @@ _BUILDER = {"t": 0.0, "key": None, "val": None}
 
 
 def builder(fresh=False, prof=None):
-    """(profile, '') when this PC can build the host library for the profile `prof` (default Wrexxial's: the
-    development checkout's build tree, or a clone kit that fits the game in use), else
+    """(profile, '') when this PC can build the host library for the profile `prof` (OpenHoD's: its checkout, or on a phone the app's kit), else
     (None, why). Kept 10 s (the loader's page asks every few seconds)."""
     from . import enemymodule
     prof = prof or PROFILE
-    key = (os.environ.get("HOD_CLONEKIT"), prof)
+    key = prof
     if not fresh and _BUILDER["key"] == key and time.time() - _BUILDER["t"] < 10:
         return _BUILDER["val"]
     try:
         why = enemymodule.available(prof)
         val = (enemymodule.profile(prof), "") if not why else (None, why)
-    except Exception as e:  # noqa: BLE001  (a damaged kit.json, exe...: no builder, and why)
-        val = (None, "clone building could not be checked (%s)" % e)
+    except Exception as e:  # noqa: BLE001  (a damaged exe...: no builder, and why)
+        val = (None, "what builds it could not be checked (%s)" % e)
     _BUILDER.update(t=time.time(), key=key, val=val)
     return val
 
 
 def builder_for(runtime, fresh=False):
-    """builder() for the profile of the game's runtime (profile_for): Wrexxial's called as before, another by name."""
+    """builder() for the profile of the game's runtime (profile_for): the older PC build's called as before, OpenHoD's by name."""
     prof = profile_for(runtime)
     return builder(fresh=fresh) if prof == PROFILE else builder(fresh=fresh, prof=prof)
 
@@ -401,8 +414,8 @@ def _entries(cache=None):
 
 def cache_key(dll_sha, source, tag, runtime, extra_sha=None, seat=12, prof=PROFILE):
     """The cache folder name: the module file's SHA-256 (first 16), its module code's (extra_digest, first 8), the
-    seat (13-15 only: seat 12's names are as before seats), the builder (checkout, or the kit's release; another
-    profile's: "<profile>-checkout") and the game runtime's build."""
+    seat (13-15 only: seat 12's names are as before seats), the builder (checkout, or the kit's release; OpenHoD's
+    checkout: "hodfork-checkout") and the game runtime's build."""
     who = "checkout" if source == "root" else "kit-%s" % (tag or "unknown")
     if prof != PROFILE:
         who = "%s-%s" % (prof, who)
@@ -443,19 +456,22 @@ def find(runtime, dll_sha=None, mod=None, cache=None, extra_sha=ANY, seat=12):
 
 
 def build(dll_path, runtime, mod=None, cache=None, work=None, log=print, profile=None, extra=None, seat=12,
-          id_vtable=None, host=None):
+          id_vtable=None, host=None, image=None, reloc=None):
     """Build seat `seat`'s host library of the module file `dll_path` for the game's `runtime` into the cache ->
     (folder, entry). `mod`: (mod id, version) recorded with it; `extra`: module code (extra_for); `id_vtable`: the
     RVA of the module's player vtable for its id function (default: Simon's, playermodule.ID_VTABLE_RVA; a clone of
     another official module passes playermodule.find_id_vtable's); `host`: a character host's host_info(t, seat)
     (charhost build: the module file is the clone, kept in the entry as GUEST so ensure_host can put it in a package,
-    and the entry records the template and host_key). Raises PlayerHostError (no builder) or the build's error."""
-    sc = playermodule.seat_constants(seat)
+    and the entry records the template and host_key). `image`: an OpenHoD "char-modules" player module image's
+    playermodule.image_constants instead of a seat (place_image); `reloc`: playermodule.build's, for one that runs at
+    any address. Raises PlayerHostError (no builder) or the build's
+    error."""
+    sc = image if image is not None else playermodule.seat_constants(seat)
     prof = profile_for(runtime)
     if profile is None:
         profile, why = builder_for(runtime, fresh=True)
         if not profile:
-            raise PlayerHostError("needs clone building: %s" % why)
+            raise PlayerHostError(NO_BUILD % ("its player module", why))
     cache = cache or CACHE
     with open(dll_path, "rb") as f:
         data = f.read()
@@ -463,8 +479,13 @@ def build(dll_path, runtime, mod=None, cache=None, work=None, log=print, profile
     xs = extra_digest(extra)
     if host is not None and (not isinstance(host, dict) or set(host) != set(HOST_FIELDS)):
         raise PlayerHostError("host: {%s}" % ", ".join(HOST_FIELDS))
-    final = os.path.join(cache, cache_key(dll_sha, profile.get("source"), profile.get("tag"), runtime, xs, seat, prof)
-                         + ("-h%s" % host["host_key"][:8] if host else ""))
+    if image is not None:   # (an image's: its name and base instead of the seat)
+        final = os.path.join(cache, "%s-%s-%08X-%s" % (dll_sha[:16], sc["name"], sc["image_base"], cache_key(
+            dll_sha, profile.get("source"), profile.get("tag"), runtime, xs, playermodule.NATHAN_SEAT, prof)[16:].strip(
+            "-")) + ("-h%s" % host["host_key"][:8] if host else ""))
+    else:
+        final = os.path.join(cache, cache_key(dll_sha, profile.get("source"), profile.get("tag"), runtime, xs, seat,
+                                              prof) + ("-h%s" % host["host_key"][:8] if host else ""))
     tmp = "%s.tmp-%s" % (final, uuid.uuid4().hex[:8])
     os.makedirs(tmp)
     try:
@@ -474,20 +495,26 @@ def build(dll_path, runtime, mod=None, cache=None, work=None, log=print, profile
         info = playermodule.build(prof, src, tmp, runtime=runtime, work=work or os.path.join(WORK, sc["name"]),
                                   log=log,
                                   **dict({"extra": extra} if extra else {},
-                                         **({"seat": seat} if seat != playermodule.NATHAN_SEAT else {}),
+                                         **({"seat": seat} if seat != playermodule.NATHAN_SEAT and image is None
+                                            else {}),
+                                         **({"image": image} if image is not None else {}),
+                                         **({"reloc": reloc} if reloc is not None else {}),
                                          **({"id_vtable": id_vtable} if id_vtable is not None else {})))
         if host:   # (the clone the library was built from, for the package: ensure_host)
             os.replace(src, os.path.join(tmp, GUEST))
         else:
             os.remove(src)
         lib = os.path.join(tmp, sc["library"])
-        entry = {"dll_sha256": dll_sha, "extra_sha256": xs, "library_sha256": _sha_file(lib), "seat": seat,
+        entry = {"dll_sha256": dll_sha, "extra_sha256": xs, "library_sha256": _sha_file(lib),
+                 "seat": seat if image is None else None,
                  "profile": prof,
                  "source": profile.get("source"),
                  "tag": profile.get("tag"), "runtime": runtime_key(runtime), "mod": list(mod) if mod else None,
                  "made": time.time(), "image_base": info.get("image_base"), "modules_line": info.get("modules_line")}
         if host:
             entry.update(host)
+        if image is not None:
+            entry.update(image=sc["guest_path"], image_base=sc["image_base"], relocatable=bool(sc["relocatable"]))
         with open(os.path.join(tmp, ENTRY), "w", encoding="utf-8", newline="\n") as f:
             json.dump(entry, f, indent=1)
         if os.path.isdir(final):
@@ -524,7 +551,7 @@ def placed(folder, runtime, extra_sha=ANY, seat=12):
 
 def place(folder, cached, dll_sha):
     """Copy the cached build (folder, entry) into the installed package `folder` (hodmods/<the entry's profile>/,
-    wrexxial for entries without one: the library and
+    PROFILE for entries from before OpenHoD's: the library and
     its description under the entry's seat's names, naming the module file's SHA-256) and let the library in
     (enemyproxy.approve_files)."""
     from . import enemyproxy
@@ -594,7 +621,6 @@ def job(dll_sha, extra_sha=None, seat=12):
 # can't find in the cache, is said instead of built again.
 _MADE = {}   # (job key, runtime build, builder source, builder tag) -> (its cache folder, why it was refused or "")
 AGAIN = ("%s was built on this PC in this session, but that build can't be used (%s), so it is not built again: "
-         "check that clone building is set up for the game in use (the Enemy Maker's Set up clone building…), then "
          "close and start the Mod Loader again")
 REFUSED = "the new build does not load with the game in use either (%s)"
 
@@ -635,6 +661,9 @@ def _check_made(jkey, cached, runtime, library):
     _made(jkey, cached)
     why = usable_with(os.path.join(cached[0], library), runtime)
     if why:
+        from . import enemymodule, pckit
+        if (enemymodule.PROFILES.get(profile_for(runtime)) or {}).get("pc_kit"):   # (the kit fits the OpenHoD it makes)
+            why += "; HoD Tools and OpenHoD must be of the same age: update the older one, OpenHoD " + pckit.UPDATE
         _made(jkey, cached, why)
         raise PlayerHostError(REFUSED % why)
 
@@ -672,12 +701,11 @@ def ensure(folder, pm, exe, mod=None, then=None, cache=None, work=None, package_
     "ready" (placed, now or before), "building" (started in the background, or running: then(state, msg) is called
     when it ends), "failed" (the last build failed: the next call tries again; or a build of the same inputs made in
     this run was refused: never built again in this run, _again), "needs-kit" (nothing cached and no way to build it
-    here) or "unusable" (no Wrexxial game, no module file)."""
+    here) or "unusable" (no older PC build, no module file)."""
     from . import enemyproxy
     runtime = runtime_of(exe)
     if not runtime:
-        return {"state": "unusable", "text": "the game in use is not Wrexxial's HarmonyRecomp (its player modules are "
-                                             "built for it)"}
+        return {"state": "unusable", "text": "the game in use can't run its player modules (they are built for OpenHoD)"}
     seat = seat_of(pm)
     dll = enemyproxy.package_player_dll(folder, seat)
     if not dll:
@@ -707,7 +735,7 @@ def ensure(folder, pm, exe, mod=None, then=None, cache=None, work=None, package_
         return {"state": "ready", "text": ""}
     prof, why = builder_for(runtime, fresh=True)
     if not prof:
-        return {"state": "needs-kit", "text": "needs clone building (%s)%s" % (why, _hint(why))}
+        return {"state": "needs-kit", "text": NO_BUILD % ("its player module", why)}
     again = _again(jkey, runtime, prof, playermodule.seat_constants(seat)["library"])
     if again:
         return {"state": "failed", "text": AGAIN % ("its player module", again)}
@@ -762,9 +790,8 @@ def pending(folder, pm, exe, mod=None, package_id=None, cache=None):
 # markup character (its cache key, charhost build.host_key, holds nothing of the character), cached as any player
 # module's (its entry also holds the clone, GUEST, and HOST_FIELDS). ensure_host() puts the clone into the character's
 # installed package as data/player/dllTest<seat>.dll and its library and description (with HOST_FIELDS) into
-# hodmods/wrexxial/, so hodlib/enemyproxy.py lists it with its seat's modules.txt line like any seat's module: no new
+# hodmods/harmonyrecomp/, so hodlib/enemyproxy.py lists it with its seat's modules.txt line like any seat's module: no new
 # line form. The engine learns the seat's template from the behaviour.txt `character` line (H4).
-_TEMPLATES = {}
 
 
 def _charhost():
@@ -777,32 +804,21 @@ def _charhost():
 
 
 def host_template(name):
-    """The character host template `name`, loaded and checked (kept while its file is unchanged). Raises
-    PlayerHostError for an unknown or broken one."""
+    """The character host template `name`, loaded and checked (charhost/kept.py keeps the check while the file's bytes
+    are the same; each caller gets its own copy). Raises PlayerHostError for an unknown or broken one."""
     T, _ = _charhost()
+    from charhost import kept
     try:
-        path = os.path.join(T.TEMPLATES, "%s.json" % name) if isinstance(name, str) and T.NAME_RE.match(name) else ""
-        st = os.stat(path) if path else None
-    except OSError:
-        st = None
-    key = (name, st.st_size, st.st_mtime_ns) if st else None
-    hit = _TEMPLATES.get(name) if key else None
-    if hit and hit[0] == key:
-        return hit[1]
-    try:
-        t = T.load(name)
+        return kept.load(name)
     except T.TemplateError as e:
         raise PlayerHostError("its character host: %s" % e) from None
-    if key:
-        _TEMPLATES[name] = (key, t)
-    return t
 
 
 def _package_weapon_table(folder):
     """The installed package's one weapon table (data/item/weaponset_dlcNN.dat) as bytes, or None (none, several, not
     a WEPN table with at least one row, or unreadable)."""
     d = os.path.join(folder, "data", "item")
-    tables = sorted(f for f in os.listdir(d) if re.match(r"^weaponset_dlc\d\d\.dat\Z", f, re.I)) \
+    tables = sorted(f for f in os.listdir(d) if re.match(r"^weaponset_dlc(?:[0-9]{2}|[1-9][0-9]{2,8})\.dat\Z", f, re.I)) \
         if os.path.isdir(d) else []
     if len(tables) != 1:
         return None
@@ -1066,13 +1082,12 @@ def _host_reader(content_dir, exe=None):
 
 def ensure_host(folder, hb, exe, content_dir, mod=None, then=None, cache=None, work=None):
     """The character host of the installed package `folder` (hb: a hosts_of_mod block) in place -> {"state", "text"},
-    as ensure(): "ready", "building" (then(state, msg) when it ends), "failed", "needs-kit" or "unusable" (no Wrexxial
+    as ensure(): "ready", "building" (then(state, msg) when it ends), "failed", "needs-kit" or "unusable" (no older PC build
     game, the package not installed, or the template's module not on this PC: `content_dir`, the content packages
     folder holding the official DLC). Raises PlayerHostError for an unknown template."""
     runtime = runtime_of(exe)
     if not runtime:
-        return {"state": "unusable", "text": "the game in use is not Wrexxial's HarmonyRecomp (its character hosts are "
-                                             "built for it)"}
+        return {"state": "unusable", "text": "the game in use can't run its character hosts (they are built for OpenHoD)"}
     if not folder or not os.path.isdir(os.path.join(folder, "000info")):
         return {"state": "unusable", "text": "its package is not installed"}
     t = host_template(hb["host"])
@@ -1103,7 +1118,7 @@ def ensure_host(folder, hb, exe, content_dir, mod=None, then=None, cache=None, w
         return {"state": "unusable", "text": str(e)}
     prof, why = builder_for(runtime, fresh=True)
     if not prof:
-        return {"state": "needs-kit", "text": "needs clone building (%s)%s" % (why, _hint(why))}
+        return {"state": "needs-kit", "text": NO_BUILD % ("its character host", why)}
     again = _again(jkey, runtime, prof, playermodule.seat_constants(seat)["library"])
     if again:
         return {"state": "failed", "text": AGAIN % ("its character host", again)}
@@ -1132,7 +1147,409 @@ def pending_host(folder, hb, exe, cache=None):
     j = host_job(hk)
     if j and j["state"] == "running":
         return "building"
-    return "cached" if find_host(runtime, hk, hb["seat"], cache) else None
+    try:
+        return "cached" if find_host(runtime, hk, hb["seat"], cache) else None
+    except UNREADABLE:
+        return None
+
+
+# ------------------------------------------------------------------------------------------------ template images
+# OpenHoD "char-modules" (docs/research/OPENHOD_CHAR_MODULES.md T-3, hodlib/charmodules.py): no seats; one image per
+# template, data/player/dllh<template>.dll at the player slot base the Mod Loader gave it this start
+# (charmodules.assign_bases), built from the player's own template module (charhost build.image_clone) and cached per
+# (template, base, baked values, tools digest) (charhost build.image_key). Every character on the template has the
+# image in its package (E-7: the same bytes in each), with its library and description under hodmods/<profile>/
+# (dllh<template>.<profile>.json, "image": true); enemyproxy lists it once with its player slot line.
+def image_constants(template, base):
+    from . import charmodules
+    return playermodule.image_constants(charmodules.template_guest(template), base)
+
+
+def image_character_values(t, folder):
+    """host_values of a seatless character's installed package for its template image (the weapon art from the
+    template character's own sprite slot of its weapon row, where a host table-row puts the character's sprites)."""
+    cid = t["module"].get("character_id")
+    return host_values(t, folder, cid if isinstance(cid, int) and not isinstance(cid, bool) else None)
+
+
+def common_values(t, folders):
+    """The values a template image bakes in (OPENHOD_CHAR_MODULES.md E-3, decided at build 2026-12-14: the fork's
+    names allow one dllh<template> image, so no per-value images): each of the template's host_values that every
+    character on it gives alike (one character: its own); one that differs, or that a package lacks, keeps the stock
+    immediate (the character's declaration still carries its own host_values for the fork's ports)."""
+    T, _ = _charhost()
+    per = [image_character_values(t, f) for f in folders]
+    out = {}
+    for k in T.host_values(t):
+        vs = {x.get(k) for x in per}
+        if per and len(vs) == 1 and None not in vs:
+            out[k] = vs.pop()
+    return out
+
+
+def image_info(t, base, values=None):
+    """What a template image build records (HOST_FIELDS), keyed by charhost build.image_key."""
+    _, B = _charhost()
+    return {"host": t["template"], "template_sha256": t["module"]["sha256"], "host_key": B.image_key(t, base, values)}
+
+
+def _image_info_path(folder, ic, prof):
+    return os.path.join(folder, "hodmods", prof, "%s.%s.json" % (ic["name"], prof))
+
+
+def _same_place(entry, ic):
+    """Whether a cached build is of ic's image and runs where ic does: at any address, or at ic's base."""
+    return entry.get("image") == ic["guest_path"] and entry.get("image_base") == ic["image_base"] and \
+        bool(entry.get("relocatable")) == ic["relocatable"]
+
+
+def find_image(runtime, hk, ic, cache=None):
+    """The cached template image build `hk` (image_info's host_key) at ic's base usable with `runtime` -> (folder,
+    entry), or None."""
+    now = runtime_key(runtime)
+    best = []
+    for folder, e in _entries(cache):
+        if e.get("host_key") != hk or not _same_place(e, ic) \
+                or (e.get("profile") or PROFILE) != profile_for(runtime):
+            continue
+        lib, guest = os.path.join(folder, ic["library"]), os.path.join(folder, GUEST)
+        try:
+            if not (os.path.isfile(lib) and os.path.isfile(guest)) or _sha_file(lib) != e["library_sha256"] \
+                    or _sha_file(guest) != e["dll_sha256"] or usable_with(lib, runtime):
+                continue
+        except OSError:
+            continue
+        best.append((e.get("runtime") == now, e.get("made", 0), folder, e))
+    if not best:
+        return None
+    best.sort(key=lambda x: (x[0], x[1]))
+    return best[-1][2], best[-1][3]
+
+
+def _package_file(folder, rel):
+    d = os.path.join(folder, *rel.split("/")[:-1])
+    name = rel.rpartition("/")[2].lower()
+    try:
+        hit = next((f for f in os.listdir(d) if f.lower() == name), None)
+    except OSError:
+        return None
+    return os.path.join(d, hit) if hit else None
+
+
+STANDIN_RE = re.compile(r"dll(h[a-z0-9]+|c[0-9a-f]{8})_c[0-9a-f]{8}\.dll", re.I)
+
+
+def _standins(folder):
+    """The all-zero stand-in module files (dllH<template>_c<TAG>.dll) the tools put into seatless packages until
+    2026-12-15: OpenHoD refuses a package with one, and the game would load it as the character's module."""
+    d = os.path.join(folder, "data", "player")
+    out = []
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        p = os.path.join(d, f)
+        if STANDIN_RE.fullmatch(f) and os.path.isfile(p) and os.path.getsize(p) == 512:
+            with open(p, "rb") as fh:
+                if not any(fh.read()):
+                    out.append(p)
+    return out
+
+
+def _usable_image(folder, runtime, ic):
+    """The description of the image named as ic's that the package `folder` has in place and the game can use (its
+    files as described, spelled as the game looks for them, its library let in), else None."""
+    from . import charmodules, enemyproxy
+    prof = profile_for(runtime)
+    try:
+        with open(_image_info_path(folder, ic, prof), encoding="utf-8") as f:
+            info = json.load(f)
+        dll = _package_file(folder, ic["guest_path"])
+        lib = os.path.join(folder, "hodmods", prof, ic["library"])
+        return info if (isinstance(info, dict) and info.get("image")
+                        and dll and os.path.basename(dll) == charmodules.placed_name(ic["guest_path"])
+                        and not _standins(folder) and os.path.isfile(lib)
+                        and info.get("dll_sha256") == _sha_file(dll) and not usable_with(lib, runtime)
+                        and _sha_file(lib) in enemyproxy.approved()) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _older_image(folder, runtime, t, ic):
+    """Whether the package `folder` has an image of template `t` in place that was built for one address (older tools):
+    the game still runs it there, so it stays in use when this PC can't build the one that runs at any address."""
+    info = _usable_image(folder, runtime, ic)
+    return bool(info and not info.get("relocatable") and info.get("host") == t["template"]
+                and info.get("template_sha256") == t["module"]["sha256"])
+
+
+def _older_cached(runtime, t, cache=None):
+    """(cached build, its image_constants) of template `t` built for one address (older tools) that the game's runtime
+    can use, for a PC that can't build the one that runs at any address; None when there is none."""
+    from . import charmodules
+    guest = image_constants(t["template"], charmodules.ANY)["guest_path"]
+    best = []
+    for folder, e in _entries(cache):
+        if e.get("host") != t["template"] or e.get("image") != guest or e.get("relocatable") or \
+                e.get("template_sha256") != t["module"]["sha256"] or (e.get("profile") or PROFILE) != profile_for(runtime):
+            continue
+        try:
+            fixed = image_constants(t["template"], e.get("image_base"))
+        except (PlayerHostError, playermodule.PlayerModuleError):
+            continue
+        hit = find_image(runtime, e.get("host_key"), fixed, cache)
+        if hit:
+            best.append((hit[1].get("made", 0), hit[0], hit, fixed))
+    return max(best, key=lambda x: x[:2])[2:] if best else None
+
+
+def placed_image(folder, runtime, hk, ic):
+    """Whether the installed package `folder` has the template image build `hk` at ic's base in place: its
+    description names the key, the base and the module file's SHA-256, the file has the spelling the game looks for
+    (charmodules.placed_name), its library is there and let in, and no stand-in of an older install is left."""
+    info = _usable_image(folder, runtime, ic)
+    return bool(info and info.get("host_key") == hk and info.get("image_base") == "0x%08X" % ic["image_base"]
+                and bool(info.get("relocatable")) == ic["relocatable"])
+
+
+def _drop_images(folder, keep):
+    """Take other player module images' descriptions and files out of the package `folder` (a template image made
+    for another template, or an own module image: not this start's). keep: the image names that stay."""
+    import re as _re
+    keep = {k.lower() for k in keep}
+    for prof in profiles():
+        d = os.path.join(folder, "hodmods", prof)
+        for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            m = _re.match(r"^(dll[hc][0-9a-z]{1,16})\.%s\.json\Z" % _re.escape(prof), f, _re.I)
+            if not m or m.group(1).lower() in keep:
+                continue
+            jp = os.path.join(d, f)
+            try:
+                with open(jp, encoding="utf-8") as fh:
+                    info = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if not (isinstance(info, dict) and info.get("image") and info.get("host")):
+                continue
+            os.remove(jp)   # (the description first)
+            for p in (os.path.join(d, modulelib.module_file(m.group(1))),
+                      _package_file(folder, "data/player/%s.dll" % m.group(1))):
+                if p and os.path.isfile(p):
+                    os.remove(p)
+
+
+def place_image(folder, cached, ic, keep=()):
+    """Put the cached template image build (folder, entry) into the installed package `folder`: its module file
+    data/player/dllH<template>.dll (charmodules.placed_name: the game matches it with its case), then its library and
+    description (hodmods/<profile>/dllh<template>.<profile>.json, "image": true). A seat host build the package had (a
+    seated start's) and a stand-in of an older install are taken out. keep: the names of the other template images the
+    package needs (the format 2 mods' package has characters on several templates). Raises PackageGone."""
+    from . import charmodules, enemyproxy
+    cdir, entry = cached
+    prof = entry.get("profile") or PROFILE
+    if prof not in profiles():
+        raise PlayerHostError("the cached build is for the recomp profile %s, not built here" % prof)
+    if not os.path.isdir(os.path.join(folder, "000info")):
+        raise PackageGone("the package %s is no longer installed" % os.path.basename(folder))
+    _drop_hosts(folder, None)
+    _drop_images(folder, {ic["name"], *keep})
+    d = folder
+    for sub in ("data", "player"):
+        d = os.path.join(d, sub)
+        try:
+            os.mkdir(d)
+        except FileExistsError:
+            pass
+        except FileNotFoundError:
+            raise PackageGone("the package %s is no longer installed" % os.path.basename(folder)) from None
+    hd = os.path.join(folder, "hodmods", prof)
+    for sub in (os.path.dirname(hd), hd):
+        try:
+            os.mkdir(sub)
+        except FileExistsError:
+            pass
+        except FileNotFoundError:
+            raise PackageGone("the package %s is no longer installed" % os.path.basename(folder)) from None
+    jp = _image_info_path(folder, ic, prof)
+    if os.path.exists(jp):
+        os.remove(jp)
+    for old in _standins(folder):
+        os.remove(old)
+    dst = os.path.join(d, charmodules.placed_name(ic["guest_path"]))
+    old = _package_file(folder, ic["guest_path"])
+    if old and os.path.basename(old) != os.path.basename(dst):   # (an older install's lower-case name: removed first,
+        os.remove(old)   # since Windows may keep the spelling of a file that is written over)
+    enemyproxy._atomic_copy(os.path.join(cdir, GUEST), dst)
+    if _sha_file(dst) != entry["dll_sha256"]:
+        os.remove(dst)
+        raise PlayerHostError("the cached template image changed while it was copied")
+    with open(os.path.join(cdir, "%s.%s.json" % (ic["name"], prof)), encoding="utf-8") as f:
+        info = json.load(f)
+    info.update(dll_sha256=entry["dll_sha256"], extra_sha256=entry.get("extra_sha256"), guest_path=ic["guest_path"],
+                pe_name=ic["pe_name"], library=ic["library"], name=ic["name"], seat=None, image=True,
+                image_base="0x%08X" % ic["image_base"])
+    for k in HOST_FIELDS:
+        info[k] = entry.get(k)
+    lib = os.path.join(hd, ic["library"])
+    enemyproxy._atomic_copy(os.path.join(cdir, ic["library"]), lib)
+    if _sha_file(lib) != entry["library_sha256"]:
+        os.remove(lib)
+        raise PlayerHostError("the cached image library changed while it was copied")
+    enemyproxy.approve_files([lib])
+    enemyproxy._atomic_text(jp, json.dumps(info, indent=1))
+    return lib
+
+
+def _run_image(jkey, t, source, ic, values, info, runtime, folders, mod, then, cache, work, keep=None):
+    from . import charmodules
+    msg, state = "", "done"
+    src = None
+    try:
+        _, B = _charhost()
+        with _BUILD_LOCK:
+            xex, _rep = B.image_clone(t, source, ic["image_base"], values=values)
+            other = B.image_clone(t, source, charmodules.ANY_OTHER, values=values)[0] if ic["relocatable"] else None
+            os.makedirs(cache or CACHE, exist_ok=True)
+            src = os.path.join(cache or CACHE, "input.tmp-%s.dll" % uuid.uuid4().hex[:8])
+            with open(src, "wb") as f:
+                f.write(xex)
+            cached = build(src, runtime, mod=mod, cache=cache, work=work, log=lambda s: None, image=ic,
+                           id_vtable=int(str(t["module"]["vtable_rva"]), 0), host=info,
+                           **({"reloc": other} if other else {}))
+        _check_made(jkey, cached, runtime, ic["library"])
+        for folder in folders:
+            if folder and os.path.isdir(os.path.join(folder, "000info")):
+                try:
+                    place_image(folder, cached, ic, (keep or {}).get(folder, ()))
+                except PackageGone:
+                    pass
+    except Exception as e:  # noqa: BLE001  (told through host_job(): the next ensure_image tries again)
+        state, msg = "failed", str(e)
+    finally:
+        if src:
+            try:
+                os.remove(src)
+            except OSError:
+                pass
+    with _JLOCK:
+        _JOBS[jkey].update(state=state, msg=msg, ended=time.time())
+    if then:
+        try:
+            then(state, msg)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def ensure_image(folders, template, base, exe, content_dir, mod=None, then=None, cache=None, work=None, values=None,
+                 keep=None):
+    """The template image of `template` at player slot `base` (charmodules.ANY: one that runs at any address) in place in every installed package of `folders` (the
+    packages of the characters on it this start) -> {"state", "text"}, as ensure_host(): "ready", "building"
+    (then(state, msg) when it ends), "failed", "needs-kit" or "unusable". The values it bakes: common_values, or `values`
+    ({}: none, OpenHoD answers for each character). keep: {folder: the names of the other images that stay in it}."""
+    runtime = runtime_of(exe)
+    if not runtime:
+        return {"state": "unusable", "text": "the game in use can't run its character modules (they are built for OpenHoD)"}
+    folders = [f for f in folders if f and os.path.isdir(os.path.join(f, "000info"))]
+    if not folders:
+        return {"state": "unusable", "text": "its package is not installed"}
+    t = host_template(template)
+    ic = image_constants(template, base)
+    values = common_values(t, folders) if values is None else values
+    info = image_info(t, base, values)
+    hk = info["host_key"]
+    todo = [f for f in folders if not placed_image(f, runtime, hk, ic)]
+    if not todo:
+        return {"state": "ready", "text": ""}
+    jkey = "host-" + hk
+    building = {"state": "building", "text": "its character's template module (%s) is being built on this PC (a few "
+                                             "minutes, once per template, slot and game version)" % template}
+    with _JLOCK:
+        j = _JOBS.get(jkey)
+        if j and j["state"] == "running":
+            return building
+        if j and j["state"] == "failed":
+            _JOBS.pop(jkey)
+            return {"state": "failed", "text": "its character's template module could not be built (%s)" % j["msg"]}
+    hit = find_image(runtime, hk, ic, cache)
+    if hit:
+        for f in todo:
+            place_image(f, hit, ic, (keep or {}).get(f, ()))
+        return {"state": "ready", "text": ""}
+    _, B = _charhost()
+    try:
+        source = B.template_module(t, _host_reader(content_dir, exe))
+    except B.HostBuildError as e:
+        return {"state": "unusable", "text": str(e)}
+    prof, why = builder_for(runtime, fresh=True)
+    if not prof:
+        if ic["relocatable"]:   # (the game still runs one built for one address: in place already, or cached)
+            missing = [f for f in todo if not _older_image(f, runtime, t, ic)]
+            older = _older_cached(runtime, t, cache) if missing else None
+            for f in missing if older else ():
+                place_image(f, older[0], older[1], (keep or {}).get(f, ()))
+            if older or not missing:
+                return {"state": "ready", "text": ""}
+        return {"state": "needs-kit", "text": NO_BUILD % ("its character's template module", why)}
+    again = _again(jkey, runtime, prof, ic["library"])
+    if again:
+        return {"state": "failed", "text": AGAIN % ("its character's template module (%s)" % template, again)}
+    with _JLOCK:
+        if (_JOBS.get(jkey) or {}).get("state") == "running":
+            return building
+        th = threading.Thread(target=_run_image, args=(jkey, t, source, ic, values, info, runtime, todo, mod, then,
+                                                       cache, work, keep), daemon=True)
+        _JOBS[jkey] = {"state": "running", "msg": "", "started": time.time(), "thread": th}
+        th.start()
+    return building
+
+
+def pending_image(folders, template, base, exe, cache=None, values=None):
+    """As pending_host(), for a template image: "placed" (in every package), "cached", "building" or None. values: as
+    ensure_image's."""
+    runtime = runtime_of(exe)
+    if not runtime:
+        return None
+    try:
+        t = host_template(template)
+        ic = image_constants(template, base)
+        hk = image_info(t, base, common_values(t, [f for f in folders if f]) if values is None else values)["host_key"]
+    except (PlayerHostError, playermodule.PlayerModuleError):
+        return None
+    if folders and all(f and placed_image(f, runtime, hk, ic) for f in folders):
+        return "placed"
+    j = host_job(hk)
+    if j and j["state"] == "running":
+        return "building"
+    try:
+        return "cached" if find_image(runtime, hk, ic, cache) else None
+    except UNREADABLE:
+        return None
+
+
+def image_status(template, base, exe, packages_root, cache=None):
+    """Whether a seatless character on `template` can be turned on (status()'s answer for OpenHoD "char-modules"):
+    None, or ("incompatible", why) (an unknown template, its module not on this PC) or (STATUS, why) (nothing cached
+    for this template and slot, and no builder here). Any baked values count: the start makes the right one."""
+    try:
+        t = host_template(template)
+        ic = image_constants(template, base)
+    except (PlayerHostError, playermodule.PlayerModuleError) as e:
+        return ("incompatible", str(e))
+    runtime = runtime_of(exe)
+    if not runtime:
+        return ("incompatible", "its character's module is built for OpenHoD, and the game in use is another")
+    for _folder, e in _entries(cache):
+        if e.get("host") == template and _same_place(e, ic) \
+                and (e.get("profile") or PROFILE) == profile_for(runtime):
+            return None
+    _, B = _charhost()
+    try:
+        B.template_module(t, _host_reader(packages_root, exe))
+    except B.HostBuildError as e:
+        return ("incompatible", str(e))
+    prof, why = builder_for(runtime)
+    if not prof and ic["relocatable"] and _older_cached(runtime, t, cache):
+        return None   # (ensure_image uses it)
+    if not prof:
+        return (STATUS, NO_BUILD % ("its character's template module", why or "nothing here builds it"))
+    return None
 
 
 # ------------------------------------------------------------------------------------------------ the mod's status
@@ -1192,7 +1609,7 @@ def status(manifest, exe, packages_root, mod_id, version, installed=None, cache=
         taken[hb["seat"]] = spec.get("id", "?")
     for spec, pm in pms:
         seat = want.get(spec.get("id"), seat_of(pm))
-        if not proxy_ready(seat=seat):
+        if not proxy_ready(seat=seat, exe=exe):
             if seat == playermodule.NATHAN_SEAT:
                 return ("incompatible", "it adds a player character whose module needs a HoD proxy that registers it "
                                         "(0.5.0 or later), and these tools' proxy doesn't: update the tools")
@@ -1200,13 +1617,13 @@ def status(manifest, exe, packages_root, mod_id, version, installed=None, cache=
                                     "that registers seats 13-15, and these tools' proxy doesn't: update the tools"
                     % seat)
     for spec, hb in hosts:
-        if not proxy_ready(seat=hb["seat"]):
+        if not proxy_ready(seat=hb["seat"], exe=exe):
             return ("incompatible", "its character is on seat %d this start, whose character host needs a HoD proxy "
                                     "that registers %s, and these tools' proxy doesn't: update the tools"
                     % (hb["seat"], "seat 12's module" if hb["seat"] == playermodule.NATHAN_SEAT else "seats 13-15"))
     runtime = runtime_of(exe)
     if not runtime:
-        return ("incompatible", "its player character's module is built for Wrexxial's HarmonyRecomp, and the game in "
+        return ("incompatible", "its player character's module is built for OpenHoD, and the game in "
                                 "use is another")
     if installed is None:
         from . import modpackage
@@ -1250,8 +1667,7 @@ def status(manifest, exe, packages_root, mod_id, version, installed=None, cache=
             continue
         prof, why = builder_for(runtime)
         if not prof:
-            return (STATUS, "needs clone building: its player character's module is compiled on this PC, and %s%s"
-                    % (why[0].lower() + why[1:] if why else "clone building is not set up", _hint(why)))
+            return (STATUS, NO_BUILD % ("its player character's module", why or "nothing here builds it"))
     for spec, hb in hosts:   # (as ensure_host: in place, or cached, else the template's module here and a builder)
         try:
             t = host_template(hb["host"])
@@ -1270,16 +1686,5 @@ def status(manifest, exe, packages_root, mod_id, version, installed=None, cache=
             return ("incompatible", str(e))
         prof, why = builder_for(runtime)
         if not prof:
-            return (STATUS, "needs clone building: its character's host module is compiled on this PC, and %s%s"
-                    % (why[0].lower() + why[1:] if why else "clone building is not set up", _hint(why)))
+            return (STATUS, NO_BUILD % ("its character's host module", why or "nothing here builds it"))
     return None
-
-
-def _hint(why):
-    """What to do, unless the reason says it already (clonekit's own reasons name the Enemy Maker's button)."""
-    return "" if "Set up clone building" in (why or "") or "Enemy Maker" in (why or "") else "; " + KIT_HINT
-
-
-def kit_link():
-    """What the Mod Loader's page shows with the status: the link and its words."""
-    return {"url": KIT_URL, "text": "Set up clone building… in the Enemy Maker", "hint": KIT_HINT}

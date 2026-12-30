@@ -1,4 +1,4 @@
 {
- "whip_spin": {"action": 191, "anim": 28, "loop": true},
- "whip_spin_crouch": {"action": 192, "anim": 29, "loop": true}
+ "whip_spin": {"action": 191, "anim": 16, "loop": true},
+ "whip_spin_crouch": {"action": 192, "anim": 17, "loop": true}
 }

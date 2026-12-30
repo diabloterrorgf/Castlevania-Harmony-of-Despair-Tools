@@ -131,7 +131,7 @@
       ok('higher caps keep more pools and items', hi.chest_pools.length === 120 && hi.chest_pools[0].items.length === 120, [hi.chest_pools.length, hi.chest_pools[0].items.length]);
       Object.assign(CAPS, { chest_pools: 100, chest_pool_items: 100 });
       const lo = mk(120, 120); sanitizeProject(lo);
-      ok('the Wrex caps cut at 100 pools of 100 items', lo.chest_pools.length === 100 && lo.chest_pools[0].items.length === 100, [lo.chest_pools.length, lo.chest_pools[0].items.length]);
+      ok('opening never cuts them, whatever the caps (opennocut.js)', lo.chest_pools.length === 120 && lo.chest_pools[0].items.length === 120, [lo.chest_pools.length, lo.chest_pools[0].items.length]);
     } finally { Object.assign(CAPS, capsWas); }
   } catch (err) {
     ok('exception', false, err.stack);

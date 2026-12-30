@@ -59,7 +59,7 @@ static void test_gunner_feedback() {
     lua_pop(L, 1);
     return v;
   };
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   luaL_dostring(L, "step = 1");
   frame();
@@ -84,14 +84,16 @@ static void test_gunner_feedback() {
   CHECK(has("log cap (64 KB) reached") && m->mod.script_dropped > 0, "past the script cap: lines dropped, counted");
   g_log.clear();
   ev_stage_end();
-  CHECK(has("gunnerfb: sound calls this stage: 3, average 1") && has("1 starts refused (past 4 ms a frame)"),
+  // (the mock calls sleep 15, 15 and 25 ms; a busy PC only makes that longer)
+  const size_t avg_at = g_log.find("gunnerfb: sound calls this stage: 3, average ");
+  CHECK(avg_at != std::string::npos && atof(g_log.c_str() + avg_at + strlen("gunnerfb: sound calls this stage: 3, average ")) >= 14 && has("1 starts refused (past 4 ms a frame)"),
         "stage_end: the sound calls' measured cost");
   char want[96];
   snprintf(want, sizeof want, "gunnerfb: %u log lines dropped this start (script log cap: %u, engine log cap: 0)",
            (unsigned)m->mod.script_dropped, (unsigned)m->mod.script_dropped);
   CHECK(has(want), "stage_end: the N log lines dropped line");
   g_log.clear();
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   ev_stage_end();
   CHECK(!has("log lines dropped"), "no new drops: no second line");
   // a must line past a full engine cap still reaches the log

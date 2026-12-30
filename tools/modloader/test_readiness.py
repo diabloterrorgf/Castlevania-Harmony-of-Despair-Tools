@@ -1,6 +1,5 @@
 """Offline test: importing a mod list (the Mod Loader's Import, and Online's Match the host's setup) for game mods that
-need files from the player's own games, and what a room's host is told of it (readiness.py). Nothing starts the game
-or Steam: the Mod Loader's check_list runs on stand-in mods, the room on test_steamtunnel's fake Steam.
+need files from the player's own games (readiness.py). Nothing starts the game: the Mod Loader's check_list runs on stand-in mods.
 
   .venv/Scripts/python.exe -I tools/modloader/test_readiness.py
 """
@@ -9,14 +8,12 @@ import os
 import shutil
 import sys
 import tempfile
-import time
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from modloader import readiness as rd  # noqa: E402
 from modloader import modlist  # noqa: E402
-from modloader import steamtunnel as st  # noqa: E402
 
 FAILS = []
 
@@ -46,22 +43,6 @@ def test_readiness():
     rows = rd.rows_from_report(full)
     check(rows == [["Lost Chapter", "missing"], ["CotM enemies", "setup"], ["X", "setup"], ["Bad", "setup"],
                    ["Gone", "missing"], ["Vers", "version"]], "readiness: room rows by name (missing / setup / version)")
-    back = rd.decode(rd.encode("ABCD-EFGH", rows))
-    lines = rd.room_lines(back, "ABCD-EFGH")
-    check(back and back["set"] == "ABCD-EFGH" and lines == ["missing: Lost Chapter, Gone",
-          "not fully configured for play: CotM enemies, X, Bad", "a different version of Vers"],
-          "readiness: the room's words: names only, no reasons")
-    check(not any("Circle" in t or "own" in t for t in lines), "readiness: never why (no file or game names)")
-    check(rd.room_lines(back, "ZZZZ-ZZZZ") is None, "readiness: checked against an older host setup: unknown")
-    check(rd.room_lines(rd.decode(rd.encode("ABCD-EFGH", [])), "ABCD-EFGH") == [], "readiness: has it all: []")
-    for bad in ("", "{", "[]", '{"v":2,"rows":[]}', '{"v":1,"rows":[[1]]}', '{"v":1,"rows":"x"}', "9" * 10000,
-                '{"v":1,"set":"A","rows":[["t","evil"]],"more":-3}'):
-        d = rd.decode(bad)
-        check(d is None or (d["rows"] == [] and d["more"] == 0), "readiness: malformed member data is ignored (%r)" % bad[:20])
-    text = rd.encode("ABCD-EFGH", [["T" * 200, "missing"]] * 100)
-    d = rd.decode(text)
-    check(len(text.encode()) <= rd.READY_MAX and d["rows"] and len(d["rows"]) + d["more"] == 100 and
-          rd.room_lines(d, "ABCD-EFGH")[-1].startswith("and "), "readiness: kept under its size, says how many more")
     check("not chosen yet" in rd.player_line(cant[0]) and "don't have" in rd.player_line(cant[1]),
           "readiness: the player's words")
 
@@ -119,7 +100,7 @@ def test_check_list(tmp):
                                                           "(GBA ROM): choose them in its settings (the gear)"),
             mod("trip", "compatible"),
             mod("opt", "compatible", [src("main", "Main disc", True, "ready"), src("extra", "Extra disc", False, "missing")]),
-            mod("kit", "needs-clone-building", reason="needs clone building"),
+            mod("kit", "needs-clone-building", reason="its module can't be built on this PC"),
             mod("bad", "incompatible", reason="it changes the game's program code")]
     lst = {"format": "hodlist", "format_version": 1, "tools": "", "game_mods": [
         {"id": i, "title": i.upper(), "version": 1, "sha256": H[i], "options": {"speed": "3"},
@@ -259,7 +240,7 @@ def test_check_list_uuid(tmp):
         ml._game_id = lambda cfg: {"family": None, "build": None}
         modlist.hodmod_hash = lambda f: {"t_old": "7" * 64, "r_old": "6" * 64, "s_old": "5" * 64}[f] \
             if isinstance(f, str) else hh(f)
-        modlist.pack_hash = lambda p: PH[p] if p in PH else ph(p)
+        modlist.pack_hash = lambda p, settings=True: PH[p] if p in PH else ph(p, settings)
         ml._DECLINED.clear()
         r = ml.check_list(path)
         ch = {c["title"]: c for c in r["chapters"]}
@@ -301,84 +282,6 @@ def test_check_list_uuid(tmp):
         modlist.hodmod_hash, modlist.pack_hash = hh, ph
 
 
-# ---------------------------------------------------------------- the room: each player tells, everyone sees
-def test_room(tmp):
-    from modloader import test_steamtunnel as tt
-    cloud = tt.Cloud()
-    hdir, gdir = os.path.join(tmp, "r_host"), os.path.join(tmp, "r_guest")
-    os.makedirs(hdir)
-
-    def export(with_files):
-        p = os.path.join(hdir, "list.hodlist")
-        with open(p, "wb") as f:
-            f.write(b"LIST")
-        return p
-    reports = {"rows": [["CotM enemies", "setup"], ["Lost Chapter", "missing"]]}
-
-    def check_fn(token):
-        return {"same": False, "complete": False, "missing": 1, "titles": [], "host_code": "HOST-CODE",
-                "cant": [], "rows": reports["rows"]}
-    host_code = {"v": "HOST-CODE"}
-    base = {"running": lambda: False, "exe": lambda: "", "toml_path": lambda: "", "launch": lambda: None}
-    host = st.Online(os.path.join(tmp, "r_hd"), lambda: tt.FakeSteam(cloud, 101, "Host"),
-                     dict(base, setup=lambda: (host_code["v"], {"c": [], "m": []}), export_list=export,
-                          share_dir=lambda: hdir), log=lambda m: None)
-    guest = st.Online(os.path.join(tmp, "r_gd"), lambda: tt.FakeSteam(cloud, 202, "Guest"),
-                      dict(base, setup=lambda: ("GUEST-CODE", {"c": [], "m": []}), check_list=check_fn,
-                           share_dir=lambda: gdir), log=lambda m: None)
-    old = st.Online(os.path.join(tmp, "r_od"), lambda: tt.FakeSteam(cloud, 303, "Older"),
-                    dict(base, setup=lambda: ("OLD-CODE", {"c": [], "m": []}), share_dir=lambda: gdir + "o"),
-                    log=lambda m: None)
-    for o in (host, guest, old):
-        o._thread = object()
-    host.host()
-    host.tick()
-    guest.join(st.encode_code(host.lobby))
-    old.join(st.encode_code(host.lobby))
-    old.check_list = None
-    status = {"running": True, "signed_in": True}
-
-    def players():
-        return {p["name"]: p for p in host.state(status)["players"]}
-
-    def run(until, secs=10.0):
-        t = time.time()
-        while time.time() - t < secs:
-            for o in (host, guest, old):
-                o.tick()
-            if until():
-                return True
-            time.sleep(0.02)
-        return False
-    ok = run(lambda: players().get("Guest", {}).get("lacks"))
-    p = players()
-    want = ["missing: Lost Chapter", "not fully configured for play: CotM enemies"]
-    check(ok and p["Guest"]["lacks"] == want, "room: the host sees what the player is missing and hasn't set up")
-    seen = {x["name"]: x for x in guest.state(status)["players"]}
-    check(seen["Guest"]["lacks"] == want and seen["Host"]["lacks"] is None,
-          "room: every player sees it too (their own row included); the host has none")
-    check(p["Older"]["lacks"] is None, "room: an older Mod Loader says nothing: no row")
-    check(not any("Guest" == x["name"] for x in host.state(status)["setups"]), "room: no separate note for a player with a row")
-    host_code["v"] = "NEW-CODE"   # (the host changed its setup: what was said of the old one is not shown)
-    host.recheck()
-    run(lambda: host.my_setup and host.my_setup[0] == "NEW-CODE", 3.0)
-    check(players()["Guest"]["lacks"] is None, "room: said of an older host setup: not shown")
-    host_code["v"] = "HOST-CODE"
-    host.recheck()
-    run(lambda: host.my_setup and host.my_setup[0] == "HOST-CODE", 3.0)
-    reports["rows"] = []   # (the player chose the files and got the chapter: their next check says so)
-    guest.recheck()
-    guest._checked_at = float("-inf")
-    ok = run(lambda: players()["Guest"]["lacks"] == [])
-    check(ok, "room: once the player has it all, their row says so")
-    check(any("Guest" == x["name"] for x in host.state(status)["setups"]),
-          "room: an empty row (has it all) keeps the set-differs note (options, numbers, order)")
-    guest.leave()
-    check(guest.state(status)["room"] is None, "room: leaving forgets it")
-    host.leave()
-    old.leave()
-
-
 # ---------------------------------------------------------------- Settings' Open in Explorer (what it opens; never run)
 def test_reveal(tmp):
     from modloader import modloader as ml
@@ -415,7 +318,6 @@ def main():
         test_check_list(tmp)
         test_modlist_uuid()
         test_check_list_uuid(tmp)
-        test_room(tmp)
         test_reveal(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

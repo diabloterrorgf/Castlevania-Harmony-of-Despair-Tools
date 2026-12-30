@@ -23,13 +23,18 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <new>
 #include "bh_wasm.h"
 #include "bh_wasmpure.h"
 
 namespace bh {
 
 static const int kPureInstances = 16;
-static const int kMaxPure = 8;                 // pure functions per mod
+#ifdef HOD_FORK_HOST   // (OpenHoD: no count of its own)
+static const int kMaxPure = INT32_MAX;                 // pure functions per mod
+#else
+static const int kMaxPure = 8;
+#endif
 static const int64_t kPureGas = 1000000;       // gas units per call (~20,000 ops at 50 units an op)
 static const uint32_t kPureW3Stack = 256u << 10;   // (64 frames of at most 64 params + locals and their temps)
 static const uint32_t kPureMaxBake = 1u << 20; // inputs in a baked domain
@@ -47,14 +52,14 @@ struct PureInst {
   IM3Runtime rt = nullptr;
   IM3Module mod = nullptr;
   IM3Global g_gas = nullptr, g_depth = nullptr, g_sp = nullptr;
-  IM3Function fn[kMaxPure] = {};
+  IM3Function* fn = nullptr;   // [the mod's pure functions]: its own exports
 #if HOD_WASM_AOT
   void* inst = nullptr;    // wasm_module_inst_t
   void* xenv = nullptr;    // wasm_exec_env_t
   int64_t* gas = nullptr;
   int32_t* depth = nullptr;
   int32_t* sp = nullptr;
-  void* afn[kMaxPure] = {};
+  void** afn = nullptr;        // (the same on the compiled tier)
 #endif
 };
 
@@ -92,8 +97,8 @@ struct PureFn {
 
 struct PureSet {
   int nfn = 0, nmod = 0;
-  PureFn fn[kMaxPure];
-  PureModule mod[kMaxPure];
+  PureFn* fn = nullptr;       // [as many as the manifest's pure lines], made by pure_load before any is used
+  PureModule* mod = nullptr;  // (the same: at most a pool a function)
   std::atomic<uint8_t> pending{0};    // something waits for the drain
   Mod* owner = nullptr;
 };
@@ -239,7 +244,13 @@ static void pure_close(PureSet* ps) {
   }
   for (int m = 0; m < ps->nmod; m++) {
     PureModule& pm = ps->mod[m];
-    for (auto& in : pm.inst) pure_inst_free(pm, in);
+    for (auto& in : pm.inst) {
+      pure_inst_free(pm, in);
+      free(in.fn);
+#if HOD_WASM_AOT
+      free(in.afn);
+#endif
+    }
 #if HOD_WASM_AOT
     if (pm.aot_module) wasm_runtime_unload((wasm_module_t)pm.aot_module);
     free(pm.aot_bytes);
@@ -247,6 +258,8 @@ static void pure_close(PureSet* ps) {
     free(pm.bytes);
     if (pm.booked && ps->owner) ps->owner->mem.total.fetch_sub(pm.booked);
   }
+  delete[] ps->fn;
+  delete[] ps->mod;
   delete ps;
 }
 
@@ -532,6 +545,9 @@ struct PureScript {
 static bool pure_load(Mod& m, PureSet& ps, const PureDecl* decls, int n, const PureScript* scripts, int nscripts,
                       bool test_kinds, char* why, size_t whyn) {
   ps.owner = &m;
+  ps.fn = new (std::nothrow) PureFn[(size_t)n];
+  ps.mod = new (std::nothrow) PureModule[(size_t)n];
+  if (!ps.fn || !ps.mod) return snprintf(why, whyn, "no memory for its pure functions"), false;
   for (int i = 0; i < n; i++) {
     const PureDecl& d = decls[i];
     if (!d.kind || (!d.kind->available && !test_kinds))
@@ -550,6 +566,14 @@ static bool pure_load(Mod& m, PureSet& ps, const PureDecl* decls, int n, const P
     if (mi < 0) {   // (a new pool: the pure copy, its facts, 16 instances)
       mi = ps.nmod++;
       PureModule& pm = ps.mod[mi];
+      for (auto& in : pm.inst) {
+        in.fn = (IM3Function*)calloc((size_t)n, sizeof(IM3Function));
+        bool room = in.fn != nullptr;
+#if HOD_WASM_AOT
+        room = (in.afn = (void**)calloc((size_t)n, sizeof(void*))) && room;
+#endif
+        if (!room) return snprintf(why, whyn, "no memory for its pure functions"), false;
+      }
       snprintf(pm.script, sizeof pm.script, "%s", d.script);
       const char* e = nullptr;
       if (!(pm.bytes = wasm_inject_pure(sc->bytes, sc->len, &pm.len, &e)))

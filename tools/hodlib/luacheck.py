@@ -4,19 +4,21 @@ so its answer is the engine's: a syntax error, one of Lua's limits (200 locals i
 nesting the engine caps at 64), the '<close>' attribute the engine refuses, a string literal past its 64 KB cap. Nothing
 runs. The Mod Loader runs it when a mod is added; `hodtools check` runs it too.
 
-The exe: tools/bin/luacheck/hodluac.exe (a release ships it; tools/build_exe.py builds it with tools/luacheck/build.cmd).
+The exe: tools/bin/luacheck/hodluac.exe (a release ships it; tools/build_exe.py builds it with tools/luacheck/build.cmd);
+on Linux hodluac, from tools/build_linux_helpers.sh.
 Without it (a checkout that never built it) the check is skipped: available() says so."""
 import os
 import subprocess
 import tempfile
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_EXE = ".exe" if os.name == "nt" else ""
 TIMEOUT = 60   # (seconds for one mod's scripts; each is at most 1 MB)
 
 
 def exe(root=None):
     """hodluac.exe's path, or None when it isn't there."""
-    p = os.path.join(root or _ROOT, "tools", "bin", "luacheck", "hodluac.exe")
+    p = os.path.join(root or _ROOT, "tools", "bin", "luacheck", "hodluac" + _EXE)
     return p if os.path.isfile(p) else None
 
 

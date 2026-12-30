@@ -1,7 +1,7 @@
 """Why the Mod Loader doesn't see an official DLC package: a short code (DLC-0 ... DLC-10) and what to do about it.
 
 The Mod Loader counts an official package as installed when its content folder holds it unpacked
-(<content root>/0000000000000000/58410A7A/00000002/<name>/000info/packageNN.dat). How it gets there, for Wrexxial's
+(<content root>/0000000000000000/58410A7A/00000002/<name>/000info/packageNN.dat). How it gets there, for the older PC build's
 HarmonyRecomp (v0.6.0 read: installer/, scripts/build.py, src/dlc.cpp):
   1. HarmonyRecomp-Setup.exe asks for a DLC folder (kept in the registry, HKCU\\Software\\HarmonyRecomp DlcDir, and
      written to <game>\\setup.log as "DLC folder: ..."). Every setup run builds dlc_packages.txt from THAT folder only
@@ -23,7 +23,7 @@ import os
 import re
 import time
 
-from . import gamepaths, stfs
+from . import gamepaths, officialdlc, pkgnum, stfs
 
 TITLE_ID = gamepaths.TITLE_ID
 DLC_RE = re.compile(r"^000info/package(\d\d)\.dat$", re.I)
@@ -132,13 +132,14 @@ def installed_numbers(content_root):
     out = {}
     if not content_root or not os.path.isdir(mk):
         return out
+    spare = officialdlc.spares(mk)
     for name in os.listdir(mk):
-        if not gamepaths.is_official(name):   # (our own packages and .old folders are never the official DLC)
+        if not gamepaths.is_official(name) or name in spare:   # (our own packages and .old folders are never the official DLC)
             continue
         for dat in glob.glob(os.path.join(glob.escape(os.path.join(mk, name)), "000info", "package*.dat")):
-            m = re.match(r"package(\d\d)\.dat$", os.path.basename(dat), re.I)
+            m = pkgnum.of_file(os.path.basename(dat))
             if m:
-                out.setdefault(int(m.group(1)), name)
+                out.setdefault(m, name)
     return out
 
 
@@ -341,7 +342,7 @@ def _diagnose(exe, content_root, game_data, numbers):
                                 by_id[0], game_dir, " (the game's log says: %s)" % errors[by_id[0]] if by_id[0] in errors else ""))
         elif by_id:
             out[n] = _entry("DLC-10", "dlc_packages.txt lists %s for it, but that file is not in %s%s. Put it back, or run "
-                            "the HarmonyRecomp setup again with the package in the setup's DLC folder." % (
+                            "the older PC build's setup again with the package in the setup's DLC folder." % (
                                 by_id[0], game_dir, " (%s there is not listed: the setup lists files by their name)" % files[0]
                                 if files else ""))
         elif left:
@@ -353,7 +354,7 @@ def _diagnose(exe, content_root, game_data, numbers):
                             "and run the setup again." % setup.get("dlc_dir"))
         elif n in in_setup:
             out[n] = _entry("DLC-2", "The setup's DLC folder has it (%s), but the game wasn't built with it: run the "
-                            "HarmonyRecomp setup again (Update / Repair)." % in_setup[n][0])
+                            "older PC build's setup again (Update / Repair)." % in_setup[n][0])
         elif files and not setup:   # (a game built by hand, not by HarmonyRecomp-Setup.exe here)
             out[n] = _entry("DLC-3", "%s is in %s but not in dlc_packages.txt: the game's build wrote that list without "
                             "it. Build the game again with this package in the DLC folder you build with (build.py "
@@ -369,6 +370,6 @@ def _diagnose(exe, content_root, game_data, numbers):
                             "the DLC folder you build the game with and build it again." % game_dir)
         else:
             out[n] = _entry("DLC-1", "No package file for it in %s%s. Copy it from your console (58410A7A\\00000002) "
-                            "into the setup's DLC folder and run the HarmonyRecomp setup again." % (
+                            "into the setup's DLC folder and run the older PC build's setup again." % (
                                 game_dir, " or in the setup's DLC folder (%s)" % setup["dlc_dir"] if setup and setup.get("dlc_dir") else ""))
     return out

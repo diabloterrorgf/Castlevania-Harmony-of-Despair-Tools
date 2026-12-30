@@ -1,0 +1,346 @@
+# OpenHoD: the declared hooks of the mod host (HoD Map Editor docs/research/RECOMP_FORK_PLAN.md §4.1).
+#
+# Every place where the fork's mod host can run code inside the game is listed here once. src/hod/gen_hooks.py turns
+# this file into:
+#   - harmonyrecomp_hodhooks.toml: one [[midasm_hook]] per hook, included by harmonyrecomp_config_tu2.toml, so the
+#     codegen compiles a call to HodHook_<name> into the game's code at that address;
+#   - src/hod/hooks_gen.h / hooks_gen.cpp: the HookId enum, the hook table and the HodHook_<name> functions, which
+#     raise the hook on the event bus (src/hod/bus.h).
+# Run "python src/hod/gen_hooks.py" after editing; scripts/build.py refuses to build when the outputs are stale.
+#
+# With no subscriber a hook costs one atomic load and a branch, and changes no register: the game runs as stock.
+# Addresses are title update 2 (version 2.04) addresses: the hooks are only compiled in a title update 2 build.
+#
+# Fields of a [[hook]]:
+#   name       lower_snake_case; the C++ id is its CamelCase form, the hook function HodHook_<name>
+#   address    guest address of the instruction the hook runs before (after it, with after_instruction)
+#   event      the bus event it raises ("area.what[.when]")
+#   owner      the fork phase or feature that subscribes to it
+#   registers  guest registers passed to subscribers: r0-r31 and f0-f31 only
+#   skippable  true: a subscriber may consume the call, and the function returns at once (only for a hook at a
+#              function's first instruction, where returning skips the whole function); default false
+#   after_instruction  run after the instruction at address instead of before it; default false
+#   note       what the address is
+
+[[hook]]
+name = "stage_enter"
+address = 0x82479490
+event = "stage.enter.pre"
+owner = "F5 behaviour"
+registers = ["r3"]
+note = "The stage task's enter (sub_82479490, stage vtable 0x821E9E34 +16): its first instruction, before the game's own enter. r3 = the stage task."
+
+[[hook]]
+name = "stage_leave"
+address = 0x82479568
+event = "stage.leave.pre"
+owner = "F5 behaviour"
+registers = ["r3"]
+note = "The stage task's leave (sub_82479568, same vtable): its first instruction, before the game's own leave. r3 = the stage task."
+
+[[hook]]
+name = "stage_update"
+address = 0x82479620
+event = "stage.update.pre"
+owner = "F5 behaviour"
+registers = ["r3"]
+note = "The stage task's update (sub_82479620, same vtable): its first instruction, once per game frame in a stage. r3 = the stage task."
+
+# (F3's four heap-size hooks are gone: the heaps grow in source since heap-grow, src/hod/ports/; HoD Tools
+# FORK_HEAP_AND_CHAPTERS_DESIGN.md §1.5.)
+
+# F7 online, for R1 netsync (HoD Tools docs/research/R1_NETSYNC_DESIGN.md §8 H3, H7, H8, H9; F7_ONLINE.md §10).
+# Subscribed only while online is on (src/online/game/nettap.cpp): offline, every register stays as the game set it.
+
+[[hook]]
+name = "net_send"
+address = 0x82441518
+event = "net.send.pre"
+owner = "F7 online (R1 taps)"
+registers = ["r3", "r4", "r5", "r6"]
+skippable = true
+note = "The game's message send (sub_82441518(type, data, len, dest)): its first instruction. r3 = message type (0-59), r4 = payload (guest address), r5 = length, r6 = destination member id (every remote player when its low 16 bits are 0xFFFF, as the session's 82614870 tests it: the game passes both -1 and 0xFFFF). A consume drops the message (R1 H7 send tap, H9 'drop type T once'). Callers ignore the return value."
+
+[[hook]]
+name = "net_dispatch"
+address = 0x82613B68
+event = "net.dispatch.pre"
+owner = "F7 online (R1 taps)"
+registers = ["r3", "r4", "r5", "r6"]
+skippable = true
+note = "The session's receive callback (sub_82613B68, set through the session's vt+40 by 82441618's owner): its first instruction, once per received message, before the one handler registered for the type is called. r3 = sender member id, r4 = type, r5 = payload (guest address), r6 = length. A consume drops the message (R1 H7 receive tap). Its callers ignore the return value."
+
+[[hook]]
+name = "net_queue_depth"
+address = 0x82463938
+event = "net.queue.depth"
+owner = "F7 online (R1 H8)"
+registers = ["r11"]
+note = "In sub_824638F8 (a remote player's record queue): before cmplwi cr6,r11,10, where r11 = records already waiting; at 10 or more the record is dropped. The handler lowers r11 while it is under the chosen depth (r11 is set again right after: lis r11). The push past 10 goes through the vector's own grow (sub_823916C0)."
+
+[[hook]]
+name = "net_leave"
+address = 0x8247D450
+event = "net.leave.pre"
+owner = "F7 online (R1 H3)"
+registers = ["r3"]
+note = "The game's player-left net callback (sub_8247D450, at net+404): its first instruction, before the game's own handling (event 278). r3 = the leaving member id."
+
+[[hook]]
+name = "enemy_ease"
+address = 0x82241984
+event = "enemy.think.post"
+owner = "F7 online (R1 step 4b easing)"
+registers = ["r31"]
+note = "In the base enemy think wrapper sub_822417E0 (vt+0x1C): the join after the think call vt+0x70 (also reached, without the think, when +279 active is clear), before the +293 collision step sub_82243EA8 and the box/sprite updates from the position. r31 = the enemy. R1 nudges a non-owned enemy's position +88/+92 here, so walls clamp it and the boxes follow."
+
+# R1 step 4c part 1 (HoD Tools docs/research/R1_NETSYNC_DESIGN.md §9 "Step 4c ... answered"): the enemy context. Each
+# *_pre hook runs right before the bctrl of a per-enemy call (r3 = the enemy) and each *_post hook at the instruction
+# after it (some are branch joins also reached when the call was skipped: a post only clears). While a context is set
+# on a thread, host_check answers "this PC owns the current enemy" for the enemies R1 lists. Subscribed only while R1
+# is armed (src/online/game/desync_game.cpp).
+
+[[hook]]
+name = "enemy_ctx_pre10_pre"
+address = 0x825BF03C
+event = "enemy.ctx.pre10.pre"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3"]
+note = "In the per-enemy pre-update pass sub_825BEF78 (it runs before the update loop sub_825BF068): the bctrl of vt+0x10 (YA_SK7, pros, maze and the bosses decide there). r3 = the enemy."
+
+[[hook]]
+name = "enemy_ctx_pre10_post"
+address = 0x825BF040
+event = "enemy.ctx.pre10.post"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3"]
+note = "The instruction after the vt+0x10 bctrl (lwz r31,-9784(r29)), reached only after the call."
+
+[[hook]]
+name = "enemy_ctx_update_pre"
+address = 0x825BF0EC
+event = "enemy.ctx.update.pre"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3"]
+note = "In sub_825BF068: the bctrl of vt+0x14 (base update sub_82241300). r3 = the enemy."
+
+[[hook]]
+name = "enemy_ctx_update_post"
+address = 0x825BF0F0
+event = "enemy.ctx.update.post"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3"]
+note = "loc_825BF0F0, after the vt+0x14 bctrl; also the join of the skip branch (bne 0x825bf0f0)."
+
+[[hook]]
+name = "object_first_update_pre"
+address = 0x825BF76C
+event = "object.first_update.pre"
+owner = "copied skills' shots (items/shots_game.cpp)"
+registers = ["r3"]
+note = "In the object manager's step sub_825BF680: the bctrl of vt+0x08, an object's first update. r3 = the object."
+
+[[hook]]
+name = "object_first_update_post"
+address = 0x825BF770
+event = "object.first_update.post"
+owner = "copied skills' shots (items/shots_game.cpp)"
+registers = ["r3"]
+note = "loc_825BF770, after the vt+0x08 bctrl; also the join of the skip branch (bne 0x825bf770: the object had its first update)."
+
+[[hook]]
+name = "enemy_ctx_think_pre"
+address = 0x825BD820
+event = "enemy.ctx.think.pre"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3"]
+note = "In the think channel sub_825BD7D0: the bctrl of vt+0x1C (base think wrapper sub_822417E0; final, dula00 and every boss replace it). r3 = the enemy."
+
+[[hook]]
+name = "enemy_ctx_think_post"
+address = 0x825BD824
+event = "enemy.ctx.think.post"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3"]
+note = "loc_825BD824, after the vt+0x1C bctrl; also the join of the skip branch."
+
+[[hook]]
+name = "enemy_ctx_cmd_pre"
+address = 0x8224B900
+event = "enemy.ctx.cmd.pre"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3"]
+note = "In the type-15 handler sub_8224B838 (registered at 8224DBA0): the bctrl of the enemy's receiver vt+0x80(enemy, sender, data, len), after the net id match (lhz +552). r3 = the enemy. Runs on the thread that receives (the net thread [inferred])."
+
+[[hook]]
+name = "enemy_ctx_cmd_post"
+address = 0x8224B904
+event = "enemy.ctx.cmd.post"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3"]
+note = "loc_8224B904, after the receiver bctrl; also the join of the no-match branch."
+
+[[hook]]
+name = "host_check"
+address = 0x82441F48
+event = "net.host_check.pre"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3"]
+skippable = true
+note = "sub_82441F48(member): 'member r3 is the session's host' (session vt+124 -> member vt+40); the game's host test is online && (me = sub_82441B00()) && sub_82441F48(me). Its first instruction. A consume returns at once with r3 = the subscriber's answer (1 / 0)."
+
+# R1 step 4c part 2a: the collision callback vt+0x30, nested inside an enemy's think (its collision query 823C5098 calls
+# vt+0x28 = sub_825BD770 of each overlapping object). The pre saves the thread's context and sets the callee; the post
+# restores it (825BD7B4 is reached only right after the call: the pair is always balanced).
+
+[[hook]]
+name = "enemy_ctx_hit_pre"
+address = 0x825BD7B0
+event = "enemy.ctx.hit.pre"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3"]
+note = "In sub_825BD770 (vt+0x28 of every enemy class, called by the collision query 823C5098): the bctrl of vt+0x30(this, r4 = 1 querier / 2 touched, r5). r3 = r31 = the object (an enemy, a player, a gimmick)."
+
+[[hook]]
+name = "enemy_ctx_hit_post"
+address = 0x825BD7B4
+event = "enemy.ctx.hit.post"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3"]
+note = "The instruction after the vt+0x30 bctrl in sub_825BD770 (addi r1,r1,112); not a branch target."
+
+# R1 step 4c part 2b: the boss handler call, a context for the boss whose type-10 command is applied.
+
+[[hook]]
+name = "boss_cmd_pre"
+address = 0x82613BE0
+event = "enemy.ctx.bosscmd.pre"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3", "r4", "r6", "r10"]
+note = "In the session's receive callback sub_82613B68: the bctrl of the handler registered for the message's type (82441618), for every type. r3 = r29 = the sender member id, r4 = r31 = the payload, r6 = the handler's registered object (a boss for the type-10 handlers), r10 = the handler."
+
+[[hook]]
+name = "boss_cmd_post"
+address = 0x82613BE4
+event = "enemy.ctx.bosscmd.post"
+owner = "F7 online (R1 step 4c host checks)"
+registers = ["r3"]
+note = "loc_82613BE4, after the handler bctrl; also the join of the two skip branches (no payload, no handler): R1 restores only after its own pre."
+
+# F4 clones: the clone-class registry (src/hod/clones.h). Subscribed only when the Mod Loader's inputs are there; the
+# stage hooks above also run its stage start (class map inserts) and per-frame defeat flags.
+
+[[hook]]
+name = "spawn_factory_done"
+address = 0x8224C6AC
+event = "enemy.spawn.made"
+owner = "F4 clones"
+registers = ["r3", "r28", "r29"]
+note = "In the enemy spawn sub_8224C478: right after bctrl 0x8224C6A8 called the class map's factory (node +16), before mr r31,r3 and the spawn's own writes (net id, record, boss slot). r3 = the new object (0: none), r28 = the placed name's FNV-1 hash (the class map key), r29 = the enemy manager."
+
+# Enemies of DLC and custom modules (src/hod/standin.h): one whose module can't load is left out.
+
+[[hook]]
+name = "standin_spawned"
+address = 0x8224C5FC
+event = "enemy.standin.made"
+owner = "enemy modules"
+registers = ["r3", "r30", "r29"]
+note = "In the enemy spawn sub_8224C478: right after bl 0x82250b78 made the stand-in of a module's enemy, before mr r31,r3 (0 takes the spawn's own way out, loc_8224C8AC). r3 = the stand-in, r30 = the placed name (guest string), r29 = the enemy manager."
+
+[[hook]]
+name = "standin_created"
+address = 0x8224CBB4
+event = "enemy.standin.made"
+owner = "enemy modules"
+registers = ["r3", "r31"]
+note = "In sub_8224CA78 (an enemy other enemies and spawners make): right after bl 0x82250b78, before mr r29,r3 (the result; both callers test it for 0). r3 = the stand-in, r31 = the name (guest string)."
+
+# The game API (src/hod/api: HoD Map Editor docs/research/OPENHOD_GAME_API.md §3.3, §4.2). Subscribed only while a
+# client is connected, a call is queued or something subscribed to the API's events (api.h): otherwise every register
+# stays as the game set it.
+
+[[hook]]
+name = "api_frame_end"
+address = 0x82222F8C
+event = "game.frame.end"
+owner = "game API (drain point)"
+registers = ["r25"]
+note = "The end of the game's per-frame update sub_82222C08 (every screen: it runs the book update sub_824172F8, the task tree's update message 258 through sub_825FBF90 on the root at r25+52, which runs the stage task's update, and the frame's other managers): the join before its epilogue (lwz r11,52(r25)). The API's drain point: queued commands, reads, snapshots, events. r25 = the game's app object."
+
+[[hook]]
+name = "save_job"
+address = 0x8259E7E8
+event = "save.job.start"
+owner = "another app in front (away)"
+registers = ["r3"]
+note = "The save manager's request sub_8259E7B8(manager, job, argument), past its test that another one doesn't stand in the way (+136): stb r30,28(r3) sets the byte \"a job runs\" for every job (1-8: list, write, read...). A job can end within the same frame, so whoever looks at that byte once a frame can miss it. r3 = the save manager."
+
+[[hook]]
+name = "entity_alloc"
+address = 0x825BEB44
+event = "entity.alloc.post"
+owner = "game API (events)"
+registers = ["r31"]
+note = "The entity table's handle allocate sub_825BEAE8(manager): the join after the free-list pop (entry = [manager+184], [manager+184] = entry+12, entry+12 = 0) and the leave of the table's critical section (manager+136), before mr r3,r31. r31 = the new handle (entry +0: generation << 16 | index). Callers: the entity base constructors (sub_8223FBB0, sub_824457B8 ...), which then register the object at entry +4 (sub_825BD588)."
+
+[[hook]]
+name = "entity_free"
+address = 0x825BE380
+event = "entity.free.pre"
+owner = "game API (events)"
+registers = ["r3", "r4"]
+note = "The entity table's handle free sub_825BE380(manager, handle): its first instruction. It clears the entry's object (+4), bumps the generation (entry +0: (handle & 0xFFFF0000) + 0x10000 | index) and appends the entry to the free list's tail (manager+188). Called by the entity base destructor sub_825BD700 (handle = object+4). r3 = the entity manager, r4 = the handle being freed."
+
+[[hook]]
+name = "stage_update_end"
+address = 0x824796B0
+event = "stage.update.post"
+owner = "game API (overlap count)"
+registers = ["r31"]
+note = "The stage task's update sub_82479620: the join before its only epilogue (addi r1,r1,96). With stage_update (its first instruction) it brackets the stage task's update, for the API's in-flight count at the drain point. r31 = the stage task."
+
+[[hook]]
+name = "enemy_think_enter"
+address = 0x822417E0
+event = "enemy.think.pre"
+owner = "game API (overlap count)"
+registers = ["r3"]
+note = "The base enemy think wrapper sub_822417E0 (vt+0x1C): its first instruction. With enemy_think_leave it brackets an enemy's update, for the API's in-flight count at the drain point. r3 = the enemy."
+
+[[hook]]
+name = "enemy_think_leave"
+address = 0x82241B8C
+event = "enemy.think.post"
+owner = "game API (overlap count)"
+registers = ["r31"]
+note = "Same function: the join before its only epilogue (addi r1,r1,208). r31 = the enemy."
+
+# R1 step 6 (HoD Tools docs/research/R1_NETSYNC_DESIGN.md §10; RE: coordinator-39 notes R1_PREDICT_RE.md Q3): a remote
+# player copy's position before its queued records replay, and the nudge point before its entity update.
+[[hook]]
+name = "player_net_pre"
+address = 0x8244714C
+event = "player.net.pre"
+owner = "F7 online (R1 step 6 prediction)"
+registers = ["r31"]
+note = "In the per-frame player update sub_824470B8 (not ported): the bl to the record drain sub_82463A68 (r3 = r31 = the player). Runs for local players too (the drain returns at once for +2352 == 1). R1 reads a remote copy's +2260/+2264 here, before the replay sets it."
+
+[[hook]]
+name = "player_net_nudge"
+address = 0x82447354
+event = "player.update.pre"
+owner = "F7 online (R1 step 6 prediction)"
+registers = ["r31"]
+note = "Same function: the join of the local and remote paths (mr r3,r31) right before bl sub_82447D40 (the entity update), reached only when that update runs (not while +2380 >= 2 or +2932 != 0). The previous position is already set and the sensors taken, so the update sweeps from it to a nudged body +328/+332 and walls clamp the nudge. r31 = the player."
+
+# Level events (src/hod/levelevents: HoD Map Editor docs/research/OPENHOD_MODDING_GAPS.md §3a). Subscribed only while
+# an API client or a behaviour mod wants the gimmick event: otherwise every register stays as the game set it.
+
+[[hook]]
+name = "message_post"
+address = 0x825BECC0
+event = "message.post.pre"
+owner = "level events (gimmick)"
+registers = ["r3"]
+note = "The game's message post sub_825BECC0(message): its first instruction. r3 = the message object the sender built from the message heap (sub_825FC4B0): +0 its vtable word, +4 the id, +8 the sender's handle, +12 the target's handle, +16 0, +20 (522) the on byte, as enemySwitch's step sub_8238F3C0 builds them. Every message of the game passes here; the level events read 521 / 522 only."

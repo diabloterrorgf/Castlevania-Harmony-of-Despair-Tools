@@ -34,6 +34,12 @@ Added: lbh.h / lbh.c (the engine's charge hook and the hook-count accessor).
 | lvm.c | (==, long strings) |
 | ltable.c | next/pairs charge the slots they scan (v0.13) |
 | ltable.c | (lbh.h) |
+| ltable.c | whole-number keys from 4096 on and floats are hashed with a salt, so that keys from another PC cannot be made to collide |
+| ltable.c | (floats) |
+| ltable.c | (their use) |
+| ltable.c | (string.h) |
+| lstate.c | (the salt is made with the first state) |
+| lstate.c | (lbh.h) |
 | lstrlib.c | (lbh.h) |
 | lstrlib.c | string.sub charged by its result |
 | lstrlib.c | string.reverse charged by length |
@@ -71,3 +77,6 @@ Added: lbh.h / lbh.c (the engine's charge hook and the hook-count accessor).
 | lutf8lib.c | utf8.char charged per value (v0.13) |
 | lutf8lib.c | utf8.offset charged by length (v0.13) |
 | lutf8lib.c | utf8.codes charged per step (v0.13) |
+| ldebug.c | an error raised inside the count hook (the engine's stop) calls no message handler: hooks are off there, so a script's xpcall handler would run without any limit |
+| llex.c | numbers written in a script pass the engine's hook: in an enemy's script they are read as 32-bit floats (bh_enemyscript.h) |
+| llex.c | (lbh.h) |

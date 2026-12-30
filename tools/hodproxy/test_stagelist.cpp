@@ -1,5 +1,5 @@
 // Offline harness for stagelist.h (stage-list-99: Select a Chapter holds 99 entries; DLC_99_AND_HODPATCH.md §7.2). Built
-// and run by tools/hodlib/test_stagelist.py, which also checks the site table against Wrexxial v0.6.0's exe. No game:
+// and run by tools/hodlib/test_stagelist.py, which also checks the site table against HarmonyRecomp v0.6.0's exe. No game:
 // each function is a buffer of filler bytes with the table's forms placed in it.
 #include <windows.h>
 #include <cstdarg>
@@ -70,7 +70,7 @@ int main() {
     sites += s.count;
     if (std::find(seen.begin(), seen.end(), s.guest) == seen.end()) seen.push_back(s.guest), fns++;
   }
-  check("the table: 33 sites in 10 functions (DLC_99 §7.2, Wrexxial)", sites == 33 && fns == 10);
+  check("the table: 33 sites in 10 functions (DLC_99 §7.2, the older PC build)", sites == 33 && fns == 10);
   bool sizes = false;
   for (const Site& s : kSites) sizes = sizes || (s.from == kOldSize && s.to == kNewSize);
   check("the table: the allocation 924 -> 2532", sizes);

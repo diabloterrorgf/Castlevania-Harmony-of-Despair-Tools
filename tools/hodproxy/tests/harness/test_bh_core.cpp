@@ -227,6 +227,34 @@ static void test_drawlist() {
   uint32_t vs = 0;
   while (drawlist_add_quads(b, DrawCmd{}, v, 16)) vs += 16;
   CHECK(vs == kMaxQuadVerts, "2048 quad vertices per frame");
+  // the game's memory ran low after 100 draws: the next frames may queue that many, a little more each time it is used
+  // up, and any number again after a frame with fewer
+  drawlist_publish(d);
+  drawlist_low(d, 100);
+  auto frame = [&](uint64_t f, uint32_t want) {
+    DrawBuf* w = drawlist_back(d, f);
+    uint32_t n = 0;
+    while (w && n < want && w->ncmd < d.room.load() && drawlist_add(w, DrawCmd{})) n++;
+    drawlist_publish(d);
+    return n;
+  };
+  CHECK(frame(3, 400) == 100, "low: as many as the last pass drew");
+  CHECK(frame(4, 400) == 189, "then a little more");
+  CHECK(frame(5, 10) == 10 && d.room.load() == kAnyRoom, "a frame with fewer: free again");
+  CHECK(frame(6, 400) == 400, "and any number");
+  drawlist_low(d, 0);
+  CHECK(frame(7, 400) == 0 && frame(8, 400) == 64, "from none at all");
+  drawlist_low(d, kAnyRoom - 1);
+  drawlist_back(d, 9)->ncmd = kAnyRoom - 1, drawlist_publish(d);
+  CHECK(d.room.load() == kAnyRoom, "never past the end of the number");
+  d.buf[d.cur.load()]->ncmd = 0;
+  DrawCmd qc = {};
+  b = drawlist_back(d, 10);
+  CHECK(drawlist_add(b, DrawCmd{}) && drawlist_add_quads(b, qc, v, 16) && drawbuf_pictures(b) == 6 &&
+            drawcmd_pictures(b->cmd[0]) + drawcmd_pictures(b->cmd[1]) == 6, "a quad is a picture too");
+  drawlist_publish(d);
+  drawlist_low(d, 5), drawlist_clear(d);
+  CHECK(d.room.load() == kAnyRoom, "withdrawn: forgotten");
 }
 
 static void test_timeguard() {
@@ -234,11 +262,12 @@ static void test_timeguard() {
   // a busy script stops after ~20 ms of CPU
   guard_start(g, 20);
   int64_t q = qpc_now();
+  uint64_t c0 = cycles_now();
   volatile uint64_t x = 0;
   while (!guard_check(g)) x = x + 1;
-  double ms = qpc_to_ms(qpc_now() - q);
+  double ms = cycles_to_ms(cycles_now() - c0);   // (CPU, not the clock: on a busy PC the thread waits for its turn)
   CHECK(ms >= 19 && ms < 60, "busy handler stopped at ~20 ms");
-  printf("  time guard: busy stop after %.1f ms wall\n", ms);
+  printf("  time guard: busy stop after %.1f ms CPU, %.1f ms wall\n", ms, qpc_to_ms(qpc_now() - q));
   // sleeping isn't CPU: 40 ms asleep then still running
   guard_start(g, 20);
   Sleep(40);
@@ -254,10 +283,9 @@ static void test_timeguard() {
   // nested entry inside an exclusion: its CPU counts again
   guard_start(g, 20);
   exclusion_begin(e, g, true);
-  uint64_t c0 = cycles_now();
+  c0 = cycles_now();
   int64_t q0 = qpc_now();
-  end = qpc_now() + (int64_t)(g_clock.qpc_per_ms * 25);
-  while (qpc_now() < end) x = x + 1;
+  while (cycles_to_ms(cycles_now() - c0) < 25) x = x + 1;   // (25 ms of CPU)
   guard_nested_ran(g, cycles_now() - c0, qpc_now() - q0);
   exclusion_end(e);
   bool stopped = false;

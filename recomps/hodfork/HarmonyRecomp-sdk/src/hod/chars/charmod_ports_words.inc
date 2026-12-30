@@ -1,0 +1,13 @@
+//@game-copies 2f29843cc8b591f604c695099cccdd1f6e7200804e0a48752325067fffc7c81c
+//@game-file default sub_823F82A0
+// (50 lines that follow the game's function closely: packed, your own game opens them)
+//@game-like tXd/jw+3LRdoORVgQGyZMjFHV3rSuSn+UPMglPXg2IsM1ZJX2hL799toiAdJNN+nX/X9Pvny/7S3O9XaM/+CD+KoD7tm3c1Nf2avOuWCiH/fWXm5uX2T5XlN
+//@game-like xTKdA3MYkW3rJ2wrxVkwdyDCYxmEZnvtHGUeQUw6rzfuZSR5EtVAlEDs7XJHd7e9LotI0HC+TrLi5xwpLNy3kdtMyjl5t/wgH5JpUYwIXNGRDTYFNuwSuPhk
+//@game-like GenOJ2INVOJGmwr3za1K11bxjeMO6yADAJUmo9acPIqpAVdGXsBGZYSKiyL4h5VOiEFR7hteaiytXUfOgXsxy2J2uaX+Gb5LSUUb+1m1jAgib5R4ocC6Gm4g
+//@game-like 3URjhvTmebXn/4zEZwHWccjMytHJIQbwWBfOUWDdCwa43MBQxmPyb3aEvDBZ7Y1ZK4HBOs1BQJ4vOf5k2P0RvQbhBzT+fDLc3C8MgzoW+rQBezuTySxZRvEa
+//@game-like zdHSPjwZf3bzjCPAJVuBzOehmIIdxLNxWr9LZFGdCibu3k9OHPoxR6O3s7mWCgp7IujiC+Tn9rYaW8l9Gx0cXGRKjvkns0rDw+kVqGOrFgflabvC6dtYDAFR
+//@game-like pMewx2yTZRlz8afgl8kinjlErJfQ6FDY4X6IYObB8KutHxc6j+IBAwjKYiI25xHX5rY6+W06gMHZ2MS4e8gWvoW88j/pH6EhsU1/wRAcaUfFxOuICVq6R9JE
+//@game-like tamKmJCH5L1ZdERW+oj8KAdVmGcxqxC8f/xp9bJpaPeIwgmWihh2HK2ftcxeTm7wWMMk9c2QJxkKju8+j4gP/wCQ2opxE9LSZ0ckNQEK0DClP4HzYDcM2Daj
+//@game-like oiWks8dIS6sd/mX0mE+lNT5CTHxYR4E0TgAsFMbZZ/Y8E/Pb0f+GBNFwE7IO+aMiwpREH76ddQjsbkJD/V12rzyfYb9U0+j0c0YlMDRimlpWu7HbWBRnbCLK
+//@game-like WAyGArUHPMtNN4ezx4nhLz3lw/b0LAc8eKnLkaSJ+kmoKJhY3oP2oBhXKSa535PcSdfjQXnOfSgAbCwUPD0dHieq+PiSIBUT0xI5/N2Vl+RTh9dvzRCBg9I5
+//@game-like VXGZ2xpA1ThIp9i9eO+yj6Lh4+RwIgW3eutqTA0FqH6c4bzEj6VwDzObF8l0UoOIRgKX9DAvZgV3ohjT3g==

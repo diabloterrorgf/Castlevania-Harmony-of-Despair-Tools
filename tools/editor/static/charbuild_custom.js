@@ -6,11 +6,15 @@
 // the parts file's "moves" list carries it as {"custom": {"id", "name", "model", "layout"}, "anims": {motion: anim}}.
 //   CharCustom.mount(el, {anims: () => [body animation names], change: () => {},
 //                         drawAnim: (canvas, anim, t, {x, y, z}) => the frame drawn ({boxes: [{role, x, y, w, h}]}) or false,
-//                         animStrikes: anim => how many of its keys carry an attack box of their own (0: none)})
+//                         voices: () => [the Voice section's extra lines] (events' cues "own:<NAME>"),
+//                         animStrikes: anim => how many of its keys carry an attack box of their own (0: none),
+//                         floor: () => how many px over the floor the frame's position (every pivot) is})
 //   CharCustom.value() -> the custom entries; CharCustom.set(entries); CharCustom.states() (script slots they take);
 //   CharCustom.refresh() (the body changed)
 //   CharCustom.art() -> the character's own animations (the parts file's body.art: [{name, png (base64), fw, pivot,
-//   ticks}]); CharCustom.setArt(list). A move's animation may be "art:<name>" (docs/research/charhost/
+//   ticks}]); CharCustom.setArt(list, feet); CharCustom.artFeet() -> whether their pivots stand on the floor (body.art_feet;
+//   a parts file from before it: at the frame's position, which is in the body on some frames, until the author sets
+//   them right with the button in the list). A move's animation may be "art:<name>" (docs/research/charhost/
 //   CUSTOM_MOVE_ART_DESIGN.md): the build places it after the body's own.
 window.CharCustom = (function () {
   const BUTTONS = ['x', 'y', 'b', 'jump', 'rb', 'backdash'], DIRS = ['forward', 'back', 'up', 'down'];
@@ -18,9 +22,10 @@ window.CharCustom = (function () {
   const BTN = {x: 'X', y: 'Y', b: 'B', jump: 'Jump', rb: 'RB', backdash: 'Backdash'};
   const ROWS = [{key: 'anim', label: 'Animation'}, {key: 'hit', label: 'Hit box'}, {key: 'move', label: 'Movement'},
                 {key: 'invuln', label: 'Invulnerable'}];
-  const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,23}$/, ID_RE = /^[a-z][a-z0-9_]{0,19}$/, CUE_RE = /^[A-Za-z0-9_]{1,48}$/;
+  const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,23}$/, ID_RE = /^[a-z][a-z0-9_]{0,19}$/, CUE_RE = /^([A-Za-z0-9_]{1,48}|own:[A-Z][A-Z0-9_]{0,15})$/;
   const RESERVED = ['idle', 'fall'];
-  const M = {el: null, opt: null, list: [], cur: 0, sel: null, t: 0, result: null, timer: null, playing: false, seq: 0, art: []};
+  const START_CUE = 'SE_PL_ATK_SWORD';   // (a sword's swing; the base game's SE_Presets bank, which every stage has)
+  const M = {el: null, opt: null, list: [], cur: 0, sel: null, t: 0, result: null, timer: null, playing: false, seq: 0, art: [], feet: true};
   const ART_RE = /^[A-Za-z0-9_]{1,15}$/, ART_MAX = 16, ART_PNG = 512 * 1024, ART_FRAMES = 64;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
   const fmt = v => (Math.round(v * 1000) / 1000).toString();
@@ -108,8 +113,12 @@ window.CharCustom = (function () {
     a.img.onload = () => { a.w = a.img.naturalWidth; a.h = a.img.naturalHeight; drawArtBox(); drawPreview(); };
     a.img.src = 'data:image/png;base64,' + a.png;
   }
-  function setArt(list) {
+  const artFeet = () => M.art.length > 0 && M.feet;
+  // how many px the own animations are drawn over the floor: only those of an older parts file, on some frames
+  const artHigh = () => M.art.length && !M.feet && M.opt && M.opt.floor ? M.opt.floor() : 0;
+  function setArt(list, feet) {
     M.art = [];
+    M.feet = feet === true || !Array.isArray(list) || !list.length;
     for (const x of Array.isArray(list) ? list : []) {
       if (!x || typeof x !== 'object' || typeof x.png !== 'string' || !ART_RE.test(String(x.name)) || artTaken(x.name)) continue;
       const pv = Array.isArray(x.pivot) && x.pivot.length === 2 ? x.pivot.map(v => Math.max(0, parseInt(v, 10) || 0)) : null;
@@ -141,6 +150,7 @@ window.CharCustom = (function () {
     a.fw = a.w % a.h === 0 && a.w / a.h <= ART_FRAMES ? a.h : a.w;   // (square frames side by side, else one picture)
     a.pivot = [Math.floor(a.fw / 2), a.h - 1];
     fitTicks(a);
+    if (!M.art.length) M.feet = true;
     M.art.push(a);
     drawArtBox(); drawAnims();
     if (M.opt.change) M.opt.change();
@@ -161,6 +171,8 @@ window.CharCustom = (function () {
     if (!el) return;
     el.innerHTML = '<div class="small"><b>Own animations</b> <span class="muted">(a PNG strip: frames side by side, equal width; ' +
       'the pivot is the point at the feet; ticks are 1/60 s per frame, one number or one per frame)</span></div>' +
+      (artHigh() ? '<div class="small" data-cc-art-high><span class="bad">In the game these stand ' + artHigh() + ' px too high on this frame, unless you moved ' +
+        'their pivots to make up for it (the preview shows them as they are now, and pale on the floor).</span> <button type="button" data-cc-art-feet>Put them on the floor</button></div>' : '') +
       M.art.map((a, i) => '<div class="cb-row small" data-cc-art-row="' + i + '">' +
         '<canvas data-cc-art-thumb width="48" height="48" class="cc-cv" style="width:48px;height:48px"></canvas>' +
         '<label>Name <input type="text" data-af="name" maxlength="15" size="10" value="' + esc(a.name) + '"></label>' +
@@ -211,7 +223,7 @@ window.CharCustom = (function () {
     return true;
   }
   // an own animation's frame at t seconds, its pivot at o {x, y, z} -> {boxes: []} or false (not loaded yet)
-  function drawArt(cv, name, t, o) {
+  function drawArt(cv, name, t, o, alpha) {
     const a = artOf(name);
     if (!a || !a.w || !a.fw || !a.img.complete) return false;
     const total = a.ticks.reduce((s, k) => s + k, 0) || 1;
@@ -219,8 +231,10 @@ window.CharCustom = (function () {
     while (k < a.ticks.length - 1 && at >= a.ticks[k]) { at -= a.ticks[k]; k++; }
     const g = cv.getContext('2d');
     g.imageSmoothingEnabled = false;
+    g.globalAlpha = alpha || 1;
     g.drawImage(a.img, k * a.fw, 0, a.fw, a.h, o.x - a.pivot[0] * o.z, o.y - a.pivot[1] * o.z, a.fw * o.z, a.h * o.z);
-    M.artDrawn = {name, frame: k};
+    g.globalAlpha = 1;
+    M.artDrawn = {name, frame: k, y: o.y};
     return {boxes: []};
   }
 
@@ -289,7 +303,7 @@ window.CharCustom = (function () {
     if (!n) return null;
     if (key === 'events') {
       if (n.tracks.events.length >= 16) return null;
-      const e = {at, do: 'sound', cue: 'SE_SWING'};
+      const e = {at, do: 'sound', cue: START_CUE};
       n.tracks.events.push(e);
       return e;
     }
@@ -366,6 +380,25 @@ window.CharCustom = (function () {
     q('[data-cc-tracks-title]').textContent = n ? 'Tracks of ' + n.name + ' (' + fmt(n.length) + ' s): drag spans, drag their ends, double-click an empty place to add' : '';
     M.tracks.draw();
   }
+  // the names of the game's own sounds (null until they are here): what a cue may play besides an extra voice line
+  let gameCues = null;
+  async function loadCues() {
+    try {
+      const j = await (await fetch('/api/charbuild/cues')).json();
+      gameCues = new Set(j.names);
+      if (M.sel && M.sel.key === 'events') drawCueNote();
+    } catch (e) { /* (no list: no note) */ }
+  }
+  function cueNote(cue) {   // ('' when it plays, or when that isn't known)
+    if (!gameCues) return '';
+    if (!cue) return 'no cue: this event stays silent';
+    if (cue.startsWith('own:')) return ((M.opt.voices && M.opt.voices()) || []).includes(cue.slice(4)) ? '' : 'the Voice section has no extra line ' + cue.slice(4);
+    return gameCues.has(cue) ? '' : 'the game has no sound ' + cue + ': it stays silent, unless another mod brings it';
+  }
+  function drawCueNote() {
+    const el = q('[data-cc-cuenote]');
+    if (el) el.textContent = cueNote(M.sel.item.cue);
+  }
   function drawSpan() {
     const el = q('[data-cc-span]'), s = M.sel || {};
     if (!s.key) { el.innerHTML = ''; return; }
@@ -381,7 +414,9 @@ window.CharCustom = (function () {
       numIn('vy', x.vy, 10, -3000, 3000) + '</label><label title="Set once at the span\'s start (an impulse) instead of every frame"><input type="checkbox" data-f="once"' + (x.once ? ' checked' : '') + '> once</label>' +
       (x.once ? '' : '<label title="Keep the speed after the span ends (otherwise it stops at the span\'s end)"><input type="checkbox" data-f="keep"' + (x.keep ? ' checked' : '') + '> keep going after</label>');
     if (s.key === 'events') h += '<label>Do <select data-f="do">' + opts(EVENTS.map(e => [e, {sound: 'a sound', voice: 'a voice line', reset_attack: 'end a native attack'}[e]]), x.do) + '</select></label>' +
-      (x.do === 'reset_attack' ? '' : '<label title="The cue name (letters, digits and _). A cue the bank lacks is silent in game">Cue <input type="text" data-f="cue" maxlength="48" size="14" value="' + esc(x.cue || '') + '"></label>');
+      (x.do === 'reset_attack' ? '' : '<label title="The cue name (letters, digits and _). A cue the bank lacks is silent in game. own:NAME plays an extra line of the Voice section, where you choose who hears it. The game\'s sounds play at the character\'s place and get quieter with the distance, but for its menu sounds (SE_SYS_...)">Cue <input type="text" data-f="cue" list="cc-cues" maxlength="48" size="14" value="' + esc(x.cue || '') + '"></label>' +
+        '<datalist id="cc-cues">' + ((M.opt.voices && M.opt.voices()) || []).map(n => '<option value="own:' + esc(n) + '"></option>').join('') +
+        [...(gameCues || [])].filter(n => n.startsWith('SE_')).map(n => '<option value="' + esc(n) + '"></option>').join('') + '</datalist><span class="bad" data-cc-cuenote>' + esc(cueNote(x.cue)) + '</span>');
     h += '<button type="button" data-cc-delspan>Delete</button></div>';
     el.innerHTML = h;
   }
@@ -467,16 +502,21 @@ window.CharCustom = (function () {
     const a = n.tracks.anim.filter(s => s.at <= t + 1e-9).sort((x, y) => y.at - x.at)[0];
     const ai = a ? c.anims[a.motion] : undefined;
     const pts = path(n), v = view(cv, pts), z = v.z, pos = pts[Math.max(0, Math.min(pts.length - 1, Math.round(t / DT - 1e-6)))];
-    const fx = v.x + pos.x * z, fy = v.y + pos.y * z, my = fy - 24 * z;   // (the pivot at the feet; the body's middle taken as 24 px over them)
+    const fx = v.x + pos.x * z, feet = v.y + pos.y * z, my = feet - 24 * z;   // (the body's middle taken as 24 px over the feet)
+    const fy = feet - (M.opt.floor ? M.opt.floor() : 0) * z;   // (the pivot: at the feet, or in the body on some frames)
+    M.pivot = {x: fx, y: fy, z, floor: v.y};
     M.pos = {x: pos.x, y: pos.y, z};
     g.strokeStyle = 'rgba(200,200,200,.35)';   // (the floor and where the node starts)
     g.beginPath(); g.moveTo(0, v.y + .5); g.lineTo(cv.width, v.y + .5); g.moveTo(v.x + .5, v.y - 4); g.lineTo(v.x + .5, v.y + 4); g.stroke();
-    const fr = !a || ai === undefined ? false : typeof ai === 'string' ? drawArt(cv, ai.slice(4), t - a.at, {x: fx, y: fy, z}) :
+    const high = artHigh(), own1 = (y, alpha) => drawArt(cv, ai.slice(4), t - a.at, {x: fx, y, z}, alpha);
+    const pale = high && typeof ai === 'string' && own1(feet, .35);   // (an older file's: as it is now, and where it would stand)
+    const fr = !a || ai === undefined ? false : typeof ai === 'string' ? own1(feet - high * z) :
       M.opt.drawAnim ? M.opt.drawAnim(cv, ai, t - a.at, {x: fx, y: fy, z}) : false;
     g.strokeStyle = 'rgba(200,200,200,.5)';
     g.strokeRect(fx - 8 * z, my - 24 * z, 16 * z, 48 * z);
     if (!fr) { g.fillStyle = 'rgba(200,200,200,.6)'; g.font = '11px sans-serif'; g.fillText(a ? (ai === undefined ? 'pick an animation for ' + a.motion : '…') : 'no animation', 6, 14); }
     const own = fr && Array.isArray(fr.boxes) ? fr.boxes.filter(b => b.role === 'attack' && b.w > 0 && b.h > 0) : [];
+    M.pale = !!pale;
     M.ownBoxes = own.length;
     for (const b of own) {   // (the animation's own attack box: it strikes in the game by itself)
       g.fillStyle = 'rgba(240,150,40,.3)'; g.strokeStyle = '#f93'; g.setLineDash([3, 2]);
@@ -616,8 +656,8 @@ window.CharCustom = (function () {
       const x = M.sel.item;
       if (d.f === 'once') { x.once = t.checked; if (x.once) delete x.keep; drawSpan(); }
       else if (d.f === 'keep') { if (t.checked) x.keep = true; else delete x.keep; }
-      else if (d.f === 'motion' || d.f === 'cue') x[d.f] = t.value.trim();
-      else if (d.f === 'do') { x.do = t.value; if (x.do === 'reset_attack') delete x.cue; else if (!x.cue) x.cue = 'SE_SWING'; drawSpan(); }
+      else if (d.f === 'motion' || d.f === 'cue') { x[d.f] = t.value.trim(); if (d.f === 'cue') drawCueNote(); }
+      else if (d.f === 'do') { x.do = t.value; if (x.do === 'reset_attack') delete x.cue; else if (!x.cue) x.cue = START_CUE; drawSpan(); }
       else if (t.value === '') { if (d.f === 'vx' || d.f === 'vy') delete x[d.f]; }
       else if (Number.isFinite(+t.value)) x[d.f] = +t.value;
       return changed({anims: d.f === 'motion' && ev.type === 'change'});
@@ -652,6 +692,13 @@ window.CharCustom = (function () {
       return changed(true);
     }
     if (d.ccPlay !== undefined) return play();
+    if (d.ccArtFeet !== undefined) {
+      M.feet = true;
+      drawArtBox(); if (c) drawPreview();
+      status('Your own animations stand on the floor now: build the character again');
+      if (M.opt.change) M.opt.change();
+      return;
+    }
     if (d.ccArtDel !== undefined) {
       const row = t.closest('[data-cc-art-row]'), a = row && M.art[+row.dataset.ccArtRow];
       if (!a) return;
@@ -661,11 +708,19 @@ window.CharCustom = (function () {
     }
   }
 
-  function refresh() { if (M.el && cur()) { drawAnims(); drawPreview(); } }
+  function refresh() {
+    if (M.el && !M.el.contains(document.activeElement)) drawArtBox();   // (the frame changed: the offer above the list)
+    if (!M.el || !cur()) return;
+    const n = ((M.opt.anims && M.opt.anims()) || []).length;   // (picks past the new body's animations: to be picked again)
+    if (n) M.list.forEach(c => Object.keys(c.anims).forEach(k => { if (Number.isInteger(c.anims[k]) && c.anims[k] >= n) delete c.anims[k]; }));
+    drawAnims(); drawPreview();
+    if (M.sel && M.sel.key === 'events') drawSpan();   // (the extra voice lines its cue offers)
+  }
 
   function mount(el, opt) {
     M.el = el;
     M.opt = opt || {};
+    loadCues();
     el.innerHTML = '<div class="cb-row small" data-cc-bar></div><div data-cc-body class="hidden">' +
       '<div class="cc-graph" data-cc-graph></div><div data-cc-insp class="cc-insp"></div>' +
       '<div class="small muted" data-cc-tracks-title style="margin-top:6px"></div><div data-cc-tracks></div><div data-cc-span></div>' +
@@ -695,5 +750,5 @@ window.CharCustom = (function () {
     drawAll();
   }
 
-  return {mount, value, set, states, refresh, check, pathAt, art, setArt, _M: M};
+  return {mount, value, set, states, refresh, check, pathAt, art, setArt, artFeet, _M: M};
 })();

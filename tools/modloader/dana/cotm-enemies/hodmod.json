@@ -1,0 +1,432 @@
+{
+ "format": "hodmod",
+ "format_version": 2,
+ "uuid": "df6aba9f-4ba9-5eed-968b-bc070f0fe895",
+ "id": "cotm-enemies",
+ "version": 6,
+ "title": "CotM enemies (Circle of the Moon)",
+ "summary": "By Dana (GitHub: DanaCrysalis), CVHDmods, ported with permission. Circle of the Moon's Poison Worm, Cerberus (a boss) and Skeleton Bomber as enemies a level can place, their Soma souls and Charlotte's Lightning Orb. Their sprites and sounds are made on your machine from your own CotM USA ROM and the official DLC 02 and 04; they run as Lua scripts (no compiled code). Needs the official DLC 02 and 04.",
+ "author": "Dana (danacrysalis), ported by HoD Map Editor",
+ "made_with": {
+  "tool": "pack_dana_mods.py",
+  "version": "1.0.0"
+ },
+ "items": [
+  {
+   "id": "poison-worm",
+   "uuid": "56e4d462-09ea-464a-9569-eab72e96087d",
+   "kind": "soul",
+   "copy_of": "game:soul/r-zombie",
+   "name": "Poison Worm",
+   "description": "Throws small poison worms that\ncrawl along the floor.",
+   "shot": "pworm-soul"
+  },
+  {
+   "id": "cerberus",
+   "uuid": "571608db-43c0-4d94-b799-21541ca4db15",
+   "kind": "soul",
+   "copy_of": "game:soul/r-zombie",
+   "name": {
+    "en": "Cerberus",
+    "de": "Zerberus",
+    "es": "Cerbero",
+    "fr": "Cerbère",
+    "it": "Cerbero",
+    "ja": "ケルベロス"
+   },
+   "description": {
+    "en": "Calls a lightning orb that rains\npiercing bolts from above.",
+    "de": "Ruft eine Blitzkugel, die von oben\ndurchdringende Blitze regnen lässt.",
+    "es": "Invoca un orbe que hace llover\nrayos perforantes desde arriba.",
+    "fr": "Invoque un orbe qui fait pleuvoir\ndes éclairs perçants.",
+    "it": "Evoca una sfera che fa piovere\nfulmini perforanti dall'alto.",
+    "ja": "カミナリのたまを よびだし\nうえから いなずまを ふらせる"
+   },
+   "set": {
+    "element": "lightning",
+    "mp": 24,
+    "+0x14": [
+     "u16",
+     40
+    ]
+   },
+   "shot": "cerbs-soul"
+  },
+  {
+   "id": "skeleton-bomber",
+   "uuid": "f0c03f20-7a3c-4b2c-bc9c-7dedd4c5df1c",
+   "kind": "soul",
+   "copy_of": "game:soul/r-zombie",
+   "name": {
+    "en": "Skeleton Bomber",
+    "de": "Skelettbomber",
+    "es": "Esqueleto bombardero",
+    "fr": "Squelette bombardier",
+    "it": "Scheletro bombarolo",
+    "ja": "スケルトンボマー"
+   },
+   "description": {
+    "en": "Throws a bomb that explodes\non impact.",
+    "de": "Wirft eine Bombe, die beim\nAufprall explodiert.",
+    "es": "Lanza una bomba que estalla\nal impactar.",
+    "fr": "Lance une bombe qui explose\nà l'impact.",
+    "it": "Lancia una bomba che esplode\nall'impatto.",
+    "ja": "ぶつかると ばくはつする\nばくだんを なげる"
+   },
+   "set": {
+    "element": "fire",
+    "mp": 12,
+    "+0x14": [
+     "u16",
+     90
+    ]
+   },
+   "shot": "sbomb-soul"
+  },
+  {
+   "id": "lightning-orb",
+   "uuid": "c96cf5e0-125a-448b-8a27-727098bb2a60",
+   "kind": "spell",
+   "copy_of": "game:spell/r-deathscythe",
+   "name": {
+    "en": "Lightning Orb",
+    "de": "Blitzkugel",
+    "es": "Orbe de rayos",
+    "fr": "Orbe de foudre",
+    "it": "Sfera fulminante",
+    "ja": "ライトニングオーブ"
+   },
+   "description": {
+    "en": "Calls a lightning orb that rains\npiercing bolts from above.",
+    "de": "Ruft eine Blitzkugel, die von oben\ndurchdringende Blitze regnen lässt.",
+    "es": "Invoca un orbe que hace llover\nrayos perforantes desde arriba.",
+    "fr": "Invoque un orbe qui fait pleuvoir\ndes éclairs perçants.",
+    "it": "Evoca una sfera che fa piovere\nfulmini perforanti dall'alto.",
+    "ja": "カミナリのたまを よびだし\nうえから いなずまを ふらせる"
+   },
+   "set": {
+    "element": "lightning",
+    "power": 8,
+    "power_max": 40,
+    "mp": 24
+   },
+   "shot": "cerbs-orb"
+  }
+ ],
+ "characters": [
+  {
+   "id": "game:character/soma",
+   "equips": {
+    "items": [
+     "poison-worm",
+     "cerberus",
+     "skeleton-bomber"
+    ]
+   }
+  },
+  {
+   "id": "game:character/charlotte",
+   "equips": {
+    "items": [
+     "lightning-orb"
+    ]
+   }
+  }
+ ],
+ "enemies": [
+  {
+   "id": "pworm",
+   "uuid": "7a769351-241c-556d-a96c-51d3fdaac8f8",
+   "copy_of": "game:enemy/r-vampire-bat",
+   "name": "Poison Worm",
+   "description": "A writhing mass of worms that\ndrops poisonous young below.",
+   "boss": false,
+   "stats": {
+    "hp": 22,
+    "attack": 4,
+    "defense": 0,
+    "points": 100,
+    "resist_curse": 100
+   },
+   "art": {
+    "art": "pworm-art",
+    "file": "p_PWorm.opd"
+   },
+   "portrait": {
+    "art": "pworm-art"
+   },
+   "shots": [
+    "pworm-small"
+   ],
+   "script": {
+    "think": "instead",
+    "fields": [
+     "setup attributes or 0x4000",
+     "death_start collision_on set 0"
+    ]
+   }
+  },
+  {
+   "id": "cerbs",
+   "uuid": "2c25ff7c-139c-5dd2-a939-15b376d1bf20",
+   "copy_of": "game:enemy/legion",
+   "name": "Cerberus",
+   "description": "The hound of the underworld.\nIts laser sweeps the room.",
+   "boss": true,
+   "stats": {
+    "hp": 1200,
+    "attack": 20,
+    "defense": 0,
+    "points": 3000
+   },
+   "art": {
+    "art": "cerbs-art",
+    "file": "p_Cerbs.opd"
+   },
+   "portrait": {
+    "art": "cerbs-art"
+   },
+   "voice": {
+    "art": "voices",
+    "file": "VX_ENEMY_CERBERUS.xsb"
+   },
+   "shots": [
+    "cerbs-shot",
+    "cerbs-orb"
+   ],
+   "script": {
+    "think": "instead",
+    "fields": [
+     "died corpse_mask or 0x1FF",
+     "death_beside corpse_mask or 0x1FF",
+     "activate layer[0].shown set 1",
+     "activate layer[1..30].shown set 0",
+     "death_beside:after layer[0].shown set 1",
+     "death_beside:after layer[1..30].shown set 0"
+    ],
+    "options": {
+     "own_shots_only": true
+    }
+   }
+  },
+  {
+   "id": "sbomb",
+   "uuid": "646349c8-264a-5b54-b561-be859912ba44",
+   "copy_of": "game:enemy/r-vampire-bat",
+   "name": "Skeleton Bomber",
+   "description": "A skeleton that throws bombs\nthat burst on impact.",
+   "boss": false,
+   "stats": {
+    "hp": 4,
+    "attack": 5,
+    "defense": 0,
+    "points": 50
+   },
+   "art": {
+    "art": "sbomb-art",
+    "file": "p_SBomb.opd"
+   },
+   "portrait": {
+    "art": "sbomb-art"
+   },
+   "voice": {
+    "art": "voices",
+    "file": "VX_ENEMY_SBOMBER.xsb"
+   },
+   "shots": [
+    "sbomb-bomb"
+   ],
+   "script": {
+    "think": "instead",
+    "fields": [
+     "setup collision_on set 1",
+     "setup floor_probe set [1,1,1,1]",
+     "setup sensor_x set 12",
+     "setup sensor_y set 0",
+     "setup body_top set -34",
+     "setup body_left set -8",
+     "setup body_right set -14",
+     "setup floor_sensor set 8",
+     "setup collision_mask set 0x24012",
+     "setup collision_mask2 set 0",
+     "setup body_bottom set -14",
+     "setup sprite.ground set 1",
+     "death_start collision_on set 0"
+    ]
+   }
+  }
+ ],
+ "shots": [
+  {
+   "id": "pworm-small",
+   "base": "legion-body",
+   "art": {
+    "art": "pworm-art",
+    "file": "p_PWormw.opd"
+   },
+   "attributes": 16458,
+   "script": {
+    "think": "beside"
+   }
+  },
+  {
+   "id": "pworm-soul",
+   "base": "zombie-soul",
+   "art": {
+    "art": "pworm-art",
+    "file": "p_PWorms.opd"
+   },
+   "attributes": 8258,
+   "script": {
+    "think": "beside"
+   }
+  },
+  {
+   "id": "cerbs-shot",
+   "base": "legion-body",
+   "art": {
+    "art": "cerbs-art",
+    "file": "p_Cerbss.opd"
+   },
+   "script": {
+    "think": "instead"
+   }
+  },
+  {
+   "id": "cerbs-soul",
+   "base": "zombie-soul",
+   "art": {
+    "art": "cerbs-art",
+    "file": "p_Cerbss.opd"
+   },
+   "attributes": 1026,
+   "script": {
+    "think": "instead"
+   }
+  },
+  {
+   "id": "cerbs-orb",
+   "base": "zombie-soul",
+   "art": {
+    "art": "cerbs-art",
+    "file": "p_Cerbss.opd"
+   },
+   "attributes": 1026,
+   "script": {
+    "think": "instead"
+   }
+  },
+  {
+   "id": "sbomb-bomb",
+   "base": "legion-body",
+   "art": {
+    "art": "sbomb-art",
+    "file": "p_SBombs.opd"
+   },
+   "script": {
+    "think": "instead"
+   }
+  },
+  {
+   "id": "sbomb-soul",
+   "base": "zombie-soul",
+   "art": {
+    "art": "sbomb-art",
+    "file": "p_SBombs.opd"
+   },
+   "attributes": 258,
+   "script": {
+    "think": "instead"
+   }
+  }
+ ],
+ "loot": {
+  "drops": [
+   {
+    "enemy": "pworm",
+    "item": "poison-worm",
+    "chance": 4
+   },
+   {
+    "enemy": "sbomb",
+    "item": "skeleton-bomber",
+    "chance": 4
+   }
+  ]
+ },
+ "scripts": [
+  {
+   "id": "common",
+   "lua": "files/behaviour/cotm/common.lua"
+  },
+  {
+   "id": "pworm",
+   "lua": "files/behaviour/cotm/pworm.lua"
+  },
+  {
+   "id": "sbomb",
+   "lua": "files/behaviour/cotm/sbomb.lua"
+  },
+  {
+   "id": "cerbs",
+   "lua": "files/behaviour/cotm/cerbs.lua"
+  },
+  {
+   "id": "souls",
+   "lua": "files/behaviour/cotm/souls.lua"
+  }
+ ],
+ "art": [
+  {
+   "id": "pworm-art",
+   "kind": "cotm-worm-art",
+   "params": {}
+  },
+  {
+   "id": "cerbs-art",
+   "kind": "cotm-cerberus-art",
+   "params": {}
+  },
+  {
+   "id": "sbomb-art",
+   "kind": "cotm-bomber-art",
+   "params": {}
+  },
+  {
+   "id": "voices",
+   "kind": "cotm-voice-banks",
+   "params": {}
+  }
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "cotm",
+    "label": "Castlevania: Circle of the Moon (USA) ROM",
+    "kind": "gba-rom",
+    "required": true,
+    "hint": "Your own USA ROM (.gba, or a .zip holding it). Other regions are not supported.",
+    "accept": [
+     {
+      "id": "usa",
+      "label": "USA (AAME)",
+      "game_code": "AAME",
+      "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/cotm/rom.gba",
+    "from": "cotm",
+    "get": {
+     "offset": 0,
+     "size": 8388608
+    },
+    "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0",
+    "size": 8388608
+   }
+  ]
+ }
+}

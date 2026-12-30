@@ -30,26 +30,19 @@ import time
 
 import numpy as np
 
-from .. import library
+from .. import gamefiles, library
 from . import artpack, csrcol, guestlib, harness, opdfile, ppcasm, stems, xexcheck, xexwrite
 
-GAME = os.path.join(library.ROOT, "game")
 
-
-def _installed_level(dp, d):
-    """A package the tools installed (game/content/**/HoDEditor_*): not the base game or official DLC (S1 review)."""
-    rel = os.path.relpath(dp, GAME).replace("\\", "/").lower()
-    return d.lower().startswith("hodeditor_") and (rel == "content" or rel.startswith("content/"))
-
-
-def _files(ext, prefix=None, root=GAME):
-    """Files of the base game and the official DLC only (installed levels' packages are skipped)."""
-    for dp, dn, fn in os.walk(root):
-        dn[:] = [d for d in dn if not _installed_level(dp, d)]
-        for f in fn:
-            low = f.lower()
-            if low.endswith(ext) and (prefix is None or low.startswith(prefix)):
-                yield os.path.join(dp, f)
+def _files(ext, prefix=None):
+    """Files of the base game and the official DLC only, from the install the tools use (library: paths.json or the
+    checkout's game/). Levels and mods installed there are skipped."""
+    for root in [library.GAME_DATA] + library.official_folders():
+        for dp, _, fn in os.walk(root):
+            for f in fn:
+                low = f.lower()
+                if low.endswith(ext) and (prefix is None or low.startswith(prefix)):
+                    yield os.path.join(dp, f)
 
 
 def t_opd():
@@ -67,7 +60,8 @@ def t_opd():
             field += 1
         else:
             bad.append("fields " + p)
-    assert n == 395, "expected the 395 shipped sprite files, found %d" % n
+    assert n == 395, "expected the 395 shipped sprite files (base game and all DLC), found %d in %s and %d DLC folders of %s" % (
+        n, library.GAME_DATA, len(library.official_folders()), library.CONTENT)
     assert not bad, bad[:5]
     # a new one, read back by the editor's own reader and drawn
     from . import m1
@@ -327,7 +321,7 @@ def t_codegen():
     from . import m1
     xex, info, _ = _m1_xex()
     done = []
-    for prof in ("dojutsu", "wrexxial"):
+    for prof in ("dojutsu", "harmonyrecomp"):
         w = os.path.join(library.ROOT, "work", "enemy_modules", prof, m1.NAME)
         log = os.path.join(w, "codegen.log")
         if not os.path.exists(log):
@@ -363,10 +357,10 @@ def t_package():
         dst = res["path"]
         recipe = json.load(open(os.path.join(dst, *ce.RECIPE.split("/")), encoding="utf-8"))
         e = recipe["enemies"][0]
-        assert e["base"] == "own" and e["own"]["name"] == m1.NAME and e["own"]["profiles"] == ["dojutsu", "wrexxial"]
+        assert e["base"] == "own" and e["own"]["name"] == m1.NAME and e["own"]["profiles"] == ["dojutsu", "harmonyrecomp"]
         st = os.path.join(dst, "data", "enemy", "own", m1.NAME.lower())
         assert sorted(os.listdir(os.path.join(st, "sprites"))) == ["c_gloop.col", "f_gloop.csr", "p_gloop.opd"]
-        for prof in ("dojutsu", "wrexxial"):
+        for prof in ("dojutsu", "harmonyrecomp"):
             assert os.path.exists(os.path.join(dst, "hodmods", prof, "harmonyrecomp_%s.dll" % m1.NAME))
         assert chapterpack.recipe_format(dst) == chapterpack.FORMAT_OWN
         # a .hodchapter of it: the own enemy travels whole, no official-path file, format 6
@@ -374,8 +368,8 @@ def t_package():
         pack = os.path.join(tmp, "m1.hodchapter")
         chapterpack.export_package(dst, hdr, pack, {"title": "M1", "package": 20, "stage": res["stage"]})
         man = chapterpack.read_manifest(pack)
-        assert man["format"] == chapterpack.FORMAT_OWN and man["custom_enemies"] == 1 and not man["needs_dlc"]
-        assert sorted(man["enemy_modules"]) == ["dojutsu", "wrexxial"]
+        assert man["format"] == (chapterpack.FORMAT_LINKS if "links.json" in __import__("zipfile").ZipFile(pack).namelist() else chapterpack.FORMAT_OWN) and man["custom_enemies"] == 1 and not man["needs_dlc"]
+        assert sorted(man["enemy_modules"]) == ["dojutsu", "harmonyrecomp"]
         import zipfile
         names = zipfile.ZipFile(pack).namelist()
         assert any(n.endswith("/%s.xex" % m1.NAME) for n in names) and not any("/dll/enemy/" in n for n in names)
@@ -400,7 +394,7 @@ def t_package():
         market = os.path.join(tmp, "market")
         os.makedirs(market)
         shutil.copytree(dst, os.path.join(market, "HoDEditor_20"))
-        for prof in ("dojutsu", "wrexxial"):
+        for prof in ("dojutsu", "harmonyrecomp"):
             mods = enemyproxy.package_modules(market, prof)
             assert [(i["name"], i["image_base"], i["guest_path"]) for _, i, _ in mods] == [(m1.NAME, m1.IMAGE_BASE, "dll/enemy/dll_gloop.dll")]
         # and its plan: the module is required (without it the stage would stop the game) and nothing else is said
@@ -435,7 +429,7 @@ from .selftest_m3 import (t_m3ppcasm, t_m3fmod, t_m3check, t_m3diffpre, t_m3diff
                           t_m3example, t_m3module, t_m3codegen, t_m3package, t_s1own, TESTS as _M3_TESTS)
 TESTS += _M3_TESTS
 # (M4 step 1: a from-scratch enemy as data, ownedit.py and the enemylib own kind; selftest_m4.py)
-from .selftest_m4 import t_m4model, t_m4sheet, t_m4snort, t_m4package, t_m4gameart, t_m4colours, t_m4review, t_m4loop, t_m4flow, t_m4start, t_m4share, t_m4d, t_m4e, TESTS as _M4_TESTS  # noqa: E402,E501
+from .selftest_m4 import t_m4model, t_m4sheet, t_m4snort, t_m4package, t_m4gameart, t_m4colours, t_m4review, t_m4loop, t_m4flow, t_m4start, t_m4store, t_m4share, t_m4d, t_m4e, TESTS as _M4_TESTS  # noqa: E402,E501
 TESTS += _M4_TESTS
 # (M5: the attack box and own projectiles; selftest_m5.py)
 from .selftest_m5 import t_m5attack, t_m5shotlib, t_m5shoot, TESTS as _M5_TESTS  # noqa: E402
@@ -449,22 +443,29 @@ TESTS += _BOSS_TESTS
 # (ROM art and sound for enemies made from scratch, 2026-12-05: selftest_rom.py)
 from .selftest_rom import t_romunit, t_rompackage, TESTS as _ROM_TESTS  # noqa: E402
 TESTS += _ROM_TESTS
+# (script enemies, 2026-12-23: selftest_script.py)
+from .selftest_script import t_scriptkind, TESTS as _SCRIPT_TESTS  # noqa: E402
+TESTS += _SCRIPT_TESTS
 
 
 def main(argv):
+    gamefiles.use_test_game()   # (OpenHoD's rules; the stock build's with run_all_tests.py --old-build)
     names = argv or TESTS
-    fails = 0
+    fails = skipped = 0
     for n in names:
         t = time.time()
         try:
             msg = globals()["t_" + n]()
-            print("PASS %-9s %5.1fs  %s" % (n, time.time() - t, msg))
+            skip = str(msg).startswith("SKIPPED")   # (it checked nothing: said, and not counted as passed)
+            skipped += skip
+            print("%s %-9s %5.1fs  %s" % ("SKIP" if skip else "PASS", n, time.time() - t, msg))
         except Exception as e:  # noqa: BLE001
             import traceback
             fails += 1
             print("FAIL %-9s %5.1fs  %s" % (n, time.time() - t, e))
             traceback.print_exc()
-    print("%d of %d passed" % (len(names) - fails, len(names)))
+    if fails or skipped < len(names):
+        print("%d of %d passed%s" % (len(names) - fails - skipped, len(names), ", %d skipped" % skipped if skipped else ""))
     return 1 if fails else 0
 
 

@@ -20,10 +20,12 @@ import json
 import os
 import re
 import shutil
+import struct
 import time
 
 from .. import customenemies as ce
-from .. import safejson
+from .. import identity, modulelib, safejson
+from ..relocmodule import runs_anywhere
 from . import records
 
 OWN_BASE = ce.OWN_BASE   # "own"
@@ -35,8 +37,11 @@ def store(name, root=None):
     return os.path.join(ce.module_store(root), name, "own")
 
 
+SHOTS = 64                     # (M5) its own projectiles at most; the game has no limit of its own
 SHOT_TYPE = 11                 # (M5) the shot registry's category of an own enemy's shot module (CotM's too)
-SHOT_ID0 = 0x6000              # its id: 0x6000 + the enemy's guest slot number (slots are unique per install)
+SHOT_ID0 = 0x6000              # its id where its modules have guest addresses: 0x6000 + a slot number (shot_address)
+SHOT_ID_MIN, SHOT_ID_END = 0x10000, 0x80000000   # else from its uuid (shot_id): above every number of the game, its DLC
+#                                and the mods; the game keeps and compares all 32 bits (sub_82486AB0, sub_82252A68)
 SHOT_NAME_RE = re.compile(r"[a-z0-9][a-z0-9 ]{0,14}\Z")
 
 
@@ -44,6 +49,32 @@ def shot_key(image_base):
     """(M5) The registry key (type, id) of the shot module of the own enemy at image_base."""
     from ..enemyclone import slot_index   # (0-63: slots 0-31 keep the ids they always had, 32-63 follow them)
     return SHOT_TYPE, SHOT_ID0 + slot_index(image_base)
+
+
+def shot_id(uid):
+    """The id of the shot module of the own enemy whose uuid is uid: the same on every PC."""
+    h = hashlib.sha256(b"openhod own shots\0" + identity.parse(uid).encode("ascii")).digest()
+    return SHOT_ID_MIN + int.from_bytes(h[:8], "big") % (SHOT_ID_END - SHOT_ID_MIN)
+
+
+def is_shot_id(v):
+    return isinstance(v, int) and not isinstance(v, bool) and SHOT_ID_MIN <= v < SHOT_ID_END
+
+
+def own_key(own):
+    """The registry key (type, id) of an own enemy's shots: the id it was given from its uuid, else its address's."""
+    return (SHOT_TYPE, own["shot_id"]) if own.get("shot_id") is not None else shot_key(shot_address(own))
+
+
+def shot_file_base(own):
+    """The image base the file of its shot module is stored at (int; customenemies.clone_base)."""
+    return ce.clone_base({"image_base": own.get("shot_base")})
+
+
+def shot_address(own):
+    """The guest address an own enemy's shot id is made from (shot_key): its own when it names one, else its shot module's
+    (given with its first projectile, enemylib.save; a level's entry doesn't say it, and needs no id)."""
+    return ce.clone_base(own if own.get("image_base") is not None else {"image_base": own.get("shot_base")})
 
 
 def shot_module_name(name):
@@ -64,15 +95,24 @@ def staged_name(rel):
     return (d + "/" + fn) if d else fn
 
 
-def own_shots(names, image_base):
+def stored_name(rel):
+    """staged_name's other way: the name in the store of a file in a package's data/enemy/own/<name>/."""
+    d, _, fn = rel.rpartition("/")
+    if re.fullmatch(r"shot[A-Za-z0-9]{5}\.xex", fn):
+        fn = "dll" + fn
+    return (d + "/" + fn) if d else fn
+
+
+def own_shots(names, own):
     """{name: (type, id)} of an own enemy's shots, in shot-index order (enemyai.compile_script's own_shots)."""
-    t, i = shot_key(image_base)
-    return {n: (t, i) for n in names or ()}
+    key = own_key(own)
+    return {n: key for n in names or ()}
 
 
-def clean(label, own):
-    """The "own" part of a level's custom enemy, checked -> {"name", "image_base"} (+ "shots": its own projectiles'
-    names, M5, when it has any; + "boss": True when it is a boss). Raises CustomEnemyError."""
+def clean(label, own, sounds=()):
+    """The "own" part of a level's custom enemy, checked -> {"name", "image_base"} (no image_base when it names none:
+    customenemies.clone_base; + "shots": its own projectiles' names, M5, when it has any; + "boss": True when it is a
+    boss; + "def": scriptenemies.clean, with sounds, its sounds' names). Raises CustomEnemyError."""
     from ..enemyclone import is_slot
     if not isinstance(own, dict):
         raise ce.CustomEnemyError("%s: damaged data of an enemy made from scratch" % label)
@@ -81,13 +121,13 @@ def clean(label, own):
     ib = int(ib, 16) if isinstance(ib, str) and re.fullmatch(r"0x[0-9A-Fa-f]{1,8}", ib) else ib
     if not ce.clone_letters_ok(name):
         raise ce.CustomEnemyError("%s: bad game name %r for an enemy made from scratch" % (label, name[:20]))
-    if not is_slot(ib):
+    if ib is not None and not is_slot(ib):
         raise ce.CustomEnemyError("%s: bad guest address for its module" % label)
-    out = {"name": name, "image_base": ib}
+    out = {"name": name} if ib is None else {"name": name, "image_base": ib}
     sh = own.get("shots")
     if sh:   # (names only here: the shots themselves are in the enemy's build)
         names = [s.get("name") if isinstance(s, dict) else s for s in sh] if isinstance(sh, list) else None
-        if not names or len(names) > 8 or len(set(names)) != len(names) or \
+        if not names or len(names) > SHOTS or len(set(names)) != len(names) or \
                 not all(isinstance(n, str) and SHOT_NAME_RE.match(n) for n in names):
             raise ce.CustomEnemyError("%s: damaged projectiles of its own" % label)
         out["shots"] = names
@@ -95,6 +135,11 @@ def clean(label, own):
         raise ce.CustomEnemyError("%s: damaged boss setting" % label)
     if own.get("boss"):
         out["boss"] = True
+    if own.get("thing") is True:   # (a thing to pick up, throw and break: hodlib/things.py)
+        out["thing"] = True
+    if own.get("def") is not None:   # (the whole enemy as data and script: hodlib/scriptenemies.py)
+        from .. import scriptenemies
+        out["def"] = scriptenemies.clean(label, own["def"], out, sounds)
     return out
 
 
@@ -128,12 +173,21 @@ def build_xex(spec, image_base):
     return xex, info, how
 
 
-def build_enemy(name, image_base, spec, sprites, portrait=None, ai=None, extra=None, modules=("dojutsu", "wrexxial"),
-                log=print, root=None, build_profile=None, shots=None, shot=None, sounds=None):
+def images_elsewhere(spec, image_base, shot=None):
+    """(its XEX, its shot module's or None) made at another base each (relocmodule.other_base): what a library that runs
+    at any address is built from beside the stored ones (build_modules' reloc). shot: as build_enemy's."""
+    from .. import relocmodule
+    from . import shotlib
+    return (build_xex(spec, relocmodule.other_base(image_base))[0],
+            shotlib.build_xex(shot[0], relocmodule.other_base(shot[1]))[0] if shot else None)
+
+
+def build_enemy(name, image_base, spec, sprites, portrait=None, ai=None, extra=None, modules=("dojutsu", "harmonyrecomp"),
+                log=print, root=None, build_profile=None, shots=None, shot=None, sounds=None, fill=None):
     """(M3) Build an own enemy whole: its AI (an Enemy Maker AI description: compiled into the XEX, which must be the
     spec's program), the XEX, the store (own.json records the AI and its SHA-256), and its host libraries for each
     profile (each records the XEX it was built from). shot: (M5) None or (shotlib.ShotSpec, its guest address): its
-    own shot module, stored and built beside it. -> (store folder, xex, info)."""
+    own shot module, stored and built beside it. fill: write_store's. -> (store folder, xex, info)."""
     from . import aicomp
     clean = check_ai(name, ai, shots, sounds) if ai else None
     if clean:
@@ -149,7 +203,8 @@ def build_enemy(name, image_base, spec, sprites, portrait=None, ai=None, extra=N
         from . import shotlib
         sspec, sbase = shot
         if not spec.shots or (spec.shots["type"], spec.shots["id"]) != (sspec.type, sspec.id) or \
-                sspec.name != shot_module_name(name) or (sspec.type, sspec.id) != shot_key(image_base):
+                sspec.name != shot_module_name(name) or \
+                not _key_ok(sspec.type, sspec.id, image_base, sbase):
             raise ce.CustomEnemyError("%s: its shots and its shot module disagree" % name)
         try:
             shot_xex = shotlib.build_xex(sspec, sbase)[0]
@@ -157,10 +212,11 @@ def build_enemy(name, image_base, spec, sprites, portrait=None, ai=None, extra=N
             raise ce.CustomEnemyError("%s: %s" % (name, ex))
         more["shot"] = {"name": sspec.name, "image_base": "0x%08X" % sbase, "xex": sspec.name + ".xex",
                         "type": sspec.type, "id": sspec.id}
-        more["shot_base"] = "0x%08X" % sbase
+        if not is_shot_id(sspec.id):
+            more["shot_base"] = "0x%08X" % sbase
     elif spec.shots:
         raise ce.CustomEnemyError("%s: its AI shoots but it has no shot module" % name)
-    d = write_store(name, image_base, xex, sprites, portrait, root=root, extra=more, shot_xex=shot_xex)
+    d = write_store(name, image_base, xex, sprites, portrait, root=root, extra=more, shot_xex=shot_xex, fill=fill)
     for prof in modules:
         t = time.time()
         if build_profile:
@@ -171,17 +227,109 @@ def build_enemy(name, image_base, spec, sprites, portrait=None, ai=None, extra=N
     return d, xex, info
 
 
+MAX_MOVES = 200000
+
+
+def record_moves(folder, elsewhere):
+    """Write into a store's own.json which places of its XEX (and its shot module's) hold its address ("moves": {file: the
+    gaps between them}), read off images_elsewhere's pair: with it, another PC builds OpenHoD's library, which runs at any
+    address, from the shared build alone."""
+    from .. import relocmodule
+    info, moves = read_store(folder), {}
+    sh = shot_of(info)
+    for fn, other in ((info["xex"], elsewhere[0]), (sh["xex"] if sh else None, elsewhere[1])):
+        if fn and other:
+            with open(os.path.join(folder, fn), "rb") as f:
+                s = relocmodule.reloc(f.read(), bytes(other)).sites
+            moves[fn] = [b - a for a, b in zip([0] + s, s)]
+    info["moves"] = moves
+    tmp = os.path.join(folder, "own.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(info, f, separators=(",", ":"))
+    os.replace(tmp, os.path.join(folder, "own.json"))
+
+
+def has_moves(info):
+    """Whether a build record says how its modules move (record_moves; a build of older tools doesn't)."""
+    m, sh = info.get("moves"), shot_of(info)
+    return isinstance(m, dict) and str(info.get("xex")) in m and (not sh or sh["xex"] in m)
+
+
+def moved(folder):
+    """images_elsewhere's pair for a stored build, from its record of moves; None without one. Raises CustomEnemyError for
+    one that doesn't fit its files."""
+    import itertools
+
+    from .. import relocmodule
+    info = read_store(folder)
+    if not has_moves(info):
+        return None
+    out, sh = [], shot_of(info)
+    for fn in (info["xex"], sh["xex"] if sh else None):
+        if fn is None:
+            out.append(None)
+            continue
+        with open(os.path.join(folder, fn), "rb") as f:
+            xex = f.read()
+        try:
+            r = relocmodule.from_sites(xex, list(itertools.accumulate(info["moves"][fn])))
+            out.append(relocmodule.move(xex, r, relocmodule.other_base(r.base)))
+        except (relocmodule.RelocError, struct.error, IndexError) as ex:
+            raise ce.CustomEnemyError("its build record doesn't fit its build (%s)" % ex)
+    return tuple(out)
+
+
 def _sha(path):
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def write_store(name, image_base, xex, sprites, portrait=None, root=None, extra=None, shot_xex=None):
+def write_store(name, image_base, xex, sprites, portrait=None, root=None, extra=None, shot_xex=None, fill=None):
     """Put a built enemy's files in the store. sprites: {file name: bytes}; portrait: DDS bytes or None; shot_xex:
-    (M5) its shot module's XEX (extra["shot"] names it). -> the store folder."""
+    (M5) its shot module's XEX (extra["shot"] names it). fill(folder): writes what else belongs in it. The folder is
+    written whole beside the store, then takes its place: a build that fails leaves the one that was there. -> the
+    store folder."""
     d = store(name, root)
-    if os.path.isdir(d):
-        shutil.rmtree(d)
+    tag = os.urandom(3).hex()
+    tmp, old = "%s.%s.tmp" % (d, tag), "%s.%s.old" % (d, tag)
+    try:
+        _write_store(tmp, name, image_base, xex, sprites, portrait, extra, shot_xex)
+        if fill:
+            fill(tmp)
+        if os.path.isdir(d):
+            ce._swap(d, old)
+        try:
+            ce._swap(tmp, d)
+        except OSError:
+            if os.path.isdir(old):
+                ce._swap(old, d)
+            raise
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    shutil.rmtree(old, ignore_errors=True)
+    sweep_store(name, root)
+    return d
+
+
+STAGED_HOURS = 2   # (a store is written in seconds: an older .tmp is a dead build's)
+
+
+def sweep_store(name, root=None):
+    """Remove what earlier builds left beside an enemy's store: own.<hex>.old (a file in it was in use) once there is a store
+    (without one it is the only good build), own.<hex>.tmp (the build died) after STAGED_HOURS."""
+    d = store(name, root)
+    folder = os.path.dirname(d)
+    for n in os.listdir(folder) if os.path.isdir(folder) else []:
+        m = re.fullmatch(r"own\.[0-9a-f]{6}\.(old|tmp)", n)
+        p = os.path.join(folder, n)
+        try:
+            if m and (os.path.isdir(d) if m.group(1) == "old" else time.time() - os.path.getmtime(p) > STAGED_HOURS * 3600):
+                shutil.rmtree(p, ignore_errors=True)
+        except OSError:   # (gone meanwhile)
+            pass
+
+
+def _write_store(d, name, image_base, xex, sprites, portrait, extra, shot_xex):
     os.makedirs(os.path.join(d, "sprites"))
     with open(os.path.join(d, name + ".xex"), "wb") as f:
         f.write(xex)
@@ -208,7 +356,6 @@ def write_store(name, image_base, xex, sprites, portrait=None, root=None, extra=
         info["sha256"][sn] = hashlib.sha256(shot_xex).hexdigest()
     with open(os.path.join(d, "own.json"), "w", encoding="utf-8") as f:
         json.dump(info, f, indent=1)
-    return d
 
 
 def read_store(folder):
@@ -237,6 +384,11 @@ def shot_of(info):
     return dict(sh, image_base=int(str(sh["image_base"]), 16))
 
 
+def _key_ok(type_, id_, image_base, shot_base):
+    """Whether (type_, id_) can be the key of a shot module stored at shot_base, its enemy's at image_base."""
+    return type_ == SHOT_TYPE and (is_shot_id(id_) or (type_, id_) in (shot_key(image_base), shot_key(shot_base)))
+
+
 def check_info(info, label):
     """own.json's records of its files well formed: "sha256" {file name: SHA-256}, "portrait_sha256" one or absent
     (a build from before that record: its portrait unchecked), "portrait" a name or none. Raises CustomEnemyError."""
@@ -256,13 +408,18 @@ def check_info(info, label):
             ok = isinstance(sh, dict) and sh.get("name") == shot_module_name(str(info.get("name"))) and \
                 sh.get("xex") == sh["name"] + ".xex" and sh["xex"] in info["sha256"] and \
                 is_slot(int(str(sh.get("image_base")), 16)) and \
-                (sh.get("type"), sh.get("id")) == shot_key(int(str(info.get("image_base")), 16)) and                 int(str(sh.get("image_base")), 16) != int(str(info.get("image_base")), 16)
+                _key_ok(sh.get("type"), sh.get("id"), *(int(str(x.get("image_base")), 16) for x in (info, sh))) and \
+                (is_shot_id(sh["id"]) or int(str(sh.get("image_base")), 16) != int(str(info.get("image_base")), 16))
         except (ValueError, TypeError, KeyError):
             ok = False
         if not ok:
             raise ce.CustomEnemyError("%s: its build record is damaged (shot module)" % label)
     elif any(SHOT_XEX_RE.match(k) for k in sh_keys(info)):
         raise ce.CustomEnemyError("%s: its build record is damaged (a shot module it does not name)" % label)
+    mv = info.get("moves")
+    if mv is not None and not (isinstance(mv, dict) and all(k in info["sha256"] and isinstance(v, list) and len(v) <= MAX_MOVES and all(
+            type(x) is int and x >= 0 for x in v) for k, v in mv.items())):
+        raise ce.CustomEnemyError("%s: its build record is damaged (its moving places)" % label)
 
 
 def portrait_ok(folder, info):
@@ -308,10 +465,14 @@ def rom_needs_message(label, rom_label):
 
 def need_rom_here(own, label):
     """Refuse (CustomEnemyError "<enemy> needs your <label>: choose it in the Mod Loader") when this PC's store of its
-    ROM's files is not ready."""
+    ROM's files is not ready and no copy linked in Settings > Your games has them."""
     from . import ownrom
     if not ownrom.ready(own):
-        raise ce.CustomEnemyError(rom_needs_message(label, ownrom.label_of(own["rom"])))
+        ownrom.take_linked([own])
+        if not ownrom.ready(own):
+            why = ownrom.linked_state([own])[0][1]
+            raise ce.CustomEnemyError(rom_needs_message(label, ownrom.label_of(own["rom"])) + (
+                "" if ownrom.KEPT else "'s Settings, Your games") + (" (%s)" % why if why else ""))
 
 
 def _auto_portrait(info):
@@ -367,7 +528,8 @@ def rebuild_matches(own, info):
 def listed_files(info):
     """The store files ("/"-separated, relative) this build's own.json lists and that may leave this PC: own.json, the
     XEX, sprites/ and the portrait; for a game-art build not its sprites/ or a portrait drawn from a game frame, but
-    its rebuild record's source/ pictures (the set check_pack_store wants)."""
+    its rebuild record's source/ pictures. (What a built level holds. Its XEX goes no further than this PC's own game: a file
+    for others leaves it out, chapterpack._write_pack.)"""
     from . import ownedit
     name = info.get("name")
     game = drawn_of(info)   # (2026-12-05: a ROM-art build's sprites are drawn on each PC too)
@@ -426,61 +588,6 @@ def unshared(package_dir):
                     if rel not in keep:
                         out.add("%s/%s/%s" % (STAGE_DIR, n, rel))
     return out
-
-
-PACK_FILE_RE = re.compile(r"(own\.json|DLL_[A-Za-z0-9]{5}\.xex|dllshot[A-Za-z0-9]{5}\.xex|portrait\.dds|sprites/[pfc]_[a-z0-9_]{1,12}\.(opd|csr|col)|"
-                          r"source/(?!(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(?:\.|/|\Z))[A-Za-z0-9_\- .]{1,64}\.(png|jpg|jpeg))\Z",
-                          re.I)   # (Windows' reserved device names refused in source/, M4d)
-
-
-def check_pack_store(files, name, image_base):
-    """A store someone else's share pack brings ({relative path: bytes}), checked before anything is written: own.json
-    is this enemy's (name, address), every file it lists is there with its SHA-256 and nothing else is; a game-art build
-    brings no sprites and no drawn portrait (they are drawn from this PC's game on install) but its rebuild record and
-    author pictures. -> (own.json, XEX SHA-256). Raises ValueError."""
-    from . import ownedit
-    if "own.json" not in files or any(not PACK_FILE_RE.match(r) for r in files):
-        raise ValueError("unexpected files")
-    from .. import safejson
-    info = safejson.loads(files["own.json"])
-    if not isinstance(info, dict) or info.get("kind") != "own" or info.get("format") != FORMAT or info.get("name") != name \
-            or int(str(info.get("image_base")), 16) != image_base:
-        raise ValueError("not this enemy's build")
-    try:
-        check_info(info, "its build")
-    except ce.CustomEnemyError as ex:
-        raise ValueError(str(ex))
-    game = drawn_of(info)
-    listed = {(fn if fn.endswith(".xex") else "sprites/" + fn): sha for fn, sha in info["sha256"].items()}
-    if info.get("portrait"):
-        listed["portrait.dds"] = info.get("portrait_sha256")
-    want = {name + ".xex", "own.json"}
-    if shot_of(info):   # (M5: its shot module's XEX travels in both kinds of build)
-        want.add(shot_of(info)["xex"])
-    if game:
-        r = info.get("rebuild")
-        if not isinstance(r, dict) or r.get("portrait") not in ("author", "auto"):
-            raise ValueError("a game-art build without its rebuild record")
-        try:
-            own = ownedit.validate(r.get("own"))
-        except ownedit.OwnEditError as ex:
-            raise ValueError(str(ex))
-        if own["name"] != name or not rebuild_matches(own, info):
-            raise ValueError("its rebuild record is not this build's")
-        want |= {"source/" + n for n in ownedit.source_pictures(own)}
-        if info.get("portrait") and r["portrait"] == "author":
-            want.add("portrait.dds")
-    else:
-        if any(r.startswith("source/") for r in files):
-            raise ValueError("unexpected files")
-        want |= set(listed)
-    if set(files) != want or (name + ".xex") not in listed:
-        raise ValueError("files missing or extra" + (" (it must not carry game pictures or ROM pictures)" if game else ""))
-    for rel in files:
-        sha = listed.get(rel)
-        if sha is not None and hashlib.sha256(files[rel]).hexdigest() != sha:
-            raise ValueError("a file differs from its record")
-    return info, listed[name + ".xex"]
 
 
 def game_art_files(folder, info, label, content_dir=None, root=None, warnings=None, game_data=None):
@@ -544,9 +651,10 @@ def game_art_files(folder, info, label, content_dir=None, root=None, warnings=No
     return files, portrait
 
 
-def build_modules(name, image_base, profiles=("dojutsu", "wrexxial"), root=None, log=print):
+def build_modules(name, image_base, profiles=("dojutsu", "harmonyrecomp"), root=None, log=print, reloc=None):
     """Build the host libraries from the stored XEX for each recomp (hodlib/enemymodule.build, base=None: nothing to
-    carry over from a DLC module). -> {profile: (module info, seconds)}."""
+    carry over from a DLC module). reloc: images_elsewhere's pair, for libraries that run at any address.
+    -> {profile: (module info, seconds)}."""
     import time
     from .. import enemymodule
     xex = os.path.join(store(name, root), name + ".xex")
@@ -557,12 +665,13 @@ def build_modules(name, image_base, profiles=("dojutsu", "wrexxial"), root=None,
     out = {}
     for prof in profiles:
         t = time.time()
-        info = enemymodule.build(prof, xex, name, image_base, os.path.join(ce.module_store(root), name, prof), log=log)
+        info = enemymodule.build(prof, xex, name, image_base, os.path.join(ce.module_store(root), name, prof), log=log,
+                                 **({"reloc": reloc[0]} if reloc else {}))
         record_xex(name, prof, _sha(xex), root)
         if sh:   # (M5: its shot module, dll/shot/, in the same folder)
             sx = os.path.join(store(name, root), sh["xex"])
             enemymodule.build(prof, sx, sh["name"], sh["image_base"], os.path.join(ce.module_store(root), name, prof),
-                              log=log, guest_dir="dll/shot")
+                              log=log, guest_dir="dll/shot", **({"reloc": reloc[1]} if reloc else {}))
             record_xex(name, prof, _sha(sx), root, module=sh["name"])
         out[prof] = (info, time.time() - t)
     return out
@@ -595,6 +704,31 @@ def _module_xex_sha(jp):
     return True, (v if isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) else None)
 
 
+def _stale_module(info, sh, want, d, prof):
+    """Why the host libraries for `prof` in the folder d are not from the build `info` (sh: its shot module, shot_of; want:
+    the enemy's image base), or None."""
+    name = info["name"]
+    with open(module_json(d, name, prof), encoding="utf-8") as f:
+        mi = safejson.load(f)
+    if int(str(mi.get("image_base", "")), 16) != want:
+        return "enemy module for %s was built for another guest address" % prof
+    xs = mi.get("xex_sha256")
+    if xs is not None and xs != info["sha256"].get(name + ".xex"):
+        return "enemy module for %s was built from another build of it (a different XEX): build it again" % prof
+    if sh:   # (M5: its shot module's, built from this build's shot XEX)
+        try:
+            with open(module_json(d, sh["name"], prof), encoding="utf-8") as f:
+                smi = safejson.load(f)
+            ok = int(str(smi.get("image_base", "")), 16) == sh["image_base"] and \
+                smi.get("xex_sha256") == info["sha256"].get(sh["xex"]) and \
+                os.path.isfile(os.path.join(d, modulelib.module_file(sh["name"])))
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+            ok = False
+        if not ok:
+            return "shot module for %s is missing or from another build: build it again" % prof
+    return None
+
+
 def stage(dst, e, modules=None):
     """write_recipe's part for an own enemy: its stored files into the built package (data/enemy/own/<name>/) and
     its host libraries into hodmods/<profile>/. Returns the recipe entry's "own" with the profiles."""
@@ -604,7 +738,7 @@ def stage(dst, e, modules=None):
     if not os.path.isdir(src):
         raise ce.CustomEnemyError("%s has not been built yet (no %s)" % (e["name"], src))
     info = read_store(src)
-    want = own["image_base"] if isinstance(own["image_base"], int) else int(str(own["image_base"]), 16)
+    want = ce.clone_base(own)
     if info.get("name") != name or int(str(info.get("image_base")), 16) != want:
         raise ce.CustomEnemyError("%s: its build is for another name or guest address: build it again" % e["name"])
     if ai_sha(e.get("ai")) != info.get("ai_sha256"):   # (M3: its AI is compiled into its XEX)
@@ -613,6 +747,9 @@ def stage(dst, e, modules=None):
         raise ce.CustomEnemyError("%s: its sounds differ from the ones its build was made with: build it again" % e["name"])
     if bool(own.get("boss")) != bool(info.get("boss")):   # (the boss setting is in its XEX: guestlib EnemySpec.boss)
         raise ce.CustomEnemyError("%s: its boss setting differs from the one its build was made with: build it again" % e["name"])
+    if own.get("shots") and not shot_of(info):   # (M5: the Mod Loader would refuse the package: pack_lacking_modules)
+        raise ce.CustomEnemyError("%s: it has projectiles its last build was made without: build it again in the Enemy Maker, "
+                                  "or update it from the library if it has none there now" % e["name"])
     game = game_art_of(info)
     rom = rom_of(info)
     drawn = drawn_of(info)
@@ -641,35 +778,22 @@ def stage(dst, e, modules=None):
     built = ce.module_profiles(name, modules)
     if not built:
         raise ce.CustomEnemyError("%s has no built enemy module yet" % e["name"])
+    sh = shot_of(info)
+    stale = {prof: why for prof, d in built.items() for why in [_stale_module(info, sh, want, d, prof)] if why}
+    if ce.target_is_openhod() and "hodfork" in built and "hodfork" not in stale:
+        built = {prof: d for prof, d in built.items() if prof not in stale}   # (another game's old library, which may not
+        stale = {}                            # be buildable any more, stays out; OpenHoD's own is from this build)
+    for prof, why in stale.items():
+        raise ce.CustomEnemyError("%s: its %s" % (e["name"], why))
     for prof, d in built.items():
-        with open(os.path.join(d, "%s.%s.json" % (name, prof)), encoding="utf-8") as f:
-            mi = safejson.load(f)
-        if int(str(mi.get("image_base", "")), 16) != want:
-            raise ce.CustomEnemyError("%s: its enemy module for %s was built for another guest address" % (e["name"], prof))
-        xs = mi.get("xex_sha256")
-        if xs is not None and xs != info["sha256"].get(name + ".xex"):
-            raise ce.CustomEnemyError("%s: its enemy module for %s was built from another build of it (a different XEX): "
-                                      "build it again" % (e["name"], prof))
         h = os.path.join(dst, ce.MODULES_DIR, prof)
         os.makedirs(h, exist_ok=True)
-        for f in ("harmonyrecomp_%s.dll" % name, "%s.%s.json" % (name, prof)):
-            shutil.copyfile(os.path.join(d, f), os.path.join(h, f))
-        sh = shot_of(info)
-        if sh:   # (M5: its shot module's, built from this build's shot XEX)
-            try:
-                with open(module_json(d, sh["name"], prof), encoding="utf-8") as f:
-                    smi = safejson.load(f)
-                ok = int(str(smi.get("image_base", "")), 16) == sh["image_base"] and \
-                    smi.get("xex_sha256") == info["sha256"].get(sh["xex"]) and \
-                    os.path.isfile(os.path.join(d, "harmonyrecomp_%s.dll" % sh["name"]))
-            except (OSError, ValueError, TypeError, AttributeError, RecursionError):
-                ok = False
-            if not ok:
-                raise ce.CustomEnemyError("%s: its shot module for %s is missing or from another build: build it again"
-                                          % (e["name"], prof))
-            for f in ("harmonyrecomp_%s.dll" % sh["name"], "%s.%s.json" % (sh["name"], prof)):
+        for n in (name,) + ((sh["name"],) if sh else ()):   # (M5: its shot module's too)
+            for f in (modulelib.module_file(n), "%s.%s.json" % (n, prof)):
                 shutil.copyfile(os.path.join(d, f), os.path.join(h, f))
-    out = dict(own, image_base="0x%08X" % want, profiles=sorted(built))
+    out = dict(own, profiles=sorted(built))
+    if own.get("image_base") is not None:
+        out["image_base"] = "0x%08X" % want
     if game:   # (the dependency, for the Mod Loader's notes: the base whose game files draw its pictures on install)
         from .ownstart import needs_text
         out["game_art"] = {"base": game["base"], "needs": needs_text(game["base"])}
@@ -700,14 +824,198 @@ def rom_sound_clips(folder, info, e):
     return {i: c for (i, _), c in zip(rs, got)}
 
 
-def finalize_one(dst, pkg, k, e, taken, content_dir, game_data=None):
+def _shot_id_clash(label, sh, name, dst, pkg, content_dir, build=None):
+    """Raise CustomEnemyError when another own enemy, installed or in this package, has its shots under the same id: the
+    game would fire one enemy's shots for the other. (Modules at fixed addresses never get here with one id.) build: the
+    enemy gets a name of this PC's own, so an installed one of its name counts too, unless it is from this very build."""
+    from .. import enemyproxy
+    mine = {os.path.normcase(os.path.abspath(f)) for f in (dst, ce.package_folders(content_dir).get(pkg)) if f}
+    folders = [dst] + [os.path.join(content_dir, d) for d in (sorted(os.listdir(content_dir)) if os.path.isdir(content_dir) else [])
+                       if not d.endswith((".old", ".tmp"))]
+    for folder in folders:
+        if folder != dst and (os.path.normcase(os.path.abspath(folder)) in mine or enemyproxy.is_play_copy(folder)):
+            continue
+        root = os.path.join(folder, *STAGE_DIR.split("/"))
+        for n in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+            try:
+                if n.lower() != name.lower():
+                    other = shot_of(read_store(os.path.join(root, n)))
+                else:   # (its own name: itself, the same build, or with `build` another enemy's or another build's)
+                    there = read_store(os.path.join(root, n)) if build and folder != dst else None
+                    other = shot_of(there) if there and there["sha256"] != build["sha256"] else None
+            except (OSError, ValueError, ce.CustomEnemyError):
+                continue
+            if other and (other["type"], other["id"]) == (sh["type"], sh["id"]):
+                raise ce.CustomEnemyError("%s's projectiles have the same number as %s's in %s, so the game would mix them "
+                                          "up: take one of the two out, or make this enemy again"
+                                          % (label, n, "this level" if folder == dst else os.path.basename(folder)))
+
+
+# A name that is this PC's own (B-tools-own-enemy-same-name-refused): where another installed enemy, or another build of
+# this one, has its module's name, its install gives it another (customenemies.local_names), as a cloned enemy gets one.
+# Its name is in its built files only as text of one length: the XEX's own name, its sprite folder, its shot module's name
+# and its sound bank's tag. So the installed copies are changed in place, and are what a build under that name gives. The
+# package's data/enemy/own/<name>/ and the recipe stay the author's; the installed entry says both names ("own_name" the
+# author's, "module" this PC's), and what leaves this PC has the author's again (shared_modules).
+def named_file(data, old, new):
+    """The bytes of an own enemy's XEX (or its shot module's) built as `old`, as a build named `new` gives them: the same
+    with its sprite set under `new`'s letters too (sprite_rename: the game keys sprites by their bare file names)."""
+    a, b = old[4:].encode("ascii"), new[4:].encode("ascii")
+    for m in main_opds(data, old):
+        data = data.replace(b"/%s.opd\0" % m.encode("ascii"), b"/%s.opd\0" % sprite_rename(m, new)(m).encode("ascii"))
+    for pre in (b"DLL_", b"dllshot", b"O_"):
+        data = data.replace(pre + a, pre + b)
+    return data
+
+
+def main_opds(data, name):
+    """The stems of the main .opd files the XEX of the own enemy `name` loads from its own sprite folder."""
+    return sorted({m.decode("ascii") for m in re.findall(b"data/enemy/%s/([a-z0-9_]{1,24})\\.opd\0" % name.encode("ascii"), data)})
+
+
+def sprite_rename(main, new):
+    """rename(a file name or stem of the sprite set with the main .opd stem `main`) -> it with `new`'s letters in place of
+    as many of the stem's own, after its p_ / f_ / c_."""
+    code = new[4:].lower()[:len(main) - 2]
+    return lambda n: n[:2] + code + n[2 + len(code):]
+
+
+def local_name(e, pkg, dst, content_dir, names, taken, info):
+    """The name the module of the own enemy `e` (its build: info, read_store) gets on this PC: its own, unless it runs at
+    any address on OpenHoD and another installed package has a module of that name from another build, whoever's enemy it
+    is: then the first of customenemies.local_names() that is free. The same build keeps one name in every package. names:
+    the lower-case module names of this package's other enemies."""
+    from .. import enemyproxy
+    name = e["own"]["name"]
+    if ("hodfork", True) not in ce.clash_profiles(dst, name):
+        return name
+    here = {os.path.normcase(os.path.abspath(f)) for f in (dst, ce.package_folders(content_dir).get(pkg)) if f}
+    others = {}
+    for folder, i, _ in enemyproxy.package_modules(content_dir, "hodfork"):
+        if os.path.normcase(os.path.abspath(folder)) not in here and not enemyproxy.is_play_copy(folder):
+            others.setdefault(i["name"].lower(), []).append((folder, i))
+    src = os.path.join(dst, *STAGE_DIR.split("/"), name.lower())
+    sh = shot_of(info)
+    files = [(name, info["xex"])] + ([(sh["name"], sh["xex"])] if sh else [])
+    blobs = {}
+    for mod, fn in files:
+        p = os.path.join(src, staged_name(fn))
+        with open(p if os.path.isfile(p) else os.path.join(src, fn), "rb") as f:
+            blobs[mod] = f.read()
+
+    def free(n):
+        for mod, _ in files:
+            there = others.get((n if mod == name else shot_module_name(n)).lower())
+            if not there:
+                continue
+            mine = hashlib.sha256(blobs[mod] if n == name else named_file(blobs[mod], name, n)).hexdigest()
+            for folder, i in there:
+                theirs = i.get("xex_sha256")
+                if theirs is None:   # (a build from before the record, or a cloned enemy: its own installed XEX tells)
+                    px = enemyproxy._own_xex_in(folder, n) if mod == name else None
+                    theirs = _sha(px) if px else mine
+                if theirs != mine or not (i.get("relocatable") or i["image_base"] == ce.clone_base(e["own"])):
+                    return False
+        return True
+    need = 0 if ce.any_names() else ce.letters_needed(pkg)
+    if name.lower() not in others:   # (this very build under a name of this PC's own, given while another had its name: that one)
+        for n in sorted({i["name"] for v in others.values() for _, i in v if re.fullmatch(r"DLL_[A-Za-z0-9]{5}", i["name"])}):
+            sha = hashlib.sha256(named_file(blobs[name], name, n)).hexdigest()
+            if any(i.get("xex_sha256") == sha for _, i in others[n.lower()]) and n.lower() not in names and \
+                    sum(c.isalpha() for c in n[4:]) >= need and free(n):
+                return n
+    if free(name) and name.lower() not in ce.mod_module_names():
+        return name
+    if need > len(name) - 4:
+        raise ce.CustomEnemyError("%s has too few letters for package %d" % (name, pkg))
+    uid = (e.get("library") or {}).get("uuid")
+    for n in ce.local_names(uid or "%s/%s" % (name, info["sha256"].get(info["xex"]))):
+        if sum(c.isalpha() for c in n[4:]) < need or n.lower() in names or n.lower() in ce.mod_module_names() or \
+                n in ce.BASES or n.endswith("SEL") or not free(n):   # (SEL: its sound tag would be longer, own_tag)
+            continue
+        if not need or ce.fnv1(ce.clone_game_name(n, pkg)) not in taken:
+            return n
+
+
+def rename(dst, old, new, info, back=False):
+    """The modules of the own enemy `old` in the package `dst` under the name `new`, and what their descriptions say they
+    were built from: the XEX files under that name. back: `old` is a name of this PC's own and `new` the author's (whose
+    build info is), as before an install over an installed package."""
+    author, sh = (new if back else old), shot_of(info)
+    for mod, fn in [(author, info["xex"])] + ([(sh["name"], sh["xex"])] if sh else []):
+        a, b = [n if mod == author else shot_module_name(n) for n in (old, new)]
+        ce.rename_module(dst, a, b)
+        sha = info["sha256"].get(fn)
+        if not back:
+            src = os.path.join(dst, *STAGE_DIR.split("/"), old.lower())
+            p = os.path.join(src, staged_name(fn))
+            with open(p if os.path.isfile(p) else os.path.join(src, fn), "rb") as f:
+                sha = hashlib.sha256(named_file(f.read(), old, new)).hexdigest()
+        mods = os.path.join(dst, ce.MODULES_DIR)
+        for prof in os.listdir(mods) if os.path.isdir(mods) else []:
+            d = ce.module_description(dst, b, prof)
+            if d and d.get("xex_sha256") is not None:
+                with open(module_json(os.path.join(mods, prof), b, prof), "w", encoding="utf-8") as f:
+                    json.dump(dict(d, xex_sha256=sha), f, indent=1)
+        if mod != author:   # (a shared chapter brings it under the author's name: the game would load that one too)
+            p = os.path.join(dst, "dll", "shot", a + ".dll")
+            if os.path.isfile(p):
+                os.remove(p)
+
+
+def renamed(o):
+    """(the author's name, this PC's) of an installed entry whose own enemy was given another name, or None."""
+    a, b = (o.get("own_name"), o.get("module")) if isinstance(o, dict) and o.get("own") is True else (None, None)
+    return (a, b) if all(isinstance(n, str) and re.fullmatch(r"DLL_[A-Za-z0-9]{5}", n) for n in (a, b)) else None
+
+
+def restore_names(dst, installed):
+    """Give the own enemies of an installed package their authors' names again (before it is installed once more)."""
+    for a, b in filter(None, map(renamed, installed)):
+        src = os.path.join(dst, *STAGE_DIR.split("/"), a.lower())
+        if os.path.isdir(src) and any(ce.module_description(dst, b, p) for p in ("dojutsu", "harmonyrecomp", "hodfork")):
+            rename(dst, b, a, read_store(src), back=True)
+
+
+def shared_modules(package_dir, o):
+    """customenemies.shared_files' part for an installed entry with a name of this PC's own (renamed): its modules, their
+    descriptions and its shot module's file as they came. {path: (its path, its bytes)}."""
+    from .. import enemyproxy
+    author, mine = renamed(o)
+    src = os.path.join(package_dir, *STAGE_DIR.split("/"), author.lower())
+    info = read_store(src)
+    sh, out = shot_of(info), {}
+    mods = os.path.join(package_dir, ce.MODULES_DIR)
+    for theirs, fn in [(author, info["xex"])] + ([(sh["name"], sh["xex"])] if sh else []):
+        here = mine if theirs == author else shot_module_name(mine)
+        for prof in sorted(os.listdir(mods)) if os.path.isdir(mods) else []:
+            d = ce.module_description(package_dir, here, prof)
+            if d is None:
+                continue
+            at, (gp, pe, lib) = "%s/%s/" % (ce.MODULES_DIR, prof), enemyproxy.module_paths(theirs)
+            d = dict(d, name=theirs, guest_path=gp, pe_name=pe, library=lib)
+            if d.get("xex_sha256") is not None:
+                d["xex_sha256"] = info["sha256"].get(fn)
+            out["%s%s.%s.json" % (at, here, prof)] = ("%s%s.%s.json" % (at, theirs, prof), json.dumps(
+                d, indent=1).replace("\n", os.linesep).encode("utf-8"))
+            p = os.path.join(mods, prof, modulelib.module_file(here))
+            if os.path.isfile(p):
+                with open(p, "rb") as f:
+                    out[at + modulelib.module_file(here)] = (at + lib, f.read())
+        if theirs != author:
+            with open(os.path.join(src, staged_name(fn)), "rb") as f:
+                out["dll/shot/%s.dll" % here] = ("dll/shot/%s.dll" % theirs, f.read())
+    return out
+
+
+def finalize_one(dst, pkg, k, e, taken, content_dir, game_data=None, names=()):
     """customenemies._finalize's part for an own enemy (k-th record of package pkg). taken: {fnv1 hash: name} of the
-    names already used (updated). -> (record, installed entry)."""
+    names already used (updated). names: the lower-case module names of the package's other enemies. -> (record,
+    installed entry)."""
     from .. import enemyproxy
     own = e["own"]
-    name, ib = own["name"], own["image_base"]
-    game_name = ce.clone_game_name(name, pkg)
-    for prof in ("dojutsu", "wrexxial"):   # (its own modules must be built for its address)
+    name, ib = own["name"], ce.clone_base(own)
+    for prof in ("dojutsu", "harmonyrecomp", "hodfork"):   # (its own modules must be built for its address)
         jp = os.path.join(dst, ce.MODULES_DIR, prof, "%s.%s.json" % (name, prof))
         if os.path.exists(jp):
             try:
@@ -720,36 +1028,46 @@ def finalize_one(dst, pkg, k, e, taken, content_dir, game_data=None):
                                           "author must build it again" % (e["name"], prof))
     src = os.path.join(dst, *STAGE_DIR.split("/"), name.lower())
     mine = read_store(src)["sha256"].get(name + ".xex")   # (the XEX this package brings; its modules must be from it)
-    for prof in ("dojutsu", "wrexxial"):
+    for prof in ("dojutsu", "harmonyrecomp", "hodfork"):
         ok, xs = _module_xex_sha(module_json(os.path.join(dst, ce.MODULES_DIR, prof), name, prof))
         if xs is not None and xs != mine:
             raise ce.CustomEnemyError("%s: its enemy module for %s was built from another build of it (a different XEX): "
                                       "its author must build it again" % (e["name"], prof))
-    for prof in ("dojutsu", "wrexxial"):   # (another installed level's module at the same address or name)
+    build = read_store(src)
+    run = local_name(e, pkg, dst, content_dir, names, taken, build)   # (its module's name on this PC)
+    if run != name:
+        if shot_of(build):
+            _shot_id_clash(e["name"], shot_of(build), name, dst, pkg, content_dir, build)
+        rename(dst, name, run, build)
+        mine = _module_xex_sha(module_json(os.path.join(dst, ce.MODULES_DIR, "hodfork"), run, "hodfork"))[1] or mine
+    for prof, anywhere in ce.clash_profiles(dst, run):   # (another installed level's module at the same address or name)
         for folder, info, _ in enemyproxy.package_modules(content_dir, prof):
             if os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(dst)) or enemyproxy.is_play_copy(folder):
                 continue
-            if info["name"].lower() == name.lower() and info["image_base"] == ib:   # (the same enemy: the same build?)
+            if info["name"].lower() == run.lower() and info["image_base"] == ib:   # (the same enemy: the same build?)
                 theirs = info.get("xex_sha256")
                 if theirs is None:   # (a build from before the record: its own installed XEX tells)
-                    px = enemyproxy._own_xex_in(folder, name)
+                    px = enemyproxy._own_xex_in(folder, run)
                     theirs = _sha(px) if px else None
                 if theirs is not None and theirs != mine:
                     raise ce.CustomEnemyError(
                         "%s is also in %s, from a different build (same name and guest address, different code): only "
                         "one module can run for that name, so one level would run the other's code: take that level out "
                         "first, or give this enemy another name" % (e["name"], os.path.basename(folder)))
-            if info["image_base"] == ib and info["name"].lower() != name.lower():
+            if info["image_base"] == ib and info["name"].lower() != run.lower() and \
+                    not (anywhere or info.get("relocatable")):
                 raise ce.CustomEnemyError("%s needs the guest address 0x%08X, which %s in %s uses: take that level out "
                                           "first" % (e["name"], ib, info["name"], os.path.basename(folder)))
-            if info["name"].lower() == name.lower() and info["image_base"] != ib:
+            if info["name"].lower() == run.lower() and info["image_base"] != ib and not (
+                    run != name and info.get("relocatable")):
                 raise ce.CustomEnemyError("%s is also in %s, built for another guest address: take that level out "
                                           "first" % (e["name"], os.path.basename(folder)))
     sh = shot_of(read_store(os.path.join(dst, *STAGE_DIR.split("/"), name.lower())))
     if sh:   # (M5: its shot module's address and name against every other module, this package's too)
-        sn, sb = sh["name"], sh["image_base"]
-        for prof in ("dojutsu", "wrexxial"):
-            others = [(os.path.basename(f), i["name"], i["image_base"], i.get("xex_sha256"))
+        sn, sb = sh["name"] if run == name else shot_module_name(run), sh["image_base"]
+        _shot_id_clash(e["name"], sh, name, dst, pkg, content_dir)
+        for prof, anywhere in ce.clash_profiles(dst, sn):
+            others = [(os.path.basename(f), i["name"], i["image_base"], i.get("xex_sha256"), i.get("relocatable"))
                       for f, i, _ in enemyproxy.package_modules(content_dir, prof)
                       if os.path.normcase(os.path.abspath(f)) != os.path.normcase(os.path.abspath(dst))
                       and not enemyproxy.is_play_copy(f)]
@@ -759,30 +1077,37 @@ def finalize_one(dst, pkg, k, e, taken, content_dir, game_data=None):
                 if m and m.group(1) != sn:
                     try:
                         with open(os.path.join(hd, fn), encoding="utf-8") as f:
-                            others.append(("this package", m.group(1), int(str(safejson.load(f).get("image_base", "")), 16), None))
+                            oi = safejson.load(f)
+                        others.append(("this package", m.group(1), int(str(oi.get("image_base", "")), 16), None, runs_anywhere(oi)))
                     except (OSError, ValueError, TypeError, AttributeError, RecursionError):
                         pass
-            mine_s = read_store(os.path.join(dst, *STAGE_DIR.split("/"), name.lower()))["sha256"].get(sh["xex"])
-            for where, on, ob, osha in others:
+            mine_s = build["sha256"].get(sh["xex"])
+            if run != name:
+                mine_s = _module_xex_sha(module_json(hd, sn, prof))[1] or mine_s
+            for where, on, ob, osha, oany in others:
                 if on.lower() == sn.lower() and ob == sb and osha is not None and osha != mine_s:
                     raise ce.CustomEnemyError("%s's projectiles are also in %s, from a different build (same name and "
                                               "guest address, different code): take that level out first" % (e["name"], where))
-                if ob == sb and on.lower() != sn.lower():
+                if ob == sb and on.lower() != sn.lower() and not (anywhere or oany):
                     raise ce.CustomEnemyError("%s's projectiles need the guest address 0x%08X, which %s in %s uses: take "
                                               "that level out first" % (e["name"], sb, on, where))
                 if on.lower() == sn.lower() and ob != sb:
                     raise ce.CustomEnemyError("%s's projectiles are also in %s, built for another guest address: take "
                                               "that level out first" % (e["name"], where))
-    if ce.fnv1(game_name) in taken:
-        raise ce.CustomEnemyError("%s: its game name %s clashes with %s (pick another package)"
-                                  % (e["name"], game_name, taken[ce.fnv1(game_name)]))
+    game_name, runs = ce.record_name_for(e["name"], pkg, e["id"], run, lambda: ce.clone_game_name(run, pkg), taken)
     taken[ce.fnv1(game_name)] = game_name
     src = os.path.join(dst, *STAGE_DIR.split("/"), name.lower())
     info = read_store(src)
     if info.get("name") != name or int(str(info.get("image_base")), 16) != ib:
         raise ce.CustomEnemyError("%s: its files in the package are for another name or address" % e["name"])
     os.makedirs(os.path.join(dst, "dll", "enemy"), exist_ok=True)
-    shutil.copyfile(os.path.join(src, info["xex"]), os.path.join(dst, "dll", "enemy", game_name + ".dll"))
+
+    def put(a, b):   # (a module's file, as a build under its name here)
+        with open(a, "rb") as f:
+            data = f.read()
+        with open(b, "wb") as f:
+            f.write(data if run == name else named_file(data, name, run))
+    put(os.path.join(src, info["xex"]), os.path.join(dst, "dll", "enemy", runs.get("runs", game_name) + ".dll"))
     sh = shot_of(info)
     if sh:   # (M5: its shot module; the boot scan registers every package file named dllshot..., ENEMY_AI.md §2.3)
         carried = os.path.join(src, staged_name(sh["xex"]))
@@ -793,8 +1118,8 @@ def finalize_one(dst, pkg, k, e, taken, content_dir, game_data=None):
             else:
                 os.replace(old, carried)
         os.makedirs(os.path.join(dst, "dll", "shot"), exist_ok=True)
-        shutil.copyfile(carried, os.path.join(dst, "dll", "shot", sh["name"] + ".dll"))
-    sp = os.path.join(dst, "data", "enemy", name)
+        put(carried, os.path.join(dst, "dll", "shot", sn + ".dll"))
+    sp = os.path.join(dst, "data", "enemy", run)
     warned = []   # (M4d: redrawn sprites that differ from the author's: installed, with a note)
     drawn = game_art_files(src, info, e["name"], content_dir, warnings=warned, game_data=game_data) \
         if drawn_of(info) else None   # (this PC's game files, or its store of the player's ROM)
@@ -809,6 +1134,11 @@ def finalize_one(dst, pkg, k, e, taken, content_dir, game_data=None):
                 f.write(b)
     else:
         shutil.copytree(os.path.join(src, "sprites"), sp)
+    if run != name:   # (its sprite files: the names its XEX loads now)
+        with open(os.path.join(src, info["xex"]), "rb") as f:
+            mains = main_opds(f.read(), name)
+        for m in mains:
+            ce.rename_sprite_set(sp, m + ".opd", sprite_rename(m, run), e["name"], need_palette=False)
     if e.get("sounds"):   # (own sounds: its voice bank in data/sound, both languages, from the WAVs write_recipe packed)
         from .. import enemysounds
         from . import soundlib
@@ -820,28 +1150,28 @@ def finalize_one(dst, pkg, k, e, taken, content_dir, game_data=None):
             for i, s in enumerate(e["sounds"]):
                 if i not in clips:
                     clips[i] = enemysounds.read_wav(os.path.join(dst, *ce.SOUNDS_DIR.split("/"), s["file"]))
-            files = enemysounds.build_bank(soundlib.own_tag(name), [clips[i] for i in range(len(e["sounds"]))])
+            files = enemysounds.build_bank(soundlib.own_tag(name).replace(name[4:], run[4:], 1), [clips[i] for i in range(len(e["sounds"]))],
+                                           enemysounds.nears(e["sounds"]))
         except (enemysounds.SoundError, soundlib.SoundSpecError, KeyError, TypeError) as ex:
             raise ce.CustomEnemyError("%s: its sounds could not be made into a bank (%s)" % (e["name"], ex))
         os.makedirs(os.path.join(dst, "data", "sound"), exist_ok=True)
         for fn, blob in files.items():
             with open(os.path.join(dst, "data", "sound", fn), "wb") as f:
                 f.write(blob)
-    gi = ce.global_index(pkg, k)
-    pictured = False
+    gi = ce.record_index(pkg, k)   # (None past the 10th: OpenHoD numbers it itself)
+    blob = None
     if drawn and drawn[1] and e.get("bestiary"):   # (its portrait drawn from a game frame)
-        os.makedirs(os.path.join(dst, "data", "enemy", "dictionary"), exist_ok=True)
-        with open(os.path.join(dst, "data", "enemy", "dictionary", "enemy_%03d.dds" % gi), "wb") as f:
-            f.write(drawn[1])
-        pictured = True
+        blob = drawn[1]
     elif e.get("bestiary") and info.get("portrait") and os.path.exists(os.path.join(src, info["portrait"])):
-        os.makedirs(os.path.join(dst, "data", "enemy", "dictionary"), exist_ok=True)
-        shutil.copyfile(os.path.join(src, info["portrait"]),
-                        os.path.join(dst, "data", "enemy", "dictionary", "enemy_%03d.dds" % gi))
-        pictured = True
+        with open(os.path.join(src, info["portrait"]), "rb") as f:
+            blob = f.read()
+    pictured = blob is not None
+    if pictured:
+        ce._write_portrait(dst, pkg, k, blob)
     r = records.make_record(e, game_name, pkg, k, pictured)
     o = {"id": e["id"], "name": e["name"], "game_name": game_name, "index": gi, "base": OWN_BASE, "clone": False,
-         "own": True}
+         "own": True, **runs, **({"own_name": name, "module": run} if run != name else {})}
+    ce._overflow_entry(o, pkg, k)
     if warned:
         o["note"] = "; ".join(warned)
     return r, o

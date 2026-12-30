@@ -17,6 +17,9 @@ TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import build_package, chapterpack, sharepack, version  # noqa: E402
+from hodlib import gamelinks  # noqa: E402
+
+gamelinks.carry_all()   # (nothing linked: the pack's format then says what this test is about; links: test_gamelinks.py)
 
 out = []
 ELEF = build_package.ELEF_UUID

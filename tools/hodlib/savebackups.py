@@ -28,6 +28,8 @@ import shutil
 import time
 import uuid
 
+from hodlib import gamepaths, saveio
+
 KEEP_DEFAULT = 10
 KEEP_MIN, KEEP_MAX = 1, 100
 FOLDER = "save_backups"
@@ -35,8 +37,13 @@ SETTINGS = "save_backups.json"     # (in loader_data: config.json is rewritten w
 PENDING = "play_pending.json"      # (in save_backups: the Play whose save is not put back yet)
 LOCK = "play_restore.lock"
 AFTER = "_after_play"              # (in a Play backup: the save as the game left it, before the put-back)
+LATE = "put_back_late.txt"         # (in _after_play: the player may have gone on in this save; such a backup is never pruned)
 MOD_DATA = "_mod_save_data"        # (in a backup: <content root>/hodmods's save data, modstores.py)
 MOD_FOLDER, MOD_PROFILES, MOD_SUFFIX = "hodmods", "_profiles", "-SAVES"   # (modstores.FOLDER, PROFILES, SAVES_SUFFIX)
+MOD_CHARACTERS = "_characters"   # (rows of characters whose mod isn't known: charsave.FALLBACK)
+MOD_SAVE_EXT = "_save_ext"   # (what an OpenHoD save made stock kept aside: a Play's conversion takes it, saveconvert.py)
+MOD_CHAPTERS = "_chapters"   # (a folder for each profile in it: the records of levels 33 to 99 of a save of the old format, chapters.json)
+LEVELS_MARK = "_chapters.saved"   # (in MOD_DATA: this backup has the profiles' _chapters folders, so one that isn't there had no records)
 AUTO_RE = re.compile(r"^(\d{8}-\d{6})_(start|play)_[0-9a-f]{4}$")
 STARTING = 120                     # seconds a live editor's Play may take to start the game (the Mod Loader waits)
 
@@ -116,11 +123,11 @@ def automatic(data_dir):
 
 def prune(data_dir, keep=None):
     """Remove the oldest automatic backups beyond `keep` (the setting); a Play backup whose save is not put back yet
-    is never removed. -> [folders removed]."""
+    is never removed, nor one that a late put-back filled (LATE), which isn't counted either. -> [folders removed]."""
     keep = keep_count(data_dir) if keep is None else keep
     pend = play_pending(data_dir) or {}
     protect = os.path.normcase(os.path.abspath(pend["backup"])) if pend.get("backup") else None
-    autos = automatic(data_dir)
+    autos = [p for p in automatic(data_dir) if not os.path.isfile(os.path.join(p, AFTER, LATE))]
     extra = len(autos) - keep
     gone = []
     for p in autos:
@@ -128,7 +135,7 @@ def prune(data_dir, keep=None):
             break
         if protect and os.path.normcase(os.path.abspath(p)) == protect:
             continue
-        shutil.rmtree(p, ignore_errors=True)
+        saveio.rmtree(p, ignore_errors=True)
         if not os.path.exists(p):
             gone.append(p)
             extra -= 1
@@ -142,13 +149,17 @@ def _empty_backup(data_dir, why):
 
 
 def mod_items(root):
-    """The mod save data folders in <root>/hodmods: _profiles and every <uuid32>-SAVES."""
+    """The mod save data folders in <root>/hodmods: _profiles, every <uuid32>-SAVES, _save_ext, _characters, and _chapters/<XUID>."""
     base = os.path.join(root, MOD_FOLDER)
     try:
         names = os.listdir(base)
     except OSError:
         return []
-    return sorted(n for n in names if (n == MOD_PROFILES or n.upper().endswith(MOD_SUFFIX))
+    try:   # (what else is in _chapters is the loader's own)
+        names += [MOD_CHAPTERS + "/" + n for n in os.listdir(os.path.join(base, MOD_CHAPTERS)) if re.match(r"[0-9A-Fa-f]{16}\Z", n)]
+    except OSError:
+        pass
+    return sorted(n for n in names if (n in (MOD_PROFILES, MOD_SAVE_EXT, MOD_CHARACTERS) or n.upper().endswith(MOD_SUFFIX) or "/" in n)
                   and os.path.isdir(os.path.join(base, n)))
 
 
@@ -157,6 +168,9 @@ def backup_mod_data(root, dst):
     items = mod_items(root)
     for n in items:
         shutil.copytree(os.path.join(root, MOD_FOLDER, n), os.path.join(dst, MOD_DATA, n))
+    os.makedirs(os.path.join(dst, MOD_DATA), exist_ok=True)
+    with open(os.path.join(dst, MOD_DATA, LEVELS_MARK), "wb"):
+        pass
     return items
 
 
@@ -182,6 +196,8 @@ def same_as_backup(backup, root, found):
     for n in mod_items(root):
         want.update({"%s/%s/%s" % (MOD_DATA, n, r): p for r, p in _files(os.path.join(root, MOD_FOLDER, n)).items()})
     have = _files(backup, skip=(AFTER,))
+    if have.pop(MOD_DATA + "/" + LEVELS_MARK, None) is None:   # (an older one doesn't say whether there were level records)
+        return False
     if set(want) != set(have):
         return False
     try:
@@ -226,6 +242,21 @@ def pid_alive(pid):
         return False
 
 
+def _now_in(rec):
+    """The folder a Play's save goes back to: the one it came from, or the new one in Documents when this Play's own game has taken its
+    saves over since (hodlib/newnames.py: at its first start, or by an update). Never another copy's: the game chosen now doesn't count, and
+    a new folder that was in use before the Play is somebody else's."""
+    root, exe = rec["content_root"], rec.get("exe")
+    if not exe or not rec.get("may_move"):
+        return root
+    from modloader import gamesettings
+    new = os.path.join(gamepaths.user_folder(), gamepaths.buildtarget.SAVES)
+    exe = gamepaths.game_exe(exe)
+    if os.path.isfile(exe) and os.path.normcase(os.path.abspath(gamesettings.effective_save_folder(exe))) == os.path.normcase(os.path.abspath(new)):
+        return new
+    return root
+
+
 def play_begin(mods, cfg, data_dir, found, pid=None):
     """Before Play starts the game: the saves backed up (an empty backup when there is none yet, so a save the game
     makes is removed again), play_pending.json written, old automatic backups pruned. found: [(save name, folder)] as
@@ -233,6 +264,7 @@ def play_begin(mods, cfg, data_dir, found, pid=None):
     where = mods.backup_saves(cfg, "play") if found else None
     where = where or _empty_backup(data_dir, "play")
     rec = {"id": uuid.uuid4().hex, "backup": where, "content_root": cfg["content_root"],
+           "exe": cfg.get("exe"), "may_move": gamepaths.saves_may_move(cfg["content_root"]),
            "folders": backup_names(where), "pid": os.getpid() if pid is None else pid,
            "time": time.time(), "mod_data": backup_mod_data(cfg["content_root"], where)}
     _write_json(os.path.join(folder(data_dir), PENDING), rec)
@@ -290,10 +322,10 @@ def _mirror(src, dst):
         other = os.path.normpath(os.path.join(src, rel))
         for f in files:
             if not os.path.isfile(os.path.join(other, f)):
-                os.remove(os.path.join(here, f))
+                saveio.remove(os.path.join(here, f))
         for d in dirs:
             if not os.path.isdir(os.path.join(other, d)):
-                shutil.rmtree(os.path.join(here, d))
+                saveio.rmtree(os.path.join(here, d))
     for here, _dirs, files in os.walk(src):
         rel = os.path.relpath(here, src)
         out = os.path.normpath(os.path.join(dst, rel))
@@ -303,15 +335,55 @@ def _mirror(src, dst):
             if os.path.isfile(b) and filecmp.cmp(a, b, shallow=False):
                 continue
             tmp = "%s.%s.tmp" % (b, uuid.uuid4().hex[:6])
-            shutil.copy2(a, tmp)
-            os.replace(tmp, b)
+            try:
+                with open(a, "rb") as was, open(tmp, "wb") as now:
+                    shutil.copyfileobj(was, now)
+                    now.flush()
+                    os.fsync(now.fileno())   # (on the disk before it takes the save's place: a power cut)
+                shutil.copystat(a, tmp)
+                saveio.replace(tmp, b)
+            finally:
+                if os.path.exists(tmp):
+                    saveio.remove(tmp)
 
 
-def play_restore(data_dir, found_now, only_id=None, game_running=None):
+def _same_tree(a, b):
+    """Both folders hold the same files with the same bytes."""
+    def files(root):
+        return {os.path.relpath(os.path.join(h, f), root) for h, _d, fs in os.walk(root) for f in fs}
+    names = files(a)
+    return names == files(b) and all(filecmp.cmp(os.path.join(a, n), os.path.join(b, n), shallow=False) for n in names)
+
+
+def _keep_after(cur, after, rel, late, again):
+    """The folder `cur` as the game left it, kept as <after>/<rel>, whole or not at all. The first copy stays (a
+    put-back cut short left a half restored folder), but a late one's next try may find a save the player has gone on
+    in since: that goes to <after>/<again>/<rel> as well."""
+    keep = os.path.join(after, *_parts(rel))
+    if os.path.exists(keep):
+        if not late or _same_tree(cur, keep):
+            return
+        keep = os.path.join(after, again, *_parts(rel))
+    part = keep + ".part"
+    if os.path.isdir(part):
+        saveio.rmtree(part)
+    shutil.copytree(cur, part)
+    for i in range(20):   # (a virus scanner may hold a file of the new copy for a moment)
+        try:
+            os.rename(part, keep)
+            return
+        except PermissionError:
+            if i == 19:
+                raise
+            time.sleep(0.1)
+
+
+def play_restore(data_dir, found_now, only_id=None, game_running=None, late=True):
     """Put the save back as it was before a Play: every save folder byte-identical to its backup, a save folder the
     game made since removed, and the same for the mod save data (stores, numbers.json) (all of it kept in <backup>/_after_play first). found_now(content_root) -> [(save name,
     folder)] as the game is now; game_running() -> raises Busy while the game runs. only_id: only that Play's (a
-    watcher whose Play was replaced does nothing). -> {"backup", "restored": [names], "removed": [names], "after"},
+    watcher whose Play was replaced does nothing). late: not right after that Play's game closed, so the player may have
+    gone on in this save since (LATE); False: the Play's own editor, at once. -> {"backup", "restored": [names], "removed": [names], "after"},
     or None when no such Play is pending. A pending record whose backup is gone is dropped ({"missing": True})."""
     with _Lock(data_dir):
         rec = play_pending(data_dir)
@@ -320,7 +392,7 @@ def play_restore(data_dir, found_now, only_id=None, game_running=None):
         if game_running and game_running():
             raise Busy("the game is running")
         pend_path = os.path.join(folder(data_dir), PENDING)
-        backup, root = rec["backup"], rec["content_root"]
+        backup, root = rec["backup"], _now_in(rec)
         if not os.path.isdir(backup):
             os.remove(pend_path)
             return {"backup": backup, "restored": [], "removed": [], "after": None, "missing": True}
@@ -328,10 +400,10 @@ def play_restore(data_dir, found_now, only_id=None, game_running=None):
         now = [n.replace("\\", "/") for n, _f in found_now(root)]
         new = [n for n in now if n not in names]
         after = os.path.join(backup, AFTER)
-        for n in names + new:   # (the save as the game left it, once: a put-back cut short keeps the first copy)
-            cur, keep = os.path.join(root, *_parts(n)), os.path.join(after, *_parts(n))
-            if os.path.isdir(cur) and not os.path.exists(keep):
-                shutil.copytree(cur, keep)
+        again = "_again_" + time.strftime("%y%m%d%H%M%S")
+        for n in names + new:
+            if os.path.isdir(os.path.join(root, *_parts(n))):
+                _keep_after(os.path.join(root, *_parts(n)), after, n, late, again)
         mod_then, mod_now = list(rec.get("mod_data") or []), mod_items(root)
         mod_base = os.path.join(root, MOD_FOLDER)
         gone = [n for n in names if not os.path.isdir(os.path.join(backup, *_parts(n)))] + \
@@ -339,20 +411,19 @@ def play_restore(data_dir, found_now, only_id=None, game_running=None):
         if gone:   # (checked before anything changes: the save is never half put back or emptied)
             raise OSError("the backup %s is missing %s: the save was left as it is" % (backup, ", ".join(gone)))
         for n in mod_now:
-            keep = os.path.join(after, MOD_DATA, n)
-            if not os.path.exists(keep):
-                shutil.copytree(os.path.join(mod_base, n), keep)
+            _keep_after(os.path.join(mod_base, n), after, MOD_DATA + "/" + n, late, again)
         for n in names:
             _mirror(os.path.join(backup, *_parts(n)), os.path.join(root, *_parts(n)))
         for n in mod_then:   # (the mod stores and numbers.json as they were: they go with the save put back)
             _mirror(os.path.join(backup, MOD_DATA, n), os.path.join(mod_base, n))
         for n in mod_now:
-            if n not in mod_then:
-                shutil.rmtree(os.path.join(mod_base, n))
+            known = os.path.isfile(os.path.join(backup, MOD_DATA, LEVELS_MARK)) if "/" in n else n not in (MOD_SAVE_EXT, MOD_CHARACTERS)
+            if n not in mod_then and known:   # (a Play never makes that one: older tools' record leaves it out)
+                saveio.rmtree(os.path.join(mod_base, n))
         root_n = os.path.normcase(os.path.abspath(root))
         for n in new:
             cur = os.path.join(root, *_parts(n))
-            shutil.rmtree(cur, ignore_errors=True)
+            saveio.rmtree(cur, ignore_errors=True)
             up = os.path.dirname(cur)   # (folders the game made for it, left empty: gone too, never the content root)
             while os.path.normcase(os.path.abspath(up)).startswith(root_n + os.sep):
                 try:
@@ -360,6 +431,12 @@ def play_restore(data_dir, found_now, only_id=None, game_running=None):
                 except OSError:
                     break
                 up = os.path.dirname(up)
+        if late and os.path.isdir(after):
+            # (the player may have started the game without the tools and
+            #  gone on in this save. What it held is the only copy of that)
+            with open(os.path.join(after, LATE), "w", encoding="utf-8") as f:
+                f.write("The save as it was when it was put back late, after a level editor Play that had not ended "
+                        "properly. HoD Tools never deletes this backup by itself.\n")
         os.remove(pend_path)
         return {"backup": backup, "restored": names, "removed": new,
                 "after": after if os.path.isdir(after) else None}

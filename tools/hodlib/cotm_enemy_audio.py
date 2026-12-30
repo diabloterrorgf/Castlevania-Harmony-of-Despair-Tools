@@ -34,7 +34,8 @@ Public:
   voice_bank(rom, enemy, ...)         -> ({<bank>.xsb/.xwb, <bank_jp>.xsb/.xwb: bytes}, report)
   voice_banks(rom, ...)               every enemy's banks in one dict, and the reports
   bank_clips(rom, cues, ...)          the clips of one bank (rendered, cut, one gain)
-  soundbank(name, cue_names, category, volume), verify(xsb, xwb, cue_names, ...)
+  soundbank(name, cue_names, category, volume, near), verify(xsb, xwb, cue_names, ...)
+  DISTANCE_RPC, near_volume(volume)   the game's distance block, and the volume byte that makes up for its cost
 Standard library only (gba_m4a, cotm_nathan, cotm_nathan_audio). Nothing is written.
 """
 import hashlib
@@ -46,7 +47,7 @@ from array import array
 from . import cotm_nathan_audio as ca
 
 __all__ = ["CotmAudioError", "VOICE_BANKS", "LABELS", "RATE", "CHANNELS", "CATEGORY", "VOLUME", "PEAK",
-           "RENDER_SECONDS", "bank_clips", "soundbank", "verify", "voice_bank", "voice_banks", "apply_gain"]
+           "RENDER_SECONDS", "DISTANCE_RPC", "PLACELESS", "near_volume", "bank_clips", "soundbank", "verify", "voice_bank", "voice_banks", "apply_gain"]
 
 CotmAudioError = ca.CotmAudioError
 _need = ca._need
@@ -98,25 +99,58 @@ def _per_cue(value, count, what):
     return vals
 
 
-def soundbank(name, cue_names, category=CATEGORY, volume=VOLUME):
+# The game's distance block (B-tools-mod-sounds-no-distance): the five volume curves of DHD_Sound.xgs, one per camera
+# zoom (CameraMode_01_Small ... 05_All). At each start the game (sub_82591D70) sets the current zoom's variable to the
+# distance in pixels from the middle of the picture; a sound WITHOUT the block ignores it and is as loud at the other
+# end of the map. Every stage sound of the game's own characters and enemies has it.
+DISTANCE_RPC = bytes.fromhex("0017050000021f0000023f0000025f0000027f0000029f")
+# (the block alone costs 4.13 dB however close the sound is: -4.00 of the "All" curve and -0.13 of the "Small" one at
+# distance 0. near_volume makes that up, so a bank sounds close by as it did before it had the block)
+NEAR_COST_DB = 4.13
+# (categories of DHD_Sound.xgs that belong to no place: Music, the BGMs, SE_System, SE_Cursol)
+PLACELESS = frozenset((2, 3, 4, 5, 17, 18))
+
+
+def near_volume(volume):
+    """The volume byte that is as loud close by with the distance block as `volume` is without it (255 at most; 0
+    stays silent). XACT's byte: 39.69 dB a decade."""
+    return min(255, round(volume * 10 ** (NEAR_COST_DB / 39.69)))
+
+
+def far_volume(volume):
+    """near_volume the other way: the byte that is as loud without the block as `volume` is with it, close by."""
+    return round(volume / 10 ** (NEAR_COST_DB / 39.69))
+
+
+def _per_near(near, count):
+    vals = list(near) if isinstance(near, (list, tuple)) else [near] * count
+    _need(len(vals) == count and all(isinstance(v, bool) for v in vals), "near: true or false, or one per cue")
+    return vals
+
+
+def soundbank(name, cue_names, category=CATEGORY, volume=VOLUME, near=False):
     """cerberus_audio.soundbank (nathan_audio_assets.soundbank's layout with our cue names, category and volume): one
     simple sound per wave (wave i of bank 0), one simple cue per sound, every hash bucket left 0 with the names
-    chained. category: one for all cues (Dana's) or one per cue."""
+    chained. category: one for all cues (Dana's) or one per cue. near (one or one per cue): the sound fades with the
+    distance (DISTANCE_RPC, at near_volume(volume)); False is Dana's layout byte for byte, heard everywhere."""
     _check_name(name, "bank name")
     _check_cues(cue_names)
     count = len(cue_names)
     cats = _per_cue(category, count, "category")
     _need(isinstance(volume, int) and 0 <= volume <= 255, "volume is a byte")
+    nears = _per_near(near, count)
     raw = name.encode("ascii")
     sound_offset = 202
-    cue_offset = sound_offset + count * 12
+    sizes = [12 + (len(DISTANCE_RPC) if n else 0) for n in nears]
+    cue_offset = sound_offset + sum(sizes)
     hash_offset = cue_offset + count * 5
     index_offset = hash_offset + 32
     name_offset = index_offset + count * 6
     sound, cue, indexes, strings = bytearray(), bytearray(), bytearray(), bytearray()
     for i, label in enumerate(cue_names):
-        sound.extend(struct.pack(">BHBhBHHB", 0, cats[i], volume, 0, 255, 12, i, 0))
-        cue.extend(struct.pack(">BI", 4, sound_offset + i * 12))
+        cue.extend(struct.pack(">BI", 4, sound_offset + len(sound)))
+        sound.extend(struct.pack(">BHBhBHHB", 2 if nears[i] else 0, cats[i], near_volume(volume) if nears[i] else volume,
+                                 0, 255, sizes[i], i, 0) + (DISTANCE_RPC if nears[i] else b""))
         indexes.extend(struct.pack(">IH", name_offset + len(strings), i + 1 if i < count - 1 else 0xFFFF))
         strings.extend(label.encode("ascii") + b"\0")
     header = bytearray(b"KBDS" + struct.pack(">HHH", 46, 43, 0) + bytes(8) + b"\x03")
@@ -128,8 +162,9 @@ def soundbank(name, cue_names, category=CATEGORY, volume=VOLUME):
         bytes(strings)
 
 
-def verify(xsb, xwb, cue_names, category=CATEGORY, volume=VOLUME, channels=CHANNELS):
-    """cotm_nathan_audio.verify's checks with exact cue names, category and volume: raises CotmAudioError on a bank
+def verify(xsb, xwb, cue_names, category=CATEGORY, volume=VOLUME, channels=CHANNELS, near=False):
+    """cotm_nathan_audio.verify's checks with exact cue names, category, volume and distance block (near, as
+    soundbank's): raises CotmAudioError on a bank
     pair that does not hold one simple cue per wave in this layout."""
     try:
         _need(xsb[:4] == b"KBDS" and xwb[:4] == b"DNBW", "not an XACT sound/wave bank pair")
@@ -138,11 +173,16 @@ def verify(xsb, xwb, cue_names, category=CATEGORY, volume=VOLUME, channels=CHANN
         ix = struct.unpack_from(">I", xsb, 66)[0]
         _need(n == len(cue_names), "cue count")
         cats = _per_cue(category, n, "category")
+        nears = _per_near(near, n)
         for i in range(n):
             flags, sound = struct.unpack_from(">BI", xsb, cue + i * 5)
             cat, = struct.unpack_from(">H", xsb, sound + 1)
             waveid = struct.unpack_from(">H", xsb, sound + 9)[0]
-            _need(flags == 4 and waveid == i and xsb[sound + 3] == volume and cat == cats[i], "cue %d" % i)
+            vol = near_volume(volume) if nears[i] else volume
+            _need(flags == 4 and waveid == i and xsb[sound + 3] == vol and cat == cats[i], "cue %d" % i)
+            block = DISTANCE_RPC if nears[i] else b""
+            _need(xsb[sound] == (2 if nears[i] else 0) and xsb[sound + 12:sound + 12 + len(block)] == block,
+                  "cue %d's distance block" % i)
             off, nxt = struct.unpack_from(">IH", xsb, ix + i * 6)
             _need(xsb[off:].split(b"\0")[0] == cue_names[i].encode("ascii"), "cue name %d" % i)
             _need(nxt == (i + 1 if i < n - 1 else 0xFFFF), "name chain %d" % i)
@@ -236,8 +276,8 @@ def voice_bank(rom, enemy=None, banks=None, cues=None, max_seconds=None, renders
     files = {}
     for b in banks:
         xwb = ca.wavebank(b, clips, RATE, CHANNELS)
-        xsb = soundbank(b, names, category, volume)
-        verify(xsb, xwb, names, category, volume, CHANNELS)
+        xsb = soundbank(b, names, category, volume, True)   # (an enemy's sounds: they fade with the distance)
+        verify(xsb, xwb, names, category, volume, CHANNELS, True)
         files[b + ".xsb"], files[b + ".xwb"] = xsb, xwb
     report = {"enemy": enemy, "banks": list(banks), "rate": RATE, "channels": CHANNELS, "category": category,
               "volume_byte": volume, "gain_db": round(20 * math.log10(gain), 2), "peak_target": PEAK,

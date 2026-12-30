@@ -3,7 +3,8 @@
 // Three ways to write a cloned enemy's behaviour, all saved on the enemy as ai = {mode, level, rules | graph | script}:
 //   rules  - "When <condition> -> <actions>" (every N s, N % chance), checked top to bottom every frame
 //   graph  - a state machine: states with entry actions, actions each frame, timed actions and arrows to other states
-//   script - HoD Script (the rules and the state machine are turned into it; "Edit as script" switches to it)
+//   lua    - the Script tab, in Lua (enemies_script.js; the other pages are turned into it: "Change it in Lua");
+//   script - the same tab for an AI from before, in the old language: shown in Lua until its text is changed
 //   timeline - lanes of blocks on a time scale, in phases (enemies_timeline.js; hodlib/enemytimeline.py)
 const AI = { presets: [], ref: null, wait: 0, trace: null, raf: 0, t0: 0, tok: 0 };
 
@@ -20,7 +21,7 @@ const ACTS = [
   ['shoot', 'shoot'], ['wait', 'wait (s)'],
 ];   // (no spawn: enemies can't call enemies in the game; minions are shots, e.g. "fly swarm")
 const MOVES_UI = [['stop', 'stop'], ['toward', 'walk toward player'], ['away', 'walk away from player'], ['forward', 'walk forward'],
-  ['patrol', 'patrol (turns at walls)'], ['home', 'go back to its start'], ['fly', 'fly toward player'], ['hover', 'hover in place'],
+  ['patrol', 'patrol (turns at walls and at the end of its range)'], ['home', 'go back to its start'], ['fly', 'fly toward player'], ['hover', 'hover in place'],
   ['path', 'follow its patrol path (speed 0: its own)']];   // (the Level Editor's Paths layer; base-game copies only)
 const OPS_UI = ['<', '<=', '>', '>=', '==', '!='];
 
@@ -34,6 +35,9 @@ const isOwnAi = () => !!(cur() && cur().kind === 'own' && ((cur().own || {}).mov
 const aiOn = () => (isClone() && !(bgInfo() || {}).data_only) || isOwnAi();   // (base-game bosses: data only)
 // The preview's key for the enemy's pictures: its base and colours, or (made from scratch) its own section.
 const simKey = (e) => (e.kind === 'own' ? 'own|' + JSON.stringify(e.own) : e.base + '|' + JSON.stringify(e.art || {}));
+// (b: a base's facts, own_trip its attacks and leaps that end only where they get to)
+const ownTripWords = (b) => !b || !b.own_trip ? '' : b.own_rise ? ` During ${b.own_trip} your moves count sideways only: up and down it follows its own AI until it lands.`
+  : ` Your moves and jumps wait during ${b.own_trip}, also when its own AI started that: it ends only once it gets where it is going.`;
 const bgInfo = () => (cur() && cur().kind === 'basegame' && (S.lib.basegame || []).find((b) => b.name === cur().base)) || null;
 
 // ---------------------------------------------------------------- rendering
@@ -60,19 +64,21 @@ function aiRender() {
   const own = ai.mode && ai.mode !== 'original';
   $('ai-tabs').classList.toggle('hidden', !own);
   $('ai-preset').classList.toggle('hidden', !own);
-  $('ai-to-script').classList.toggle('hidden', !own || ai.level === 'script');
-  for (const b of $('ai-tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.level === ai.level);
+  $('ai-to-script').classList.toggle('hidden', !own || luaLevel(ai));
+  for (const b of $('ai-tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.level === (ai.level === 'script' ? 'lua' : ai.level));
   $('ai-note').textContent = !own ? `It moves and attacks exactly like ${baseName(e.base)}. Pick "plus mine" to add actions to that, or "only mine" to write its AI yourself.`
     : ai.mode === 'extend' ? `${baseName(e.base)}'s own AI runs, and yours runs beside it each frame: good for extra attacks (shoot) on a timer. Movement settings of yours win over its own.`
       : `Only your AI runs: ${baseName(e.base)}'s code still draws it, takes hits and dies, but you decide where it goes and what it does.`;
   if (scratch) {
-    $('ai-note').textContent = ai.mode === 'replace' ? 'Your AI is compiled into its own module (Build modules): it decides where it goes and which of its animations plays; ' +
-      'its module draws it, takes hits and dies. "anim N" and "attack N" play its animation N (a one-shot ends with anim_done, then holds its last frame). ' +
-      (aiOwnShots().length ? `shoot "NAME" speed S angle A fires one of its own projectiles (${aiOwnShots().join(', ')}: its Shots tab).`
+    $('ai-note').textContent = ai.mode === 'replace' ? (S.lib.script_enemies ? 'Your AI decides where it goes and which of its animations plays; the game draws it, takes hits and lets it die. In'
+      : 'Your AI is compiled into its own module (Build modules): it decides where it goes and which of its animations plays; its module draws it, takes hits and dies. In') + ' a script me:play("its name") plays one of its animations (one that does not loop holds its last frame). ' +
+      (aiOwnShots().length ? `me:shoot("NAME") fires one of its own projectiles (${aiOwnShots().join(', ')}: its Shots tab).`
+        : S.lib.script_enemies ? (luaLevel(ai) ? 'me:shoot("bone")' : 'Shoot with "bone"') + ' fires one of the game\'s own shots; one of its own is made on its Shots tab.'
         : 'Shooting is greyed out: ' + (ref.shoot || 'no projectiles yet')) : 'Pick "Only my AI": an enemy made from scratch has no base AI.';
     aiOwnShotList();
   }
-  if (bg) $('ai-note').textContent += ' The HoD proxy runs it in the game (no module, nothing to build).' +
+  if (e.kind !== 'basegame' && ai.mode === 'extend') $('ai-note').textContent += ownTripWords((S.lib.bases || []).find((b) => b.name === e.base));
+  if (bg) $('ai-note').textContent += hostWords(' The HoD proxy runs it in the game (no module, nothing to build).') +
     (bg.collides === false ? ` ${baseName(e.base)} has no collision of its own: walls, gravity and jump do nothing on it.` : '') +
     // (hodai_exe.h own_block: beside its own AI, target-relative facing never turns it back at its own wall / ledge
     // turns, only on the classes the engine watches for them (bg.own_turns: enemyai.BASE_GAME_OWN_TURN, the proxy's
@@ -87,13 +93,16 @@ function aiRender() {
     // "plus mine" and "only my AI", not with "Its base's AI")
     (ai.mode === 'extend' && bg.own_wait ? ` While its own AI waits on one of its animations (also when its own AI started that state), your "play animation" and "attack (animation)" are ignored (another animation would ${bg.own_freeze ? 'freeze it there or cut it short' : 'cut it short'}).` : '') +
     (ai.mode === 'extend' && bg.own_cycle ? ` In the states where its own AI moves on only at the end of one of its animations they are ignored too (there, switching animations, or "attack (animation)" again and again, would keep it in that state for good).` : '') +
+    // (hodai_exe.h own_trip: its attacks and leaps that end only where they get to, the proxy's kOwnTrip per class)
+    (ai.mode === 'extend' ? ownTripWords(bg) : '') +
     (own ? ` "Play animation" of the animation it is already playing does nothing until that run ends (it is not started over; a finished one-shot plays again), so right after "attack (animation)" N, "play animation" N does not make N loop until it is said again after that run.` : '') +
     (own && (e.base === 'boosk' || e.base === 'ent') ? ` Its picture never turns: face and turn change only which way its AI moves, shoots and looks${e.base === 'ent' ? ' (it can visibly walk backwards)' : ''}.` : '');
-  for (const l of ['rules', 'graph', 'script', 'timeline']) $('ai-' + l).classList.toggle('hidden', !own || ai.level !== l);
+  for (const l of ['rules', 'graph', 'timeline']) $('ai-' + l).classList.toggle('hidden', !own || ai.level !== l);
+  $('ai-script').classList.toggle('hidden', !own || !luaLevel(ai));
   if (own && ai.level === 'rules') renderRules();
   if (own && ai.level === 'graph') renderGraph();
-  if (own && ai.level === 'script') { if ($('ai-text').value !== (ai.script || '')) $('ai-text').value = ai.script || ''; }
   if (typeof tlRender === 'function') tlRender(own);   // (the Timeline tab; also its read-only view of a script)
+  if (typeof luaRender === 'function') luaRender(own);   // (the Script tab, and what the other pages make in Lua)
   ownRender();
   aiCheckSoon(true);
 }
@@ -117,7 +126,7 @@ function actHTML(a, path, states) {
   } else if (k === 'face') p = sel([['player', 'the player'], ['left', 'left'], ['right', 'right'], ['away', 'away from the player']], a.to || 'player', `data-path="${path}.to"`);
   else if (k === 'gravity' || k === 'walls') p = sel([['1', 'on'], ['0', 'off']], a.on === false ? '0' : '1', `data-path="${path}.on" data-bool="1"`);
   else if (['jump', 'leash', 'attack', 'anim', 'wait'].includes(k)) p = numIn(a.value ?? 0, `data-path="${path}.value"`, k === 'wait' ? 0.1 : 1);
-  else if (k === 'shoot') p = `<input list="${cur() && cur().kind === 'own' ? 'ai-own-shots' : 'ai-shots'}" placeholder="projectile" value="${esc(a.name || '')}" data-path="${path}.name" size="12"> speed ` +
+  else if (k === 'shoot') p = `<input list="${aiShotList()}" placeholder="projectile" value="${esc(a.name || '')}" data-path="${path}.name" size="12"> speed ` +
     numIn(a.speed ?? 3, `data-path="${path}.speed"`, 0.1) + ' angle ' + numIn(a.angle ?? 0, `data-path="${path}.angle"`, 5);
   else if (k === 'spawn') p = `<input list="ai-enemies" placeholder="enemy" value="${esc(a.name || '')}" data-path="${path}.name" size="14"> at ` +
     numIn(a.dx ?? 0, `data-path="${path}.dx"`) + ',' + numIn(a.dy ?? 0, `data-path="${path}.dy"`);
@@ -129,7 +138,7 @@ function actHTML(a, path, states) {
   if ((cur() && cur().kind === 'basegame') || k === 'attack_own') kinds = kinds.concat([['attack_own', 'its own attack (number)']]);
   if (k === 'spawn') kinds = kinds.concat([['spawn', 'spawn enemy (not in the game: pick shoot)']]);   // (an older AI: shown, and the check says why)
   let kindSel = sel(kinds, k, `data-path="${path}.do" data-kind="1"`);
-  if (cur() && cur().kind === 'own' && !aiOwnShots().length) {   // (made from scratch, no projectiles of its own yet: greyed out)
+  if (cur() && cur().kind === 'own' && !aiOwnShots().length && !S.lib.script_enemies) {   // (made from scratch, no projectiles of its own yet: greyed out)
     const why = (AI.ownRefusals || {}).shoot || 'no projectiles yet';
     kindSel = kindSel.replace('<option value="shoot"', `<option disabled title="${esc(why)}" value="shoot"`);
   }
@@ -140,6 +149,8 @@ function aiOwnShots() {
   const e = cur();
   return e && e.kind === 'own' && e.own && Array.isArray(e.own.shots) ? e.own.shots.map((s) => s.name) : [];
 }
+// (where the game runs it from its script, one without its own may fire the game's)
+function aiShotList() { return cur() && cur().kind === 'own' && (aiOwnShots().length || !S.lib.script_enemies) ? 'ai-own-shots' : 'ai-shots'; }
 function aiOwnShotList() {
   if (!document.getElementById('ai-own-shots')) document.body.insertAdjacentHTML('beforeend', '<datalist id="ai-own-shots"></datalist>');
   $('ai-own-shots').innerHTML = aiOwnShots().map((k) => `<option value="${esc(k)}">`).join('');
@@ -278,14 +289,6 @@ $('ai-graph').addEventListener('change', (ev) => {   // renaming a state renames
   }
   changed(true);
 });
-$('ai-text').addEventListener('input', () => { aiOf().script = $('ai-text').value; changed(false); });
-$('ai-text').addEventListener('keydown', (ev) => {   // Tab indents (4 spaces), as the language counts indents
-  if (ev.key !== 'Tab') return;
-  ev.preventDefault();
-  const t = ev.target, s = t.selectionStart;
-  t.setRangeText('    ', s, t.selectionEnd, 'end');
-  aiOf().script = t.value; changed(false);
-});
 $('ai-mode').onchange = () => {
   const ai = aiOf();
   ai.mode = $('ai-mode').value;
@@ -296,26 +299,17 @@ $('ai-tabs').addEventListener('click', async (ev) => {
   const b = ev.target.closest('button[data-level]');
   if (!b) return;
   const ai = aiOf(), to = b.dataset.level;
+  if (to === 'lua' && luaLevel(ai)) { LUA.cant = null; return aiRender(); }
   if (to === ai.level) return;
-  if (to === 'script' && ai.level !== 'script') return toScript();
-  if (to === 'timeline') return tlOpen();   // (a script is read back when the timeline can show all of it: enemies_timeline.js)
-  if (ai.level === 'script' && (ai.script || '').trim() && !confirm('Your script is not turned back into rules or states: they stay as they were before. Switch anyway? (The script is kept too.)')) return;
+  if (to === 'lua') return toLua();
+  if (luaLevel(ai)) return luaOpen(to);   // (a script opens there when that page can show all of it: enemies_script.js)
+  if (to === 'timeline') return tlOpen();
   ai.level = to;
   if (to === 'rules') ai.rules = ai.rules || { setup: [], rules: [] };
   if (to === 'graph') ai.graph = ai.graph || { states: [{ name: 'start' }] };
   changed(true);
 });
-async function toScript() {
-  const ai = aiOf();
-  try {
-    const r = await post('/api/enemylib/ai', { ai: Object.assign({}, ai, { mode: 'replace' }) });
-    if (!r.script) { status('Fix the problem first: ' + (r.error_text || 'nothing to turn into a script'), true); return; }
-    if ((ai.script || '').trim() && ai.script !== r.script && !confirm('Replace the script you have with this one made from your ' + (ai.level === 'graph' ? 'state machine' : ai.level === 'timeline' ? 'timeline' : 'rules') + '?')) return;
-    ai.script = r.script; ai.level = 'script';
-    changed(true);
-  } catch (err) { status('Could not make the script: ' + err.message, true); }
-}
-$('ai-to-script').onclick = toScript;
+$('ai-to-script').onclick = () => toLua();
 // (an AI of its own that "Start from…" or "Copy to my AI" would replace: asked first. Anything but the empty default
 // counts: rules with only start actions, a one-state machine with actions, and the parts kept from another level, e.g.
 // a script kept while the rules are shown; both replace the whole AI, so every part is named.)
@@ -326,7 +320,7 @@ function ownParts(ai) {
   const st = g && typeof g === 'object' && Array.isArray(g.states) ? g.states : [];
   if (r && typeof r === 'object' && (ownFilled(r.rules) || ownFilled(r.setup))) parts.push('rules');
   if (st.length > 1 || st.some((s) => s && typeof s === 'object' && Object.keys(s).some((k) => k !== 'name' && ownFilled(s[k])))) parts.push('state machine');
-  if (typeof ai.script === 'string' && ai.script.trim()) parts.push('script');
+  if ((typeof ai.script === 'string' && ai.script.trim()) || (typeof ai.lua === 'string' && ai.lua.trim())) parts.push('script');
   const tl = ai.timeline;   // (the Timeline tab: any block in any lane)
   if (tl && typeof tl === 'object' && Array.isArray(tl.phases) && tl.phases.some((p) => p && Array.isArray(p.lanes) && p.lanes.some((l) => l && Array.isArray(l.blocks) && l.blocks.length))) parts.push('timeline');
   return parts;
@@ -334,7 +328,7 @@ function ownParts(ai) {
 function hasOwnAI(ai) { return ownParts(ai).length > 0; }
 // "the script you have", "the rules you have and the script kept from before (not shown now)"
 function ownWord(ai) {
-  const parts = ownParts(ai), shown = ai.level === 'script' ? 'script' : ai.level === 'graph' ? 'state machine' : ai.level === 'timeline' ? 'timeline' : 'rules';
+  const parts = ownParts(ai), shown = luaLevel(ai) ? 'script' : ai.level === 'graph' ? 'state machine' : ai.level === 'timeline' ? 'timeline' : 'rules';
   const kept = parts.filter((p) => p !== shown), and = (l) => (l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0]);
   if (!kept.length) return `the ${shown} you have`;
   if (!parts.includes(shown)) return `the ${and(kept)} you have (kept from before, not shown now)`;
@@ -406,10 +400,9 @@ async function ownRender() {
   $('ai-own-states').innerHTML = d.states.map((x) => `<li><b>${esc(x.name)}</b>: ${esc(x.what)}</li>`).join('');
   const key = base + '|' + ai.mode;
   if (AI.ownMode !== key) { AI.ownMode = key; $('ai-own-states-box').open = extend; }
-  if ($('ai-own-text').value !== d.script) {
-    $('ai-own-text').value = d.script;
-    $('ai-own-text').rows = Math.min(24, Math.max(6, d.script.split('\n').length));
-  }
+  const text = d.lua || d.script;
+  if (!LUA.own) { LUA.own = LuaEdit($('ai-own-text'), { kind: 'enemy' }); LUA.own.box.classList.add('ro'); if (LUA.words) LUA.own.words(LUA.words); }
+  if ($('ai-own-text').value !== text) { $('ai-own-text').value = text; LUA.own.refresh(); }
   $('ai-own-ne').innerHTML = d.not_expressible.length ? '<span class="muted">What its real code does that the script can\'t say:</span><ul>' +
     d.not_expressible.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>' : '<span class="muted">The script says everything its real code does.</span>';
   $('ai-own-show').textContent = $('ai-own-view').classList.contains('hidden') ? 'Show original AI' : 'Hide original AI';
@@ -465,8 +458,11 @@ $('ai-own-copy').onclick = ownCopy;
 function aiCheckSoon(now) { clearTimeout(AI.wait); AI.wait = setTimeout(aiCheck, now ? 0 : 350); }
 async function aiCheck() {
   if (!aiOn()) return;
-  const ai = aiOf(), tok = ++AI.tok;
+  const ai = aiOf();
+  let tok = ++AI.tok;
   if (!ai.mode || ai.mode === 'original') { $('ai-status').textContent = ''; AI.trace = null; return; }
+  if (luaLevel(ai) && await luaCheck()) return;   // (the Script tab: enemies_script.js; an old draft goes on here)
+  tok = AI.tok;
   try {
     // (gravity: its own, so the preview's jumps and falls are the game's: hodlib/customenemies.effective_gravity;
     // made from scratch: aicomp's check and its own frames, animations and collision box, from its own section)
@@ -593,9 +589,9 @@ function simNote() {
     `${ch.name}: a ${ch.height} px tall body (its box from the game's player code); the enemy aims at its middle, ${ch.centre} px above the feet.`];
   if (ps && ps.error) bits.push(`${ch.name}'s sprite isn't in your game files (${ps.error}): drawn as an outline of that body.`);
   if (es && es.error) bits.push('No sprite to draw this enemy with: drawn as an outline of its body box.');
-  bits.push('The game\'s close view (640 px across). One player standing still: a first look, not the game.');
+  bits.push('The game\'s close view is 640 px across; a smaller preview shows less of the room. One player standing still: a first look, not the game.');
   const ai = e.ai || {};
-  if (e.kind === 'basegame' && ai.mode === 'extend' && /attack(?:\s+|_)own/.test(JSON.stringify(ai))) {
+  if (e.kind === 'basegame' && ai.mode === 'extend' && /attack(?:\s+|_)own|own_attack/.test(JSON.stringify(ai))) {
     bits.push('Beside its own AI, the preview does not run the enemy\'s own AI: it starts `attack own` whenever your AI says it, '
       + 'while the game starts it only from the states its own code starts that attack from (and refuses it in the others).');
     // (enemyai.attack_own_preview "waits": by frames only where ATTACK_OWN knows them, wait_frames: the Merman)
@@ -613,6 +609,7 @@ function simNote() {
 // `attack N` (not `attack own`) in a script; the level the AI uses
 function simPlaysAnims(ai) {
   if (ai.level === 'script') return /^\s*(?:anim\s|attack\s+(?!own\b))/m.test(ai.script || '');
+  if (ai.level === 'lua') return /\bme:(?:play|attack)\b/.test(ai.lua || '');
   if (ai.level === 'timeline') return /"kind":"(?:windup|attack)"/.test(JSON.stringify(ai.timeline || null));
   return /"do":"(?:anim|attack)"/.test(JSON.stringify(ai.level === 'graph' ? ai.graph || null : ai.rules || null));
 }
@@ -702,12 +699,19 @@ function simAt(tr, t) {
   const far = Math.abs(b[1] - a[1]) > 40 || Math.abs(b[2] - a[2]) > 40;
   return { k, x: far ? a[1] : a[1] + (b[1] - a[1]) * u, y: far ? a[2] : a[2] + (b[2] - a[2]) * u, row: a };
 }
+// the preview's size: 640 x 360, the game's close view; in a smaller box (beside the script) as many pixels as the box
+// has, so that the sprites stay sharp and large, but never less than the enemy and the player need to be seen together
+function simSize(cv, room) {
+  const both = Math.min(640, (room.distance || 240) + 160), w = 2 * Math.round(Math.min(640, Math.max(both, cv.clientWidth || 640)) / 2);
+  if (cv.width !== w) { cv.width = w; cv.height = Math.round(w * 9 / 16); }
+}
 function simLoop(now) {
   requestAnimationFrame(simLoop);
   const cv = $('ai-sim'), ctx = cv.getContext('2d'), tr = AI.trace, sim = AI.sim;
   ctx.clearRect(0, 0, cv.width, cv.height);
   if (!tr || !tr.length || !sim || !sim.room || $('ai-sec').classList.contains('hidden')) return;
   const room = sim.room, e = S.cur;
+  simSize(cv, room);
   if (!sim.bg) sim.bg = simRoom(room);
   const end = tr[tr.length - 1][0], t = ((now - AI.t0) / 1000) % (end + 1);
   const at = simAt(tr, t), d = at.row[5] || { anim: -1, at: 0, face: -1, touch: 0 };
@@ -820,7 +824,7 @@ function simLoop(now) {
   }
   ctx.restore();
   // the label: time and state, on a dark band in the page's colours
-  const st = at.row[3], name = typeof sim.states[st] === 'string' ? sim.states[st] : (sim.states[st] && sim.states[st].name) || `state ${st}`;
+  const st = at.row[3], name = typeof st === 'string' ? st : typeof sim.states[st] === 'string' ? sim.states[st] : (sim.states[st] && sim.states[st].name) || `state ${st}`;
   const label = `${t.toFixed(1)} s · ${name}` + (d.anim >= 0 ? ` · animation ${d.anim}` : '');
   ctx.font = '12px sans-serif';
   ctx.fillStyle = 'rgba(15,17,22,0.75)'; ctx.fillRect(6, 6, ctx.measureText(label).width + 14, 20);
@@ -854,13 +858,6 @@ requestAnimationFrame(simLoop);
       const list = r.presets.filter((p) => (p.group || 'basic') === g);
       return list.length ? `<optgroup label="${esc(label)}">${list.map(opt).join('')}</optgroup>` : '';
     }).join('') + r.presets.filter((p) => !groups.some(([g]) => g === (p.group || 'basic'))).map(opt).join('');
-    $('ai-ref').textContent = 'Sensors: ' + r.sensors.join(', ') + '\nFunctions: ' + Object.keys(r.functions).map((f) => `${f}(${r.functions[f] > 1 ? 'a, b' : 'x'})`).join(', ') +
-      '\nProjectiles (shoot "name"): ' + Object.entries(AI.shots).map(([k, v]) => `${k} (${v})`).join(', ') +
-      '\nMinions: enemies can\'t call other enemies in the game; shoot "fly swarm" (Beelzebub\'s flies) or "legion body" (Legion\'s bodies), as the bosses do (the players need that DLC).' +
-      '\n\nCommands:\n' + Object.entries(r.actions).map(([k, v]) => `  ${k} ${v}`).join('\n') +
-      '\n\nBlocks: state NAME:  if/elif/else  while  every SECONDS:  wait SECONDS  goto STATE  stop  NAME = value' +
-      '\nIndent the lines inside a block (4 spaces; Tab does it). # starts a comment.' +
-      '\n\nWith "only my AI" the enemy falls and walks unless the AI says "gravity off" (then "move" goes up and down too). Bases with nothing to stand on (bats, ghosts, R. Medusa, R. Grim Reaper, R. The Count…) fly and pass through walls (patrol still turns there) until the AI says "walls on". Then walls, floors and ceilings stop them, and "gravity on" and "jump" work for them too. With "only my AI", R. Fish Man and the Fish Head are the same. The preview shows which one this is.';
   } catch (err) { /* the AI editor stays without presets */ }
   if (!document.getElementById('ai-shots')) {
     document.body.insertAdjacentHTML('beforeend', '<datalist id="ai-shots"></datalist><datalist id="ai-enemies"></datalist>');
@@ -883,6 +880,7 @@ const SND = { list: null, audio: null, playing: -1 };
 const SND_GROUPS = { enemy: 'Enemies', boss: 'Bosses', gimmick: 'Stage objects', player: 'Players', voice: 'Voices',
   system: 'Menus and system', other: 'Other' };
 function sndInsert(n, name) {
+  if (!LUA.old) return LUA.ed.insertLine(`me:sound("${name}")`);
   const t = $('ai-text');
   const v = t.value, at = t.selectionEnd || 0;
   const ls = at > 0 ? v.lastIndexOf('\n', at - 1) + 1 : 0, le = v.indexOf('\n', at) < 0 ? v.length : v.indexOf('\n', at);
@@ -924,7 +922,7 @@ async function sndOpen() {
     document.body.insertAdjacentHTML('beforeend', `<dialog id="snd-dlg" class="em-kitdlg">
   <form method="dialog">
     <h3>The game's sounds</h3>
-    <p class="small muted">Sound effects of the game itself, by the number <code>sound N</code> plays. ▶ plays one here; Insert puts it into the script. They play in the game at the enemy's position.</p>
+    <p class="small muted">Sound effects of the game itself. ▶ plays one here; Insert puts <code>me:sound("its name")</code> into the script. They play in the game at the enemy's position.</p>
     <div class="em-row"><input type="search" id="snd-q" placeholder="Search a name or number (INP = Imp, ZOMBI, HARPIE...)" style="flex:1">
       <select id="snd-group"><option value="">All</option>${Object.entries(SND_GROUPS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
       <span id="snd-count" class="small muted"></span></div>
@@ -955,10 +953,4 @@ async function sndOpen() {
   $('snd-dlg').showModal();
   $('snd-q').focus();
 }
-(function sndButton() {
-  const ref = $('ai-ref') && $('ai-ref').closest('details');
-  if (!ref || $('ai-sounds')) return;
-  ref.insertAdjacentHTML('beforebegin', '<div class="em-row small"><button type="button" id="ai-sounds" class="ghost small" ' +
-    'title="The game\'s own sound effects: listen and put one into the script (sound N)">Sounds…</button></div>');
-  $('ai-sounds').onclick = sndOpen;
-})();
+$('ai-sounds').onclick = sndOpen;

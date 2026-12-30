@@ -58,6 +58,7 @@
     w.confirm = (q) => { asked.push(q); return true; };
     const pick = async (e) => { w.eval('AI.own = {}; AI.ownMode = null'); PS.cur = e; w.aiRender(); await w.ownRender(); };
     const ai = () => w.eval('S.cur.ai');
+    const until = async (f, ms = 10000) => { const t = Date.now(); while (!f() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 80)); return f(); };
     try {
       ok('the page state is reachable', !!PS && !!PS.lib);
       // a clone of a DLC base with a file, its base's own AI
@@ -86,7 +87,7 @@
       asked.length = 0;
       await w.ownCopy();
       ok('Copy from "its base\'s AI": the script as its own AI, "only my AI", nothing asked', ai().mode === 'replace' && ai().level === 'script' && ai().script === SCRIPT
-        && !asked.length && PS.dirty && vis('ai-script') && $('ai-text').value === SCRIPT, ai());
+        && !asked.length && PS.dirty && vis('ai-script') && await until(() => /hod\.enemy\(/.test($('ai-text').value)), ai());
       const t0 = Date.now();
       while (!/^OK|^Problem/.test($('ai-status').textContent) && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 100));
       ok('after the copy the AI check runs on it (OK, 2 states)', /^OK: 2 states/.test($('ai-status').textContent), $('ai-status').textContent);

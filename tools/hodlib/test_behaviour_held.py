@@ -51,6 +51,20 @@ def main():
     t2["fields"]["u"] = {"object": "ctrl", "type": "u32", "access": "read"}
     check(bm.check_held([dict(rule, phase={"field": "u", "held": 0, "release": 2 ** 32 - 1})], t2)[0]["phase"]["release"]
           == 2 ** 32 - 1, "a u32 field takes up to 2**32-1")
+    many = [dict(rule, state=23 if i < 70 else 24, swing=2 * (i % 70), motion=2 * (i % 70) + 1) for i in range(140)]
+    check(bm.check_held(many, t) == many, "140 rules, 70 for one state, each with its own motions")
+    for bad, what in ((dict(rule, motion=190), "the same swing"), (dict(rule, swing=100), "the same named motion"),
+                      (dict(rule, swing=100, motion=187), "one's motion is the other's swing")):
+        try:
+            bm.check_held([rule, bad], t)
+            check(False, "refused: two rules for one state with %s (it parsed)" % what)
+        except bm.BehaviourError as e:
+            check("two rules for state 23" in str(e), "refused: two rules for one state with %s" % what)
+    try:
+        bm.held_unique([rule, dict(rule, swing=100, motion=191)], "held", {"whip_spin": 191})
+        check(False, "refused: a name that is the other rule's motion (it passed)")
+    except bm.BehaviourError:
+        check(True, "refused: a name that is the other rule's motion")
     try:
         bm.check_held([dict(rule, phase={"field": "u", "held": -1, "release": 1})], t2)
         check(False, "a negative value for a u32 is refused (it parsed)")

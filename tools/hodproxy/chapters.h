@@ -599,7 +599,7 @@ static void write_file(const Table& t, bool fresh) {
     std::wstring aside = dir + L".old-" + stamp();
     if (!MoveFileExW(dir.c_str(), aside.c_str(), 0))
       return logf("chapters: chapters.json not written (a new save, and the old records could not be set aside: error %lu)",
-                  GetLastError());
+                  (unsigned long)GetLastError());
     logf("chapters: a new game save: the old chapter records were set aside (.old-<date>)");
   }
   CreateDirectoryW(dir.c_str(), nullptr);
@@ -607,19 +607,19 @@ static void write_file(const Table& t, bool fresh) {
   if (g.bad_file && GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) {   // (unreadable: kept, never overwritten)
     std::wstring bad = p + L".bad-" + stamp();
     if (!MoveFileExW(p.c_str(), bad.c_str(), 0))
-      return logf("chapters: chapters.json not written (the unreadable one could not be set aside: error %lu)", GetLastError());
+      return logf("chapters: chapters.json not written (the unreadable one could not be set aside: error %lu)", (unsigned long)GetLastError());
     logf("chapters: the unreadable chapters.json was set aside (.bad-<date>)");
   }
   g.bad_file = false;
   std::string text = to_json(t, xuid);
   HANDLE w = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-  if (w == INVALID_HANDLE_VALUE) return logf("chapters: chapters.json not written (error %lu)", GetLastError());
+  if (w == INVALID_HANDLE_VALUE) return logf("chapters: chapters.json not written (error %lu)", (unsigned long)GetLastError());
   DWORD put = 0;
   bool ok = WriteFile(w, text.data(), (DWORD)text.size(), &put, nullptr) && put == text.size() && FlushFileBuffers(w);
   CloseHandle(w);
   if (!ok || !MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
     DeleteFileW(tmp.c_str());
-    return logf("chapters: chapters.json not written (error %lu)", GetLastError());
+    return logf("chapters: chapters.json not written (error %lu)", (unsigned long)GetLastError());
   }
   logf("chapters: chapters.json written");
 }

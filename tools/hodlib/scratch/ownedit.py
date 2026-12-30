@@ -12,6 +12,9 @@ An enemy's `own` section (version "v": 1) is everything its build needs besides 
               "game": k is frame k of the "from" base's own sprite, drawn from this PC's game files at build time:
               its pivot and boxes default to the base frame's)
    "anims": [{"name": "...", "keys": [[frame, 1/60 s], ...], "loop": true}],   (animation 0 is what Init plays)
+   "death_anim": k,          (optional, 2026-12-27) the animation shown once when it dies, then it is gone (without: gone at once).
+                             One of its own: not animation 0, no projectile's or patrol's, never looping. A boss keeps it but doesn't show it (shows_death). Only in OpenHoD
+                             builds that say DEATH_FEATURE; a thing has "object"'s "break" for it
    "move": {"think": "idle" | "patrol" | "ai", "gravity": bool, "box": "auto" | [l, t, r, b] | null, "half": n | null,
             "patrol": {walker.Patrol's fields}},
             (box "auto": walker.box_from_hitbox of box 0 of animation 0's first frame, with half width `half`)
@@ -19,13 +22,32 @@ An enemy's `own` section (version "v": 1) is everything its build needs besides 
    "attack_box": true,       (M5, optional) box 1 of each frame is its attack box: it hurts players and can't be hit
                              (an invisible second part follows the body's animation; guestlib EnemySpec.ghost)
    "touch": false,           (M5, optional) the body (box 0) does not hurt on touch; players still hit it
+   "touch_element": [..], "attack_element": [..],   (optional, 2026-12-28) of what kinds its body hurts, and its attack boxes (the
+                             pictures' and me:attack_box's): names of ELEMENTS; without: of none. Only in OpenHoD builds that say ELEMENT_FEATURE
    "shots": [...],           (M5, optional) its own projectiles: see SHOTS below (each may have "sound": REF)
+   "object": {...},          (optional, 2026-12-27) no enemy but a thing to pick up, throw and break: hodlib/things.py. It
+                             has no boss, no attack box, no projectiles and no AI, and does not hurt on touch
    "boss": true,             (optional, 2026-12-02) a boss to the game, as a DLC clone made a boss: the first one the
                              stage creates is the stage's boss (intro, boss music, beating it clears the stage); others
                              play their boss music (guestlib EnemySpec.boss)
    "rom": {"game", "table"?, "enemy"?, "resources", "sources"},   (2026-12-05, optional; "v" 2 when present) frames
                              {"rom": {"src", "frame"} | {"src", "anim", "step"}, "palette": k} drawn from the player's own
-                             ROM, kept on each PC only (ownrom.py); the library's sounds may be {"name", "rom": {...}}
+                             ROM, kept on each PC only (ownrom.py); "with": [{"src", "frame", "at": [x, y], "over"}] in "rom" draws other
+                             frames of it into the same picture, their origins at x, y from its own, over or under it;
+                             {"rom": {"parts": [{"src", "frame", "palette", "at": [x, y], "flip": [across, down], "turn"}]}}: a frame made of
+                             parts, the front one first, each flipped, then turned around its own origin (65536 all around, clockwise); the library's sounds may be {"name", "rom": {...}}
+   "lets_go": [{"name", "enemy", "at": [x, y], "at_once": n, "ends_with_parent"?: true}],   (optional, 2026-12-27) others its script may let go with a
+                             life of their own (me:let_go). enemy: a UUID (as the library or its mod has it, not as a level) or "game:enemy/<name>"
+                             (gamenames.py); at_once: so many of them live at a time. Only in OpenHoD builds that say LETS_GO_FEATURE;
+                             ends_with_parent: they die when it does, and give nothing then (ENDS_FEATURE); without: they live on
+   "parts": [{"name", "count": n, "anim": k, "turned"?: n, "hp": x, "hurts"?: false, "hittable"?: false}],   (optional, 2026-12-28) more bodies of its own that
+                             its script moves (me:part_move ...), each with the box of its picture and its own HP. anim: one of its animations, looped or
+                             not as that; turned: so many animations from there on are the same picture, each with its box for that turn (the first for
+                             0 degrees, clockwise, all around): the game turns pictures, not boxes. hurts: whether it hurts on touch, with the
+                             enemy's attack. No highest number: each is a picture of the game's while the enemy lives. PARTS_FEATURE
+   "limits": {"shots_a_frame": n, "shots_a_second": n, ...},   (optional, 2026-12-27) how many shots, sounds, effects and
+                             attack boxes its script may make (luaenemy.data()["limits"]); without: 3 and 8 shots. The game has no
+                             other bound: each shot is an object of its memory while it lives
    "sound_on": {"hurt": REF, "death": REF}}   (own sounds, optional) the sound on a hit that leaves it alive and on its
                              death. REF: the name of one of its own sounds (the library enemy's "sounds" list,
                              hodlib/enemysounds.py) or the number of a game sound (0-65535, as `sound N` plays)
@@ -49,27 +71,53 @@ import numpy as np
 
 from .. import customenemies as ce
 from .. import library
+from ..relocmodule import RelocError
 from . import artpack, csrcol, opdfile, ownkind, stems, walker
 from .csrcol import ArtError
 
 V = 1          # (the version an own section without a ROM block keeps, so older tools read it)
-V_ROM = 2      # (with a "rom" block: tools from before it say "made with newer tools"; the most these tools read)
+V_ROM = 2      # (with a "rom" block: tools from before it say "made with newer tools")
+V_FALL = 3     # (with a shot that falls or has its own power, a death animation, or a ROM frame drawn together with others: the same; the most these tools read)
+MAX_WITH = 4   # (frames drawn into one ROM frame)
 THINKS = ("idle", "patrol", "ai")
 NAME_RE = re.compile(r"DLL_[A-Za-z0-9]{5}\Z")
 STEM_RE = re.compile(r"[a-z0-9_]{1,10}\Z")        # (p_<stem>.opd; pages f_<stem><n>.csr stay within 12)
 # (Windows' reserved device names, with any extension: CON, PRN, AUX, NUL, COM1-9, LPT1-9 are refused, M4d)
 RESERVED = r"(?!(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(?:\.|\Z))"
 ASSET_RE = re.compile(r"^" + RESERVED + r"[A-Za-z0-9_\- .]{1,64}\.(png|jpg|jpeg)\Z", re.I)   # (as sharepack.ASSET_RE)
-MAX_FRAMES, MAX_ANIMS, MAX_KEYS, MAX_IMAGES, MAX_CELLS = 256, 64, 255, 256, 1024
+MAX_ANIMS, MAX_KEYS, MAX_IMAGES, MAX_CELLS = 64, 255, 256, 1024
+MAX_FRAMES = 0x7FFF        # (what a sprite file can count is 65535; an attack box needs each frame twice. The game's own biggest: 597)
+OLD_FRAMES = 256           # (more than this makes the data version V_FALL: older tools stop there)
+MAX_CORNERS, MAX_CORNER = 8, 256     # (of a plain piece among them, and how far from its point: 64 of the largest in one frame stay far below MAX_FRAME_PIXELS)
+MAX_PARTS = 64             # (of one ROM frame; the game's own biggest frame that moves has 45)
 COORD = 4096
 # (M5) its own projectiles: SHOTS of them at most, each
 #   {"name": "fireball" (1-15 lower-case letters, digits, spaces: `shoot "fireball" speed S angle A` in its AI),
-#    "anim": k (one of its own animations, looped by the shot; each of its frames' box 0 is the shot's hit box),
+#    "anim": k (one of its own animations, looped by the shot; every box of its frames hurts; box 0 of the first also finds walls),
 #    "at": [dx, dy] (where it starts, px from the enemy's position: dx ahead of where it faces, dy down),
-#    "life": seconds (0.1-30; it ends then), "walls": "end" | "pass", "hit": "end" | "pass" (ends when it hits a player)}
+#    "life": seconds (0.1-30; it ends then), "walls": "end" | "pass", "hit": "end" | "pass" (ends when it hits a player),
+#    "gravity": how much faster it falls each second (px/s each second, 0 without; below 0 it rises), "power": its attack, times
+#    the enemy's (1 without), "slower": how much of its speed it loses each second (px/s each second, down to 0), "harmless":
+#    the first seconds, in which it hurts nobody, "chase": {"after": seconds, "speed": px/s, "faster": px/s each second from
+#    standing (0: at once), "turn": degrees a second (0: straight on), "turn_for": seconds it turns (0: always), "aside": degrees beside the way at the start}: it then comes after
+#    the player (not together with "gravity"). All only in OpenHoD builds that say FALL_FEATURE, and written only when they do something,
+#    "keeps_ahead": the part of its speed ahead it still has after each second (0 to 1, 1 without): it brakes evenly ahead, and only
+#    "gravity" moves it up or down (BRAKES_FEATURE), "struck": "end" | "pass": whether a player's weapon strikes it away (as "hit"
+#    without; STRUCK_FEATURE), "element": of what kinds it hurts, names of ELEMENTS ([]: of none; without: it slashes; ELEMENT_FEATURE), "ends_with_enemy": true (it is gone when its enemy is beaten or gone; SHOT_ENDS_FEATURE)}
 # all in one shot module of its own (hodlib/scratch/shotlib.py; dll/shot/dllshot<letters>.dll, its own guest slot
 # "shot_base"), fired through the game's own shot request (ailib.ai_shoot)
-SHOTS, SHOT_KEYS = 8, ("name", "anim", "at", "life", "walls", "hit", "sound")
+SHOTS, SHOT_KEYS = ownkind.SHOTS, ("name", "anim", "at", "life", "walls", "hit", "sound", "gravity", "power", "slower", "harmless", "chase", "keeps_ahead", "struck", "element", "ends_with_enemy")
+SHOT_FALL = {"gravity": (0, -36000, 36000), "power": (1, 0, 1000), "slower": (0, 0, 36000), "harmless": (0, 0, 3600)}   # (key: what it is without, least, most; as kinds.cpp)
+CHASE = {"after": (0, 0, 3600), "speed": (None, 1, 600), "faster": (0, 0, 36000), "turn": (0, 0, 36000), "turn_for": (0, 0, 3600), "aside": (0, -180, 180)}
+FALL_FEATURE = "enemy-shot-fall"
+DEATH_FEATURE = "enemy-death-anim"
+BRAKES_FEATURE, STRUCK_FEATURE = "enemy-shot-brakes", "enemy-shot-struck"
+ELEMENT_FEATURE = "enemy-attack-element"
+SHOT_ENDS_FEATURE = "enemy-shot-ends-with-enemy"
+ELEMENTS = ("slash", "strike", "pierce", "fire", "ice", "lightning", "holy", "dark", "curse", "poison", "stone")   # (as kinds.cpp kElements)
+SHOT_ELEMENT = ["slash"]   # (what a shot is without)
+LETS_GO_FEATURE, ENDS_FEATURE = "enemy-lets-go", "enemy-ends-with-parent"
+PARTS_FEATURE = "enemy-parts"
 SOUND_EVENTS = ("hurt", "death")   # (own sounds: "sound_on"; a shot's own "sound")
 SHOT_LIFE = (0.1, 30.0)
 SHOT_ENDS = ("end", "pass")
@@ -117,11 +165,69 @@ def _picture_name(v, what):
     return v
 
 
-def new_own(eid, image_base):
-    """The own section of a new enemy (no art yet: a draft the build refuses until it has frames and animations)."""
-    return validate({"v": V, "name": "DLL_" + eid.upper(), "image_base": "0x%08X" % image_base, "stem": eid.lower(),
-                     "images": [], "frames": [], "anims": [],
+def new_own(eid, image_base=None):
+    """The own section of a new enemy (no art yet: a draft the build refuses until it has frames and animations).
+    image_base: its module's guest address, None for OpenHoD (enemylib.new_base)."""
+    return validate({"v": V, "name": "DLL_" + eid.upper(), **({} if image_base is None else {"image_base": "0x%08X" % image_base}),
+                     "stem": eid.lower(), "images": [], "frames": [], "anims": [],
                      "move": {"think": "idle", "gravity": False, "box": None}})
+
+
+def _parts(parts, sources, what):
+    """A ROM frame made of parts (a big armour, a golem): the front one first."""
+    if not isinstance(parts, list) or not 1 <= len(parts) <= MAX_PARTS:
+        raise OwnEditError("%s's ROM frame is made of 1 to %d parts" % (what, MAX_PARTS))
+    out = []
+    for p in parts:
+        if not isinstance(p, dict) or set(p) - {"piece", "m", "alpha", "light", "cut", "plain", "rows"} != {"src", "frame", "palette", "at", "flip", "turn"} or not isinstance(p["src"], str) or \
+                p["src"] not in sources or not isinstance(p["flip"], list) or len(p["flip"]) != 2 or \
+                not all(isinstance(v, bool) for v in p["flip"]):
+            raise OwnEditError("%s: a part of it is {src, frame, palette, at, flip, turn} of its ROM sources" % what)
+        w = "%s's part" % what
+        out.append({"src": p["src"], "frame": _int(p["frame"], 0, 0xFFFF, w), "palette": _int(p["palette"], 0, 255, w + "'s palette"),
+                    "at": _pair(p["at"], -1024, 1024, w + "'s place"), "flip": list(p["flip"]),
+                    "turn": _int(p["turn"], 0, 0xFFFF, w + "'s turn (65536 is all around)")})
+        # (of a DS game's enemies, hodlib/ds_death.py: one part of the frame alone; how it is turned and sized, in 4096ths; how solid and how bright it is, of 31; "cut": only its columns from there to there, from its point, as they come out turned and sized; "rows": only its rows from there to there, from its top, before it is turned;
+        # "plain": in place of its frame a flat piece of one colour, for what the original draws without a picture)
+        if "piece" in p:
+            out[-1]["piece"] = _int(p["piece"], 0, 255, w + "'s piece")
+        if "m" in p:
+            if not isinstance(p["m"], list) or len(p["m"]) != 4:
+                raise OwnEditError("%s's shape: four numbers" % w)
+            out[-1]["m"] = [_int(v, -0x8000, 0x8000, w + "'s shape") for v in p["m"]]
+        if "alpha" in p:
+            out[-1]["alpha"] = _int(p["alpha"], 1, 30, w + ": how solid it is")
+        if "light" in p:
+            out[-1]["light"] = _int(p["light"], 0, 30, w + ": how bright it is")
+        if "cut" in p:
+            out[-1]["cut"] = _pair(p["cut"], -1024, 1024, w + ": its columns")
+            if not out[-1]["cut"][0] < out[-1]["cut"][1]:
+                raise OwnEditError("%s: its columns go from the left to the right" % w)
+        if "plain" in p:
+            of = p["plain"]
+            if not isinstance(of, dict) or set(of) != {"colour", "corners"} or not isinstance(of["colour"], list) or len(of["colour"]) != 3 or \
+                    not isinstance(of["corners"], list) or not 3 <= len(of["corners"]) <= MAX_CORNERS or set(p) & {"piece", "m", "light", "cut", "rows"}:       # (its corners and its colour say all that: nothing makes it larger than they do)
+                raise OwnEditError("%s: a plain piece is {colour: [r, g, b], corners: 3 to %d places}, and is not stretched, cut or darkened" % (w, MAX_CORNERS))
+            out[-1]["plain"] = {"colour": [_int(v, 0, 255, w + "'s colour") for v in of["colour"]], "corners": [_pair(v, -MAX_CORNER, MAX_CORNER, w + "'s corner") for v in of["corners"]]}
+        if "rows" in p:
+            out[-1]["rows"] = _pair(p["rows"], 0, 1024, w + ": its rows")
+            if not out[-1]["rows"][0] < out[-1]["rows"][1]:
+                raise OwnEditError("%s: its rows go from the top down" % w)
+    return out
+
+
+def _with(parts, sources, what):
+    """The frames a ROM frame is drawn together with (a weapon the original draws beside the body)."""
+    if not isinstance(parts, list) or not 1 <= len(parts) <= MAX_WITH:
+        raise OwnEditError("%s's ROM frame is drawn with 1 to %d others" % (what, MAX_WITH))
+    out = []
+    for p in parts:
+        if not isinstance(p, dict) or set(p) != {"src", "frame", "at", "over"} or not isinstance(p["src"], str) or \
+                p["src"] not in sources or not isinstance(p["over"], bool):
+            raise OwnEditError("%s: a frame drawn with it is {src, frame, at, over} of its ROM sources" % what)
+        out.append({"src": p["src"], "frame": _int(p["frame"], 0, 0xFFFF, "%s's frame drawn with it" % what),
+                    "at": _pair(p["at"], -512, 512, "%s's frame drawn with it: its place" % what), "over": p["over"]})
+    return out
 
 
 def validate(own, label="it"):
@@ -132,9 +238,9 @@ def validate(own, label="it"):
     v = own.get("v")
     if isinstance(v, bool) or not isinstance(v, int) or v < 1:
         raise OwnEditError("%s: damaged data of an enemy made from scratch (no version)" % label)
-    if v > V_ROM:
+    if v > V_FALL:
         raise OwnEditError("%s was made with newer tools (enemy-from-scratch data version %d; these tools read up to %d): "
-                           "update the editor to open it" % (label, v, V_ROM))
+                           "update the editor to open it" % (label, v, V_FALL))
     try:
         base = ownkind.clean(label, {"name": own.get("name"), "image_base": own.get("image_base")})
     except ce.CustomEnemyError as ex:
@@ -144,7 +250,8 @@ def validate(own, label="it"):
     stem = own.get("stem")
     if not isinstance(stem, str) or not STEM_RE.match(stem):
         raise OwnEditError("%s: its sprite stem is 1-10 lower-case letters, digits or _" % label)
-    out = {"v": V, "name": base["name"], "image_base": "0x%08X" % base["image_base"], "stem": stem}
+    out = {"v": V, "name": base["name"], **({"image_base": "0x%08X" % base["image_base"]} if "image_base" in base else {}),
+           "stem": stem}
     if own.get("sheet") is not None and own.get("images"):
         raise OwnEditError("%s: its frames come from pictures or from one sheet, not both" % label)
     ncells = 0
@@ -188,6 +295,8 @@ def validate(own, label="it"):
     if not isinstance(frames, list) or len(frames) > MAX_FRAMES:
         raise OwnEditError("%s: at most %d frames" % (label, MAX_FRAMES))
     out["frames"] = []
+    if len(frames) > OLD_FRAMES:
+        out["v"] = V_FALL
     for i, f in enumerate(frames):
         what = "frame %d" % i
         if not isinstance(f, dict) or sum(k in f for k in ("src", "game", "rom")) != 1:
@@ -197,13 +306,20 @@ def validate(own, label="it"):
             r = f["rom"]
             if not out.get("rom"):
                 raise OwnEditError("%s: %s is a ROM frame, but it has no ROM block" % (label, what))
-            if not isinstance(r, dict) or not isinstance(r.get("src"), str) or r["src"] not in out["rom"]["sources"] or \
-                    set(r) not in ({"src", "frame"}, {"src", "anim", "step"}):
+            if isinstance(r, dict) and set(r) == {"parts"}:
+                c["rom"] = {"parts": _parts(r["parts"], out["rom"]["sources"], "%s: %s" % (label, what))}
+                out["v"] = V_FALL
+            elif not isinstance(r, dict) or not isinstance(r.get("src"), str) or r["src"] not in out["rom"]["sources"] or \
+                    set(r) - {"with"} not in ({"src", "frame"}, {"src", "anim", "step"}):
                 raise OwnEditError("%s: %s's ROM frame is {src, frame} or {src, anim, step} of its ROM sources" % (label, what))
-            c["rom"] = {"src": r["src"]}
+            else:
+                c["rom"] = {"src": r["src"]}
             for k in ("frame", "anim", "step"):
                 if k in r:
                     c["rom"][k] = _int(r[k], 0, 0xFFFF, "%s's ROM %s" % (what, k))
+            if "with" in r:
+                c["rom"]["with"] = _with(r["with"], out["rom"]["sources"], "%s: %s" % (label, what))
+                out["v"] = V_FALL
             c["palette"] = _int(f.get("palette", 0), 0, 255, "%s's palette" % what)
             if f.get("pivot") is not None:
                 c["pivot"] = _pair(f["pivot"], -COORD, COORD, "%s's pivot" % what)
@@ -318,22 +434,85 @@ def validate(own, label="it"):
                 if v not in SHOT_ENDS:
                     raise OwnEditError("%s: %s: %s is \"end\" or \"pass\"" % (label, what, k))
                 c[k] = v
+            c.update(_unusual(d, SHOT_FALL, "%s: %s" % (label, what)))
+            if d.get("chase") is not None:
+                if not isinstance(d["chase"], dict) or set(d["chase"]) - set(CHASE):
+                    raise OwnEditError("%s: %s: damaged \"chase\"" % (label, what))
+                if "gravity" in c:
+                    raise OwnEditError("%s: %s can't both fall and come after the player" % (label, what))
+                c["chase"] = _unusual(d["chase"], CHASE, "%s: %s: chase" % (label, what))
+            k = d.get("keeps_ahead", 1)
+            if isinstance(k, bool) or not isinstance(k, (int, float)) or not 0 <= k <= 1:
+                raise OwnEditError("%s: %s: keeps_ahead is a number from 0 to 1" % (label, what))
+            if round(k, 6) != 1:
+                c["keeps_ahead"] = round(float(k), 6)
+            if d.get("struck") is not None:
+                if d["struck"] not in SHOT_ENDS:
+                    raise OwnEditError("%s: %s: struck is \"end\" or \"pass\"" % (label, what))
+                c["struck"] = d["struck"]
+            el = _elements(d.get("element"), "%s: %s" % (label, what))
+            if el is not None and el != SHOT_ELEMENT:
+                c["element"] = el
+            if d.get("ends_with_enemy") is not None and not isinstance(d["ends_with_enemy"], bool):
+                raise OwnEditError("%s: %s: ends_with_enemy is true or false" % (label, what))
+            if d.get("ends_with_enemy"):
+                c["ends_with_enemy"] = True
+            if _more_than_flies(c) or any(k in c for k in ("keeps_ahead", "struck", "element", "ends_with_enemy")):
+                out["v"] = V_FALL
             if d.get("sound") is not None:   # (own sounds: written only when set, so older enemies keep their SHA)
                 c["sound"] = _sound_ref(d["sound"], "%s: %s's sound" % (label, nm))
             shots.append(c)
         if shots:
             out["shots"] = shots
+    if own.get("death_anim") is not None and not own.get("object"):   # (written only when set, so older enemies keep their description SHA)
+        k = own["death_anim"]
+        if isinstance(k, bool) or not isinstance(k, int) or not 0 <= k < len(out["anims"]):
+            raise OwnEditError("%s: its death animation is none of its animations" % label)
+        if k == 0:
+            raise OwnEditError("%s: its first animation is how it stands: its death needs one of its own" % label)
+        if any(s["anim"] == k for s in out.get("shots") or ()):
+            raise OwnEditError("%s: a projectile is drawn with its death animation: its death needs one of its own" % label)
+        if k in (m.get("patrol", {}).get("idle"), m.get("patrol", {}).get("walk")):   # (it would slide along in its last picture)
+            raise OwnEditError("%s: its patrol plays its death animation: its death needs one of its own" % label)
+        out["death_anim"] = k
+        out["anims"][k]["loop"] = False   # (it has to end)
+        out["v"] = V_FALL
+    if own.get("lets_go") not in (None, []) and not own.get("object"):
+        out["lets_go"] = lets_go(own["lets_go"], label)
+        out["v"] = V_FALL
+    if own.get("parts") not in (None, []) and not own.get("object"):
+        out["parts"] = parts(own["parts"], len(out["anims"]), label)
+        dead = out.get("death_anim")
+        if dead is not None and any(p["anim"] <= dead < p["anim"] + p.get("turned", 1) for p in out["parts"]):
+            raise OwnEditError("%s: one of its parts is drawn with its death animation: its death needs one of its own" % label)
+        out["v"] = V_FALL
+    if own.get("limits") not in (None, {}) and not own.get("object"):
+        from .. import luaenemy
+        lim = own["limits"]
+        if not isinstance(lim, dict) or set(lim) - set(luaenemy.data()["limits"]):
+            raise OwnEditError("%s: its limits are %s" % (label, ", ".join(luaenemy.data()["limits"])))
+        out["limits"] = {k: _int(v, 0, 10 ** 9, "%s: %s" % (label, k)) for k, v in sorted(lim.items())}
+        out["v"] = V_FALL
     if own.get("shot_base") is not None:   # (given by enemylib.save with the first shot; kept once given)
         try:
             out["shot_base"] = "0x%08X" % ownkind.clean(label, {"name": out["name"], "image_base": own["shot_base"]})["image_base"]
         except ce.CustomEnemyError:
             raise OwnEditError("%s: bad guest address for its projectiles' module" % label)
-        if out["shot_base"] == out["image_base"]:
+        if out["shot_base"] == out.get("image_base"):
             raise OwnEditError("%s: its projectiles' module needs a guest address of its own" % label)
+    elif own.get("shot_id") is not None:   # (its shots' id, given by enemylib.save from its uuid: its modules need no address)
+        if not ownkind.is_shot_id(own["shot_id"]):
+            raise OwnEditError("%s: its projectiles' id is damaged" % label)
+        out["shot_id"] = own["shot_id"]
     if own.get("attack_box"):   # (written only when not the default, so older enemies keep their description SHA)
         out["attack_box"] = True
     if own.get("touch") is False:
         out["touch"] = False
+    for k in ("touch_element", "attack_element"):   # (written only when it has one, for the same reason)
+        el = _elements(own.get(k), "%s: %s" % (label, k))
+        if el and not own.get("object"):
+            out[k] = el
+            out["v"] = V_FALL
     if own.get("boss"):   # (written only when on, so older enemies keep their description SHA)
         out["boss"] = True
     so = own.get("sound_on")
@@ -343,7 +522,27 @@ def validate(own, label="it"):
         c = {k: _sound_ref(so[k], "%s: its %s sound" % (label, k)) for k in SOUND_EVENTS if so.get(k) is not None}
         if c:
             out["sound_on"] = c
+    from .. import things
+    try:
+        o = things.clean(own.get("object"), len(out["anims"]), label)
+    except things.ThingError as ex:
+        raise OwnEditError(str(ex))
+    if o:   # (what makes an enemy goes: a thing has none of it)
+        out["object"] = o
+        for k in ("boss", "attack_box", "shots", "shot_base", "shot_id"):
+            out.pop(k, None)
+        out["touch"] = False
+        out["move"] = dict(out["move"], think="idle")
     return out
+
+
+def _elements(v, what):
+    """A list of names of ELEMENTS, each once and in their order; None: none given."""
+    if v is None:
+        return None
+    if not isinstance(v, list) or any(not isinstance(n, str) or n not in ELEMENTS for n in v):
+        raise OwnEditError("%s: of what kind it hurts is a list of: %s" % (what, ", ".join(ELEMENTS)))
+    return [n for n in ELEMENTS if n in v]
 
 
 def _sound_ref(v, what):
@@ -393,8 +592,135 @@ def check_build(own, ai=None, label="it"):
         raise OwnEditError("%s needs at least one animation, each with a key" % label)
     if own["move"]["think"] == "ai" and not ai:
         raise OwnEditError("%s: its behaviour is \"my AI\" but it has no AI (or its AI does not compile yet)" % label)
-    if own.get("shots") and not own.get("shot_base"):
-        raise OwnEditError("%s: save it first (its projectiles get a guest address for their module then)" % label)
+    if own.get("shots") and own.get("shot_base") is None and own.get("shot_id") is None:
+        raise OwnEditError("%s: save it first (its projectiles get their id then)" % label)
+
+
+def lets_go(rows, label="it"):
+    """The checked "lets_go" of an own section: names as in its script, "enemy" a UUID or a game name that there is."""
+    from .. import gamenames, identity
+    if not isinstance(rows, list):
+        raise OwnEditError("%s: the enemies it lets go are a list" % label)
+    out, seen = [], set()
+    for i, d in enumerate(rows):
+        what = "%s: enemy %d that it lets go" % (label, i + 1)
+        if not isinstance(d, dict) or set(d) - {"name", "enemy", "at", "at_once", "ends_with_parent"}:
+            raise OwnEditError("%s is damaged" % what)
+        nm, en, n = d.get("name"), d.get("enemy"), d.get("at_once")
+        if not isinstance(nm, str) or not re.match(r"[a-z][a-z0-9_]{0,39}\Z", nm):
+            raise OwnEditError("%s: its name is small letters, digits and _, and starts with a letter" % what)
+        if nm in seen:
+            raise OwnEditError("%s: two enemies it lets go are called %r" % (label, nm))
+        if identity.is_uuid(en):
+            en = identity.parse(en)
+        elif not (isinstance(en, str) and en.startswith("game:enemy/") and gamenames.find("enemy", en[len("game:enemy/"):])):
+            raise OwnEditError("%s (%s): \"enemy\" is an enemy's UUID or a game name, like \"game:enemy/fleaman\"" % (what, nm))
+        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 0x7FFFFFFF:
+            raise OwnEditError("%s (%s): at_once is a whole number, 1 or more: how many of them live at a time" % (what, nm))
+        if not isinstance(d.get("ends_with_parent", False), bool):
+            raise OwnEditError("%s (%s): ends_with_parent is true or false" % (what, nm))
+        seen.add(nm)
+        out.append({"name": nm, "enemy": en, "at": _pair(d.get("at"), -512, 512, "%s: its start (dx, dy)" % what, (0, 0)), "at_once": n,
+                    **({"ends_with_parent": True} if d.get("ends_with_parent") else {})})
+    return out
+
+
+def parts(rows, anims, label="it"):
+    """The checked "parts" of an own section (anims: how many animations it has)."""
+    if not isinstance(rows, list):
+        raise OwnEditError("%s: its parts are a list" % label)
+    if rows and not anims:
+        raise OwnEditError("%s: its parts have nothing to be drawn with, because it has no animation. Add one in the Animations tab, or remove its parts" % label)
+    out, seen = [], set()
+    for i, d in enumerate(rows):
+        what = "%s: part %d" % (label, i + 1)
+        if not isinstance(d, dict) or set(d) - {"name", "count", "anim", "turned", "hp", "hurts", "hittable"}:
+            raise OwnEditError("%s is damaged" % what)
+        nm, hp = d.get("name"), d.get("hp")
+        if not isinstance(nm, str) or not re.match(r"[a-z][a-z0-9_]{0,39}\Z", nm):
+            raise OwnEditError("%s: its name is small letters, digits and _, and starts with a letter" % what)
+        if nm in seen:
+            raise OwnEditError("%s: two of its parts are called %r" % (label, nm))
+        c = {"name": nm, "count": _int(d.get("count"), 1, 32767, "%s (%s): count" % (what, nm)), "anim": _int(d.get("anim"), 0, anims - 1, "%s (%s): its animation" % (what, nm))}
+        turned = _int(d.get("turned", 1), 1, 360, "%s (%s): turned" % (what, nm))
+        if c["anim"] + turned > anims:
+            raise OwnEditError("%s (%s): it has not so many animations for its turns" % (what, nm))
+        if turned > 1:
+            c["turned"] = turned
+        if isinstance(hp, bool) or not isinstance(hp, (int, float)) or not math.isfinite(hp) or not 0.001 <= hp <= 1e6:
+            raise OwnEditError("%s (%s): hp is a number from 0.001 up to 1000000" % (what, nm))
+        c["hp"] = hp
+        for k in ("hurts", "hittable"):
+            if not isinstance(d.get(k, True), bool):
+                raise OwnEditError("%s (%s): %s is true or false" % (what, nm, k))
+            if not d.get(k, True):
+                c[k] = False
+        seen.add(nm)
+        out.append(c)
+    return out
+
+
+def parts_follow(own, at):
+    """Its parts after its animations changed (at: old number -> new one): each keeps its own; one whose animation is gone gets the
+    first. Turned pictures stay only as long as all of them are there in a row."""
+    for p in own.get("parts") or []:
+        n = p.get("turned", 1)
+        to = [at.get(p["anim"] + i) for i in range(n)]
+        p["anim"] = to[0] if to[0] is not None else 0
+        if n > 1 and to != list(range(p["anim"], p["anim"] + n)):
+            p.pop("turned")
+
+
+def let_go_uuid(row):
+    """The UUID the game finds the enemy of a checked "lets_go" row by."""
+    from .. import gamenames
+    en = row["enemy"]
+    return gamenames.find("enemy", en[len("game:enemy/"):]).uuid if en.startswith("game:") else en
+
+
+def _unusual(d, rules, what):
+    """The numbers of d (rules: {key: (what it is without, None: it has to be there; least; most)}) that aren't as usual."""
+    out = {}
+    for k, (usual, least, most) in rules.items():
+        v = d.get(k, usual)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not least <= v <= most:
+            raise OwnEditError("%s: %s is a number from %g to %g" % (what, k, least, most))
+        if v != usual:
+            out[k] = round(float(v), 3)
+    return out
+
+
+def _more_than_flies(shot):
+    return "chase" in shot or any(k in shot for k in SHOT_FALL)
+
+
+def shots_fall(own):
+    """Whether one of its shots does more than fly straight at its enemy's strength: only an OpenHoD with FALL_FEATURE does that."""
+    return any(_more_than_flies(s) for s in own.get("shots") or ())
+
+
+def shots_brake(own):
+    return any("keeps_ahead" in s for s in own.get("shots") or ())
+
+
+def shots_struck(own):
+    """Whether a player's weapon does something else to one of its shots than his body."""
+    return any(s.get("struck", s["hit"]) != s["hit"] for s in own.get("shots") or ())
+
+
+def shots_end_with_it(own):
+    return any(s.get("ends_with_enemy") for s in own.get("shots") or ())
+
+
+def has_element(own):
+    """Whether it hurts in another way than all did before ELEMENT_FEATURE: its shots slash, the rest is of no kind."""
+    return bool(own.get("touch_element") or own.get("attack_element")) or any("element" in s for s in own.get("shots") or ())
+
+
+def shows_death(own):
+    """Whether it shows an animation when it dies: only an OpenHoD with DEATH_FEATURE does that (another leaves the enemy out).
+    Never a boss: the game refuses it, so it isn't written for one; the description keeps it for when it is no boss again."""
+    return own.get("death_anim") is not None and not own.get("boss")
 
 
 def uses_game_art(own):
@@ -438,6 +764,39 @@ def picture(name, assets=None):
         raise OwnEditError("the picture %s: %s" % (name, ex))
     except Exception as ex:  # noqa: BLE001  (not a picture PIL can read, or a decompression bomb)
         raise OwnEditError("the picture %s cannot be read (%s)" % (name, ex))
+
+
+MAX_PIXELS, MAX_FRAME_PIXELS = 64_000_000, 128_000_000   # (of an enemy's pictures together, and of its frames, which may share
+#                                                       one: its file may come from a stranger)
+
+
+def _pixels(name, assets):
+    """How many pixels a picture has, from its head alone (0: it can't be read; picture() says so)."""
+    from PIL import Image
+    try:
+        with Image.open(os.path.join(assets or _assets(), os.path.basename(name))) as im:
+            return im.size[0] * im.size[1]
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def check_pixels(own, assets=None):
+    """Raises OwnEditError when the frames' pictures are more than an enemy may have, before any of them is read whole."""
+    n, held, sheet, size = 0, 0, own.get("sheet"), {}
+    for f in own["frames"]:
+        if "src" not in f:
+            continue
+        if sheet:
+            k = sheet["cell"][0] * sheet["cell"][1]
+        else:
+            p = own["images"][f["src"]]
+            if p not in size:
+                size[p] = _pixels(p, assets)
+                held += size[p]
+            k = size[p]
+        n += k
+        if held > MAX_PIXELS or n > MAX_FRAME_PIXELS:
+            raise OwnEditError("its pictures are too large: together at most %d million pixels (256 pictures of 500 x 500)" % (MAX_PIXELS // 1000000))
 
 
 def slice_sheet(img, cell, count, margin=(0, 0), spacing=(0, 0), columns=None):
@@ -527,6 +886,7 @@ def game_frames(base, pieces, content_dir=None, game_data=None):
 
 def frame_inputs(own, assets=None, content_dir=None, game_data=None):
     """artpack's frames from the own section: [{"image", "pivot", "hitboxes", "name"}]."""
+    check_pixels(own, assets)
     cells = None
     if own.get("sheet"):
         s = own["sheet"]
@@ -536,7 +896,7 @@ def frame_inputs(own, assets=None, content_dir=None, game_data=None):
     game = {}
     if uses_game_art(own):
         game = game_frames(own["from"]["base"], sorted({f["game"] for f in own["frames"] if "game" in f}), content_dir, game_data)
-    rom = None
+    rom, drawn, spent = None, {}, 0
     if uses_rom_art(own):   # (this PC's store of its ROM's files: ownrom)
         from . import ownrom
         try:
@@ -548,11 +908,23 @@ def frame_inputs(own, assets=None, content_dir=None, game_data=None):
         if "rom" in f:
             from . import ownrom
             try:
-                img, rp = ownrom.draw(rom, f["rom"], f["palette"])
+                if "parts" in f["rom"]:
+                    parts = ownrom.draw_parts(rom, f["rom"], drawn)
+                    img, rp = ownrom.join(parts)
+                else:
+                    parts = ownrom.runs(rom, f["rom"], f["palette"])
+                    img, rp = ownrom.join(parts) if parts else ownrom.draw(rom, f["rom"], f["palette"])
             except ownrom.RomError as ex:
                 raise OwnEditError("frame %d: %s" % (i, ex))
+            spent += img.shape[0] * img.shape[1] + sum(p.shape[0] * p.shape[1] for p, _, _ in parts or ())
+            if spent + drawn.get("left out", 0) > MAX_FRAME_PIXELS:         # (counted as they are drawn, also what a "cut" or an "m" leaves out: thousands of large frames may come from a stranger)
+                raise OwnEditError("its pictures from the ROM are too large: together more than %d million pixels" % (MAX_FRAME_PIXELS // 1000000))
             pivot = tuple(f["pivot"]) if f.get("pivot") is not None else rp
             boxes = f.get("boxes") or []
+            if parts:            # (each picture is stored once: the sprite file's frame is made of parts too)
+                out.append({"image": img, "pivot": pivot, "hitboxes": [tuple(b) for b in boxes], "name": f.get("name") or "f%d" % i,
+                            "parts": [(p, x + rp[0], y + rp[1]) for p, x, y in reversed(parts)]})
+                continue
         elif "src" in f:
             if cells is not None:
                 img = cells[f["src"]]
@@ -651,11 +1023,11 @@ def collision_box(own, packed):
 
 def shot_spec(own, packed):
     """(M5) The shotlib.ShotSpec of its own projectiles (None without any): one module, dllshot + its letters, its
-    key from its guest slot, each shot's animation, life, ends and the hit box of its animation's first frame."""
+    key (ownkind.own_key), each shot's animation, life, ends and the hit box of its animation's first frame."""
     if not own.get("shots"):
         return None
     from . import shotlib
-    t, i = ownkind.shot_key(int(own["image_base"], 16))
+    t, i = ownkind.own_key(own)
     out = []
     for s in own["shots"]:
         f = own["anims"][s["anim"]]["keys"][0][0]
@@ -682,7 +1054,7 @@ def spec(own, box, prog=None, sounds=None):
     modes = tuple(modes) if m["think"] == "ai" and any(v != mode for v in modes) else None
     parts, kw = [(1, 0, mode, 0)], {}
     if own.get("shots"):   # (M5: its own shot module's key; where each shot starts)
-        t, i = ownkind.shot_key(int(own["image_base"], 16))
+        t, i = ownkind.own_key(own)
         kw["shots"] = {"type": t, "id": i, "at": [tuple(s["at"]) for s in own["shots"]]}
     # (M5) box flags per part (guestlib EnemySpec.part_flags): only when the enemy uses the attack box or turns touch
     # damage off; otherwise +476 stays 0 (the exe's 0x40000009) and the XEX is as before
@@ -714,7 +1086,7 @@ def own_tag_of(own):
 
 def own_shots(own):
     """(M5) {name: (type, id)} of its own projectiles, in index order (enemyai's own_shots)."""
-    return ownkind.own_shots([s["name"] for s in own.get("shots") or ()], int(own["image_base"], 16))
+    return ownkind.own_shots([s["name"] for s in own.get("shots") or ()], own)
 
 
 def clean_ai(ai, label="it", shots=None, sounds=None):
@@ -818,6 +1190,16 @@ def prepare(own, ai=None, assets=None, content_dir=None, label="it", sounds=None
     sounds' names, in cue order."""
     from . import aicomp
     own = validate(own, label)
+    if shots_fall(own):   # (shotlib's shots do neither)
+        raise OwnEditError("%s has a projectile that falls, comes after the player or has a strength of its own: only a newer OpenHoD, which runs it without a build, can do that" % label)
+    if shots_brake(own) or shots_struck(own) or own.get("limits"):   # (nor these; ailib's caps are built in)
+        raise OwnEditError("%s has a projectile that brakes ahead or is struck away, or limits of its own: only a newer OpenHoD, which runs it without a build, can do that" % label)
+    if shots_end_with_it(own):
+        raise OwnEditError("%s has a projectile that ends with it: only a newer OpenHoD, which runs it without a build, can do that" % label)
+    if has_element(own):
+        raise OwnEditError("%s hurts with an element: only a newer OpenHoD, which runs it without a build, can do that" % label)
+    if shows_death(own):   # (guestlib's enemies are gone at once)
+        raise OwnEditError("%s has a death animation: only a newer OpenHoD, which runs it without a build, can show it" % label)
     sounds = list(sounds or [])
     sound_spec(own, sounds, label)   # (its picks name its sounds: said before anything is drawn)
     clean = build_ai(own, ai, label, sounds)
@@ -832,11 +1214,11 @@ def prepare(own, ai=None, assets=None, content_dir=None, label="it", sounds=None
 def build_xex(own, ai=None, assets=None, content_dir=None, sounds=None):
     """The XEX of an own section (nothing written). -> (xex, info, prepared)."""
     p = prepare(own, ai, assets, content_dir, sounds=sounds)
-    xex, info, _ = ownkind.build_xex(p["spec"], int(p["own"]["image_base"], 16))
+    xex, info, _ = ownkind.build_xex(p["spec"], ce.clone_base(p["own"]))
     return xex, info, p
 
 
-def build(e, profiles=("dojutsu", "wrexxial"), assets=None, content_dir=None, root=None, log=print, check_stems=True):
+def build(e, profiles=("dojutsu", "harmonyrecomp"), assets=None, content_dir=None, root=None, log=print, check_stems=True):
     """Build a from-scratch enemy `e` ({"own", "ai", "portrait", "name"}: a library enemy) whole: art, XEX, the store
     (own.json records the description SHA-256 and any game-art reference) and the host library for each profile that
     can build here (build_profiles). -> {"store", "xex", "functions", "art", "built", "skipped"}."""
@@ -850,7 +1232,7 @@ def build(e, profiles=("dojutsu", "wrexxial"), assets=None, content_dir=None, ro
         except ValueError as ex:
             raise OwnEditError(str(ex))
     portrait = _portrait(own, p["packed"], e.get("portrait"), assets)
-    ib = int(own["image_base"], 16)
+    ib = ce.clone_base(own)
     extra = {"stems": stems_of(own), "milestone": "M4", "own_v": own["v"],
              "desc_sha256": description_sha(own, e.get("ai"), e.get("portrait"), assets, content_dir, p["sounds"]),
              "game_art": ({"base": own["from"]["base"], "pieces": sorted({f["game"] for f in own["frames"] if "game" in f})}
@@ -866,19 +1248,24 @@ def build(e, profiles=("dojutsu", "wrexxial"), assets=None, content_dir=None, ro
     if own.get("boss"):   # (a boss: built into its XEX; a level's entry must say the same, ownkind.stage)
         extra["boss"] = True
     try:
-        shot = (p["shot_spec"], int(own["shot_base"], 16)) if p["shot_spec"] else None
+        shot = (p["shot_spec"], ownkind.shot_file_base(own)) if p["shot_spec"] else None
         d, xex, info = ownkind.build_enemy(own["name"], ib, p["spec"], p["files"], portrait, ai=p["ai"], extra=extra,
                                            modules=(), log=log, root=root, shots=own_shots(own), shot=shot,
-                                           sounds=p["sounds"])
-        if drawn_art(own):
-            write_source(d, own, assets)
+                                           sounds=p["sounds"],
+                                           fill=(lambda t: write_source(t, own, assets)) if drawn_art(own) else None)
+        elsewhere = ownkind.images_elsewhere(p["spec"], ib, shot)
+        try:   # (what another PC builds OpenHoD's library from: levelmodules.build)
+            ownkind.record_moves(d, elsewhere)
+        except RelocError as ex:   # (OpenHoD's own build below says the same)
+            log("%s: other PCs can't build it for OpenHoD (%s)" % (own["name"], ex))
     except ce.CustomEnemyError as ex:
         raise OwnEditError(str(ex))
     log("%s: art %d frames on %d page(s), XEX %d bytes, %d functions" % (own["name"], len(p["packed"].frames),
                                                                          len(p["packed"].pages), len(xex), len(info["funcs"])))
     for w in artpack.warnings(p["packed"]):   # (colour loss: parts with more than 15 colours were reduced)
         log("%s: %s" % (own["name"], w))
-    res = build_profiles(own["name"], ib, profiles, root=root, log=log)
+    res = build_profiles(own["name"], ib, profiles, root=root, log=log, elsewhere=elsewhere,
+                         addressed="image_base" in own and "shot_id" not in own)
     res.update(store=d, xex=len(xex), functions=len(info["funcs"]), box=p["box"], warnings=artpack.warnings(p["packed"]),
                art={"frames": len(p["packed"].frames), "pages": len(p["packed"].pages), "rows": len(p["packed"].rows)})
     return res
@@ -922,11 +1309,12 @@ def rebuild_art(rec, source_dir, content_dir=None, game_data=None):
     return files, portrait
 
 
-def build_profiles(name, image_base, profiles=("dojutsu", "wrexxial"), root=None, log=print):
+def build_profiles(name, image_base, profiles=("dojutsu", "harmonyrecomp"), root=None, log=print, elsewhere=None, addressed=True):
     """The generic host build: for each profile, the recomp setup the editor uses (enemymodule.available: Dojutsu's
-    source tree, Wrexxial's checkout or the clone kit for the game in use), from the stored XEX
-    (ownkind.build_modules, which records the XEX in the module description). A profile that can't build here is
-    skipped with the reason. -> {"built": [profile], "skipped": {profile: why}}."""
+    source tree, OpenHoD's checkout), from the stored XEX
+    (ownkind.build_modules, which records the XEX in the module description). elsewhere: ownkind.images_elsewhere's pair,
+    from which OpenHoD's library is built to run at any address. addressed: whether its modules have guest addresses (the
+    other games need them). A profile that can't build here is skipped with the reason. -> {"built": [profile], "skipped": {profile: why}}."""
     from .. import enemymodule
     res = {"built": [], "skipped": {}}
     for prof in profiles:
@@ -937,10 +1325,15 @@ def build_profiles(name, image_base, profiles=("dojutsu", "wrexxial"), root=None
         if why:
             res["skipped"][prof] = why
             continue
+        anywhere = elsewhere and enemymodule.PROFILES[prof].get("relocatable")
+        if not anywhere and not addressed:
+            res["skipped"][prof] = ce.NO_ADDRESS
+            continue
         title = enemymodule.PROFILES[prof]["title"]
         log("%s: building" % title)
         try:
-            ownkind.build_modules(name, image_base, (prof,), root=root, log=lambda m, t=title: log("%s: %s" % (t, m)))
+            ownkind.build_modules(name, image_base, (prof,), root=root, log=lambda m, t=title: log("%s: %s" % (t, m)),
+                                  reloc=elsewhere if anywhere else None)
         except enemymodule.ModuleBuildError as ex:
             res["skipped"][prof] = str(ex)   # (its build folder stays for a look at what went wrong)
             continue
@@ -978,7 +1371,7 @@ def build_state(e, assets=None, root=None, content_dir=None):
         want, out["why"] = None, str(ex)
     if want is not None:
         if info.get("desc_sha256") != want or info.get("name") != own["name"] or \
-                str(info.get("image_base")).lower() != own["image_base"].lower():
+                str(info.get("image_base")).lower() != ("0x%08X" % ce.clone_base(own)).lower():
             out["why"] = "changed since its last build: build it again"
         else:
             bad = None

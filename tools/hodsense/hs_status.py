@@ -29,16 +29,38 @@ ITEM_TYPES = {1: "money", 2: "heart", 3: "weapon", 4: "armor", 5: "subweapon", 6
 
 
 def players(sn):
+    if hasattr(sn, "api"):
+        return _players_api(sn)
     mem = sn.mem
     out = []
     for slot, (e, ctrl, body) in sorted(hs.cm.players(sn.m).items()):
         p = dict(tag="P%d" % slot, slot=slot, obj=e, hp=mem.f32(body + 4), mp=mem.f32(body + 8),
                  hpmax=mem.f32(body + 0x10) + mem.f32(body + 0x1C), state=mem.s32(ctrl + 572),
                  hurt_kind=mem.s32(ctrl + 692), hit_lock=mem.u8(e + 0x9A0), invuln=mem.u32(e + 0xB38),
-                 local=mem.s32(e + 0x930), x=mem.f32(e + 0x8D4), y=mem.f32(e + 0x8D8))
+                 local=mem.s32(e + 0x930), x=mem.f32(e + 0x8D4), y=hs.player_feet(mem, e),
+                 char=mem.s32(e + 0x918))   # (the player object's character id, hs_act.E_CHAR: every player, remote too)
         p["dead"] = hs.fin(p["hp"]) and p["hp"] <= 0
         out.append(p)
     return out
+
+
+def _players_api(sn):
+    """players() through stage.players (game API 19); obj None, local 0 when unreadable."""
+    import hs_api
+    sn.need_play("player status")
+    out, n = [], hs_api._num
+    for q in sn._one("stage.players", None) or []:
+        slot = hs_api.slot_of(q.get("number"))
+        if not slot:
+            continue
+        p = dict(tag="P%d" % slot, slot=slot, obj=None, hp=n(q.get("hp")), mp=n(q.get("mp")), hpmax=n(q.get("hp_max")),
+                 state=-1 if q.get("state") is None else int(q["state"]), hurt_kind=int(q.get("hurt_kind") or 0),
+                 hit_lock=int(q.get("hit_lock") or 0), invuln=int(q.get("invulnerable") or 0),
+                 local={True: 1, False: 2}.get(q.get("local"), 0), x=n(q.get("x")), y=hs_api.feet(q),
+                 char=q.get("character"))
+        p["dead"] = hs.fin(p["hp"]) and p["hp"] <= 0
+        out.append(p)
+    return sorted(out, key=lambda p: p["slot"])
 
 
 def fmt_player(p):
@@ -49,6 +71,8 @@ def fmt_player(p):
 
 
 def drops(sn):
+    if hasattr(sn, "api"):   # (OpenHoD: items.field_items)
+        return sn.drops()
     mem = sn.mem
     out = []
     for h, o in sn.table():
@@ -74,13 +98,18 @@ def pick(ds, sel, me=None):
     if sel in (None, "", "nearest"):
         return min(live, key=lambda d: abs(d["x"] - me["x"]) + abs(d["y"] - me["y"])) if me else live[0]
     for d in live:
-        if d["tag"].lower() == str(sel).lower():
+        if str(sel).lower() in (d["tag"].lower(), str(d.get("uuid") or "").lower()):
             return d
     m = [d for d in live if str(sel).lower() in d["name"].lower() or str(sel).lower() == d["kind"]]
     return m[0] if m else None
 
 
 def summary(sn):
+    if hasattr(sn, "api"):
+        gold, mg = sn.batch([("save.gold", None), ("stage.manager", None)])
+        el, lim = (mg or {}).get("elapsed"), (mg or {}).get("limit")
+        return "gold %d" % (gold or 0) + ("" if el is None or lim is None else
+                                          "  clock %.2f s of %.0f (left %.2f)" % (el, lim, lim - el))
     mem = sn.mem
     mg = mem.u32(0x8291D9C8)
     s = "gold %d" % mem.u32(hs_save.GOLD)
@@ -133,7 +162,52 @@ def cmd_drops(args, sn):
     return 0
 
 
+def api_pickup(act, sn, sel, timeout=15.0):
+    """pickup on OpenHoD: the drop is let come to rest, walked to (with nav when it lies higher, lower or behind a
+    wall) and PASS only when the game says this player was given that very item (items.gives); a drop that merely
+    disappears is a FAIL."""
+    me = act.me()
+    if not me:
+        return False, "player %d not found" % act.player
+    seq = sn.gives()[0]
+    ds = sn.drops()
+    d = pick(ds, sel, me)
+    if not d:
+        return False, "no drop %r (drops: %s)" % (sel, [x["tag"] + " " + x["name"] for x in ds])
+    t0, still = act.now(), 0
+    while still < 3 and act.now() - t0 < 3.0:   # (a fresh drop flies and falls first)
+        act.sleep(0.1)
+        n = next((x for x in sn.drops() if x["handle"] == d["handle"]), None)
+        if n is None:
+            break
+        still = still + 1 if hs.fin(n["x"], n["y"]) and n["armed"] and abs(n["x"] - d["x"]) + abs(n["y"] - d["y"]) < 1.0 else 0
+        d = n if hs.fin(n["x"], n["y"]) else d
+    what = "%s %s" % (d["tag"], d["name"])
+    g, why = sn.give_from(act, d["h"], seq, 0.0), "touched where the player stood"
+    if not g:
+        me = act.me() or me
+        ok = False
+        if abs(d["y"] - me["y"]) <= 24:
+            ok, why = act.walk(lambda f: d["x"], tol=4.0, timeout=timeout)
+        g = sn.give_from(act, d["h"], seq, 0.3)
+        if not g and not ok:
+            if act.grid is None:
+                return False, "%s not reached: no collision grid" % what
+            import types
+            import hs_act
+            ok, why = hs_act.go_near(act, sn, act.grid, types.SimpleNamespace(no_react=False), d["x"], d["y"], 4.0, what,
+                                     timeout)
+        g = g or sn.give_from(act, d["h"], seq, 1.0)
+    if g:
+        return True, "%s picked up, the game gave item %s%s (%s)" % (what, g["item"], " at once" if g["instant"] else "", why)
+    left = any(x["handle"] == d["handle"] and not x["done"] for x in sn.drops())
+    return False, "%s %s (%s)" % (what, "is still there after the walk" if left else
+                                  "is gone, but the game gave this player nothing from it", why)
+
+
 def pickup(act, sn, sel, timeout=15.0):
+    if hasattr(sn, "api"):
+        return api_pickup(act, sn, sel, timeout)
     fr = sn.frame(tries=1)
     me = act.me(fr)
     if not me:

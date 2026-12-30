@@ -1,23 +1,32 @@
 """The Yoko dive kick mod (tools/modloader/mods/yoko-dive-kick.hodmod, make_hodmods.py yoko_dive_kick) outside the
 game: an opd-append recipe may now make an official DLC's sprite (dlc:NN/data/opd/...), a carried file there is still
-refused; then, when the dev Wrexxial game (recomps/wrexxial/game; read only) and its Yoko DLC are here, the built mod
+refused; then, when the dev game (recomps/gamefiles; read only) and its Yoko DLC are here, the built mod
 checked against it: the sprite comes out as the mod's sha256 says with the three kick frames (boxes) and two
-animations, and the three module writes start from her stock words. Nothing is installed and the game is never
+animations. Version 3 (T-recomp-fork-yoko-dive-kick) is a behaviour script: can_kick add 1 for character 8 and the
+"motions" yoko 45 / 46 -> the recipe's two new animations (40 / 41 on the game's own file) in behaviour.txt, no code
+write, and the builder's checks of her stock module words still hold. Nothing is installed and the game is never
 started.
   .venv/Scripts/python.exe -I tools/hodlib/test_yoko_kick_mod.py"""
 import hashlib
 import os
+import shutil
 import struct
 import sys
+import tempfile
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from hodlib import gamepaths, hodmod, opd, xexclone  # noqa: E402
+from hodlib import behaviourmod, gamepaths, hodmod, opd, xexclone  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
+sys.path.insert(0, os.path.join(TOOLS, "modloader"))
+import hodmods  # noqa: E402
+import make_hodmods  # noqa: E402
 
 FAILS = []
-GAME = os.path.join(REPO, "recomps", "wrexxial", "game")
+GAME = gamefiles.GAME
 EXE = os.path.join(GAME, "harmonyrecomp.exe")
 BUILT = os.path.join(TOOLS, "modloader", "mods", "yoko-dive-kick.hodmod")
 TARGET = "dlc:14/data/opd/player/yoko/p_yoko.opd"
@@ -41,7 +50,7 @@ def raises(fn, what, part=""):
 def manifest(overlay):
     return {"format": "hodmod", "format_version": 1, "id": "kick-test", "version": 1, "title": "t", "summary": "t",
             "author": "t", "online": "safe", "needs": ["file-overlay", "sprite-edit"], "touches": [],
-            "builds": [{"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": False}],
+            "builds": [{"name": "harmonyrecomp-v0.6.0", "family": "harmonyrecomp", "tested": False}],
             "overlays": [overlay], "uuid": "2d43171f-69b5-4474-abc6-61bbc1a28d85"}
 
 
@@ -64,14 +73,21 @@ def built():
         return
     p = hodmod.Patch(BUILT)
     m = p.m
-    check(m["id"] == "yoko-dive-kick" and m["overlays"][0]["target"] == TARGET and
-          [w["id"] for w in m["groups"][0]["writes"]] == ["kick/can-kick", "kick/act45", "kick/act46"] and
-          {w["target"]["module"] for w in m["groups"][0]["writes"]} == {"dllyoko.dll"},
-          "the built mod: one sprite recipe in package 14 and three writes into dllYoko.dll")
-    gd = hodmod._wrexxial_game_data(EXE) if os.path.isfile(EXE) else None
+    check(m["id"] == "yoko-dive-kick" and m["version"] == 4 and m["overlays"][0]["target"] == TARGET and
+          not m["groups"] and set(m["needs"]) == {"behaviour", "file-overlay", "sprite-edit"},
+          "the built mod (v4): one sprite recipe in package 14, no code writes, behaviour")
+    bh = m["behaviour"]
+    check([(x["base"], x["action"]) for x in bh["motions"]] == [("yoko", 45), ("yoko", 46)] and
+          [s["id"] for s in bh["scripts"]] == ["dive-kick"], "behaviour: the dive-kick script, motions yoko 45 / 46")
+    with zipfile.ZipFile(BUILT) as z:
+        lua = z.read(make_hodmods.YOKO_KICK_SCRIPT).decode()
+    check("local YOKO = 8" in lua and 'stat = "can_kick", add = 1' in lua, "the script: can_kick add 1 for character 8")
+    check(hodmod.fork_row(p).startswith("T-recomp-fork-yoko-dive-kick, done"),
+          "an older (memory-write) copy on OpenHoD is told version 3 runs there")
+    gd = hodmod.exe_game_data(EXE) if os.path.isfile(EXE) else None
     content = os.path.join(GAME, "user", "0000000000000000", gamepaths.TITLE_ID, "00000002")
     if not gd or not os.path.isdir(content):
-        print("skip  the dev game (recomps/wrexxial/game) is not here")
+        print("skip  the dev game (recomps/gamefiles) is not here")
         return
     stack = hodmod.Stack(gd, None, content)
     stock = stack.get(TARGET)
@@ -101,13 +117,21 @@ def built():
     check(o.anims[40].keys == [(160, 12)] and {k[0] for k in o.anims[41].keys} == {161, 162},
           "animation 40 holds the straight kick's frame, 41 alternates the diagonal's two")
     img = xexclone.unpack_bytes(stack.get("dlc:14/data/player/dllYoko.dll"), "dllYoko.dll")
-    for w in m["groups"][0]["writes"]:
-        rva = w["target"]["rva"]
-        check(img[rva:rva + 4] == w["expect"],
-              "write %s starts from her stock word at rva 0x%X (%s)" % (w["id"], rva, w["expect"].hex()))
-    base = hodmod.MODULES["dllyoko.dll"][0]
-    ret1 = struct.unpack(">I", m["groups"][0]["writes"][0]["values"][0][1])[0] - base
-    check(img[ret1:ret1 + 8] == bytes.fromhex("386000014e800020"), "the switch points at her li r3,1; blr")
+    w = lambda rva: struct.unpack_from(">I", img, rva)[0]   # noqa: E731
+    check((w(make_hodmods.YOKO_ACT45_RVA), w(make_hodmods.YOKO_ACT45_RVA + 8)) ==
+          (make_hodmods.YOKO_ACT45, make_hodmods.YOKO_ACT46) and w(make_hodmods.YOKO_VT150_RVA) == make_hodmods.YOKO_RET0,
+          "her module: actions 45 / 46 still hold 22 / 21 and vt+0x258 her shared return 0 (the motions replace them)")
+    got = res["plan"]["behaviour"]["motions"]
+    check(got == [("yoko", 45, 40), ("yoko", 46, 41)], "a start: motion lines yoko 45 -> 40, 46 -> 41 (%s)" % (got,))
+    (mid, block, mfiles, dbg), = hodmods.Mods.behaviour_mods([{"id": p.id, "title": m["title"], "patch": p,
+                                                              "chosen": p.option_values({}), "check": res}])
+    root = tempfile.mkdtemp()
+    try:
+        behaviourmod.write_mods(root, [(mid, block, mfiles, dbg)])
+        txt = open(os.path.join(root, "behaviour", mid, "behaviour.txt")).read()
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    check("motion yoko 45 40\n" in txt and "motion yoko 46 41\n" in txt, "behaviour.txt: %r" % txt)
 
 
 rules()

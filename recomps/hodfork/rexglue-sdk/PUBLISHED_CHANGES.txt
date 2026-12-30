@@ -1,0 +1,7 @@
+What this copy has that the SDK our programs were built with (commit aeb72af2713137ee787734c491d34190d3ba843f) had not
+
+- cmake/rexglue_third_party.cmake, thirdparty/CMakeLists.txt: two checks before a build read this repository's list of submodules, or
+  a source archive's folders, which the SDK's own repository doesn't need. Nothing of it gets into a program.
+- thirdparty/pe/pe_image.h: written by us from the published description of the PE format, in place of a header of Microsoft's that came without
+  a license. Names, places and values are the same; the one source file that uses it, src/filesystem/xex.cpp, gives the same machine code.
+- docs/site/pages/appendix/third-party.md says so. The notices of the translator name this repository.

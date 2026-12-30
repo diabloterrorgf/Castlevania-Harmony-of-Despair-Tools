@@ -2,7 +2,7 @@
 parse, rom_spec, outputs, run below) and its familiar-card icon (the old kind sotn-card-icon, rom-icon with
 hodlib/rom_art/sotn_card_icon.json), hodlib/resrecipes.py.
 
-Ported from Dana's (Discord: danacrysalis) CVHDmods tools mods/familiars/tools/alucard_familiars.py (the SotN card
+Ported from Dana's (GitHub: DanaCrysalis) CVHDmods tools mods/familiars/tools/alucard_familiars.py (the SotN card
 icon) and mods/nathan/tools/nathan_card_icons.py (the sheet layout), used with permission.
 
 HoD draws an item's menu icon and its pickup from one 16x16 cell of an icon sheet: four sheets, 256 px wide, 16 cells
@@ -148,7 +148,7 @@ def put_icon(data, cell, icon, sheet="sub"):
 SHEETS = ("item", "sub", "armor", "weapon")
 # The base sheets' cells (16 a row; the game's data/gimmick/icon/icon00_<sheet>.dds, 256 px wide: item and sub 128 px
 # high, armor 384, weapon 256). The base armor sheet draws in cells 0-251 and the weapon sheet in 0-139 (checked
-# 2026-12-06 with cell_is_empty on the Wrexxial install), so the game draws cells past 127 (spec v0.54).
+# 2026-12-06 with cell_is_empty on the older install), so the game draws cells past 127 (spec v0.54).
 SHEET_CELLS = {"item": 128, "sub": 128, "armor": 384, "weapon": 256}
 SHEET_CELLS_TEXT = "item and sub 0-127, weapon 0-255, armor 0-383"
 
@@ -664,17 +664,19 @@ _ICON_PARSERS = {"ps1-disc": _icon_sotn, "gba-rom": _icon_cotm, "pc98-hdi": _ico
 
 
 def parse(p):
-    """rom-icon params checked and normalised (IconError)."""
-    if not isinstance(p, dict) or set(p) != {"rom", "sheet", "icons"}:
-        raise IconError("params are {rom, sheet, icons}")
+    """rom-icon params checked and normalised (IconError). Without "sheet" (a format 2 mod's art recipe: it knows no sheet and
+    no cell) each icon becomes a 16x16 .png of its own, named by its id (picture_names)."""
+    if not isinstance(p, dict) or set(p) not in ({"rom", "sheet", "icons"}, {"rom", "icons"}):
+        raise IconError("params are {rom, sheet, icons}, or {rom, icons} for pictures")
+    pictures = "sheet" not in p
     if not isinstance(p["rom"], str) or p["rom"] not in ROM_ICON_ROMS:
         raise IconError("rom is a game code the loader reads: %s" % ", ".join(
             "%s (%s)" % (k, v["name"]) for k, v in ROM_ICON_ROMS.items()))
-    if p["sheet"] not in SHEETS:
+    if not pictures and p["sheet"] not in SHEETS:
         raise IconError("sheet is one of %s" % ", ".join(SHEETS))
     icons = p["icons"]
-    if not isinstance(icons, list) or not 1 <= len(icons) <= MAX_ROM_ICONS:
-        raise IconError("icons: 1 to %d" % MAX_ROM_ICONS)
+    if not isinstance(icons, list) or not icons or not pictures and len(icons) > MAX_ROM_ICONS:
+        raise IconError("icons: 1 or more" if pictures else "icons: 1 to %d" % MAX_ROM_ICONS)
     r = ROM_ICON_ROMS[p["rom"]]
     if r["source"] == "nes-rom":   # (offsets are checked against the ROM body's size)
         def one(ic, what):
@@ -687,9 +689,13 @@ def parse(p):
     out = []
     for k, ic in enumerate(icons):
         what = "icon %d" % k
-        if not isinstance(ic, dict) or "cell" not in ic:
-            raise IconError("%s: an object with a cell" % what)
-        if not _whole(ic["cell"], 0, SHEET_CELLS[p["sheet"]] - 1):
+        if not isinstance(ic, dict) or not pictures and "cell" not in ic:
+            raise IconError("%s: an object%s" % (what, "" if pictures else " with a cell"))
+        if pictures:
+            if "cell" in ic:
+                raise IconError("%s: a picture has no cell (a cell needs a sheet)" % what)
+            ic = dict(ic, cell=k)   # (the parsers below check it with the rest; taken out again at the end)
+        elif not _whole(ic["cell"], 0, SHEET_CELLS[p["sheet"]] - 1):
             raise IconError("%s: cell 0 to %d on the %s sheet (%s)" % (what, SHEET_CELLS[p["sheet"]] - 1, p["sheet"],
                                                                      SHEET_CELLS_TEXT))
         iid = check_id(ic["id"], what) if "id" in ic else None   # (may move to a free cell: place_icons)
@@ -700,7 +706,33 @@ def parse(p):
         raise IconError("icons: a cell is used twice")
     if len({ic["id"] for ic in out if "id" in ic}) != sum(1 for ic in out if "id" in ic):
         raise IconError("icons: an id is used twice")
+    if pictures:
+        out = [{x: v for x, v in ic.items() if x != "cell"} for ic in out]
+        names = picture_names(out)
+        if len(set(names)) != len(names):   # (an id such as "icon2" and the third icon without one)
+            raise IconError("icons: two pictures are both named %s: give them other ids" % next(
+                n for n in names if names.count(n) > 1))
+        return {"rom": p["rom"], "icons": out}
     return {"rom": p["rom"], "sheet": p["sheet"], "icons": out}
+
+
+def picture_names(icons):
+    """The files the icons of params without a sheet become, in order: <id>.png, or icon<k>.png (k from 0) without an id."""
+    return ["%s.png" % ic.get("id", "icon%d" % k) for k, ic in enumerate(icons)]
+
+
+def icon_png(icon):
+    """A 16x16 .png of a drawn icon (icon_pixels form or rows of RGBA), with the colours the game's sheets can show:
+    png_icon and icon_pixels give the same words back."""
+    import io
+    from PIL import Image
+    px = icon if isinstance(icon[0], int) else icon_pixels(icon)
+    raw = bytearray()
+    for w in px:
+        raw += bytes((v << 3 | v >> 2) for v in (w >> 10 & 31, w >> 5 & 31, w & 31)) + b"\xff" if w & 0x8000 else bytes(4)
+    buf = io.BytesIO()
+    Image.frombytes("RGBA", (CELL, CELL), bytes(raw)).save(buf, "PNG")
+    return buf.getvalue()
 
 
 def _range_key(offset, size):   # (romart.range_key: a ROM range a resources block takes by {offset, size})
@@ -744,7 +776,9 @@ def rom_spec(p):
 
 def outputs(p):
     """{name: ("file", game path, False)}: the one sheet, the game's own file changed; with icons that have an id, also
-    where they went ({cells_name: ("cells", sheet)})."""
+    where they went ({cells_name: ("cells", sheet)}). Without a sheet: {<name>.png: ("picture", name)}, no game file."""
+    if "sheet" not in p:
+        return {n: ("picture", n) for n in picture_names(p["icons"])}
     out = {"icon00_%s.dds" % p["sheet"]: ("file", sheet_path(p["sheet"]), False)}
     if any("id" in ic for ic in p["icons"]):
         out[cells_name(p["sheet"])] = ("cells", p["sheet"])
@@ -1028,16 +1062,18 @@ def pc_icon(read, ic):
 
 
 def run(p, disc, read, carried_files=None):
-    """{icon00_<sheet>.dds: bytes}: the game's sheet (read(rel under data/)) with each icon in its cell. disc: the
-    source's files by the keys rom_spec names (read_file)."""
+    """{icon00_<sheet>.dds: bytes}: the game's sheet (read(rel under data/)) with each icon in its cell; without a sheet,
+    {<name>.png: bytes}: each icon as a picture. disc: the source's files by the keys rom_spec names (read_file)."""
     if disc is None:
         raise IconError("the recipe needs its disc")
     if carried_files:
         raise IconError("a ROM icon recipe reads no file of the mod's")
-    path = sheet_path(p["sheet"])
-    sheet = read(path[5:])
-    if sheet is None:
-        raise IconError("the game's %s is missing" % path)
+    sheet = None
+    if "sheet" in p:
+        path = sheet_path(p["sheet"])
+        sheet = read(path[5:])
+        if sheet is None:
+            raise IconError("the game's %s is missing" % path)
     src = ROM_ICON_ROMS[p["rom"]]["source"]
     if src == "ps1-disc":
         dra = disc.read_file("DRA.BIN")
@@ -1070,6 +1106,8 @@ def run(p, disc, read, carried_files=None):
         drawn = [inti_icon(disc.read_file, ic, banks) for ic in p["icons"]]
     else:
         drawn = [pc98_icon(disc.read_file, ic) for ic in p["icons"]]
+    if sheet is None:
+        return {n: icon_png(icon) for n, icon in zip(picture_names(p["icons"]), drawn)}
     sheet, got = place_icons(sheet, [(ic["cell"], icon, ic.get("id")) for ic, icon in zip(p["icons"], drawn)],
                              p["sheet"])
     out = {"icon00_%s.dds" % p["sheet"]: sheet}

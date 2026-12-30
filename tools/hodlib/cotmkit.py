@@ -10,9 +10,9 @@ and the player's CotM USA ROM is taken.
     recipes' runs are the same ones the kit package's make uses (kept in the mod's resources folder's out/), so the
     enemies' and the kit package's sprites come from one run. write_kit() writes only what changed.
   * The host libraries of the ten modules (moduleclone.build_module with tools/cotmmodule's extra(name), the clone
-    kit's dev or release profile): the three enemies' into their kit folders' hodmods/wrexxial/ (customenemies.finalize
+    kit's dev or release profile): the three enemies' into their kit folders' hodmods/harmonyrecomp/ (customenemies.finalize
     copies them into a chapter's package on install), the seven shot, soul and spell modules' beside the installed kit
-    package (<HoDGameMod_NN>/hodmods/wrexxial/<name>.wrexxial.json and harmonyrecomp_<name>.dll, let in through
+    package (<HoDGameMod_NN>/hodmods/harmonyrecomp/<name>.harmonyrecomp.json and harmonyrecomp_<name>.dll, let in through
     enemyproxy.approve_files, as playerhost.place does), so enemyproxy.package_modules lists them and the modules.txt
     line is moduleclone.modules_line(name). Builds are cached (work/mod_kit_hosts/<key>/), keyed by the module file's
     SHA-256, the module code's (playerhost.extra_digest), the builder and the game runtime's build; ensure() runs the
@@ -23,6 +23,7 @@ The kit package itself is an ordinary package of the mod (make_hodmods.py cotm_e
 learningset row 26 (table-row from DLC 04's rows), their text, the shot modules (cotm-kit-modules) and the sprites they
 draw. The mod needs official DLC 02 and 04 (the templates): status() says so before anything is made.
 """
+import collections
 import hashlib
 import json
 import os
@@ -32,11 +33,11 @@ import threading
 import time
 import uuid
 
-from . import library, playerhost, resrecipes
+from . import library, modulelib, playerhost, resrecipes
 
 MOD_ID = "cotm-enemies"
 PACKAGE_ID = "cotm-kit"
-PROFILE = "wrexxial"
+PROFILE = "harmonyrecomp"
 STATUS = playerhost.STATUS
 HOSTS = os.path.join(library.ROOT, "work", "mod_kit_hosts")   # (the build cache; never inside the kit store)
 ENTRY = "entry.json"
@@ -127,10 +128,16 @@ class CotmKitError(ValueError):
     """The kit can't be made, or a host library can't be built or placed."""
 
 
+OPENHOD_ONLY = "its enemy modules have no guest address of their own, which only OpenHoD runs: the game in use is another"
 NOT_SHIPPED = ("this mod needs the CotM enemies' compiled module code, which these tools don't ship: the released tools "
                "carry no compiled mod code (put back the cotm-enemies.hodmod these tools come with)")
 NATIVE = {"cotm-enemies": "cotmmodule.cotmmodule"}   # (built-in mods' compiled module code, tools-only: every other mod's
 # modules are plain clones, extra() None)
+
+
+Module = collections.namedtuple("Module", "local slot")   # (a kit module: its file's name on this PC, and its clone slot or None: it
+# runs at any address, OpenHoD only, and its name is the mod's own)
+NAMES_FILE = "modules.json"   # (in the mod's kit folder: {"mod_uuid", "modules": {the mod's own name: the local one}})
 
 
 class KitSpec:
@@ -139,38 +146,89 @@ class KitSpec:
       mod_id, package_id   the mod and the one of its packages the shot modules go beside
       enemies  {module name: {title, desc, boss, template, slot, stats, voice, kit_shots}} in kit order
       shots    {module name: slot}: the package's shot, soul and spell modules
+      modules  {module name: Module}: all of them. Slots are all numbers or all None (any_address): then the names are the
+               mod's own and `names` ({own name: local name}, pick_names) gives the files'; every name in this module's other
+               functions is a file's, a key of enemies, shots and modules the mod's
+      slots    {module name: slot} of those with one
+      clones   {module name: its module-clone params}, of a kit without slots (the second image: other_image)
       recipes  [(kind, params)]: the resource recipes whose ("kit", path) outputs fill the kit
       items    items.json's rows (the editor's chest pickers)
       templates  the official DLC packages the modules are cloned from
       native   the built-in mod's compiled module code is in use (extra())"""
 
     def __init__(self, mod_id, package_id, enemies, shots, items, recipes, templates, native=False, uuid=None,
-                 added=False, files=None):
+                 added=False, files=None, names=None, clones=None, mod2=None):
         self.mod_id, self.package_id = mod_id, package_id
+        self.mod2 = mod2   # (the hodmod2.Mod of a format 2 mod: its art is kit_art's)
         self.files = dict(files or {})   # ({path in the kit: file the mod carries}: its art, enemy_kit.files)
         self.uuid, self.added = uuid, bool(added)   # (an added mod's kit files name its uuid: customenemies.read_mod_enemy)
         self.enemies = {n: dict(e) for n, e in enemies.items()}
         self.shots = dict(shots)
         self.items = list(items)
-        self.recipes = [(k, dict(x)) for k, x in recipes]
         self.templates = tuple(templates)
         self.native = bool(native)
-        self.slots = {n: e["slot"] for n, e in self.enemies.items()}
-        self.slots.update(self.shots)
+        slots = {n: e["slot"] for n, e in self.enemies.items() if not e.get("script")}   # (one made from scratch has no module)
+        slots.update(self.shots)
+        self.modules = {n: Module(n if s is not None else (names or {}).get(n), s) for n, s in slots.items()}
+        self.slots = {n: s for n, s in slots.items() if s is not None}
+        self.any_address = not self.slots
+        self.recipes = [(k, self.local_params(x) if k == "module-clone" else dict(x)) for k, x in recipes]
+        self.clones = {n: self.local_params(x) for n, x in (clones or {}).items()}
 
     @property
     def key(self):
+        """The installed package its shots are in, as modpackage.installed has it."""
+        if self.mod2 is not None:
+            from . import mod2check
+            return (mod2check.SHARED_ID, self.package_id)
         return (self.mod_id, self.package_id)
 
     @property
     def kinds(self):
         return tuple(k for k, _p in self.recipes)
 
+    def local_params(self, params):
+        """A module-clone recipe's params with the module's name on this PC (a clone with a slot: as they are)."""
+        mod = self.modules.get(params.get("name"))
+        return dict(params) if mod is None or mod.local is None else dict(
+            _moduleclone().local_params(params, mod.local))
+
+    def local(self, name):
+        """The file name on this PC of the kit's module `name` (a key of modules)."""
+        mod = self.modules[name]
+        if mod.local is None:
+            raise CotmKitError("its enemy kit's module %s has no file name on this PC yet" % name)
+        return mod.local
+
+    def owner(self, local):
+        """The kit's own name of the module whose file is called `local` here."""
+        for n, mod in self.modules.items():
+            if mod.local == local:
+                return n
+        raise CotmKitError("%s is not one of the kit's modules" % local)
+
     def module(self, name):
-        """moduleclone's {"kind", "slot"} of one of the kit's modules."""
-        if name not in self.slots:
-            raise CotmKitError("%s is not one of the kit's modules" % name)
-        return {"kind": "enemy" if name in self.enemies else "shot", "slot": self.slots[name]}
+        """moduleclone's {"kind", "slot"} of one of the kit's modules (its file's name)."""
+        n = self.owner(name)
+        return {"kind": "enemy" if n in self.enemies else "shot", "slot": self.modules[n].slot}
+
+    def guest_paths(self):
+        """{the mod's own name: the module's guest path}, for behaviour.txt's module lines (behaviourmod: a block's
+        "module_paths"); {} for a kit with slots."""
+        if not self.any_address:
+            return {}
+        return {n: _moduleclone().guest_path(self.local(n), self.module(self.local(n))) for n in self.modules}
+
+
+def module_paths(m, builtin=False, names=None):
+    """{the name a line of the parsed manifest m's script block gives an enemy's or shot's module: the guest path it stands
+    for here}: guest_paths of its kit, and the paths of a format 2 mod's shots, which no file has (mod2enemies.shot_paths)."""
+    spec, mod2 = spec_of(m, builtin, names), m.get("mod2")
+    out = spec.guest_paths() if spec else {}
+    if mod2 is not None:
+        from . import mod2enemies
+        out.update(mod2enemies.shot_paths(mod2))
+    return out
 
 
 _COTM = []
@@ -186,9 +244,155 @@ def cotm_spec():
     return _COTM[0]
 
 
-def spec_of(m, builtin=False):
+SHOT_NAME_CHARS = 10   # (a local shot name: dllshot + these, enemyproxy.is_pool_shot_name takes up to 13; never 5, an enemy
+#                        made from scratch's, ownkind.shot_module_name)
+
+
+def kit_uuids(m):
+    """{enemy: its UUID} of the enemies of a parsed manifest's kit that have one of their own (format 2)."""
+    return {n: e["uuid"] for n, e in ((m.get("enemy_kit") or {}).get("enemies") or {}).items() if e.get("uuid")}
+
+
+def name_candidates(m, name, shot):
+    """The file names to try for the module `name` of the parsed manifest m's kit without slots, the same on every PC:
+    the mod's own when a file can have it, then names from the mod's UUID, without end. An enemy's has letters only after
+    DLL_: the packages a level with it fits hang on their number (customenemies.variant_name)."""
+    from . import customenemies, enemyproxy, levelrefs
+    mc = _moduleclone()
+    if shot:
+        if enemyproxy.is_pool_shot_name(name) and not enemyproxy.OWN_SHOT_RE.match(name):
+            yield name
+        n, chars = 0, customenemies.LOCAL_NAME_CHARS
+        while True:
+            h = hashlib.sha256(("%s/shot/%s/%d" % (m["uuid"], name, n)).encode("utf-8")).digest()
+            yield "dllshot" + "".join(chars[b % len(chars)] for b in h[:SHOT_NAME_CHARS])
+            n += 1
+    if mc.module_name_ok(name, "enemy") and customenemies.clone_letters_ok(name) and name[4:].isalpha():
+        yield name
+    yield from (n for n in customenemies.local_names(levelrefs.kit_enemy_uuid(m["uuid"], name, kit_uuids(m)))
+                if n[4:].isalpha())
+
+
+def pick_names(m, taken=(), kept=None):
+    """{the mod's own module name: its file's name on this PC} for the parsed manifest m's enemy kit, {} for one with
+    slots or none. kept: the names this kit has here already (kept_names): they stay, so a name is the same from start to
+    start. taken: the names of every other module here (any letter case): no new name is one of them, of the game's own
+    or of the CotM port's."""
+    from . import customenemies, enemyproxy
+    kit = m.get("enemy_kit")
+    if not kit or not kit.get("any_address"):
+        return {}
+    mc = _moduleclone()
+    used = {x.lower() for x in list(taken) + list(mc.MODULES) + list(mc.TEMPLATES) + list(customenemies.BASES)} | \
+        {x.lower() for x in enemyproxy.OFFICIAL_SHOTS}
+    out, todo = {}, [(n, False) for n, e in kit["enemies"].items() if not e.get("script")] + [(n, True) for n in kit["shots"]]
+    for name, shot in todo:
+        k = (kept or {}).get(name)
+        if mc.module_name_ok(k, "shot" if shot else "enemy") and k.lower() not in used:
+            out[name] = k
+            used.add(k.lower())
+    for name, shot in todo:
+        if name not in out:
+            out[name] = next(c for c in name_candidates(m, name, shot) if c.lower() not in used)
+            used.add(out[name].lower())
+    return {n: out[n] for n, _shot in todo}
+
+
+def any_address_problem(shots, has, openhod):
+    """Why a game can't run a mod's enemies without slots (and its shots, when it has any), or "": has(feature) says what
+    its stamp lists, openhod whether it is an OpenHoD build."""
+    from . import behaviourmod
+    lacks = [f for f in [behaviourmod.MODULE_FEATURE] + [behaviourmod.SHOTS_FEATURE] * bool(shots) if not has(f)]
+    if not lacks:
+        return ""
+    if not openhod:
+        return "its enemies have no guest address of their own, which only OpenHoD runs: the game in use is another"
+    return "its enemies have no guest address of their own, which this OpenHoD build doesn't run (it lacks %s): update " \
+           "OpenHoD" % ", ".join(lacks)
+
+
+def kept_names(m, store=None, made=None):
+    """pick_names' `kept`: the local names written with the mod's kit when it was last made here ({} without one, or when
+    the folder is another mod's of the same id). made: customenemies.all_kit_names(store), where it is read already."""
+    from . import customenemies
+    uid, names = (customenemies.all_kit_names(store) if made is None else made).get(m["id"], (None, {}))
+    return dict(names) if uid == m.get("uuid") else {}
+
+
+def renamed_kept(m, kept):
+    """kept_names' `kept` with the mod's own names as its manifest m has them now: an enemy the mod calls by another name
+    since the kit was made (format 1's DLL_ExBat, format 2's mist-bat) keeps its file's name, found by its UUID, so the
+    installed levels with it still follow the kit (customenemies.refresh_mod_hosts)."""
+    from . import levelrefs
+    uuids, ens = kit_uuids(m), m["enemy_kit"]["enemies"]
+    now = {levelrefs.kit_enemy_uuid(m["uuid"], n, uuids): n for n in ens}
+    out = {own: n for own, n in kept.items() if own in ens or own in m["enemy_kit"]["shots"]}
+    for own, n in kept.items():   # (a name the mod no longer has: its UUID is the one format 1 made from it)
+        new = None if own in out else now.get(levelrefs.enemy_uuid(m["uuid"], own))
+        if new is not None:
+            out.setdefault(new, n)
+    return out
+
+
+def pick_all(mods, packages_root=None, store=None):
+    """{mod uuid: pick_names'} of every one of the parsed manifests `mods` whose enemy kit has no slots, each name unlike
+    any other module's here: the other mods', on or off, the installed packages' (packages_root: the official DLC's and
+    every level's) and the kits' of mods since removed, which get their names back when they are added again. A name a kit
+    has here already stays while nothing else has it; new ones are picked in the order of `mods` (the ones that are on
+    first, as the Mod Loader lists them)."""
+    from . import customenemies, levelrefs
+    new = [m for m in mods if (m.get("enemy_kit") or {}).get("any_address")]
+    if not new:
+        return {}
+    fixed = customenemies.fixed_module_names()
+    for m in mods:
+        kit = m.get("enemy_kit")
+        if kit and not kit.get("any_address"):
+            fixed |= {n.lower() for n in list(kit["enemies"]) + list(kit["shots"])}
+    here = customenemies.installed_module_names(packages_root)
+    made = customenemies.all_kit_names(store)
+    claimed, kept, theirs = {}, {}, {}   # ({name: the mod that has it}, {mod uuid: its names}, {mod uuid: names of others'})
+    for m in new:
+        mine = {("mod", m["id"])} | {
+            levelrefs.kit_enemy_uuid(m["uuid"], n, kit_uuids(m)) for n in m["enemy_kit"]["enemies"]}
+        theirs[m["uuid"]] = fixed | {n for n, who in here.items() if who - mine}
+        kept[m["uuid"]] = {}
+        for own, n in renamed_kept(m, kept_names(m, store, made)).items():
+            if n.lower() not in theirs[m["uuid"]] and n.lower() not in claimed:
+                kept[m["uuid"]][own] = n
+                claimed[n.lower()] = m["uuid"]
+    uuids = {m["uuid"] for m in new}
+    for uid, names in made.values():
+        if uid not in uuids:
+            for n in names.values():
+                claimed.setdefault(n.lower(), uid)
+    out = {}
+    for m in new:
+        u = m["uuid"]
+        out[u] = pick_names(m, theirs[u] | {n for n, who in claimed.items() if who != u}, kept[u])
+        claimed.update((n.lower(), u) for n in out[u].values())
+    return out
+
+
+def local_package(s, spec):
+    """The mod's parsed package s as it is made on this PC: the shot modules of a kit without slots under their local
+    names (before modpackage.assemble, like hodmod.start_package); any other package as it is."""
+    if not spec or not spec.any_address or s["id"] != spec.package_id:
+        return s
+    make = {}
+    for rel, r in s["make"].items():
+        if r["kind"] == "module-clone":
+            p = spec.local_params(r["params"])
+            rel = "dll/shot/%s.dll" % spec.local(r["params"]["name"]) if not rel.endswith("/") else rel
+            r = dict(r, params=p)
+        make[rel] = r
+    return dict(s, make=make, shot_modules=sorted(r for r in make if r.startswith("dll/shot/")))
+
+
+def spec_of(m, builtin=False, names=None):
     """The enemy kit of a parsed manifest (hodmod's p, or its dict) -> KitSpec, or None for a mod without one. The
-    built-in cotm-enemies mod without a block has the constants' kit (until the CotM switch)."""
+    built-in cotm-enemies mod without a block has the constants' kit (until the CotM switch). names: pick_names' for a
+    kit without slots; without them the spec says what the kit is, and nothing can be made from it."""
     mid = m.get("id") if isinstance(m, dict) else None
     kit = m.get("enemy_kit") if isinstance(m, dict) else None
     if not kit:
@@ -201,11 +405,18 @@ def spec_of(m, builtin=False):
             t = (r.get("params") or {}).get("template") if r.get("kind") == "module-clone" else None
             if t in mc.TEMPLATES:
                 templates.add(mc.TEMPLATES[t][0])
+    clones = {}
+    if kit.get("any_address"):
+        for r in list(kit["recipes"]) + [x for s in m.get("packages") or [] if s["id"] == kit["package"]
+                                         for x in s["make"].values()]:
+            if r["kind"] == "module-clone":
+                clones[r["params"]["name"]] = r["params"]
     return KitSpec(mid, kit["package"], kit["enemies"], kit["shots"], kit["items"],
                    [(r["kind"], r["params"]) for r in kit["recipes"]], sorted(templates),
                    native=bool(builtin and mid in NATIVE and
                                "cotm-enemy-modules" in [r["kind"] for r in kit["recipes"]]),
-                   uuid=m.get("uuid"), added=not builtin, files=kit.get("files"))
+                   uuid=m.get("uuid"), added=not builtin, files=kit.get("files"), names=names, clones=clones,
+                   mod2=m.get("mod2") if kit.get("mod2") else None)
     #   (native: the compiled kit, cotm-enemy-modules; a kit of module-clone recipes is plain clones, scripted)
 
 
@@ -213,11 +424,13 @@ def added_shots_problem(m):
     """Why a mod that is not one of the tools' own can't have the shot modules its packages carry (parsed manifest m), or
     None (it has none, or they are all in order). Any mod may bring shot, soul or spell modules through the HoD proxy's
     shot pool, but only generic clones: each a module-clone make entry of a shot template in the package its enemy_kit
-    names, listed in enemy_kit.shots at the slot that entry clones at, and every one of the kit's shots made by one such
-    entry (the loader builds their host libraries with the kit: targets())."""
+    names, listed in enemy_kit.shots at the slot that entry clones at (none in a kit without slots), and every one of
+    the kit's shots made by one such entry (the loader builds their host libraries with the kit: targets())."""
     from . import modpackage
     mc = _moduleclone()
     kit = m.get("enemy_kit") if isinstance(m, dict) else None
+    if kit and kit.get("mod2"):   # (its shots have no module: mod2enemies.shots_doc)
+        return None
     made = {}   # lower-case name -> slot of the make entries that bring a shot module
     for s in m.get("packages") or []:
         for rel in s.get("shot_modules") or []:
@@ -237,6 +450,8 @@ def added_shots_problem(m):
             made[key] = (p.get("name"), p.get("slot"))
     shots = (kit or {}).get("shots") or {}
     for name, (nm, slot) in made.items():
+        if kit.get("any_address") and nm not in shots:
+            return "its shot module %s is not in enemy_kit.shots" % nm
         if shots.get(nm) != slot:
             return ("its shot module %s (slot %s) is not in enemy_kit.shots at that slot" % (
                 nm, "0x%08X" % slot if isinstance(slot, int) else slot))
@@ -265,10 +480,21 @@ def enemy_json(name, mod_version, spec=None):
     """The kit's enemy.json of `name` (customenemies.read_mod_enemy's format 1)."""
     spec = spec or cotm_spec()
     e = spec.enemies[name]
+    if e.get("script"):
+        return {"format": 1, "mod": spec.mod_id, "name": name, "title": e["title"], "desc": e["desc"], "script": True, "mod_version": mod_version,
+                "mod_uuid": spec.uuid}   # (the rest: scriptenemies.read_kit)
+    at = {"module": spec.local(name)} if spec.any_address else {"image_base": "0x%08X" % spec.slots[name]}
+    #    (no slot: the module's file name on this PC, its sprite folder's too)
     k = {"format": 1, "mod": spec.mod_id, "name": name, "title": e["title"], "desc": e["desc"], "boss": e["boss"],
-         "template": e["template"], "image_base": "0x%08X" % spec.slots[name],
-         "stats": json.loads(json.dumps(e["stats"])), "sprites": [name], "portrait": "portrait.png",
+         "template": e["template"], **at,
+         "stats": json.loads(json.dumps(e["stats"])), "sprites": [spec.local(name)], "portrait": "portrait.png",
          "mod_version": mod_version, "kit_shots": list(e["kit_shots"])}
+    if e.get("official"):   # (it runs on the official module, hodlib/dlccopies.py: "module" is only its name here)
+        k["official"] = True
+        if e.get("sprite"):
+            k["sprite"] = e["sprite"]
+        else:
+            k["sprites"] = []
     if e["voice"]:
         k["voice"] = e["voice"]
     if spec.added:   # (the kit says which mod made it: a kit left by another mod of this id is refused)
@@ -299,10 +525,10 @@ def runs(res, read, spec=None):
     return out
 
 
-def kit_files(made, mod_version, spec=None, mod_files=None):
+def kit_files(made, mod_version, spec=None, mod_files=None, art=None):
     """{path under the kit store's mod folder: bytes}: every enemy's files and items.json, from runs()' outputs
     (made: that list, or {kind: outputs} of recipes without params) and the art the mod carries (spec.files, whose
-    bytes are in mod_files: {the mod's file name: bytes})."""
+    bytes are in mod_files: {the mod's file name: bytes}). art: {path: bytes} more (mod2enemies.kit_art)."""
     spec = spec or cotm_spec()
     if isinstance(made, dict):
         made = [(k, {}, o) for k, o in made.items()]
@@ -310,19 +536,30 @@ def kit_files(made, mod_version, spec=None, mod_files=None):
     for kind, params, outputs in made:
         for rel, b in resrecipes.kit_outputs(kind, params, outputs).items():
             files[rel] = b
+    files.update(art or {})
     for path, src in spec.files.items():
         if mod_files is None or src not in mod_files:
             raise CotmKitError("its enemy kit's %s is the mod's file %s, which the mod does not carry" % (path, src))
-        files[path] = mod_files[src]
+        b = mod_files[src]
+        if path.lower().endswith(".xsb"):   # (a finished bank of the mod's: its stage sounds fade with the distance)
+            from . import hostparts
+            b = hostparts.near_bank(b)[0]
+        files[path.replace("{name}", spec.local(path.split("/")[0]))] = b
     for name in spec.enemies:
         files["%s/enemy.json" % name] = (json.dumps(enemy_json(name, mod_version, spec), indent=1,
                                                     ensure_ascii=False) + "\n").encode("utf-8")
     files["items.json"] = (json.dumps({"items": spec.items}, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
+    if spec.any_address:
+        files[NAMES_FILE] = (json.dumps({"mod_uuid": spec.uuid, "modules": {n: spec.local(n) for n in spec.modules}},
+                                        indent=1) + "\n").encode("utf-8")
     for name in spec.enemies:   # (what read_mod_enemy needs: its module and its own sprite folder)
-        for need in ("%s/module/%s.dll" % (name, name), "%s/portrait.png" % name):
+        if spec.enemies[name].get("script"):
+            continue   # (scriptenemies.kit_files made it whole)
+        official = spec.enemies[name].get("official")
+        for need in ([] if official else ["%s/module/%s.dll" % (name, spec.local(name))]) + ["%s/portrait.png" % name]:
             if need not in files:
                 raise CotmKitError("its enemy kit's %s was not made" % need)
-        if not any(r.startswith("%s/sprites/%s/" % (name, name)) for r in files):
+        if not (official and not spec.enemies[name].get("sprite")) and not any(r.startswith("%s/sprites/%s/" % (name, spec.local(name))) for r in files):
             raise CotmKitError("its enemy kit has no sprites for %s" % name)
     return files
 
@@ -365,7 +602,11 @@ def write_kit(files, store=None, spec=None):
 
 def build_kit(res, read, mod_version, store=None, spec=None, mod_files=None):
     """The enemy kit made and written (runs + kit_files + write_kit) -> the paths written (empty: as it was)."""
-    return write_kit(kit_files(runs(res, read, spec), mod_version, spec, mod_files), store, spec)
+    art = None
+    if spec is not None and spec.mod2 is not None:
+        from . import mod2enemies
+        art = mod2enemies.kit_art(spec.mod2, spec.local, res, read, mod_files or {})
+    return write_kit(kit_files(runs(res, read, spec), mod_version, spec, mod_files, **({"art": art} if art else {})), store, spec)
 
 
 # ------------------------------------------------------------------------------------------------ host libraries
@@ -387,17 +628,29 @@ def extra(name, spec=None):
         raise CotmKitError("the CotM module code for %s can't be built: %s" % (name, e)) from None
 
 
+def _no_module(e):
+    """Whether a kit's enemy has nothing to build: it runs on its script, or as a copy on the official DLC's module."""
+    return bool(e.get("script") or e.get("official"))
+
+
+def compiled(spec):
+    """The enemies (their titles) and shots of a kit that need a library of their own: [] when targets() has nothing to build."""
+    return [str(e.get("title") or n) for n, e in spec.enemies.items() if not _no_module(e)] + list(spec.shots)
+
+
 def targets(package_folder, store=None, spec=None, prof=PROFILE):
     """[(module name, its module file, the folder its host library goes in, let in here)] of the kit's modules: the
     enemies' in their kit folders, the kit modules' in the installed kit package (None: not installed). prof: the
     recomp profile the host libraries are for (hodmods/<prof>/: playerhost.profile_for the game's runtime)."""
     spec = spec or cotm_spec()
     out = []
-    for name in spec.enemies:
-        d = os.path.join(_store(store, spec), name)
+    for own in spec.enemies:
+        if _no_module(spec.enemies[own]):
+            continue
+        d, name = os.path.join(_store(store, spec), own), spec.local(own)
         out.append((name, os.path.join(d, "module", name + ".dll"), os.path.join(d, "hodmods", prof), False))
     if package_folder:
-        for name in spec.shots:
+        for name in map(spec.local, spec.shots):
             out.append((name, os.path.join(package_folder, "dll", "shot", name + ".dll"),
                         os.path.join(package_folder, "hodmods", prof), True))
     return out
@@ -407,15 +660,16 @@ def _info_path(out_dir, name, prof=PROFILE):
     return os.path.join(out_dir, "%s.%s.json" % (name, prof))
 
 
-def placed(name, xex, out_dir, runtime, xs, approve):
+def placed(name, xex, out_dir, runtime, xs, approve, anywhere=False):
     """Whether the host library of `name` in out_dir was built from the module file `xex` (and module code `xs`), loads
-    with the game's runtime, and (approve) is let in."""
-    from . import enemyproxy
-    lib = os.path.join(out_dir, "harmonyrecomp_%s.dll" % name)
+    with the game's runtime, and (approve) is let in. anywhere: one that runs at any address, else never such a one."""
+    from . import enemyproxy, relocmodule
+    lib = os.path.join(out_dir, modulelib.module_file(name))
     try:
         with open(_info_path(out_dir, name, playerhost.profile_for(runtime)), encoding="utf-8") as f:
             info = json.load(f)
         return bool(isinstance(info, dict) and info.get("name") == name and os.path.isfile(lib) and
+                    relocmodule.runs_anywhere(info) == anywhere and
                     info.get("kit_xex_sha256") == playerhost._sha_file(xex) and info.get("kit_extra_sha256") == xs and
                     not playerhost.usable_with(lib, runtime) and
                     (not approve or playerhost._sha_file(lib) in enemyproxy.approved()))
@@ -439,17 +693,19 @@ def _entries(cache=None):
     return out
 
 
-def find(name, runtime, xex_sha=None, xs=playerhost.ANY, cache=None):
+def find(name, runtime, xex_sha=None, xs=playerhost.ANY, cache=None, anywhere=False):
     """A cached build of `name` usable with the game's runtime -> (folder, entry) or None: for the module file
-    `xex_sha` (and module code xs), or without it (the module not made yet) the newest one of that name."""
+    `xex_sha` (and module code xs), or without it (the module not made yet) the newest one of that name. anywhere: as
+    placed's (one module file can have both libraries: the first clone slot is relocmodule.BASE)."""
     now = playerhost.runtime_key(runtime)
     best = []
     for folder, e in _entries(cache):
         if e["name"] != name or (xex_sha and e["xex_sha256"] != xex_sha) or \
                 (xs is not playerhost.ANY and e.get("extra_sha256") != xs) or \
-                (e.get("profile") or PROFILE) != playerhost.profile_for(runtime):
+                (e.get("profile") or PROFILE) != playerhost.profile_for(runtime) or \
+                bool(e.get("relocatable")) != anywhere:
             continue
-        lib = os.path.join(folder, "harmonyrecomp_%s.dll" % name)
+        lib = os.path.join(folder, modulelib.module_file(name))
         try:
             if not os.path.isfile(lib) or playerhost._sha_file(lib) != e["library_sha256"] or \
                     playerhost.usable_with(lib, runtime):
@@ -463,23 +719,48 @@ def find(name, runtime, xex_sha=None, xs=playerhost.ANY, cache=None):
     return best[-1][2], best[-1][3]
 
 
-def build(name, xex, runtime, cache=None, log=print, profile=None, ext=None, spec=None):
+def other_image(name, data, content_dir, spec):
+    """The module `name` (its file's name) of a kit without slots, made again at relocmodule.other_base: a library that runs
+    at any address is built from two images. data: its module file's bytes, which must be what the same run makes at
+    relocmodule.BASE. content_dir: where the official DLC is installed (its template)."""
+    from . import relocmodule
+    mc = _moduleclone()
+    params = spec.clones.get(spec.owner(name))
+    if not params:
+        raise CotmKitError("its enemy kit's module %s is made by no module-clone recipe" % name)
+    try:
+        cs = mc.clone_spec(params)
+        src = mc.content_reader(content_dir)(mc.template_source(params["template"])) if content_dir else None
+        images = [mc.clone_module(name, src, spec=cs, base=b)[0] for b in (relocmodule.BASE, relocmodule.other_base(
+            relocmodule.BASE))]
+    except mc.ModuleCloneError as e:
+        raise CotmKitError("its enemy module %s can't be made for any address: %s" % (name, e)) from None
+    if images[0] != data:
+        raise CotmKitError("its enemy module %s was made by other tools or from other params: turn the mod off and on "
+                           "again" % name)
+    return images[1]
+
+
+def build(name, xex, runtime, cache=None, log=print, profile=None, ext=None, spec=None, content_dir=None):
     """Build the host library of the module file `xex` into the cache -> (folder, entry). Raises CotmKitError (no
-    builder) or the build's error."""
+    builder) or the build's error. content_dir: other_image's, for a kit without slots."""
     spec = spec or cotm_spec()
     prof = playerhost.profile_for(runtime)
     if profile is None:
         profile, why = playerhost.builder_for(runtime, fresh=True)
         if not profile:
-            raise CotmKitError("needs clone building: %s" % why)
+            raise CotmKitError(playerhost.NO_BUILD % ("the enemy kit's game modules", why))
     cache = cache or HOSTS
     ext = ext if ext is not None else extra(name, spec)
     with open(xex, "rb") as f:
         data = f.read()
     xs = playerhost.extra_digest(ext)
     who = "checkout" if profile.get("source") == "root" else "kit-%s" % (profile.get("tag") or "unknown")
-    if prof != PROFILE:   # (another profile's: its own cache entries, as playerhost.cache_key)
+    if prof != PROFILE:   # (OpenHoD's: its own cache entries, as playerhost.cache_key)
         who = "%s-%s" % (prof, who)
+    if spec.any_address:
+        who = "any-%s" % who
+    reloc = {"reloc": other_image(name, data, content_dir, spec)} if spec.any_address else {}
     final = os.path.join(cache, "%s-%s-x%s-%s-%s" % (name, _sha(data)[:16], xs[:8], who, playerhost.runtime_key(runtime)))
     tmp = "%s.tmp-%s" % (final, uuid.uuid4().hex[:8])
     os.makedirs(tmp)
@@ -487,9 +768,9 @@ def build(name, xex, runtime, cache=None, log=print, profile=None, ext=None, spe
         src = os.path.join(tmp, name + ".dll")   # (the bytes hashed are the bytes built)
         with open(src, "wb") as f:
             f.write(data)
-        info = _moduleclone().build_module(prof, name, src, tmp, extra=ext, log=log, spec=spec.module(name))
+        info = _moduleclone().build_module(prof, name, src, tmp, extra=ext, log=log, spec=spec.module(name), **reloc)
         os.remove(src)
-        lib = os.path.join(tmp, "harmonyrecomp_%s.dll" % name)
+        lib = os.path.join(tmp, modulelib.module_file(name))
         key = _made_key(name, _sha(data), xs, playerhost.runtime_key(runtime), profile)
         with _JLOCK:
             _MADE[key] = (None, "")   # (made; its check below, and its cache folder once it is there)
@@ -501,7 +782,8 @@ def build(name, xex, runtime, cache=None, log=print, profile=None, ext=None, spe
         entry = {"name": name, "xex_sha256": _sha(data), "extra_sha256": xs, "library_sha256": playerhost._sha_file(lib),
                  "profile": prof,
                  "source": profile.get("source"), "tag": profile.get("tag"), "runtime": playerhost.runtime_key(runtime),
-                 "made": time.time(), "image_base": info.get("image_base"), "guest_path": info.get("guest_path")}
+                 "made": time.time(), "image_base": info.get("image_base"), "guest_path": info.get("guest_path"),
+                 **({"relocatable": True} if spec.any_address else {})}
         with open(os.path.join(tmp, ENTRY), "w", encoding="utf-8", newline="\n") as f:
             json.dump(entry, f, indent=1)
         if os.path.isdir(final):
@@ -537,7 +819,7 @@ def _again(name, xex_sha, xs, runtime, profile):
     if not folder or not os.path.isdir(folder):
         return ""
     try:
-        return playerhost.usable_with(os.path.join(folder, "harmonyrecomp_%s.dll" % name), runtime) or (
+        return playerhost.usable_with(os.path.join(folder, modulelib.module_file(name)), runtime) or (
             "its build in the cache, %s, is not taken" % os.path.basename(folder))
     except OSError:   # (can't be read now: no sign the build is refused, so a new one may be made)
         return ""
@@ -550,17 +832,17 @@ def place(cached, name, xex, out_dir, approve):
     from) and, for a kit module (approve), let the library in (enemyproxy.approve_files)."""
     from . import enemyproxy
     cdir, entry = cached
-    prof = entry.get("profile") or PROFILE   # (entries without one: Wrexxial's)
+    prof = entry.get("profile") or PROFILE   # (entries from before OpenHoD's: the older PC build's)
     with open(_info_path(cdir, name, prof), encoding="utf-8") as f:
         info = json.load(f)
     info.update(kit_xex_sha256=playerhost._sha_file(xex), kit_extra_sha256=entry.get("extra_sha256"))
     if info.get("kit_xex_sha256") != entry["xex_sha256"]:
         raise CotmKitError("the cached host library of %s was built from another module file" % name)
     os.makedirs(out_dir, exist_ok=True)
-    jp, lib = _info_path(out_dir, name, prof), os.path.join(out_dir, "harmonyrecomp_%s.dll" % name)
+    jp, lib = _info_path(out_dir, name, prof), os.path.join(out_dir, modulelib.module_file(name))
     if os.path.exists(jp):   # (the description last: never a new one paired with an old library)
         os.remove(jp)
-    enemyproxy._atomic_copy(os.path.join(cdir, "harmonyrecomp_%s.dll" % name), lib)
+    enemyproxy._atomic_copy(os.path.join(cdir, modulelib.module_file(name)), lib)
     if playerhost._sha_file(lib) != entry["library_sha256"]:
         os.remove(lib)
         raise CotmKitError("the cached host library of %s changed while it was copied" % name)
@@ -574,11 +856,12 @@ _JOBS = {}   # job key -> {"state": "running" | "done" | "failed", "msg", "start
 _JLOCK = threading.Lock()
 
 
-def _run(jkey, todo, runtime, then, cache, spec=None):
+def _run(jkey, todo, runtime, then, cache, spec=None, content_dir=None):
     msg, state = "", "done"
     try:
         for name, src, xex, out_dir, approve, ext in todo:
-            cached = build(name, src, runtime, cache=cache, log=lambda s: None, ext=ext, spec=spec)
+            cached = build(name, src, runtime, cache=cache, log=lambda s: None, ext=ext, spec=spec,
+                           **({"content_dir": content_dir} if content_dir else {}))
             if os.path.isfile(xex) and playerhost._sha_file(xex) == cached[1]["xex_sha256"]:
                 place(cached, name, xex, out_dir, approve)
             with _JLOCK:
@@ -604,12 +887,16 @@ def ensure(package_folder, exe, then=None, store=None, cache=None, spec=None):
     """The host libraries of the kit's modules in place -> {"state", "text"}: "ready", "building" (started in the
     background, or running: then(state, msg) is called when it ends), "failed" (the last build failed: the next call
     tries again; or a build of the same inputs made in this run was refused: never built again in this run, _again),
-    "needs-kit" (no cached build and no builder here) or "unusable" (no Wrexxial game, a module file missing)."""
+    "needs-kit" (no cached build and no builder here) or "unusable" (no older PC build, a module file missing)."""
+    from . import relocmodule
     spec = spec or cotm_spec()
+    if not compiled(spec):   # (asked first: OpenHoD's Android app may have no runtime library where this looks for one)
+        return {"state": "ready", "text": ""}
     runtime = playerhost.runtime_of(exe)
     if not runtime:
-        return {"state": "unusable", "text": "the game in use is not Wrexxial's HarmonyRecomp (the enemy modules "
-                                             "are built for it)"}
+        return {"state": "unusable", "text": "the game in use can't run its enemy modules (they are built for OpenHoD)"}
+    if spec.any_address and playerhost.profile_for(runtime) != relocmodule.PROFILE:
+        return {"state": "unusable", "text": OPENHOD_ONLY}
     clashes = slot_clashes(os.path.dirname(package_folder), spec) if package_folder else []
     if clashes:   # (Start stops here: the kit's modules and that clone can't both load)
         return {"state": "unusable", "text": _clash_text(clashes)}
@@ -619,9 +906,9 @@ def ensure(package_folder, exe, then=None, store=None, cache=None, spec=None):
             return {"state": "unusable", "text": "its module %s was not made (%s)" % (name, os.path.basename(xex))}
         ext = extra(name, spec)
         xs = playerhost.extra_digest(ext)
-        if placed(name, xex, out_dir, runtime, xs, approve):
+        if placed(name, xex, out_dir, runtime, xs, approve, spec.any_address):
             continue
-        hit = find(name, runtime, playerhost._sha_file(xex), xs, cache=cache)
+        hit = find(name, runtime, playerhost._sha_file(xex), xs, cache=cache, anywhere=spec.any_address)
         if hit:
             place(hit, name, xex, out_dir, approve)
             continue
@@ -640,7 +927,7 @@ def ensure(package_folder, exe, then=None, store=None, cache=None, spec=None):
                 return {"state": "failed", "text": "the enemy kit's game modules could not be built (%s)" % j["msg"]}
     prof, why = playerhost.builder_for(runtime, fresh=True)
     if not prof:
-        return {"state": "needs-kit", "text": "needs clone building (%s)%s" % (why, playerhost._hint(why))}
+        return {"state": "needs-kit", "text": playerhost.NO_BUILD % ("the enemy kit's game modules", why)}
     for name, xex, _out_dir, _approve, _ext, xs in todo:   # (a build of the same inputs refused in this run: said)
         again = _again(name, playerhost._sha_file(xex), xs, runtime, prof)
         if again:
@@ -653,7 +940,8 @@ def ensure(package_folder, exe, then=None, store=None, cache=None, spec=None):
         shutil.copyfile(xex, src)
         jobs.append((name, src, xex, out_dir, approve, ext))
     with _JLOCK:
-        t = threading.Thread(target=_run, args=(jkey, jobs, runtime, then, cache, spec), daemon=True)
+        t = threading.Thread(target=_run, args=(jkey, jobs, runtime, then, cache, spec, os.path.dirname(package_folder)
+                                               if package_folder and spec.any_address else None), daemon=True)
         _JOBS[jkey] = {"state": "running", "msg": "", "started": time.time(), "thread": t, "done_names": []}
         t.start()
     return building
@@ -676,9 +964,9 @@ def pending(package_folder, exe, store=None, cache=None, spec=None):
             if not os.path.isfile(xex):
                 return None
             xs = playerhost.extra_digest(extra(name, spec))
-            if placed(name, xex, out_dir, runtime, xs, approve):
+            if placed(name, xex, out_dir, runtime, xs, approve, spec.any_address):
                 continue
-            if find(name, runtime, playerhost._sha_file(xex), xs, cache=cache):
+            if find(name, runtime, playerhost._sha_file(xex), xs, cache=cache, anywhere=spec.any_address):
                 out = "cached" if out == "placed" else out
                 continue
             out = "building"
@@ -697,15 +985,17 @@ def job_states():
 _PROXY = {"key": None, "val": False}
 
 
-def _pool():
+def _pool(exe=None):
     from . import enemyproxy
-    return enemyproxy.pool_size()
+    return enemyproxy.pool_size(exe=exe)
 
 
-def proxy_ready(proxy=None):
+def proxy_ready(proxy=None, exe=None):
     """Whether the tools' HoD proxy registers the built-in kit's dll/shot modules (its dev builds: PROXY_MARK in the file, or
-    PROXY_MARK_OLD in older ones)."""
+    PROXY_MARK_OLD in older ones). `exe`: a fork host (enemyproxy.fork_host) has them by its stamp's marks instead."""
     from . import enemyproxy
+    if exe and enemyproxy.fork_host(exe):
+        return "hodshotmodules 3" in enemyproxy.fork_marks(exe)
     proxy = proxy or enemyproxy.PROXY
     try:
         st = os.stat(proxy)
@@ -748,7 +1038,7 @@ def _own_package(folder, spec=None):
             m = json.load(f)
     except (OSError, ValueError, RecursionError):
         return False
-    return isinstance(m, dict) and m.get("hodmod") == spec.mod_id and m.get("package_id") == spec.package_id
+    return isinstance(m, dict) and (m.get("hodmod"), m.get("package_id")) == spec.key
 
 
 def slot_clashes(packages_root, spec=None):
@@ -764,7 +1054,7 @@ def slot_clashes(packages_root, spec=None):
     slot_of = {n.lower(): s for n, s in spec.slots.items()}
     slots = set(slot_of.values())
     out = []
-    for prof in ("dojutsu", "wrexxial"):
+    for prof in ("dojutsu", "harmonyrecomp", "hodfork"):
         try:
             mods = enemyproxy.package_modules(packages_root, prof) if packages_root else []
         except OSError:
@@ -782,7 +1072,8 @@ def slot_clashes(packages_root, spec=None):
                 # into a level: another package having one under its name is a clash)
                 bad = base != slot_of[name] or name not in {n.lower() for n in spec.enemies}
             else:
-                bad = base in slots                  # (another module at a kept slot)
+                bad = base in slots and not info.get("relocatable")   # (another module at a kept slot; one that runs
+                #                                                       at any address holds none)
             if bad:
                 out.append("%s in %s (0x%08X)" % (info.get("name"), os.path.basename(folder), base)
                            if isinstance(base, int) else "%s in %s" % (info.get("name"), os.path.basename(folder)))
@@ -791,7 +1082,8 @@ def slot_clashes(packages_root, spec=None):
 
 def kit_claim_problem(spec, builtin, claims, title, enabled):
     """Why an enemy kit can't be on beside the kits that are (claims: {lower-case module name | slot: (mod id, mod title)}, filled
-    in scan order by the mods that are on and fit), or None. An added mod's kit also can't take a module name or a clone
+    in scan order by the mods that are on and fit), or None: only modules with a slot claim a name or a slot (the others'
+    file names are picked on each PC, pick_names). An added mod's kit also can't take a module name or a clone
     slot of the tools' own CotM modules (moduleclone.MODULES, RESERVED_SLOTS). A kit of a mod that is on is entered."""
     mc = _moduleclone()
     mine = {n.lower(): n for n in spec.slots}
@@ -821,24 +1113,30 @@ def _clash_text(clashes):
 def status(exe, packages_root, installed=None, store=None, cache=None, spec=None):
     """Whether the mod can be turned on: None (it can), ("incompatible", why) or (STATUS, why) when a host library has
     no cached build that fits and nothing here can build it, or an installed clone sits at one of its slots."""
+    from . import relocmodule
     from .gamepaths import OFFICIAL_NAMES
     spec = spec or cotm_spec()
-    if spec.shots and spec.added and not _pool():
+    if spec.shots and spec.added and not _pool(exe):
         return ("incompatible", "its shot, soul or spell modules need a HoD proxy with the shot-module pool "
                                 "(hodshotmodules 3), and these tools' proxy doesn't have it: update the tools")
-    if spec.shots and not spec.added and not proxy_ready():
+    if spec.shots and not spec.added and not proxy_ready(exe=exe):
         return ("incompatible", "its shot, soul and spell modules need a HoD proxy that registers them (0.5.0 or "
                                 "later), and these tools' proxy doesn't: update the tools")
     clashes = slot_clashes(packages_root, spec)
     if clashes:
         return ("incompatible", _clash_text(clashes))
-    runtime = playerhost.runtime_of(exe)
-    if not runtime:
-        return ("incompatible", "its game modules are built for Wrexxial's HarmonyRecomp, and the game in use is another")
+    code = compiled(spec)   # (without any, no library is asked for: as ensure)
+    runtime = playerhost.runtime_of(exe) if code else None
+    if code and not runtime:
+        return ("incompatible", "its game modules are built for OpenHoD, and the game in use is another")
+    if code and spec.any_address and playerhost.profile_for(runtime) != relocmodule.PROFILE:
+        return ("incompatible", OPENHOD_ONLY)
     lacking = missing_templates(packages_root, spec)
     if lacking:
         return ("incompatible", "it needs the official DLC %s (its enemies are made from their modules)" % " and ".join(
             "%02d (%s)" % (n, OFFICIAL_NAMES.get(n, "?")) for n in lacking))
+    if not code:
+        return None
     if installed is None:
         from . import modpackage
         try:
@@ -855,20 +1153,15 @@ def status(exe, packages_root, installed=None, store=None, cache=None, spec=None
         except CotmKitError as e:
             return ("incompatible", str(e))
         try:
-            if os.path.isfile(xex) and placed(name, xex, out_dir, runtime, xs, approve):
+            if os.path.isfile(xex) and placed(name, xex, out_dir, runtime, xs, approve, spec.any_address):
                 continue
             sha = playerhost._sha_file(xex) if os.path.isfile(xex) else None
         except OSError:
             sha = None
-        if find(name, runtime, sha, xs, cache=cache):
+        if find(name, runtime, sha, xs, cache=cache, anywhere=spec.any_address):
             continue
         prof, why = playerhost.builder_for(runtime)
         if not prof:
-            return (STATUS, "needs clone building: its enemies' game modules are compiled on this PC, and %s%s"
-                    % (why[0].lower() + why[1:] if why else "clone building is not set up", playerhost._hint(why)))
+            return (STATUS, playerhost.NO_BUILD % ("its enemies' game modules", why or "nothing here builds it"))
         break
     return None
-
-
-def kit_link():
-    return playerhost.kit_link()

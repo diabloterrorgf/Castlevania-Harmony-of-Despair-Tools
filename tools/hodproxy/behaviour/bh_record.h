@@ -15,7 +15,7 @@
 //      "answer": {"held": 16, "pressed": 0, "released": 0, "consume": false}}
 //     {"end": "ticks" | "bytes" | "replaced" | "ended" | "stage" | "player" | "off", "updates": 60, "bytes": 18234}
 //   u: p's update the step came in (0 the first); args: the event's arguments ("p" p's handle, "h:<kind>" another
-//   handle, a string argument as its text, null nil). Repeats of one event with the same arguments in one update are one
+//   handle, a string argument as its text, null nil; an api 2 mod's items and characters "item:<uuid>", "character:<uuid>"). Repeats of one event with the same arguments in one update are one
 //   step (several handlers of the mod; also a frame's ticks with the same dt). Caps (v0.21 F): 600 updates, 256 KB of
 //   lines per recording (it then ends "bytes"). It ends "ended" on ticks = 0, "stage" at a stage start or end (the
 //   handles die), "player" when p's object is made anew, "off" when the mod goes off or reloads (no end line when its
@@ -72,6 +72,16 @@ static void rec_num(char* out, size_t n, size_t* k, double v, int ty) {
   else rec_put(out, n, k, "%.17g", v);
 }
 
+#ifdef HOD_FORK_HOST
+// An item or character value: "item:<uuid>", "character:<uuid>" (null: it has none)
+static void rec_value(char* out, size_t n, size_t* k, uint64_t v) {
+  const bool item = handle_kind(v) == K_ITEM;
+  char u[37];
+  if (item ? bhfork::g_uuid_of_item && bhfork::g_uuid_of_item(handle_gen(v), u) : bhfork::char_uuid_of_place((int)handle_gen(v), u))
+    rec_put(out, n, k, "\"%s:%s\"", item ? "item" : "character", u);
+  else rec_put(out, n, k, "null");
+}
+#endif
 // One line of e's recording into its mod's log (the mod's lock held by this thread); false: the 256 KB cap is reached
 static bool rec_line(RecEntry& e, const char* json, bool counted = true) {
   size_t len = strlen(json) + 64;   // (with the line's head)
@@ -97,8 +107,14 @@ static bool rec_flush(RecEntry& e) {
   char j[kRecLineMax];
   size_t k = 0;
   rec_put(j, sizeof j, &k, "{\"u\": %d, \"ev\": \"%s\", \"args\": [", (int)e.u, kEventNames[e.ev < EV_COUNT ? e.ev : 0]);
+#ifdef HOD_FORK_HOST
+  EmitArg vals[kEvArgs];
+  const EmitArg* args = e.mod->api >= 2 ? api2_emit_args(e.ev, e.args, e.nargs, vals) : e.args;   // (no number of this start)
+#else
+  const EmitArg* args = e.args;
+#endif
   for (int i = 0; i < e.nargs; i++) {
-    const EmitArg& a = e.args[i];
+    const EmitArg& a = args[i];
     if (i) rec_put(j, sizeof j, &k, ", ");
     switch (a.t) {
       case EmitArg::INT: rec_put(j, sizeof j, &k, "%lld", (long long)a.i); break;
@@ -106,6 +122,9 @@ static bool rec_flush(RecEntry& e) {
       case EmitArg::BOOL: rec_put(j, sizeof j, &k, "%s", a.b ? "true" : "false"); break;
       case EmitArg::HANDLE:
         if (a.h == e.h) rec_put(j, sizeof j, &k, "\"p\"");
+#ifdef HOD_FORK_HOST
+        else if (value_kind(handle_kind(a.h))) rec_value(j, sizeof j, &k, a.h);
+#endif
         else {
           Kind kd = handle_kind(a.h);
           rec_put(j, sizeof j, &k, "\"h:%s\"", kd == K_PLAYER ? "player" : kd == K_ENEMY ? "enemy" : kd == K_SHOT ? "shot"

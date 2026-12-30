@@ -1,0 +1,394 @@
+{
+ "DLL_FCbat": {
+  "0": "hang",
+  "1": "fly"
+ },
+ "DLL_FCbigbat": {
+  "1": "fly"
+ },
+ "DLL_FCbonep": {
+  "0": "stand",
+  "1": "rear_up"
+ },
+ "DLL_FCcrow": {
+  "0": "perch",
+  "1": "hover"
+ },
+ "DLL_FCfishman": {
+  "0": "walk"
+ },
+ "DLL_FCfranc": {
+  "0": "stand",
+  "1": "walk"
+ },
+ "DLL_FCmedusa": {
+  "0": "fly",
+  "1": "wind_up"
+ },
+ "DLL_FCmummy": {
+  "0": "stand",
+  "1": "walk",
+  "2": "throw"
+ },
+ "DLL_FCnomi": {
+  "0": "crouch",
+  "1": "stand",
+  "2": "hop"
+ },
+ "DLL_FCpanther": {
+  "0": "crouch",
+  "1": "hop",
+  "2": "run"
+ },
+ "DLL_FCredskl": {
+  "3": "walk",
+  "4": "collapse",
+  "5": "rise"
+ },
+ "DLL_FCwhitedra": {
+  "0": "mouth_closed",
+  "1": "mouth_open"
+ },
+ "DLL_FcDracula": {
+  "2": "appear",
+  "3": "cast",
+  "5": "stand",
+  "6": "crouch",
+  "7": "leap_top",
+  "8": "land",
+  "9": "cast_waves",
+  "10": "fall"
+ },
+ "DLL_FuDokugan": {
+  "3": "look"
+ },
+ "DLL_FuFugubara": {
+  "1": "shoot"
+ },
+ "DLL_FuHbsr": {
+  "0": "flame_large",
+  "1": "flame_medium",
+  "2": "flame_small"
+ },
+ "DLL_FuHisyouka": {
+  "0": "hop",
+  "1": "stand"
+ },
+ "DLL_FuKetsugan": {
+  "1": "attack",
+  "3": "recover"
+ },
+ "DLL_FuSimon": {
+  "1": "swing"
+ },
+ "DLL_PSanfauglir": {
+  "0": "walk",
+  "1": "stand",
+  "2": "wind_up_2",
+  "3": "wind_up",
+  "4": "walk_back",
+  "7": "lunge",
+  "9": "turn"
+ },
+ "DLL_PSberrigan": {
+  "0": "walk",
+  "1": "stand",
+  "2": "thrust",
+  "3": "thrust_2",
+  "4": "thrust_3",
+  "5": "lunge",
+  "6": "lunge_recover",
+  "8": "lose_spear",
+  "9": "unarmed_walk",
+  "10": "unarmed_stand",
+  "12": "unarmed_lunge"
+ },
+ "DLL_PSfishh": {
+  "0": "mouth_closed",
+  "1": "mouth_open",
+  "2": "spit",
+  "3": "turn"
+ },
+ "DLL_PSgaibon": {
+  "0": "hover",
+  "1": "shoot",
+  "7": "roar"
+ },
+ "DLL_PSkillerf": {
+  "0": "rest",
+  "1": "swim",
+  "2": "turn"
+ },
+ "DLL_Ryukotsu": {
+  "0": "walk",
+  "1": "hop",
+  "2": "reform",
+  "3": "walk_2",
+  "4": "cast_hold",
+  "5": "stand",
+  "6": "step",
+  "7": "wind_up",
+  "8": "cast",
+  "9": "slam",
+  "10": "slam_end",
+  "12": "breathe_high",
+  "13": "breathe_low"
+ },
+ "YA_SK7": {
+  "0": "walk",
+  "1": "charge",
+  "2": "beam",
+  "3": "recover",
+  "4": "stand"
+ },
+ "amala": {
+  "0": "hover",
+  "1": "rise",
+  "2": "shoot",
+  "3": "appear",
+  "5": "special"
+ },
+ "armc02": {
+  "0": "hang",
+  "1": "take_off",
+  "2": "fly"
+ },
+ "asyu": {
+  "6": "wait",
+  "8": "intro",
+  "10": "stand",
+  "12": "walk",
+  "14": "turn",
+  "18": "kiss",
+  "20": "blow_kiss",
+  "24": "leap_wind_up",
+  "28": "leap_back",
+  "30": "land",
+  "34": "laugh",
+  "40": "swipe_wind_up",
+  "42": "swipe",
+  "44": "swipe_recover",
+  "46": "whirlwind_wind_up",
+  "50": "whirlwind",
+  "56": "die",
+  "58": "break_up"
+ },
+ "axe_am": {
+  "0": "walk",
+  "1": "throw_low",
+  "2": "throw",
+  "4": "lunge",
+  "5": "die",
+  "8": "wind_up"
+ },
+ "cyupa": {
+  "2": "turn",
+  "3": "flail_wind_up",
+  "5": "leap_wind_up"
+ },
+ "disk00": {
+  "0": "stand",
+  "1": "walk",
+  "2": "throw",
+  "3": "catch"
+ },
+ "dula00": {
+  "6": "turn"
+ },
+ "evil": {
+  "0": "claw",
+  "1": "stand",
+  "2": "cast",
+  "3": "cast_hold",
+  "4": "float",
+  "5": "hop",
+  "6": "land"
+ },
+ "eye": {
+  "0": "rest",
+  "4": "fly"
+ },
+ "fm68": {
+  "0": "walk",
+  "1": "spit",
+  "2": "recover",
+  "3": "swim"
+ },
+ "frank": {
+  "0": "stand",
+  "1": "grab",
+  "2": "throw",
+  "3": "leap",
+  "4": "land",
+  "7": "attack_wind_up",
+  "8": "attack",
+  "9": "attack_recover",
+  "12": "turn",
+  "14": "aim_wind_up",
+  "15": "aim_recover",
+  "23": "aim"
+ },
+ "frdm": {
+  "1": "dive"
+ },
+ "fu_sg": {
+  "0": "shoot",
+  "1": "reload",
+  "3": "walk_back",
+  "4": "stand"
+ },
+ "grasha": {
+  "10": "stand",
+  "12": "turn",
+  "13": "crouch",
+  "14": "lunge",
+  "15": "back_crouch",
+  "16": "back_step",
+  "17": "beam_wind_up",
+  "19": "beam",
+  "21": "die"
+ },
+ "halfh": {
+  "0": "leap",
+  "1": "walk",
+  "2": "skid"
+ },
+ "harpy": {
+  "0": "fly",
+  "1": "approach",
+  "2": "fly_carry",
+  "3": "approach_carry",
+  "5": "kick",
+  "7": "die"
+ },
+ "majo": {
+  "0": "hover",
+  "1": "cast",
+  "2": "turn",
+  "3": "fly"
+ },
+ "matan0": {
+  "0": "buried",
+  "1": "rise_1",
+  "2": "rise_2",
+  "3": "rise_3",
+  "4": "rise_4",
+  "5": "rise_5",
+  "6": "walk",
+  "7": "breathe_gas",
+  "8": "turn",
+  "9": "die"
+ },
+ "mimi00": {
+  "1": "open",
+  "2": "walk",
+  "3": "lunge",
+  "4": "die"
+ },
+ "minoHD": {
+  "0": "walk",
+  "1": "stand",
+  "2": "leap",
+  "4": "breathe",
+  "8": "roar",
+  "9": "melee",
+  "10": "axe_thrust",
+  "18": "die"
+ },
+ "nirus": {
+  "6": "idle",
+  "7": "idle_2",
+  "8": "hop_up",
+  "9": "hop",
+  "10": "fall"
+ },
+ "oferia": {
+  "0": "hover",
+  "1": "breathe_wind_up",
+  "2": "breathe",
+  "3": "breathe_recover",
+  "4": "turn"
+ },
+ "pros": {
+  "0": "stand",
+  "1": "wind_up",
+  "2": "wind_up_2",
+  "3": "walk",
+  "4": "brace",
+  "5": "creep",
+  "6": "attack",
+  "9": "flinch",
+  "15": "attack_2"
+ },
+ "sakyu": {
+  "0": "start",
+  "1": "fly",
+  "2": "attack",
+  "3": "kiss",
+  "4": "leap",
+  "5": "leap_back",
+  "6": "bite",
+  "7": "die",
+  "8": "disguise_stand",
+  "10": "change",
+  "11": "change_end"
+ },
+ "sedm": {
+  "0": "hover",
+  "1": "dive"
+ },
+ "sf_bor": {
+  "1": "hover"
+ },
+ "sf_une": {
+  "0": "sprout",
+  "1": "grown"
+ },
+ "snip0": {
+  "0": "stand",
+  "2": "recover",
+  "4": "draw",
+  "5": "shoot",
+  "6": "draw_2",
+  "7": "shoot_2",
+  "8": "wary_draw",
+  "9": "wary_shoot",
+  "10": "wary_draw_2",
+  "11": "wary_shoot_2",
+  "12": "wary",
+  "14": "hop",
+  "15": "fall"
+ },
+ "succ": {
+  "0": "walk",
+  "1": "kick",
+  "2": "walk_back"
+ },
+ "syoku": {
+  "0": "spit",
+  "1": "stand",
+  "2": "open"
+ },
+ "thdm": {
+  "0": "hover",
+  "1": "dive"
+ },
+ "x1dr00": {
+  "0": "stand",
+  "1": "hop",
+  "2": "land",
+  "9": "turn",
+  "12": "sit",
+  "13": "warp"
+ },
+ "ya_skl": {
+  "0": "walk",
+  "1": "throw",
+  "2": "stand"
+ },
+ "zombi": {
+  "0": "rise",
+  "1": "walk",
+  "2": "sink"
+ }
+}

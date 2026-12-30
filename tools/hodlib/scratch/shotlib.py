@@ -112,7 +112,7 @@ class ShotSpec:
             raise ShotError("the shot module's name is dllshot and 5 letters or digits")
         if not re.fullmatch(r"data/enemy/[A-Za-z0-9_]{1,24}/[a-z0-9_]{1,24}\.opd", resource):
             raise ShotError("its resource is data/enemy/<folder>/p_<stem>.opd")
-        if not (0 <= type_ < 0x10000 and 0 <= id_ < 0x10000 and 1 <= len(shots) <= 8
+        if not (0 <= type_ < 0x10000 and 0 <= id_ < 0x80000000 and 1 <= len(shots) <= 8
                 and all(isinstance(s, Shot) for s in shots)):
             raise ShotError("bad key or shots")
         self.name, self.resource, self.type, self.id, self.shots = name, resource, type_, id_, list(shots)
@@ -130,8 +130,8 @@ RE_GETP8 = re.compile(r"^\*r4, \*r4\+4 = this\+0x([0-9a-f]+), \+0x([0-9a-f]+)$")
 RE_SETPF = re.compile(r"^this\+0x([0-9a-f]+), \+0x([0-9a-f]+) = f1, f2$")
 RE_PART = re.compile(r"^return part([12])\[r4\]\+(0x[0-9a-f]+|0) \((lbz|lhz|lwz|lfs|u32 animation)\)$")
 RE_PARTP = re.compile(r"^\*r3 \(8 bytes\) = part([12])\[r5\]\+0x([0-9a-f]+) \(returns r3\)$")
-RE_FROMPTR = re.compile(r"loads lfs 0\(r4\); stores stfs (0x[0-9a-f]+|\d+)\(r3\); bl $")
-RE_WFROMPTR = re.compile(r"loads lwz 0\(r4\); stores stw (0x[0-9a-f]+|\d+)\(r3\); bl $")
+RE_FROMPTR = re.compile(r"^set: this\+0x([0-9a-f]+) = \*r4 \((?:f32|u32)\)$")
+RE_FLAG = re.compile(r"^set: this\+0x([0-9a-f]+) = 1 \(u8\)$")
 LOAD = {"u8": "lbz", "u16": "lhz", "u32": "lwz", "f32": "lfs"}
 STORE = {"u8": "stb", "u16": "sth", "u32": "stw", "f32": "stfs"}
 
@@ -200,20 +200,15 @@ def generic(f, slot):
         f.stw(10, 0, 3)
         f.stw(11, 4, 3)
         return f.blr()
-    m = RE_FROMPTR.search(body) if body.startswith("code: 3 instrs") else None
+    m = RE_FROMPTR.match(body)
     if m:
         f.lwz(10, 0, 4)
-        f.stw(10, int(m.group(1), 0), 3)
+        f.stw(10, int(m.group(1), 16), 3)
         return f.blr()
-    m = RE_WFROMPTR.search(body) if body.startswith("code: 3 instrs") else None
-    if m:
-        f.lwz(10, 0, 4)
-        f.stw(10, int(m.group(1), 0), 3)
-        return f.blr()
-    m = re.match(r"code: 3 instrs; loads ; stores stb (0x[0-9a-f]+)\(r3\); bl $", body)
-    if m:   # (a flag set to 1: s20 / s22 notifications, s86 kill is hand-written)
+    m = RE_FLAG.match(body)
+    if m:   # (s20 / s22 notifications, s86 kill is hand-written)
         f.li(10, 1)
-        f.stb(10, int(m.group(1), 0), 3)
+        f.stb(10, int(m.group(1), 16), 3)
         return f.blr()
     raise NotGeneric(role or body)
 

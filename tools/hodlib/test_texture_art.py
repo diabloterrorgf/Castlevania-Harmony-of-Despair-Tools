@@ -99,10 +99,14 @@ def main():
             ("not a PNG", [{"id": "a", "png": "x"}], {"x": b"GIF89a...."}, "not a PNG"),
             ("a broken PNG", [{"id": "a", "png": "x"}], {"x": ta.PNG_MAGIC + b"junk"}, "can't be read"),
             ("missing", [{"id": "a", "png": "x"}], {}, "not in the mod"),
-            ("none", [], {}, "1-16"),
-            ("17", [{"id": "t%d" % i, "png": "x"} for i in range(17)], {"x": png(dot)}, "1-16")]:
+            ("none", [], {}, "no textures")]:
         e = refused(ta.files, "m", t, f.get)
         check(word in e, "refused: %s (%s)" % (what, e))
+    many, minfo, _n = ta.files("m", [{"id": "t%d" % i, "png": "x"} for i in range(40)], {"x": png(dot)}.get)
+    one = ta.files("m", [{"id": "t%d" % i, "png": "x"} for i in range(16)], {"x": png(dot)}.get)
+    check(len({v["path"] for v in minfo.values()}) == 3 and [minfo["t%d" % i]["frame"] for i in (0, 15, 16, 39)] == [0, 15, 0, 7] and
+          len(many) == 40 + 2 * 3 and all(many[k] == v for k, v in one[0].items()) and all(minfo[k] == v for k, v in one[1].items()),
+          "40 textures: three sprites, the first as with 16 alone")
     check(ta.files("m", [{"id": "g", "png": "x"}], {"x": png(np.zeros((2, 2), np.uint8), "L")}.get)[1]["g"]["w"] == 2,
           "a grey PNG is taken (converted to RGBA)")
     clear = ta.files("m", [{"id": "c", "png": "x"}], {"x": png(np.zeros((4, 4, 4), np.uint8))}.get)[0]

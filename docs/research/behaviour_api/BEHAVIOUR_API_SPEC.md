@@ -1,21 +1,21 @@
-# HoD behaviour API, specification v0.2 (plan session, 2026-11-25; draft for review)
+# HoD behaviour API, specification v0.2 (2026-11-25)
 
-**Status of every check: `docs/research/TEST_STATUS_INDEX.md`** (since 2026-12-06; `C-api-*` rows). The "owed" lines
-below are history; a new owed check is an index row, written here as "Game check: `C-api-<slug>`".
+_The files this text names that aren't in the release package are the tools' own notes and code: you don't need them to make a mod._
 
-v0.2 answers review round 1 (high: 17 majors, max: 21). Mods describe behaviour as **Lua scripts and/or WebAssembly
+Mods describe behaviour as **Lua scripts and/or WebAssembly
 modules** plus **JSON data**; one engine in the HoD proxy runs them through the game's own functions.
 
-User rules:
-- "Let's support both LUA and WebAssembly."
-- "Nothing that is specific to that attack, character or spell should be hard-wired in our engine. If Shield Rod didn't
-  exist, the LUA/WebAssembly/JSON should have the capability to completely re-create it."
-- The engine owns *how* a capability is done safely, never *what* a mod does. Acceptance: re-create each of Dana's mods
-  (Shield Rod first) from scripts + data alone, side by side with today's compiled features, then retire those.
+The rules behind it:
+- Both Lua and WebAssembly are supported.
+- Nothing that is specific to one attack, character or spell is hard-wired in the engine: a mod can make it with Lua, WebAssembly and JSON.
+- The engine owns *how* a capability is done safely, never *what* a mod does.
 - Slot reservations for new characters/modules: "Not yet" (so §10 builds on the existing player-module path).
 
-Companions in this folder: FIELD_CATALOGUE.md (named fields; its character-specific rows are to be renamed by base
-module, §4), the three INVENTORY_*.md, BEHAVIOUR_API_DRAFT.md.
+**How to read this file (mod authors).** Use the last part, [API index](#api-index-machine-readable-the-source-of-the-editor-autocomplete): every
+call, option, event and constant the engine has now, then the limits and the WebAssembly imports. Everything before it is the design record, oldest first:
+a later section overrides an earlier one, and the API index overrides them all. §1-§12 and the v0.3-v0.21 amendments name calls that were
+never built or were built differently (the index's `skip` lines list them) and limits that have changed. For
+scripts of format 2 mods (`api 2`: items and characters as values and names, not numbers) read [SCRIPT_VALUES.md](SCRIPT_VALUES.md) too.
 
 ---
 
@@ -33,7 +33,7 @@ this API). Block:
   "assets": {"sprites": [{"id": "rod", "path": "data/opd/weapon/ar/p_arsw1b.opd"}],
              "sounds": [{"id": "voice", "bank": "data/sound/vx_nathn.xsb"}]},
   "enemies": [], "characters": [],
-  "families": ["wrexxial"]
+  "families": ["harmonyrecomp"]
 }
 ```
 
@@ -90,7 +90,7 @@ HoD's netcode runs each player's character on their machine; no mod restricts on
 | seconds | f64; `ticks` (60 Hz) where marked |
 | angle | radians, 0 right, clockwise |
 | handle | opaque, kind-checked, with a generation: a stale or wrong-kind handle makes the call a no-op returning nil/0 (Lua userdata compare and hash by identity; WASM i32 with generation bits) |
-| element | names from the game's own element table (to be read from game data and checked in game; Dana's mods disagree on bits) |
+| element | names from the game's own element table (to be read from game data and checked in game) |
 | stat | `str, con, int, mnd, lck, atk, def` (getters) plus `hp_max, mp_max`; `hp`, `mp` through actions |
 | box | `{x, y, w, h}` px relative to the object's origin unless `world=true`; w, h ≤ 1024 |
 
@@ -106,13 +106,15 @@ Shapes: `hod.shapes(h)` → the object's hurt shapes (`rect|circle|quad`, flags 
 
 ## 5. API (Lua names; WASM ABI in §8.3)
 
+**Not current: the first design.** The signatures as built are in the API index at the end of this file.
+
 ### 5.1 Events (`hod.on(event, fn, {order=n, filter=...})`, ≤64 registrations per mod, only during load or `stage_start`)
 
 | Event | When | Args → return |
 | --- | --- | --- |
 | `frame`, `tick` | per frame / per 60 Hz tick (`filter={player=h}` for per-player) | (player or nil, dt) |
 | `before_update` / `after_update` | around a player's native update | (player, dt) |
-| `stage_start` / `stage_end` | | () |
+| `stage_start` / `stage_end` | | |
 | `spawn` / `remove` / `death` | an object appears / is removed / dies (`filter={kind}`) | (h) |
 | `revive` | a player revives | (player) |
 | `input` | local player only, before the native update | (player, buttons) → {consume=true} / {buttons=...} |
@@ -192,12 +194,12 @@ layer is drawing: a D3D12 swap chain hooked; false or no `hod.overlay`: draw wit
 `hod.overlay.text(x, y, str [, {color, size, style, outline, space}])` (≤128 printable ASCII; size 0.25-16 = 1280x720
 screen pixels a 5x7 font pixel, never scaled by the zoom; style `"collision"` (default), `"ai"` or `"panel"`);
 `hod.overlay.text_width(str [, {size, style}])` → width, line: 1280x720 screen pixels (line: the font's line to line height, for spacing rows; 2026-12-12). `space` `"world"` (default, placed with the
-camera the game draws the frame with) or `"screen"` (1280x720). Limits: 16384 quads and 1024 texts a frame for all
+camera the game draws the frame with) or `"screen"` (1280x720, on the same 16:9 area as `hod.draw`: `screen_area`). Limits: 16384 quads and 1024 texts a frame for all
 mods; a call lasts one frame; no publish for 250 ms or 2 frames: the layer is empty. **Styles** (`ovl_font.h`): the
 player's font and size for the debug panel, the Hitbox overlay's collision text (its legend) and its AI labels, from
 the Mod Loader's Settings, Overlay text, passed as `HOD_OVERLAY_STYLE="panel=<font>@<pct>;collision=...;ai=..."`
 (font `5x7`, `5x7bold`, `outlined` or a Windows face name, `" Bold"` for its bold weight, a missing face: 5x7; pct
-25-800 (the Mod Loader offers 50-400); defaults panel Consolas 125, collision Segoe UI 150, ai Consolas 125: user 2026-12-12). The Hitbox overlay
+25-800 (the Mod Loader offers 50-400); defaults panel Consolas 125, collision Segoe UI 150, ai Consolas 125). The Hitbox overlay
 (version 4) draws there whenever `ready()`.
 
 ### 5.8 Sound
@@ -226,17 +228,22 @@ must agree; Lua's `math.random` is removed); math: Lua `math`, `hod.lerp`, `hod.
 
 ### 5.11 Limits per mod (refusal beyond them; numbers to confirm by measuring)
 
+**Not current:** the limits as built are in "Limits" in the API index.
+
 Live strikes 32, actors 64, shots 64, timers 256, modifiers 64, buffs 32, handlers 64, draws 512 per frame, quad
 vertices 2048 per frame, sounds 16 per frame, `net` sends 4 per second per player, log 64 KB per start, Lua memory 16 MB,
 WASM memory 64 pages initial/256 max (16 MB).
 
 ### 5.12 Network
 
-`hod.net.send(name, payload)`: payload ≤ 8 bytes (two u16 and one u32, the capacity of the game's spawn-event channel
-Dana's cast announce uses); names hashed with the mod id (no clashes between mods); best effort (it can be lost: a script
+`hod.net.send(name, payload)`: payload ≤ 8 bytes (two u16 and one u32, the capacity of the game's spawn-event channel); names hashed with the mod id (no clashes between mods); best effort (it can be lost: a script
 resends what matters); ≤4 per second per player; delivered to every machine running the mod, sender included
 (`sender == local` lets it ignore its own); peers without the mod get nothing extra beyond the native event the game
 already handles. Receivers must treat payloads as untrusted (`hod.net.on(name, fn)` gets numbers only).
+
+**OpenHoD, online protocol 11 (2026-12-20):** the mod is found by its UUID, not by a hash of its id. Each PC numbers its own mods and tells the
+others which mod each number is, so two ids with one hash no longer get each other's messages and the load order doesn't matter. When a
+player lacks the mod, its messages do nothing there and both players are told once. On the HoD proxy the mod is still the id's hash.
 
 ## 6. Removed or changed from v0.1
 
@@ -255,6 +262,10 @@ the budget error at every hook point until the handler unwinds; `__gc` metametho
 `__gc`).
 
 ## 8. WebAssembly front end
+
+**Not current: the first design.** There is no `hod.h`, no `hod_alloc` and no JSON option text: each import takes plain i32 / f64
+arguments and buffers the module owns, and the metering is the engine's own. As built: "WebAssembly" in the API index;
+how to compile and pack: `examples/wasm/README.md`.
 
 ### 8.1 Runtime
 
@@ -315,27 +326,7 @@ items, card/equipment slot names (from the mod, not the engine). Its scripts use
 `input`, `cast`, `attack`, `draw_body`, `menu`, §5.3 states/motions/arts, §5.4 modifiers. The engine adds no
 character-specific code.
 
-## 11. Acceptance plan
-
-1. Engine skeleton + Lua: Refectio and Arma Custos re-created (cast level, mastery, modifiers, draw with blend,
-   draw_quads from a sprite frame, sound), side by side with the compiled features.
-2. WASM: Dana's refectio logic compiled against `hod.h`, same checks.
-3. Shield Rod re-created entirely (13 timelines as data, Axe Knight and Medusa as scripted actors, guard box, leech
-   on `hit`, invulnerability via `hurt{cancel}`, the rod's ATK via a weapon modifier), then retire the compiled feature.
-4. The CotM enemies (§9), Familiars (shapes, status cure, owned copies, soul-steal shot), the card icon (`menu`), and
-   Nathan (§10) last; each retires its compiled feature.
-5. Each step: high + max reviews; game tests only with the user's OK.
-
-## 12. Open questions
-
-- Measure the budgets and limits on Nathan-sized scripts.
-- The element table from game data; max MP offset; enemy clone `+0x229` meaning.
-- The native calls `override_during` may wrap, and the menu slot names: lists to fill from the inventories.
-- wasm3 vs WAMR (§8.1): check maintenance and metering before choosing.
-
----
-
-# v0.3 amendments (answers review round 2: high 12+ majors, max 16; these override §1-§12 where they differ)
+# v0.3 amendments (these override §1-§12 where they differ)
 
 ## A. Actions added
 - **Self-damage / ally heal:** `hod.hurt_self(p, amount)` (owner-only, through the game's own damage path, never
@@ -382,7 +373,8 @@ character-specific code.
   per-item max (9; 1 for kind 15; v0.41 clamps to it), slot class and "usable by" checked; they are permanent (listed in the Mod Loader notice), and not part
   of the fail-closed undo.
 - **Base-game enemies:** scripts get `hurt`/`death`/status/`remove`/`invulnerable` only for their own mod's enemies and
-  objects; base-game enemies are read-only (standing rule: never hook or edit base-game enemies; reading them is fine).
+  objects; base-game enemies are read-only (never hook or edit them or their AI; reading them is fine).
+  Gameplay with them is allowed, as attacking and blocking are: `hod.strike` hits them, and statuses go through the game's own hit rules.
 - **Fail-closed undo, completed:** a player in a mod's custom state is returned to the base module's idle state;
   motion maps, martial arts, `draw_body`, voice banks/mutes, anchors, invulnerability, palettes and item texts revert;
   a mod enemy whose script stops runs its base death at once (drops/chest/clear still happen), so no boss is left
@@ -402,19 +394,7 @@ character-specific code.
 and the player-extension size (8192 for Nathan) are **all mod data** in `characters[]`; FIELD_CATALOGUE's `nathan`
 enum entry and Nathan's slot names are removed (a character is identified by its base module plus the mod's row).
 
-## E. To verify in code and in game before v1 (research, not spec)
-1. Which thread each hooked function runs on (incoming damage, enemy HP, stat getters, the attack build, MP gain,
-   mastery): return-value events must be game-thread or become declarative like modifiers.
-2. Where enemies run online (host only, or every machine as Dana's modules suggest) and where a client's hit on a
-   scripted enemy is decided; then fix §3/§9 per event (think, hurt, death, actor ticks).
-3. The spawn-event channel's real payload capacity and which fields the native handler reads.
-4. The game's element table; max MP; the enemy clone `+0x229` field.
-5. The budgets and limits on Nathan- and Familiars-sized scripts with 6 players.
-6. wasm3 vs WAMR against §C's runtime rules.
-
----
-
-# v0.4 amendments (research results, 2026-11-25; sources: RESEARCH_WASM_RUNTIME.md here, RESEARCH_BEHAVIOUR_FACTS.md in the proxy session's folder)
+# v0.4 amendments (research results, 2026-11-25)
 
 - **WASM runtime: wasm3** (MIT, v0.9.x pinned), built into the proxy with `-Dd_m3GuardedMemory=0` (software bounds
   checks, no `__try` handler), `-DM3_THREAD_LOCAL= -DM3_HAS_THREAD_LOCAL=0` (no thread-local), checked with `dumpbin`
@@ -434,7 +414,7 @@ enum entry and Nathan's slot names are removed (a character is identified by its
 - **Online hits:** only the attacker's machine takes HP off an enemy (8224E700 inside 82246DF0, confirmed), so an
   enemy's `hurt` handler runs on the attacker's machine; §3/§9 amended: enemy `hurt`/`death` decisions run where the
   hit is applied; whether enemy AI (`think`) runs on every machine is still open (needs a game run). **Answered
-  2026-12-05 (`ONLINE_SYNC_AND_DESYNC.md` §1.6): it runs on every machine; only 12 exe classes (type 15) and the
+  2026-12-05: it runs on every machine; only 12 exe classes (type 15) and the
   bosses (type 10) take the host's decisions.**
 - **Still open:** (1) which thread each hook runs on: needs a thread census in the hub (a dev-proxy change) and one game
   run; (2) where enemy AI runs online: one game run with two machines or careful tracing; (5) budgets: need the
@@ -442,7 +422,7 @@ enum entry and Nathan's slot names are removed (a character is identified by its
 
 ---
 
-# v0.5 amendment: threads (confirmed in game, 2026-11-25 run; RESEARCH_BEHAVIOUR_FACTS.md)
+# v0.5 amendment: threads (confirmed in game, 2026-11-25 run)
 
 There is **no single game thread**: every hooked function (player update, shape registration, incoming damage, stat
 getters, attack build, colliders, owner draw, sub-weapon cost, spawn event, enemy HP) ran on 4+ host worker threads of
@@ -462,7 +442,7 @@ So §2's "game thread only" is replaced by:
 
 ---
 
-# v0.6 amendments (review round 3: high 5 majors + 1, max 5; all on the v0.5 threading model; override earlier text)
+# v0.6 amendments (all on the v0.5 threading model, override earlier text)
 
 ## A. Locks
 - **One recursive lock per mod** (re-entry on the same thread allowed, depth ≤4). **A worker holds at most one mod's
@@ -476,16 +456,16 @@ So §2's "game thread only" is replaced by:
   while any is held, or would wait longer than the cap below for a mod lock: the engine **try-locks**; on failure the
   event gets its **declared default** and a logged miss (as the Familiars port already does at 82246DF0).
   [Built only for the collision lock (`ThreadState::collision_lock`). The critical-section count was never hooked; its
-  unused field `game_cs` was removed 2026-12-06 (work/collision_lock_1206/FINDINGS.md §4.2: mod-lock waits stay
+  unused field `game_cs` was removed 2026-12-06 (mod-lock waits stay
   bounded, at most 50 ms, so this is a stall risk, not a deadlock). Counting it needs a hook on the
   `RtlEnterCriticalSection` import: only if a stall is ever seen.]
   [Proxy locks held across game calls (2026-12-06, not an API change): `g_bh_art_lk`, `g_vl_lk`, the roster's lock and
   `g_bh_mcost_lk` are waited for with `srwwait::srw_for` (20 ms; roster 50 ms) instead of a plain acquire. A timeout logs
   (the first 8, then every 1000th) and degrades: the frame's mod art / palette_of / menu_draw sprites are not drawn,
   a voice bank is queued without the language switch, a roster tick or swap press is skipped (a received message is
-  kept, a failed send's dirty mark owed), the Martial Arts line stays the game's. The roster's table build and save
+  kept), the Martial Arts line stays the game's. The roster's table build and save
   sites stay unbounded. So no cycle through an unresolved indirect call can hang the game
-  (`work/proxy_followups_1206/BOUNDED_WAITS_PLAN.md`; test `tests/harness/test_bh_waits.cpp`).]
+  (test `tests/harness/test_bh_waits.cpp`).]
 - **Lock-free rules for hit resolution:** besides modifiers (stats), a mod declares **damage rules** the engine applies
   without calling scripts and without locks: `hod.damage_rule{target=p|mod_enemy, when={elements=..., status=...,
   flag=field}, cancel=true | scale=n | strip_status={...} | absorb=true, seconds=n}`. Shield Rod's invulnerability,
@@ -493,6 +473,14 @@ So §2's "game thread only" is replaced by:
   event remains for anything a rule can't say (with try-lock + default).
 - **Wait cap:** a hook on an enemy, collider or hit path waits ≤ 0.25 ms for a mod lock, then takes the default; other
   hooks wait ≤ 2 ms (to measure).
+  [Changed 2026-12-25 for the handlers whose answer a hit needs (`hurt`, `attack`, `mastery`, `mp_gain`): up to 4 ms in
+  total per worker and frame (`WAIT_ANSWER`). A hit inside the game's collision query 823C5098 gets the locks of every
+  mod that hears `hurt`, `mp_gain` or `mastery` BEFORE the query, and only when the query is going to touch something
+  (`bh_hitlocks.h`). So there a worker keeps several mods' locks: taken by tries
+  only, waiting for a busy one with nothing held, always before the collision lock. Handlers of a second mod still never
+  run inside a mod's handler. Allowance used up: the busy mod's handlers may be skipped for that hit, and the log names
+  the mod. On OpenHoD an attack that touches but can't hit this target again yet (its repeat time, `bh_repeat.h`) doesn't
+  count as touching: no lock is taken and nothing waited for.]
 
 ## B. Overrides
 `with_override`/`override_during` use an **engine-owned override stack per object and field**, under a short engine
@@ -544,21 +532,7 @@ the needed size.
 - FIELD_CATALOGUE to be updated (v0.3 D: the `nathan` enum and slot names removed); `behaviour.items` added to §1's
   table.
 
-## G. Needs the user's decision
-**Nathan's Holy Barrier** (Jupiter+Unicorn) removes hazards near him, which are mostly **base-game enemies' shots**.
-v0.3 C made base-game enemies read-only. Does destroying a base-game enemy's projectile (as a shield blocks a shot)
-count as editing base-game enemies? If allowed: a hazard selector plus `hod.destroy_hazard(h)` (projectiles only, never
-the enemy itself).
-
-**G answered (user, 2026-11-25):** "Yes, gameplay modification to base enemies in this was an interactive is just like
-attacking, blocking, etc." So gameplay *interactions* with base-game enemies are allowed: hitting them (`strike`),
-blocking or destroying their projectiles (a hazard selector + `hod.destroy_hazard(h)`), statuses applied through the
-game's own hit rules. What stays forbidden is editing or hooking their AI/code (the standing rule); scripts get no
-`think`/`hurt` handlers or field writes for base-game enemies, only these interactions.
-
----
-
-# v0.7 amendments (review round 4: high 4 majors, max 2; override earlier text)
+# v0.7 amendments (override earlier text)
 
 ## A. Declared answers for every blocking event (a miss never changes behaviour)
 Every return-value event also has a **declarative form the engine applies without a lock**, so a lock miss falls back
@@ -617,7 +591,7 @@ replays too, so every machine shows the shot gone). No field of a base-game enem
 
 ---
 
-# v0.8 amendments (review round 5: high 3 majors, max 2; override earlier text)
+# v0.8 amendments (override earlier text)
 
 - **Attack rules:** `hod.attack_rule{player, add_elements={...}, scale=n, hits=n|seconds=n}` (`weapon` dropped in v0.47) lock-free,
   set from the owner's update (Mercury's paid swing), read by the attack build (8246C408) on any thread; `cast_preload`
@@ -658,7 +632,7 @@ replays too, so every machine shows the shot gone). No field of a base-game enem
 
 ---
 
-# v0.9 amendments (review round 6: high 1 major, max 5; override earlier text)
+# v0.9 amendments (override earlier text)
 
 - **MP on claims, owner only:** a claim's `mp_cost` is checked and spent only on the owner's machine; on a replay or a
   non-owner machine the claim gives its declared result with no MP check or write (§3). When several mods claim one
@@ -692,7 +666,7 @@ replays too, so every machine shows the shot gone). No field of a base-game enem
 
 ---
 
-# v0.10 amendments (review round 7: high 1 major, max 1; override earlier text)
+# v0.10 amendments (override earlier text)
 
 - **Off flag = withdrawn answers:** a reader that sees a mod's "off" flag answers as withdrawn (refuse for the mod's
   listed added rows, native for rows the game owns), never "skip the mod"; rules and modifiers of an off mod stop.
@@ -730,10 +704,9 @@ replays too, so every machine shows the shot gone). No field of a base-game enem
 
 ---
 
-# v0.11 requirement (user, relayed 2026-11-25): item icon sheets
+# v0.11 requirement: item icon sheets
 
-User, verbatim: "We dont need to fix it now, but make sure the new LUA/WebAssembly version can and does it." ("it" =
-the item icon-sheet merge.) The game takes all four item icon sheets (icon21_{item,sub,armor,weapon}.dds) from the
+The item icon-sheet merge. The game takes all four item icon sheets (icon21_{item,sub,armor,weapon}.dds) from the
 highest-numbered package that ships any (82595678), so per-mod sheets can't coexist.
 - **Capability:** a mod declares icon cells in its `behaviour` block (`"icons": [{"id": "familiar-card", "sheet":
   "sub"|"item"|"armor"|"weapon", "art": <asset id or a resources file: e.g. the player's SotN DRA.BIN icon 265 with
@@ -741,15 +714,12 @@ highest-numbered package that ships any (82595678), so per-mod sheets can't coex
   puts it in the highest mod package, and assigns cell numbers; each mod gets its numbers by reference (`hod.icon(id)`
   in scripts, and `{"icon": "familiar-card"}` references in its table recipes, resolved at install). No mod hard-codes
   a cell number; no engine code is specific to any mod's icons.
-- **Acceptance:** the re-created Familiars shows Dana's SotN card relic icon on the five cards, in the item description
-  and in the lists (the compiled port today shows the gold Enchanted-soul icon, FAM_ICON = 22).
-- Recorded with it (not fixed, the user's call): chest chances are multiplied by 10 by the game (sub_823AA600) before the
-  roll over max(total, 10000); the ported mods' chest weights (and Dana's) are therefore ~10x the intended chance. The
-  behaviour API's chest data should state chances in the game's real units.
+- Chest chances are multiplied by 10 by the game (sub_823AA600) before the
+  roll over max(total, 10000); so a weight is about 10x the chance one may intend: state chances in the game's real units.
 
 ---
 
-# v0.12 amendments (review round 8: high 0 majors, max 1; override earlier text)
+# v0.12 amendments (override earlier text)
 
 - **Lua built with tighter limits:** `MAXTAGLOOP` 16 (an `__index`/`__newindex` chain at most 16 deep), a `__call`
   chain cap (as Lua 5.5), `LUAI_MAXSTACK` lowered (e.g. 64k slots) and `OP_VARARG`/multi-result moves charged per value;
@@ -771,7 +741,7 @@ highest-numbered package that ships any (82595678), so per-mod sheets can't coex
 
 ---
 
-# v0.13 amendments (review round 9: high 2 majors, max 3; override earlier text)
+# v0.13 amendments (override earlier text)
 
 **Lua VM build (replaces v0.12's metatable refusals where they differ):**
 - Weak tables and to-be-closed variables are removed in the build, not at `setmetatable`: the collector ignores
@@ -831,9 +801,9 @@ value (÷10) and refuses values the stored field can't hold.
 
 ---
 
-# v0.14 amendments (review round 10: high 1 major, max 0; override earlier text)
+# v0.14 amendments (override earlier text)
 
-**WASM time stops (major):** a time-guard stop inside a WASM handler leaves the module's own state broken (its
+**WASM time stops:** a time-guard stop inside a WASM handler leaves the module's own state broken (its
 `__stack_pointer` global not restored; a stop inside `malloc`/`free` leaves its heap half-updated). So for WASM the
 **first** time-guard stop fails the mod closed (as a spent gas budget does). Lua keeps the 3-overrun rule (the VM stays
 consistent after an error). wasm3 traps at gas exhaustion with no callback, so the time check at its gas checks is a
@@ -884,9 +854,9 @@ rescales them all) the loader warns, naming the mods.
 
 ---
 
-# v0.15 amendments (review round 11: high 1 major + 1 borderline, max 1 major; override earlier text)
+# v0.15 amendments (override earlier text)
 
-**No Lua error inside engine C code holding anything (major, both reviewers).** A Lua error unwinds with `longjmp`
+**No Lua error inside engine C code holding anything.** A Lua error unwinds with `longjmp`
 and skips any release in the engine function it passes through. Two rules, both required:
 1. **Engine API functions are written in three phases:** check every argument (errors raised here hold nothing); take
    locks / reader counts, copy what they need into engine-owned C memory, release everything; only then build Lua
@@ -930,13 +900,13 @@ and resets the count at each handler entry (`lua_sethook`).
 **Chest percents:** rounded to the nearest 0.1% (the stored unit); a non-zero chance that rounds to 0 is refused.
 **Icon cells past stock:** two whole-sheet packages putting different art at the same cell past stock is a conflict like
 a stock-cell conflict (loader warning, later package wins).
-**Today's route (0.5.2, abab642):** the loader resource kind `sotn-card-icon` writes one cell of the base
-`icon00_sub.dds` (familiar cards: cell 81; Nathan's CotM card can use cell 80, as Dana). It works only while no package
+**Today's route (0.5.2):** the loader resource kind `sotn-card-icon` writes one cell of the base
+`icon00_sub.dds` (familiar cards: cell 81; Nathan's CotM card can use cell 80). It works only while no package
 ships its own sheets; the merge above replaces it, and its DRA.BIN offsets become mod data for the generic decoder.
 
 ---
 
-# v0.16 amendments (review round 12: high 0 majors, max 0 majors - CLEAN; minors applied; override earlier text)
+# v0.16 amendments (override earlier text)
 
 **Stops, made reliable:**
 - A deferred stop sets a **pending-stop flag** as well as the hook count of 1; the flag is checked in the hook and when
@@ -991,9 +961,7 @@ temporary loader kind replaced by the icon merge (v0.15).
 
 ---
 
-# v0.17 amendments (review round 13: high 0 majors, max 0 majors - CLEAN; rounds 12 + 13 = two clean in a row)
-
-**Status: the design is settled.** v0.2 + v0.3-v0.17 is the spec to build from. These are round 13's minors.
+# v0.17 amendments
 
 **Nested same-mod entries:**
 - A **fatal** stop (error, budget, memory, or a WASM time stop) sets the pending flag and hook count 1 on **every**
@@ -1028,24 +996,14 @@ Lua + WASM.
 
 **`print`:** numbers, booleans and nil print their values; tables, userdata and functions log by type only.
 
-## Next (build order, unchanged from v0.2 §12 with the reviews applied)
-1. Engine (HoD-proxy session): the Lua 5.4 build with the listed patches, wasm3 with its patches, the handle table, the
-   locks/tables/snapshots, the three-phase engine functions, the time guard; release-built and boot-checked.
-2. Plan session: the `.hodmod` `behaviour` block (scripts, data, claims), its parser and checks in hodmod.py, the
-   loader's start-build parts (rows, icon and frame merge), and the author docs.
-3. Proof: Refectio and Arma Custos in Lua, side by side with the compiled features; then one glyph compiled to WASM.
-4. Then Shield Rod, the CotM enemies, Familiars, Nathan; each high + max reviewed; game tests only with the user's OK.
-Measurements still open: budgets and limits on Nathan-sized scripts with 6 players, the engine-wide caps, stack headroom
-on the worker threads, the hazard kill-byte lock, enemy AI online, call overlap.
+# v0.18 amendments: what Charlotte's two mods need (2026-11-25)
 
----
-
-# v0.18 amendments: Charlotte's mods join the acceptance tests (user, 2026-11-25: "convert the new Charlotte mods to
-# the new .hodmod using LUA/WASM")
+**Never built from this part:** `hod.check`, `condition` checks, the JSON `checks` and `state_rules`, `slot` answers and state hooks on the game's own
+characters (`{base=...}`). Use the `air_jumps` and `can_kick` modifiers; `state_enter` / `state_exit` are for a mod's host characters only.
 
 Both built-in Charlotte mods (charlotte-triple-jump v3: x86 code rewrites in harmonyrecomp_dllCharlotte.dll;
 charlotte-jump-kick v3: guest table writes + a sprite recipe) are re-created on this API and retired from code/memory
-patches after side-by-side checks, like the six proxy features. Drafts: CHARLOTTE_MODS_LUA_DRAFT.md (this folder).
+patches after side-by-side checks, like the six proxy features.
 They need three **generic** capabilities, none naming Charlotte:
 
 **A. Hook points are catalogue data, not engine code.** The hookable native calls (`override_during`, `base_call`,
@@ -1072,15 +1030,15 @@ rule (v0.12): without a character row it applies to the base game's own characte
   `in_water` (read-only) for dllCharlotte.
 
 Online: both stay "same-set" (each owner's machine runs its own Charlotte's checks; jump counts are the owner's local
-physics). Credit stays at the start of the triple jump's summary (Dana's idea).
+physics).
 
 ---
 
-# v0.19 amendments (v0.18 review round 1: high 3 majors, max 1; override v0.18 where they differ)
+# v0.19 amendments (override v0.18 where they differ)
 
 **Catalogue entry kinds (replaces v0.18 A's "check (bool result)"):**
 - **`condition`**: a named test at a fingerprinted spot *inside* a function (e.g. TryDoubleJump's "air-jump byte is 0 or
-  in water" test, the spots v3 rewrites: host x86 rva 0x4CA8F / 0x4CAAC on Wrexxial v0.6.0, found by AOB pattern per
+  in water" test, the spots v3 rewrites: host x86 rva 0x4CA8F / 0x4CAAC on HarmonyRecomp v0.6.0, found by AOB pattern per
   build as v3's TRIPLE_BUILDS checks do). `hod.check` on a condition replaces only that test's outcome; the function
   then runs its own code (stores the next state, returns) with the game's own timing. This is how the triple jump works.
 - **`pure`**: a function or vtable method with no side effects (e.g. ctrl vt+0x258, a plain return 0/1). Only `pure`
@@ -1119,10 +1077,9 @@ layout Soma, Jonathan and Charlotte share: catalogued as that shared layout, wit
 
 **Engine keeps the game's input order:** the engine never re-reads, stores or reorders presses and keeps the game's
 order of air actions (kick before air jump on the same press, with the same gates). Any change of priority belongs to
-a mod's own script or data (see CHARLOTTE_MODS_LUA_DRAFT.md §5).
+a mod's own script or data.
 
-**Calls to find and fix the jump/kick input issue (user: solve it when Lua/WASM mods can be tested; for now make sure
-the calls exist):**
+**Calls to find and fix the jump/kick input issue:**
 - *To find it:* `hod.input.history(p, ticks)` (≤ 16) -> the held and pressed words for the owner's recent ticks, as the
   game read them; `hod.trace{player=p, fields={...}, state=true, next_state=true, ticks=n}` logs the named catalogue
   fields, the state and the pending next state (ctrl+580) every tick into the mod's log (capped as the log is).
@@ -1132,8 +1089,7 @@ the calls exist):**
 
 ---
 
-# v0.20 amendments: debugging for mod makers (user, 2026-11-25: "consider in general what calls modders will need in
-# the LUA/WASM to be able to debug their mods")
+# v0.20 amendments: debugging for mod makers (2026-11-25)
 
 Until now a mod maker had only `print` into a 64 KB log and the one-line fail-closed message. That is not enough to
 build a character or a spell. Everything below is generic (no mod- or character-specific code), the same for Lua and
@@ -1217,7 +1173,7 @@ players or changes another player's game.
 - Breakpoints and stepping (a debugger attached to the game would stop a worker thread the game needs); pausing or
   slowing the game (would desync online). Instead: asserts, traces, records and the offline runner.
 
-## I. Input words and a combo window (from the dive-kick finding, CHARLOTTE_MODS_LUA_DRAFT.md §5.4)
+## I. Input words and a combo window (from the dive-kick finding)
 - The `input` event and `hod.input.history` give both words the game reads: **held** (buttons down) and **pressed**
   (went down this read); an injected press (`hod.input.inject`) counts as pressed on the tick it's injected.
 - An `input` handler may call the game, as `before_update` may (it runs in the player's own think, 82446AD8, after
@@ -1231,116 +1187,14 @@ players or changes another player's game.
 
 ---
 
-# STATUS at the stop (2026-11-25, user: "find a stopping point and write their notes to file")
+# v0.21 amendments (2026-11-29, overrides earlier text)
 
-- **v0.2 + v0.3-v0.17: settled** (review rounds 12 and 13 both clean, high + max). Build from this.
-- **v0.18-v0.20: NOT settled.** Charlotte addendum round 1: high 3 majors, max 1 (answered in v0.19). Round 2 (on v0.19
-  + v0.20): high found 2 majors + 9 minors (below, not yet applied); the max reviewer was stopped at the user's stop
-  and its findings (if any) are appended below when it reports. Next: write v0.21 from these, then rounds until two
-  clean in a row.
+**Never built from this part:** `hod.check`, `condition` checks, the JSON `checks` and `state_rules`, `slot` answers and state hooks on the game's own
+characters (`{base=...}`). Use the `air_jumps` and `can_kick` modifiers; `state_enter` / `state_exit` are for a mod's host characters only.
 
-## Round 2 findings to apply in v0.21 (high reviewer)
-MAJOR
-1. `miss=` vs v0.7 A / v0.8: v0.8 makes a blocking event's handlers notifications once a declared form exists, so the
-   triple jump's answer fn would never decide. Fix: `miss=` is only the fallback, not a declared form; or (better)
-   lock-free declared forms: a check as a field comparison (`{field="air_jumps", lt=2}`) and an enter rule
-   (`{add=1, max=2, keep_native_if=0}`), which also make the triple jump script-free. Draft fix either way: the
-   after-hook acts only if the before-hook recorded this enter; clear `before` after use.
-2. Unmetered C work in formatting: `hod.debug.dump`, `hod.log` table formatting, tracebacks with dumped args,
-   `hod.debug.fields` run in engine C where the count hook (and the time guard) can't fire, and dump/log work outside
-   debug mode. Fix: cap nodes walked (e.g. 256) and output (e.g. 4 KB per call), charged per node/byte (as v0.10).
-MINOR
-1. `jump_kick_allowed`: say which of TryJumpKick's five gates it replaces (vt+0x258, +598 != 0, Down, not water,
-   vt+0xA8): make it the Down test only (`jump_kick_down`) or pass the other gates' results; `combo` makes widening
-   unnecessary.
-2. `condition` rows need: patch site and length, yes/no exit targets, how the native outcome is formed (TryDoubleJump's
-   test has two branches: v3's spots 0x4CA8F / 0x4CAAC).
-3. ctrl+580 (next state) and ctrl+556 (local) are written into engine text: make them catalogue fields/flags per module.
-4. Draft §3 table: add `jump_kick_allowed` and the read-only trace fields (+576 state, +580 next state, +608 attack,
-   +556 local); its header still says "Spec v0.18".
-5. `slot` answers are module-wide (v0.12 scope can't apply): mod characters built on dllCharlotte would kick with
-   Jonathan's leftover anims 30/29. Say so or warn in the loader.
-6. v0.19 "the engine never re-reads, stores or reorders presses" vs v0.20 I (`history` stores, `combo` holds back):
-   reword "never on its own; only on a mod's own request".
-7. `combo` needs `when` (states / airborne only), else every lone Jump (ground jumps too) is delayed; say which layer it
-   edits (held and pressed kept consistent, before the game forms "pressed") and its order vs `inject` and claims.
-8. `hod.debug.record` needs a size/tick cap (under the 1 MB per-start log cap).
-9. Reload "now" loses `motions`/`slot` writes (made at module load / player creation): re-apply on reload or refuse
-   "now" for mods that have them.
-Also confirmed by that reviewer: the drafts match v3 when nothing misses; the calls suffice to find and fix the dive
-kick input issue; nothing Charlotte-specific in the engine apart from minor 3.
+v0.18-v0.20 stay in force as amended here.
 
-## Round 2 findings to apply in v0.21 (max reviewer, reported after the stop)
-MAJOR
-1. Handlers on a `condition` spot (inside an optimised host function) may run game code (`base_call`, `spend_mp`,
-   statuses: "immediate" in the owner's update, v0.8) while the guest context in memory is stale (values live in host
-   registers, r1 included); a nested guest call could clobber the interrupted function's stack slots or registers.
-   Fix: `condition` and state-hook handlers may only read, use `vars`, write fields as plain stores and answer;
-   anything that runs game code is refused or deferred to the owner's drain (or the catalogue entry certifies the
-   context is current at its spot). Charlotte's two spots look safe (v3's patterns store before the test): a rule gap,
-   not a draft bug.
-Checks: the drafts match v3 (motions route checked in code: `sub_82445D78` copies the table to player+116 via vt+0x264,
-its only caller; `sub_8244A250` reads player+116 + action*8; `sub_831C1290` copies 268 entries from 0x831B2390, so the
-table row is [code]); nothing Charlotte-specific in the engine; the §5.4 runtime claim checks out in
-`sdl_input_driver.cpp`. Note: "widen the kick to accept Down from recent history" can't fix §5.4 (Down comes after
-Jump); fixes are `hod.input.combo`, or refuse the air jump on a Jump-without-Down read and `inject` Jump next read.
-MINOR
-1. `slot` writes are module-wide (v0.12 scope); say how two mods on one slot resolve; `miss` means nothing on a slot.
-2. "motions at each module load" vs "per-player copy after creation": keep the second; name the point after the
-   vt+0x264 call in `sub_82445D78`.
-3. Write remote players' table copies too (else a remote Charlotte's kick shows poses 30/29 here; display only).
-4. Define `condition`'s `native`, what false does, where the result goes (0x4CA8F/0x4CAAC cover the `598 == 0` test;
-   the water test is a separate later branch).
-5. `jump_kick_allowed` = the Down test (input+0 bit 3), the third of TryJumpKick's five tests.
-6. `pure` answering must refuse shared/merged functions (vt+0x258's target is shared by 43 slots).
-7. Checks/state hooks registered in `stage_start` after module load can't be installed safely: install all a module's
-   entries at load, or allow these registrations only at mod load.
-8. Slot restores only while the module is loaded, after checking the word still holds the mod's value.
-9. State hooks filter by state id (shared enter functions).
-10. Docs disagree on the state offset (ctrl+572 vs +576).
-11. Rename `air_jumps` -> `air_jumps_used`.
-12. Draft: clear `before` after use; pick the one-hook-missed fallback on purpose.
-13. Units: history/trace per "tick", combo per "read": define all per game read.
-14. `combo` needs a state filter and an on/off handle (else every Jump, ground jumps too, is delayed); a rule for a
-    held press when the mod fails closed; the name clashes with `hod.input.claim{combo}` (v0.7 A).
-15. Reword v0.19's "never stores or reorders presses" as "only when a mod asks".
-16. The `input` event's `{buttons=...}` return: say which word (held or pressed) it sets.
-17. Caps for `hod.debug.record` (size/ticks) and `hod.trace` (fields).
-18. Tracebacks built in engine memory (work after a budget/memory stop).
-19. `reload: "now"` must not install code hooks. 20. Reload covers scripts and data only; manifest/behaviour changes need a new start.
-21. Say v0.20 overrides v0.17's `print` rule. 22. Size cap for the WASM `.map` file.
-23. Nice to have: `input=true` in `hod.trace`; watch-only hooks for unanswerable conditions (ctrl+580, +608); a "what
-    does my mod own now" listing.
-
-## Corrections from building engine step 1 (HoD proxy session, 682dcb1; details in
-## docs/research/proxy_notes/BEHAVIOUR_ENGINE_STEP1.md); to fold into v0.21 as facts
-- **wasm3:** v0.9.0 has no gas metering, `M3_THREAD_LOCAL` or `d_m3GuardedMemory`; the engine pins wasm3 main
-  `28ecb9af`, which has them. The build flags in v0.6/RESEARCH_WASM_RUNTIME apply to that commit, not to v0.9.0.
-- **Gas units:** wasm3's gas counts in 1/10,000 units. The engine's per-handler budget is 1e8 units (about 2M ops),
-  which is v0.3 B's 2,000,000 restated in the real unit.
-- **`<close>` guard (corrects v0.14/v0.15):** a guard in `luaF_newtbcupval` breaks lauxlib's buffers, which use
-  to-be-closed slots internally. The guard is in `OP_TBC` instead: a generic `for`'s closing value must be nil or false,
-  and the parser still refuses the `<close>` attribute.
-- **TLS directory:** the release DLL already has one, from the C runtime; v0.4's "no TLS directory" is wrong as a fact.
-  The real rule stays: no `thread_local` in our code (it crashed the game at boot).
-- **Finalizers:** `lua_setmetatable` called from C also marks objects for finalization, so the `__gc` refusal covers
-  the C API too, not only Lua's `setmetatable`.
-- **Physics exclusion** from the CPU guard is implemented as wall time only, as v0.17 allows.
-- **Still to measure:** several numbers (the list is in BEHAVIOUR_ENGINE_STEP1.md).
-- **Step 1 review:** the high reviewer found 3 majors in the code, unfixed at the stop (the proxy session's to fix).
-- **Hook catalogue (v0.18/v0.19):** entries can use the masked AOB form from `gen_hubmasks.py` / `hubmasks.h`.
-
-**Handover (2026-11-28):** the v0.21 to-do list, settled-line map, mod mappings and icon merge are collected in
-`V021_HANDOVER.md` (this folder). Start there.
-
----
-
-# v0.21 amendments (2026-11-29, HoD proxy session; settles v0.18-v0.20 with the round 2 findings; overrides earlier text)
-
-v0.18-v0.20 stay in force as amended here. The STATUS lists above are the to-do this section answers. Review rule
-(user, 2026-11-28): specs get one Sonnet reviewer, one round.
-
-## A. Blocking answers: declared forms and functions (round 2 major 1, high)
+## A. Blocking answers: declared forms and functions (high)
 v0.8's "declared answers are final" stays. For `hod.check` and state hooks it now reads:
 - **`miss=` is not a declared form.** It is only the fallback answer when the handler can't run in time (lock missed,
   mod off, budget stop). A check whose `answer` is a function decides whenever the function runs; `miss` is used only
@@ -1368,7 +1222,7 @@ v0.8's "declared answers are final" stays. For `hod.check` and state hooks it no
   as an example of the function form, with `before` cleared after use and the one-hook-missed case taking the native
   value on purpose (draft §1 to be updated with the docs).
 
-## B. What a condition or state-hook handler may do (round 2 major 1, max)
+## B. What a condition or state-hook handler may do (max)
 A `condition` spot runs inside an optimised host function: guest values may still be in host registers, so the guest
 context in memory may be stale, and a nested guest call could overwrite the interrupted function's stack slots.
 - **Inside a `condition` handler and a state-hook handler** a script may: read catalogue fields and handles, use
@@ -1384,7 +1238,7 @@ context in memory may be stale, and a nested guest call could overwrite the inte
 - A deferred call returns what it returns from elsewhere (v0.8: `nil, handle` for `spend_mp`; `nil` for actions with
   no result) and never raises for being deferred; `hod.deferred()` -> true inside these handlers.
 
-## C. Formatting and debug calls are metered (round 2 major 2, high)
+## C. Formatting and debug calls are metered (high)
 `hod.debug.dump`, `hod.log`/`print` table formatting, error tracebacks with dumped arguments, `hod.debug.fields` and
 `hod.debug.hooks` run in engine C, where the count hook and the time guard don't fire:
 - Every such call walks at most **256 nodes** (table entries, frames, fields) and writes at most **4 KB** per call
@@ -1396,11 +1250,11 @@ context in memory may be stale, and a nested guest call could overwrite the inte
   never in the mod's heap, so they are still made after a budget or memory stop; they never run metamethods.
 - WASM: the same caps on the imported equivalents; the `.wasm.map` source map is at most 1 MB (else ignored, logged).
 
-## D. Catalogue entries (round 2 minors)
+## D. Catalogue entries
 - **`condition` rows** carry: the patch site (host rva) and its length, the yes and no exit targets, how the native
   outcome is formed, and what "false" does. An answer replaces only that one comparison's outcome: true takes the
   comparison's yes-branch, false its no-branch, and the function goes on from there with its own code. TryDoubleJump's
-  `double_jump_allowed`: v3's two spots 0x4CA8F / 0x4CAAC (Wrexxial v0.6.0, found by AOB per build) are the
+  `double_jump_allowed`: v3's two spots 0x4CA8F / 0x4CAAC (HarmonyRecomp v0.6.0, found by AOB per build) are the
   `ctrl+598 == 0` comparison; native = that comparison's result; its no-branch goes on to the game's own water test (a
   separate, later branch, a second condition `double_jump_in_water` if a mod ever needs it), so false means "not by
   the count", never "no air jump". The answer goes nowhere else.
@@ -1430,7 +1284,7 @@ context in memory may be stale, and a nested guest call could overwrite the inte
 - Draft §3's table gets `jump_kick_allowed` and the read-only trace fields `state`, `next_state`, `attack`, `local`;
   its header says v0.21.
 
-## E. Input (round 2 minors)
+## E. Input
 - **Units:** every input count (`hod.input.history`, `hod.trace{ticks}`, `combo` windows) is in **game reads** of the
   owner's input (one per owner update).
 - v0.19's "the engine never re-reads, stores or reorders presses" becomes: **only when a mod asks** (`history` keeps
@@ -1446,7 +1300,7 @@ context in memory may be stale, and a nested guest call could overwrite the inte
 - The fixes for the §5.4 order (Down arrives a read after Jump): `hold_for`, or refuse the air jump on a Jump-without-
   Down read and `inject` Jump at the next read. "Widen the kick from history" can't fix it and is dropped.
 
-## F. Debug (round 2 minors)
+## F. Debug
 - `hod.debug.record`: at most 600 reads and 256 KB per recording, inside the 1 MB debug log cap; `hod.trace`: at most 16
   fields, 600 reads.
 - Reload covers scripts and data only (manifest and `behaviour`-block changes need a new start). `reload: "now"`
@@ -1457,12 +1311,12 @@ context in memory may be stale, and a nested guest call could overwrite the inte
 - Nice to have (not v1): `input = true` in `hod.trace`; watch-only hooks on unanswerable conditions; a "what does my
   mod own now" listing.
 
-## G. Item icon sheets: the merge, and the Lua/WASM side that does it (v0.11; user: "make sure the new LUA/WebAssembly
-## version can and does it")
+## G. Item icon sheets: the merge, and the Lua/WASM side that does it (v0.11)
+
 **Facts (checked against game data and the shipped 0.5.2 code, `tools/hodlib/item_icons.py`):** the stock sheets are
 `data/gimmick/icon/icon00_{item,sub,armor,weapon}.dds` (256 px wide, 16x16 cells, 16 a row, A1R5G5B5 big-endian after
 a 128-byte DDS header). A DLC package may ship its own four sheets as `data/item/icon/icon<NN>_*.dds` (NN = the
-package number: Dana's familiars package 21 shipped `icon21_*`); the game takes all four from the highest-numbered
+package number: a familiars package 21 shipped `icon21_*`); the game takes all four from the highest-numbered
 package that ships any (82595678); no official package ships them. v0.11's `icon21_*` names were that one package's;
 the sheets in use are the stock `icon00_*` unless a package ships its own. A soul row's icon word is its sub-sheet
 cell (familiar cards are souls).
@@ -1514,7 +1368,7 @@ frame in `p_ui_equip0.opd`) use the same steps (`"frames"`, `hod.frame(id)`).
 - **Acceptance (all three must pass):** (1) a `hodmod test` case: two mods each declaring a sub-sheet icon plus an
   enabled package that ships its own sheets gives one merged set with both icons in distinct free cells, the package's
   icons kept, and the same numbers on a second build; (2) a Lua mod and a WASM mod each read their cell with
-  `hod.icon` and write it into a soul row, and both icons show in game; (3) the re-created Familiars shows Dana's SotN
+  `hod.icon` and write it into a soul row, and both icons show in game; (3) the re-created Familiars shows its SotN
   card relic icon on the five cards, in the description and in the lists.
 
 ## H. Engine step 1 facts (folded in; replace the earlier text where they differ)
@@ -1540,83 +1394,9 @@ Everything else in v0.18-v0.20 stands. Measurements still open: budgets with Nat
 engine-wide caps, stack headroom on the workers, the hazard kill-byte lock, enemy AI online, call overlap, the node and
 byte charges of C.
 
-## J. Build check (2026-12-05, coordinator 14's brief; decided on Opus; code read at HEAD 822d85d)
+# v0.22 amendments: mod save data (2026-11-30, overrides earlier text)
 
-v0.21 was written and reviewed on 2026-11-29 (A-I above). Since then the engine grew to v0.30 and many feature
-sections. This part checks every v0.18-v0.21 point against the code: **built** (as written), **built differently**
-(the spec follows the code; the real names and limits are given), **superseded** (a later design does the job; not
-to be built unless a mod needs it), or **to build** (still wanted; in the follow-up list). Where this part and A-I
-differ, this part wins.
-
-**Hook catalogue and answers (v0.18 A-C, v0.19, v0.21 A, B, D)**
-| Point | Status |
-|---|---|
-| Hook catalogue as a data file read at start | **Built differently.** The catalogue is per host character: `tools/charhost/templates/<host>.json` (`fields`, `hooks`, `events`, `states`), compiled by `gen_charhost.py` into `charhost_templates.h` with fingerprints baked in (masked AOB form, `hubmasks.h`). Mods still can't add entries (v0.19's rule holds: they ship with HoD Tools). Hook kinds in use: `state`, `state_replace`, `table`, `command`, `slot` (`voice_cue`). A missing entry fails the host character closed (v0.23 F), not "only the mods that use it". |
-| `hod.check` (declared forms `all` / `native`, function answers, `miss=`, JSON `"checks"`); `condition` and `pure` entries; `double_jump_allowed`, `jump_kick_allowed`; `slot` answers on base modules | **Superseded** by the modifiers "Equipment moves" 1-3: `air_jumps` (base-game players' air jumps 0-3, counted by the proxy per landing) answers the triple jump's "may I air jump again", and `can_kick` (a per-player answer on ctrl vtable entry 150, plus Down + Jump ordering with air jumps left) answers the kick's. They are per player, not module-wide (v0.21 D's `slot` caveat goes away), and they patch nothing inside an optimised host function (v0.21 B's hazard never arises). Not planned; reopen only for a game yes/no check that no modifier covers, with A, B and D above as the design. |
-| `hod.state_rule` / JSON `"state_rules"` | **Superseded** (same reason: the `air_jumps` count is the proxy's). |
-| State hooks `hod.on("state_enter"/"state_exit", {base, state, after_native})` | **Built differently** for host characters: plain events `state_enter(p, state)` / `state_exit` (character mods only). For base-game characters: **to build** only if a mod asks (no current mod needs it; `p.state` polling in `after_update` covers the known uses). |
-| JSON `"motions"` per base module (action -> animation, per-player copy, `expect`, remote copies) | **Built differently** for host characters (`"motions"` names a file of named motions, at most 128; `hod.motion_map`, `hod.play_motion`). `hod.motion_map` is refused for a mod without a host character, so a base-game character's action table (Charlotte's kick actions 45/46 still hold Jonathan's 30/29) has no call: **to build** (follow-up 1). |
-| Controller fields (`air_jumps_used`, `in_water`, `state`, `next_state`, `attack`, `local`) | **Built differently**: catalogue fields of the host templates, read with `hod.get` / written with `hod.set` (WASM `get_num` / `set`); `attack` is `attack_request`, `attack_kind`, `attack_phase`. Base-game players get the modifiers instead of raw controller writes. |
-| v0.21 B (what a condition / state-hook handler may do; `context_current`) | **Superseded** with the condition hooks. `hod.deferred()` is built and answers for the existing deferral (v0.6-v0.8). |
-| Charlotte's two built-in mods re-created on the API, code patches retired | **To build** (follow-up 1). Both still ship as patches (`charlotte-triple-jump` v5: `code-patch`; `charlotte-jump-kick` v4: `memory-patch`, `file-overlay`, `sprite-edit`). The way is now: `air_jumps` for the triple jump, `can_kick` plus her kick frames and the action remap for the kick, then side-by-side checks before the patches go. Her kick sprite recipe stays a loader recipe (data, not code). |
-
-**Input (v0.19, v0.20 I, v0.21 E)**
-| Point | Status |
-|---|---|
-| The `input` event's words | **Built differently**: a handler may return `{consume = true}` or `{buttons = held [, pressed =, released =]}`; a `pressed` or `released` left out is the edge against the last update's held (v0.21 E). `hod.input.suppress` (WASM `input_suppress`) is built. |
-| `hod.input.history`, `hod.trace`, `hod.input.hold_for` / `hod.input.release` | **To build** (follow-up 2). The §5.4 kick-order fix (Down arriving a read after Jump) still needs `hold_for` or `inject`; the "Down + Jump with air jumps left" fix of Equipment moves 3 does not cover it. `hod.input.inject` and `hod.input.claim` (v0.2 / v0.7 A, not v0.18-v0.20) are not built either. |
-
-**Debug (v0.20 A-G, v0.21 C, F)**
-| Point | Status |
-|---|---|
-| Per-mod debug switch, `hod.debug.on()`, log cap 1 MB in debug mode (64 KB otherwise) | **Built** (the `behaviour-debug` option: on / on with the test store). Keeping the last 5 starts' logs: **to build** (follow-up 3). |
-| `hod.log(level, ...)`, `print`, debug lines only in debug mode | **Built differently** in the line format: `[level] secs event script: text` (WASM `[level] secs - wasm: text`); no tick or owner column yet. Each call is capped at 4 KB and charged (v0.21 C). |
-| Lua tracebacks (16 frames, a 4 KB engine buffer, the event and its arguments first) | **Built.** WASM tracebacks (name section, `.wasm.map`): **to build** (follow-up 3; wasm3 is built without backtraces). |
-| `hod.debug.dump` caps (256 nodes, 4 KB, charged) | **Built**; handles print as `<kind #i gen=N>` without alive/stale yet. |
-| `hod.debug.assert` | **Built.** |
-| Budget warnings at 75% | **Built differently**: one per-frame budget warning at 75% (`budget warning` lines, also shown by the Mod Loader's budget meter) and the pure-function gas warning; the memory-cap 75% warning and the soft-limit / dropped-item warnings are **to build** (follow-up 3). |
-| Built-in visualisers / `hod.debug.show` | **Built differently**: the debug-view calls `hod.key`, `hod.collision_boxes`, `hod.cells`, `hod.cell_runs`, `hod.cell_mask` and the built-in Hitbox overlay mod that draws with them. |
-| `hod.debug.text` / `box` / `line` / `point`, `hod.debug.watch`, `hod.debug.fields`, `hod.debug.hooks`, `hod.debug.stats`, `mark` / `measure`, `hod.debug.record`, `hod.debug.net` | **To build** (follow-up 3); `hod.debug.hooks` only once there is a base-module catalogue (it can list the host templates' entries meanwhile). |
-| Mod Loader live log view; reload without restarting (`reload: "now"`) | **To build** (follow-up 4). |
-| Build-time checks | **Built** for Lua syntax (`luacheck.py`, `hodluac`), the WASM validator and its import table (`wasmcheck.py`), the `behaviour` block checks and the host character's catalogue names; static checks of `hod.*` call names in Lua: **to build** (follow-up 4). |
-| Offline runner `hodmod test <mod>` with `tests/*.json` | **To build** (follow-up 4; also needed by G's acceptance test 1). |
-
-**Item icon sheets (v0.21 G)**
-| Point | Status |
-|---|---|
-| `"icons"` declarations, the loader's merge into a loader-owned `hod-icons` package, `behaviour/icons.json`, `hod.icon` / `hod.icon_info`, WASM `icon` / `icon_fallback`, `{"icon": ...}` resolved in rows, the `sotn-card-icon` kind fed into the merge and retired | **To build** (follow-up 5), with G's three acceptance tests. Today a mod's icon comes from the `rom-icon` recipe or the old `sotn-card-icon` kind. |
-
-**Engine step 1 facts (v0.21 H)**: **built** as written (wasm3 pinned to 28ecb9af, the 1e8-unit handler budget, the
-`<close>` guard in `OP_TBC`, the `__gc` refusal, no `thread_local`: a dynamic TLS slot is used instead).
-
-**Follow-ups (to build; not built by this check)**
-1. Charlotte's mods on the API: `charlotte-triple-jump` on `air_jumps`; `charlotte-jump-kick` on `can_kick` plus her
-   kick frames and the action 45/46 remap, which needs the base-module `"motions"` write of v0.19 / v0.21 D (per
-   player copy after creation, remote copies too; `hod.motion_map` serves host characters only). Then side-by-side game checks and retire
-   the code and memory patches (Charlotte mods session with the HoD proxy session).
-2. Input: `hod.input.history` (16 reads, held and pressed), `hod.trace`, `hod.input.hold_for` / `release` (v0.21 E),
-   and `hod.input.inject`; this also gives the fix for the kick's input order (draft §5.4).
-3. Debug calls: `hod.debug.text` / `box` / `line` / `point`, `watch`, `fields`, `hooks`, `stats`, `mark` / `measure`,
-   `record`, `net`; WASM tracebacks; the memory and soft-limit warnings; keeping the last 5 starts' logs; the tick and
-   owner columns in log lines.
-4. Mod Loader: the live log view, reload without restarting, static `hod.*` name checks, and the offline runner
-   `hodmod test`.
-5. The item icon merge of G, end to end, with its three acceptance tests.
-
-# STATUS (2026-11-29): v0.2-v0.21 settled
-v0.21 had its one Sonnet review (the 2026-11-28 rule for specs): 3 majors (the condition's false branch and the water
-test; `hod.icon`'s return shape; the merged sheets' package), all fixed in the text above; its minors applied. Build
-from v0.2 + v0.3-v0.21. Next: the engine's step 2 (the "Next" list above; HOD_PROXY_START_HERE.md §8.3).
-**2026-12-05:** v0.21 J checks every v0.18-v0.21 point against the code (built, built differently, superseded, to
-build): the check / condition / state-rule route is superseded by the `air_jumps` and `can_kick` modifiers; the
-Charlotte conversion, base-module `motions`, the input and most debug calls, the Mod Loader tools and the icon merge
-are still to build (J's follow-ups 1-5).
-
-# v0.22 amendments: mod save data (2026-11-30; design `MOD_SAVE_DATA_DESIGN.md`; overrides earlier text)
-
-Merged from the design's proposed text (rewritten in 4db4736 for the user's 2026-11-30 move next to the game save), its
-§9 decisions 9-15, and the Mod Loader side as built (`tools/hodlib/modstores.py`, `behaviourmod.py`; 106b1a7, 7b0ee60).
-Where this text and the design differ, this text is the contract; the conflicts settled here are listed in I.
+Mod Loader side: `tools/hodlib/modstores.py`, `behaviourmod.py`.
 
 ## A. Store and paths
 - Each behaviour mod has one key-value store per game profile, next to the game save, under the content root the game
@@ -1670,7 +1450,7 @@ lock itself (1 s wait; sharing violation, lock violation and access denied mean 
   (line 2's length without its LF), `crc32`.
 - **`crc32`** = the zlib/IEEE CRC-32 of the ASCII text `"<format>:<data_version>:"` followed by line 2's bytes, as 8
   lower-case hex digits. Test vector: data `{"rod_level":4,"seen_intro":true,"kills":{"bone_pillar":12}}` (60 bytes),
-  format 1, data_version 2 -> `fe0e7dbb`. (The design's §3.1 example value is illustrative only.) Checks are over these
+  format 1, data_version 2 -> `fe0e7dbb`. Checks are over these
   bytes, never over a re-serialization; the Mod Loader moves files byte for byte; nothing but the proxy rewrites line 2.
 - **Values and caps** (per mod, per save): keys `^[a-z0-9_.-]{1,64}$`, ≤16,384 keys (1,024 before `hodstores 3`, 2026-12-05); values as `hod.shared` (§5.10):
   finite numbers (integers exact to 2^53), booleans, strings ≤4 KB, flat tables (one level, ≤256 entries, string keys
@@ -1698,7 +1478,7 @@ lock itself (1 s wait; sharing violation, lock violation and access denied mean 
   handlers, ≤1 per 10 s per mod, false when nothing changed. Nothing else is written; there is no exit hook.
 - **Load:** after the game's load (8259CF98's return, result 0) the proxy reads every enabled mod's store (and E's
   `store_from`) on that thread and queues **`store(reason)`** for the next game-thread point. Reasons: `"loaded"` (first
-  ready) and `"profile"` (the profile changed; the old store was written first only if the game committed). The event
+  ready) and `"profile"` (never sent: dropped when this was built; the profile changed; the old store was written first only if the game committed). The event
   comes after the mods' first events and before the first `stage_start`; the store is ready from its delivery. Mods
   migrate in this handler (set the new `data_version` last). The title's constructor (8247FE00) drops unwritten
   changes and makes the store not ready, so the next load sends `"loaded"` again. A failed or declined load leaves the
@@ -1746,7 +1526,7 @@ offline runner (v0.20 F) uses a throwaway in-memory store from the test's `"stor
 read-only.
 
 ## I. The Mod Loader side (built), and what this merge settled
-- **Built (106b1a7, 7b0ee60; design §9 items 9-15):** the "Mod save data..." window lists stores per profile (live,
+- **Built:** the "Mod save data..." window lists stores per profile (live,
   set aside, debug) and views, exports, imports, clears, restores and deletes them, each after a `_backups` zip. Clear
   takes a profile's live and debug stores; set-aside stores have their own Restore and Delete; a `*.bad-*` file can only
   be deleted. Export takes what the proxy would load (`store.json`, or a good `.bak`), and a profile's export carries
@@ -1755,20 +1535,16 @@ read-only.
   when `save_id.json`'s `xuid` differs from its folder, the profile has no game save now, or the save's last write is
   more than 2 s older than `save_mtime`; file times never hide or move a store. The start refreshes `owner.json` in a
   mod's existing `-SAVES` folder (never creates one), skipped while a game holds the lock.
-- **Settled by this merge** (Opus, 2026-11-30, the user asleep; built code wins):
-  1. The key is the UUID (design §9 item 11). The design's §4.1 line "keyed by the `.hodmod` `id`" was stale and is
-     corrected there.
-  2. The CRC's test vector is `fe0e7dbb` (computed; matches `modstores.encode`), not the design's illustrative value.
-  3. `debug_store 1` is written only with `debug 1`; the stores gate on the `hodstores 1` mark (design §9 item 12),
-     which the design's proposed text did not name.
-  4. `store_from`'s copy happens at the mod's first write, not at load (the proxy brief and the built Python side;
-     the proposed text said "copies on the first load"). Reading it at load and copying it at the first write keep
+- **Rules:**
+  1. The key is the UUID.
+  2. The CRC's test vector is `fe0e7dbb` (computed; matches `modstores.encode`).
+  3. `debug_store 1` is written only with `debug 1`; the stores gate on the `hodstores 1` mark.
+  4. `store_from`'s copy happens at the mod's first write, not at load. Reading it at load and copying it at the first write keep
      the source untouched and write nothing when the mod never writes.
 
-# v0.23 amendments: the character host (2026-11-30; design `docs/research/CHARACTER_HOST_DESIGN.md`; overrides earlier text)
+# v0.23 amendments: the character host (2026-11-30, overrides earlier text)
 
-Merged from the design's §5 (piece H0) with its §4 details. The user settled CH-1..CH-6 on 2026-11-30 (design §11);
-CS-4: no mod brings a player module, a markup character runs on a built-in host. **Replaces §10 and v0.3 D** where they
+No mod brings a player module, a markup character runs on a built-in host. **Replaces §10 and v0.3 D** where they
 differ. Conflicts with code built since are settled in I.
 
 ## A. Hosts
@@ -1826,7 +1602,9 @@ differ. Conflicts with code built since are settled in I.
   `seat`. `"move"` sets them once at spawn. `velocity.x/y` (v0.3 A, ±3000 px/s) work inside script states.
 - `native_off` groups (template data: buttons, input claims, checks) turn the template's own specials off;
   `hod.native_off(p, group, bool)` changes them at run time (owner only, immediate in the owner's update).
-- Also added: `hod.facing(p, dir)` (owner, in its update) and `hod.grounded(p)`.
+- Also added: `hod.facing(p, dir)` (owner, in its update) and `hod.grounded(p)`. In a script's state `grounded` asks the floor
+  under him (and says no while he rises): the game keeps `air_mode` in its own states only, `hod.get(p, "air_mode")` stays as
+  the last of those left it.
 
 ## E. Events
 | Event | When | Args -> return | Declared form (v0.21 A) |
@@ -1859,25 +1637,18 @@ Per character: script states ≤ the template's K, motions ≤128; soft limits (
 No restriction. The game's own player records carry the base state and action ids; the state record adds which script
 state. A machine without the mod shows what its own seat holds (CHARACTER_SLOTS §6, G4).
 
-## I. Settled by this merge (Opus, 2026-11-30, the user asleep; built code wins)
+## I. Rules as built (2026-11-30)
 1. **`behaviour.characters` is an object keyed by local name, not an array with `id`.** The Mod Loader already parses
-   and writes the object form (`behaviourmod.parse_characters`, the `characters` data file); the design's §5 B
-   `behaviour.characters[]` with `"id"` is replaced by B above. The local name is the character's id for
+   and writes the object form (`behaviourmod.parse_characters`, the `characters` data file). The local name is the character's id for
    `hod.character`, filters and `character` lines. H4 extends `parse_characters` with `host` and its keys (the
    16-entry cap stays for references; ≤4 host entries).
-2. The design's `^[a-z0-9-]{1,40}$` id rule becomes the `.hodmod` id rule the loader checks.
-3. WASM's `hod_state` signature (C) was not in the design; added here in §8.3's callback style.
+2. An id follows the `.hodmod` id rule the loader checks (not `^[a-z0-9-]{1,40}$`).
+3. WASM's `hod_state` signature (C) is in §8.3's callback style.
 
-# STATUS (2026-11-30): v0.2-v0.23 settled
-v0.22 and v0.23 merged into the spec (docs only; one Sonnet review, one round). Build from v0.2 + v0.3-v0.23. Open:
-the v0.22 proxy half (HoD proxy session, the brief `mod_save_proxy_brief.md`); v0.23 pieces H2-H6
-(`CHARACTER_HOST_DESIGN.md` §12) and the M1 budget measurement.
-
-# v0.22: the proxy half (HoD proxy session, 2026-11-30; decisions taken on Opus, the user away)
+# v0.22: the proxy half (2026-11-30)
 Built in `tools/hodproxy/behaviour/bh_store.h` and `bh_store_api.h` (hooks in `features.h`; dev builds carry the mark
-`hodstores 1`), offline only (`tools/hodproxy/tests/harness/test_bh_store.cpp`); the game checks of the design's §8b.9 and of
-the brief's §7 are owed. What the build settles:
-1. **The reason `"profile"` is dropped from D.** Wrexxial v0.6.0 has one fixed profile per run (design §8b.2), so
+`hodstores 1`), offline only (`tools/hodproxy/tests/harness/test_bh_store.cpp`). Its rules:
+1. **The reason `"profile"` is dropped from D.** HarmonyRecomp v0.6.0 has one fixed profile per run, so
    nothing changes it during a run and there is nothing to hook: `store` has the one reason `"loaded"`. A runtime
    with profile changes would add it back in an amendment.
 2. **The save's root and XUID.** Seeing the game open its save would need a runtime hook, so the proxy compares
@@ -1903,10 +1674,11 @@ the brief's §7 are owed. What the build settles:
    runner's test store (H). They come with those features.
 10. A loaded file is also checked against C's value rules (keys, flat tables, strings ≤4 KB, integers within 2^53,
     ≤16,384 keys, ≤1 MB; 1,024 and 64 KB before `hodstores 3`); one that breaks them is bad, as a damaged one (the `.bak`, then `lost`).
-# Mod Loader side, 2026-11-30: validator, derived rows, assets, characters, shots (decisions; the user was away)
+
+# Mod Loader side, 2026-11-30: validator, derived rows, assets, characters, shots
 
 Built in `tools/hodlib/wasmcheck.py`, `behaviourmod.py`, `hodmod.py` (tests `test_wasmcheck.py`, `test_behaviourmod.py`).
-Decisions taken on Opus for the user; each with its reason.
+Each rule with its reason.
 
 - **§8.4 validator = the proxy's pre-validator + WebAssembly 1.0 validation + the API's imports.** wasmcheck repeats
   `bh_wasmcheck.h` rule for rule, then validates as the core spec does (indexes, every body's operand stack, constant
@@ -1939,15 +1711,15 @@ Decisions taken on Opus for the user; each with its reason.
   (for example `character <seat>`); until then scripts filter by player.
 - **`enemies[].preload_shots`** are `{category 0-11, id 0-0xFFFF}` (the proxy's `preload` line takes numbers, not the
   §9 example's shot names); **`shots`** `[{id, slot, think, base: legion_body}]` are written as `shot` lines and share
-  the enemies' 16 per mod, 48 in all, ids and slot space (bh_loader.h reads them as one table).
+  the enemies' 16 per mod, 48 in all (no count on an engine with growing tables, 2026-12-20), ids and slot space (bh_loader.h reads them as one table).
 - **Loader data names:** `items`, `assets`, `characters` are the loader's; a mod's own `data` can't use them.
 
-# v0.23: the proxy half, H5 (HoD proxy session, 2026-11-30; decisions taken on Opus, the user away)
+# v0.23: the proxy half, H5 (2026-11-30)
 Built in `tools/hodproxy/behaviour/bh_character_api.h` (load steps, Lua calls), `bh_character.h` (the engine's entry
 points), `tools/hodproxy/charhost.h` (the guest half: thunks, slot objects, interrupts, input) and the template tables
 `charhost_tmpl.h` + `charhost_templates.h` (generated by `gen_charhost.py` from `tools/charhost/templates/*.json`).
 Offline only: `tools/hodproxy/tests/harness/test_bh_char.cpp` (61, engine) and `test_charhost.cpp` (35, the guest half on Simon's
-real unpacked image). Owed: the boot check and the runner's first H5 check (H6's `smoke/` mod).
+real unpacked image).
 
 **What the build settles:**
 - **H5-1 `state_replace` is a vtable copy, not SetFunction.** Each host seat gets one 5-word state vtable in the engine's
@@ -1989,11 +1761,11 @@ real unpacked image). Owed: the boot check and the runner's first H5 check (H6's
   left to run it). The on-screen line is the Mod Loader's (H7).
 - **H5-11 `command`:** the seat clone's ctrl vtable word for the martial query points to the engine's thunk only when
   the mod has answers; the thunk answers from the load-time table (lock-free), else calls the stock function.
-- **Not in this build (owed):** named motions (D; built in part 2 below), the online state record (C; remote copies get `display(p, nil)` and the base state
+- **Not in this build:** named motions (D; built in part 2 below), the online state record (C; remote copies get `display(p, nil)` and the base state
   PAMA carries), `hod.facing`, `hod.is_replay`, WASM `hod_state`, `p.atk`, item references
   as a command's art.
 
-**H6's questions (proof-nathan-host README "Spec questions"), answered:**
+**Questions and answers:**
 - **Q1 (MAJOR) TryHurt in script states: built.** The update thunk calls the template's TryHurt (Simon rva 0x1C760,
   Soma 0x1B088) and no-floor check (0x1C8B0 / 0x1B1D8) with the state object first, as every native state update
   does; on either it zeroes body+336..348, calls the state's vt[4] and skips the script's update (TryHurt has already
@@ -2024,8 +1796,8 @@ real unpacked image). Owed: the boot check and the runner's first H5 check (H6's
   declaration order other than the data's `states` is refused at load; `hod.log` takes a level first (the smoke and
   main.lua calls were fixed to `hod.log("info"|"warn", ...)`).
 
-**H5 part 2 (2026-11-30, HoD proxy session on Opus): named motions (D, Q7) and `hod.mute_native_voice`.** Offline only
-(`test_bh_char.cpp` 85, `test_charhost.cpp` 48); owed: the boot check and a game check of the Tackle's pose and the
+**H5 part 2 (2026-11-30): named motions (D, Q7) and `hod.mute_native_voice`.** Offline only
+(`test_bh_char.cpp` 85, `test_charhost.cpp` 48). Not tried in the game: the Tackle's pose and the
 muted voice.
 - **H5-12 The motion entry (RE):** 8 bytes per motion id, the table at the template's `motions` rva (268 entries), each
   player's own copy at entity+0x74 (ctrl entry 153 at creation). Word 0 is the animation index in the character's
@@ -2049,17 +1821,17 @@ muted voice.
 - **H5-16 Requests:** `hod.play_motion(p, name) -> bool` writes ctrl+584 for the mod's own character on any copy (a
   remote copy's display handler shows it locally); an unknown name raises. `hod.state{motion = name}` must name one
   of the character's motions (else the load is refused); the enter thunk writes its id before the handlers, on every
-  copy. Dana's extra player bytes +7/+8 are not written (unknown; the game check says whether the pose needs them).
+  copy. The player's extra bytes +7/+8 are not written (unknown).
 - **H5-17 `hod.mute_native_voice(p, on) -> bool`:** player p's switch (any copy; each player object its own since
-  2026-12-07, B-proxy-mute-voice-per-seat: two players on one host character never mute each other). While any player
+  2026-12-07: two players on one host character never mute each other). While any player
   of the seat is muted, each update points the clone's `voice_cue` word (entry 276, r3 ctrl, r4 index -> the cue name)
   at the engine's voice thunk, else back at its stock function, only when the word holds one of the two and the
   template's "silent" answer's fingerprint checks out at the seat check. The thunk answers "no cue" for a muted player's
   ctrl and the stock answer for any other; back to stock once the mod falls. A new player object starts unmuted; false
   when 16 live players of the character are already muted.
 
-**H5 part 3 (2026-11-30, same session): `hod.facing`, `hod.is_replay`, `p.atk`.** Offline only (`test_bh_char` 90,
-`test_bh_game` 450); owed: the boot check, then `p.atk` read in game next to the whip's own hit.
+**H5 part 3 (2026-11-30): `hod.facing`, `hod.is_replay`, `p.atk`.** Offline only (`test_bh_char` 90,
+`test_bh_game` 450); not tried in the game.
 - **H5-18 `hod.facing(p, dir) -> bool`** (dir 1 right, -1 left; anything else raises): the mod's own character, this
   machine's player, not fallen: writes ctrl+592 (1 = left), which is all both templates' ctrl entry 15 does (`stw
   r4,0x250(r3)`; PAMA's facing path calls it), so no game call and no scope is needed.
@@ -2067,11 +1839,11 @@ muted voice.
   false elsewhere.
 - **H5-20 `p.atk` / `hod.get(p, "atk")` (Q3), any player:** the game's physical attack value for the weapon in
   equipment slot 0: `823C8BE8` turns the item id into its weapon row, then `824519C8(player, row)` (STR's share and
-  every `atk` modifier in, as Dana's MeleePower asks it with the whip's row). Two game calls: nil outside a scope, with
+  every `atk` modifier in, as the compiled mod's MeleePower asks it with the whip's row). Two game calls: nil outside a scope, with
   slot 0 empty, or when the row is negative. WASM reads it through `get_num` like `int`.
 
-**H5 part 4 (2026-11-30, HoD proxy session on Opus): WASM `hod_state` and the online state record (C).** Offline only
-(`test_bh_char` 129, `test_charhost` 61); owed: the boot check, and a two-machine check of the record.
+**H5 part 4 (2026-11-30): WASM `hod_state` and the online state record (C).** Offline only
+(`test_bh_char` 129, `test_charhost` 61); not tried in the game.
 - **H5-21 The record's args are two values, not a table:** `enter(p, from)` may return `a, b` (integers 0-255; nil or
   nothing: 0; anything else: 0 and one log line); `display(p, a, b)` and the `display` event `(p, state, a, b)` get
   them, nil without a record (this replaces C's `args` and Q8's `display(p, args)`: no table is built on the hook's
@@ -2081,7 +1853,7 @@ muted voice.
   never 0), f1 = the motion id + 1 (ctrl+584 after the enter; 0 none). The owner sends it after each script-state
   enter on its own player (whether or not the state has handlers), at most 8 a second per character; not counted
   against the mod's `net` rate. The layout tag hashes the template, the states' ids and motions in slot order and the
-  named motions, so the record is the design's "data version": another tag is not used (one log line per seat).
+  named motions, so the record is the "data version": another tag is not used (one log line per seat).
 - **H5-23 The remote side:** a remote copy's script-state enter writes the slot's default motion (as before), then
   runs `display` with a record that came first (at most 1 s old, same slot), else waits: the record runs it when it
   comes, or after 6 updates (~0.1 s) it runs without args; never once the copy left that state. A record that comes
@@ -2099,7 +1871,7 @@ muted voice.
   Lua rules each. In `tools/hodlib/wasmcheck.py` HOD_IMPORTS. WASM state events (`state_enter` etc.) are not in this
   build.
 
-# v0.24 amendments: store version guard (user, 2026-11-30; design `MOD_SAVE_DATA_DESIGN.md` §3.4; overrides v0.22)
+# v0.24 amendments: store version guard (2026-11-30, overrides v0.22)
 An older version of a mod never overwrites a store that a newer version of the mod wrote. Replaces v0.22 E's last
 pattern ("don't write when `version()` is higher") and v0.22 proxy half item 6 (`mod_version` written as 0).
 - **Input:** each behaviour mod's `behaviour.txt` gains `mod_version <n>` (the `.hodmod` `version`, 1-1,000,000; once,
@@ -2122,7 +1894,7 @@ pattern ("don't write when `version()` is higher") and v0.22 proxy half item 6 (
   `debug_store`) and says to update the mod or Clear its data. Clear and Import are not refused (Clear, after its
   backup, is the way back for a deliberate downgrade; Import keeps the stamp and says so in its confirm).
 - **Online:** each machine compares its own store with its own installed version; nothing is sent.
-- **The proxy half (built 2026-11-30, HoD proxy session; `bh_store.h`, `bh_store_api.h`, `bh_loader.h`; offline,
+- **The proxy half (built 2026-11-30; `bh_store.h`, `bh_store_api.h`, `bh_loader.h`; offline,
   `test_bh_store` 145):** dev builds carry `hodstores 1` and `hodstores 2` (both in the boot line). Settled while
   building: a header `"mod_version": null` is a bad header (not an integer), a missing key is 0; a store that loads
   as `new` or `lost`, or started from a `store_from` copy, has S = 0; a new game save (the folders set aside) starts a
@@ -2130,7 +1902,7 @@ pattern ("don't write when `version()` is higher") and v0.22 proxy half item 6 (
   `clear` and `set_version` return a second value only for this reason (`set` already names every refusal; the other
   read-only reasons keep their v0.22 returns); WASM `store_writable() -> i32` is in wasmcheck's HOD_IMPORTS.
 
-# v0.25: speed and jump modifiers (HoD proxy session, 2026-11-30; decided on Opus; overrides §5.4 where they differ)
+# v0.25: speed and jump modifiers (2026-11-30, overrides §5.4 where they differ)
 `hod.modifier` takes **`stat = "speed"`** and **`stat = "jump"`** (WASM `modifier` stat **7** and **8**; `source`,
 `weapon`, `part` refused as for str). Both chains run on a value in **percent of stock**: 100 in, `scale = s`
 multiplies, `add = n` adds percent points. Per player, on every machine for every player's copy (each machine runs
@@ -2152,12 +1924,8 @@ every player's module update), so remote copies move the same.
   impulses, jump kicks and anything else that loads other constants; a jump taken in water may be missed (the
   integrator's water factor), to check in game.
 - **gravity** stays a later stat (ctrl+708, one offset in all modules, but it changes air time and the fall too).
-- Checks owed (game): S1 walk x per frame doubles with `scale = 2` (Simon, then Soma, Alucard, Charlotte, Julius,
-  Shanoa, Axe Armor, a Simon host seat), air drift too, backdash not; S3 water and slopes; J1 Simon `scale = 1.25`:
-  the log line `jump of player N (state 11, +28)`, peak about 1.56x; the double jump (`+36`) too; a hit in the air
-  unchanged; O1 a remote copy's walk matches.
 
-# v0.26: attack speed and host motion speed (HoD proxy session, 2026-11-30; design `docs/research/ATTACK_SPEED_RE.md` §5; decided on Opus)
+# v0.26: attack speed and host motion speed (2026-11-30)
 - **`hod.modifier{stat = "attack_speed"}`** (WASM stat **9**): the chain on percent of stock like speed/jump (100
   in; `scale = 1.5` or `add = 50` is 1.5x), k = result / 100 clamped **0.5-2.0** (faster skips 1-tick hit frames,
   RE §6). Per player, on every machine for every player's copy. Applied only while the player **attacks**: the
@@ -2165,8 +1933,9 @@ every player's module update), so remote copies move the same.
   characters; RE C6 checks it per character). Three exe hooks, so base, DLC and host characters alike:
   - **A1 body:** after `82449C30` (which rewrites the body sprite's rate +32 every draw) the rate times k, if above 0
     (a frozen 0 stays). The body hit and hurt boxes and the motion's end follow.
-  - **A2 weapon:** during `824699B8` of a weapon whose owner (weapon +0x2C) has k ≠ 1, its single `823D31C8` call runs
-    with the weapon sprite's rate times k, put back after. The swing picture, its hit clips and the busy hold follow.
+  - **A2 weapon:** (since 2026-12-22) the swing's update `8246FEB0` runs with its rate ctrl+496 and dt times k, put
+    back after; the swing picture and its hit frames follow. `824699B8`, hooked before, is only Alucard's shield
+   .
   - **A3 seconds:** before each player update ctrl+568 (time in state) gets (k − 1) × the frame's dt more, so states
     that time a spawn by it (Simon's state 53 at 0.1 s) come k× sooner. Cooldowns (ctrl+484, +504..524) and the exe's
     attack timer entity+2500 (A4) are not scaled.
@@ -2177,11 +1946,10 @@ every player's module update), so remote copies move the same.
   record, and `hod.play_motion`; a motion that is not a named one gets 1.0, as every native enter writes. attack_speed
   multiplies on top while attacking. A remapped native motion played by a native state keeps 1.0 (the native enter
   writes it). `loop` stays the art's own (one log line).
-- Game checks owed: ATTACK_SPEED_RE.md §7 C1-C7, plus H1: a host motion with `speed: 2` plays in half the frames.
 
 ---
 
-# v0.27: item events `item_use` and `pickup` (HoD proxy session, 2026-11-30; design `docs/research/ITEM_EVENTS_RE.md` §5; decided on Opus; overrides §5.1 where they differ)
+# v0.27: item events `item_use` and `pickup` (2026-11-30, overrides §5.1 where they differ)
 - **Events** (blocking, v0.7 list; Lua and WASM):
   - `item_use(player, kind, index, how)`: the owner's game applies a consumable (hook 8245B100 before). Only item type
     13, never index 62 (the `cast` hook sees it as (spell, 2)), local and able players (char vt+156 / vt+168).
@@ -2217,18 +1985,16 @@ every player's module update), so remote copies move the same.
   the i32 answer 0 native, 1 handled, 2 refuse; anything else is no answer.
 - **Hooks installed** only when a mod has `item` lines or its Lua / WASM names `item_use` or `pickup` (the strike
   hooks' plain search). The hub then has 63 of its 64 functions.
-- Game checks owed: RE §6 (1, 3, 5, 8, 10) with the Jump Boots (`make_hodmods --jump-boots`).
 
 ---
 
-# v0.28 amendments: level and menu kinds (2026-11-30, plan `COMPILED_MODS_TO_LUA_PLAN.md` §2-§3, §6, §8-§9; decided on Opus; overrides earlier text where they differ)
+# v0.28 amendments: level and menu kinds (2026-11-30, overrides earlier text where they differ)
 
-Compiled mod code leaves the HoD proxy (user, 2026-11-30: everything not in base HoD goes in Lua/WASM). Paths a script
+Compiled mod code leaves the HoD proxy (2026-11-30: everything not in base HoD goes in Lua/WASM). Paths a script
 can never run on (hot, off-thread, inside a game lock, or a return value that must answer at once) get **kinds**.
 A kind is a table that a mod's markup fills and the engine applies natively. Kinds are generic: they name game
 concepts (a cell shape, a gimmick tag, a menu slot), never a mod. Enhanced Level Editor Features (mod
-`collision-shapes`) becomes an ordinary behaviour mod built from them. Build order, owners and tests are in the
-plan's §4 (K0-K11).
+`collision-shapes`) becomes an ordinary behaviour mod built from them.
 
 ## A. `.hodmod` `behaviour` block
 
@@ -2236,8 +2002,8 @@ New optional keys. A mod with kinds and no `scripts` is valid, so `scripts` beco
 
 | Key | Rule |
 | --- | --- |
-| `collision_shapes` | ≤64 shapes `{id, name?, kind, rects \| mask, water?, default_code?}`. `id` matches `^[a-z0-9][a-z0-9-]{0,39}$` and is unique in the mod. `kind` is `solid` \| `platform` \| `hazard` \| `hazard-platform` (`walls` from v1b). The body is either `rects` (1-16 `[x0, y0, x1, y1]` in the 16×16 cell, ends exclusive) or `mask` (16 strings of 16 `#`/`.`), never both. `water` is a bool, only with `solid`/`platform`. `default_code` (0x11-0x1F) is only for legacy levels (§C). `slopes` is reserved for v3 and refused before it. The body rules depend on the stage (§E) |
-| `gimmick_tags` | ≤32 rows `{gimmick, tag, draw?, activation?, prompt_text?}`. `gimmick` is `"warpMirror"` (v1 only). `tag` is 4 printable ASCII characters, read as word 3 of the gimmick's params (big-endian; the game never reads that word), not all zero. `draw` is a bool (default true). `activation` is `"prompt"` (default) or `"touch"` (a touch mirror warps from its first end only). `prompt_text` is a u32 game text id (group << 16 \| line), checked against the text tables the start will load |
+| `collision_shapes` | any number of shapes (format 1: ≤64 until 2026-12-25) `{id, name?, kind, rects \| mask, water?, default_code?}`. `id` matches `^[a-z0-9][a-z0-9-]{0,39}$` and is unique in the mod. `kind` is `solid` \| `platform` \| `hazard` \| `hazard-platform` (`walls` from v1b). The body is either `rects` (1-16 `[x0, y0, x1, y1]` in the 16×16 cell, ends exclusive) or `mask` (16 strings of 16 `#`/`.`), never both. `water` is a bool, only with `solid`/`platform`. `default_code` (0x11-0x1F) is only for legacy levels (§C). `slopes` is reserved for v3 and refused before it. The body rules depend on the stage (§E) |
+| `gimmick_tags` | any number of rows `{gimmick, tag, draw?, activation?, prompt_text?}`. `gimmick` is `"warpMirror"` (v1 only). `tag` is 4 printable ASCII characters, read as word 3 of the gimmick's params (big-endian; the game never reads that word), not all zero. `draw` is a bool (default true). `activation` is `"prompt"` (default) or `"touch"` (a touch mirror warps from its first end only). `prompt_text` is a u32 game text id (group << 16 \| line), checked against the text tables the start will load |
 | `menu_icons` | ≤5 rows `{slot, characters, frame, dim_frame}`. `slot` is `"enchanted"` (v1 only). `characters` is 1-5 character numbers (2, 12-15; 1 Soma refused). `frame` / `dim_frame` name an overlay output, which the loader resolves to frame numbers in `data/opd/menu/p_ui_equip0.opd` |
 
 ## B. Collision shapes: what the engine answers
@@ -2256,7 +2022,7 @@ contiguous body pixels through the point: vertically for floor and ceiling, hori
 - Wall probes also count the rows 4 and 8 px above the point. Such a row counts where it lands on a body pixel of
   any allocated shape with walls, using that shape's horizontal run (today's six-block rule).
 - The cell read `823C31D8` never shows a custom code. Every other caller gets a stock code **per point**, derived
-  by the engine from the body's column profile and the kind (the plan's §8.4 table; E empty, F full, T rows 0-7,
+  by the engine from the body's column profile and the kind (E empty, F full, T rows 0-7,
   B rows 8-15). Mods never write stand-ins. The `solid` column is exactly the six blocks' tested `cell_standin`:
   E → 0x00, F → 0x03, T → 0x03 in all rows, B → 0x33 at rows ≥ 8 and 0x00 above. The water, platform and hazard
   columns use the game-tested codes 0x08/0x0B/0x09/0x29/0x39/0x3B/0x21/0x31/0x05/0x04. `hazard-platform` with a B
@@ -2270,7 +2036,7 @@ contiguous body pixels through the point: vertically for floor and ceiling, hori
 ## C. Collision shapes: identity, codes, stages
 
 - A shape is `<mod UUID>/<shape id>` (as item slots are). Shapes of different mods never conflict.
-- **Codes are allocated per room** (plan §8.8; confirmed by the user 2026-11-30). The cell's low byte is the code and its high byte the room number. The
+- **Codes are allocated per room** (2026-11-30). The cell's low byte is the code and its high byte the room number. The
   Level Editor gives each custom shape a room uses a code in **0x11-0x1F**, plus 0x10 if the stage scan K1a clears
   it: 15 (or 16) shapes per room, at most 255 distinct shapes per stage. Without the engine, 0x1x reads like 0x0x.
   A cell whose room changes in the editor is remapped into its new room's codes.
@@ -2290,7 +2056,7 @@ contiguous body pixels through the point: vertically for floor and ceiling, hori
 - **Legacy levels** use codes 0x11-0x16 and have no table. They get the `default_code`s of the mod their chapter
   needs, in a default row that applies in every room: ELEF's six shapes declare 0x11-0x16. Two enabled mods with the
   same `default_code` refuse the start.
-- More than 16 per room: a per-cell side grid is staged for later (plan §8.8 b). Codes outside 0x1x stay staged, only
+- More than 16 per room: a per-cell side grid is staged for later. Codes outside 0x1x stay staged, only
   with RE proof of each code's fallback (0x40-0xFF are slopes, 0x2x/0x3x half cells and platforms).
 
 ## D. Gimmick tags and menu icons
@@ -2339,15 +2105,13 @@ contiguous body pixels through the point: vertically for floor and ceiling, hori
 - No new events. A `mirror_warp` notification is deferred: it would need a new hook on the mirror's step.
 - `hod.debug`'s cell view shows a custom cell's mod, shape id, body/open state and stand-in. The Mod Loader's debug
   mode lists the merged kind tables.
-- Online: there is no mod-matching rule (user 2026-11-23). Each machine moves its own player on its own collision,
+- Online: there is no mod-matching rule (2026-11-23). Each machine moves its own player on its own collision,
   as today. The needs check refuses a chapter that needs a mod the machine lacks.
-- Game checks owed: G1-G7 (plan §4.1).
 
-# v0.29: host motion end, motion loop, held rules, double-jump scale (HoD proxy session, 2026-11-30; decided on Opus; overrides H5-5, H5-14, H5-15 and v0.25 where they differ)
+# v0.29: host motion end, motion loop, held rules, double-jump scale (2026-11-30, overrides H5-5, H5-14, H5-15 and v0.25 where they differ)
 
-Game tests (runner 4/5) found: a non-looping named motion re-ran the script's `exit`/`enter` every frame (the host
-Nathan's Tackle stuck; diagnosis `h5_named_motion_loop_diagnosis.md`), no held whip spin (`host_nathan_body_diagnosis.md`
-§B), and the double jump not scaled by `jump`.
+Game tests found: a non-looping named motion re-ran the script's `exit`/`enter` every frame (the host
+Nathan's Tackle stuck), no held whip spin, and the double jump not scaled by `jump`.
 
 - **H5-5 (amended) vt[2] is also the motion end.** The game's draw calls ctrl entry 98 every frame while ctrl+4 (u8,
   "motion ended", entry 97) is set, and entry 98 calls the current state object's vt[2]. The exit thunk runs the
@@ -2358,7 +2122,7 @@ Nathan's Tackle stuck; diagnosis `h5_named_motion_loop_diagnosis.md`), no held w
 - **`motion_end(p)` (new, optional, Lua):** a `hod.state{...}` key. Runs on this machine's player at a motion end in
   that state, once per (state, ctrl+584) until ctrl+4 clears again (a new enter re-arms it too). `hod.set_state` and
   `hod.play_motion` are allowed in it (it runs as an update). WASM states have no motion_end in this version.
-- **H5-14/H5-15 (amended) `loop`:** `"loop": true` writes word 1 = 2 (the motion loops; the value Dana's Nathan uses for
+- **H5-14/H5-15 (amended) `loop`:** `"loop": true` writes word 1 = 2 (the motion loops; the value the compiled Nathan mod uses for
   191/192), `false` writes 0 (plays once; the motion end follows). A new motion without `loop` gets 0; a remap without
   `loop` keeps its word 1. The "follows the art's own animation" log line is gone.
 - **`held` rules (new; the characters entry's `"held"`):** `[{"state": n, "release": n, "swing": motion id, "motion":
@@ -2368,7 +2132,7 @@ Nathan's Tackle stuck; diagnosis `h5_named_motion_loop_diagnosis.md`), no held w
   thunk. On this machine's player, in `state`, with the button's bits held (the input object's word 0): the state's
   own `setState(release)` is refused while the motion is `swing` (then `motion` starts, with its `speed`) or `motion`;
   the attack phase ctrl+612 = 2. Before each update, in `state` playing `motion` with no next state: held keeps phase
-  2, let go requests `release` (arg 0) with phase 3. Anything else calls the stock function. This re-makes Dana's
+  2, let go requests `release` (arg 0) with phase 3. Anything else calls the stock function. This re-makes the compiled mod's
   336-byte `.nathan` hold-to-spin as data: host Nathan's spin is `{"state": 23, "release": 1, "swing": 187, "motion":
   "whip_spin", "button": "whip"}` and `{"state": 24, "release": 8, "swing": 188, "motion": "whip_spin_crouch",
   "button": "whip"}` with motions.json `whip_spin` / `whip_spin_crouch` remapping 191/192 with `"loop": true`. The
@@ -2378,10 +2142,11 @@ Nathan's Tackle stuck; diagnosis `h5_named_motion_loop_diagnosis.md`), no held w
   into vy again: Simon's air jump does every update while jump is held and its time is under +24 (exe 835B970C), which
   left the double jump nearly unscaled. The take-off log line is rate-limited per field (+28, +36) now.
 
-# Familiars G1, G2, G9: body sprites, draw placement, `character` (HoD proxy session, 2026-12-01; plan `FAMILIARS_BEHAVIOUR_PLAN.md` §2; decided on Opus; built)
+# Familiars G1, G2, G9: body sprites, draw placement, `character` (2026-12-01, built)
 
-- **G1 `hod.body_sprite(p)` -> sprite or nil.** The value is p's owner slot + 1000: its player number offline; online, where
-  the game numbers players from 32, 32-39 give 1008-1015 (`owner_of_number`, 2026-12-04). The same for every
+- **G1 `hod.body_sprite(p)` -> sprite or nil.** The value is p's owner slot + 1000: its player number offline; online the
+  number is the member id (32 up, a new one at each join) and takes a free slot for the stage, 32-39 their usual
+  1008-1015 (`owner_of_number`, 2026-12-20). The same for every
   mod; it means whoever holds that slot when the draw is made. `hod.draw`, `hod.draw_quads`, `hod.frame_rect` and
   `hod.sprite_ready` take it like a `hod.sprite` value. The proxy draws it on a scratch copy of that player's body
   sprite instance (player +0x2C) with its own resource (+12), with no resource swap. Frames are 0..65535: the game's
@@ -2408,7 +2173,7 @@ Nathan's Tackle stuck; diagnosis `h5_named_motion_loop_diagnosis.md`), no held w
   module's id function (ctrl vtable entry 144, `li r3,N; blr`), host seats included (their clone's own id). The engine
   already used this field for claim scoping; now it is a player field. nil when the function has another shape.
 
-# Familiars G3, G5, G11: enemy boxes, owned copies, strike targets (HoD proxy session, 2026-12-01; plan `FAMILIARS_BEHAVIOUR_PLAN.md` §2; decided on Opus; built)
+# Familiars G3, G5, G11: enemy boxes, owned copies, strike targets (2026-12-01, built)
 
 - **G3 `hod.enemy_boxes{x, y, hw, hh [, enemy = e]}` -> array.** Up to 64 tables `{enemy, x0, y0, x1, y1, kind, guard,
   part}`, nearest (x, y) first: the enemy hurt shapes the game registered (823C4C40, inside the collision lock) in the
@@ -2416,8 +2181,8 @@ Nathan's Tackle stuck; diagnosis `h5_named_motion_loop_diagnosis.md`), no held w
   wherever it is (x, y still order them). Records with flag 0x8 and not 0x2, from an enemy object (flag 4, not 0x1A),
   as the compiled familiars cache; a dead enemy (+0x17) is left out when asked. `kind` "rect" | "circle" | "quad" (the
   shape's +4; the bounds as the compiled `hurt_bounds`, now `gc::shape_bounds` in `bh_gamefacts.h`, which familiars.h
-  uses too); `guard` the record's 0x10 bit (no damage there); `part` 1-255, one number per (registration call site,
-  flags) this session (0 once 255 pairs are known), so one body part keeps its number from frame to frame. A part whose
+  uses too); `guard` the record's 0x10 bit (no damage there); `part` from 1, one number per (registration call site,
+  flags) this session (0 only past 65,535 pairs; 255 before 2026-12-20), so one body part keeps its number from frame to frame. A part whose
   centre moved less than 8 px since its last registration updates its record (512 records, then the oldest goes).
   x, y within ±1e7, hw, hh 0-4096; an unknown field, a non-enemy `enemy` raise; a stale `enemy` gives an empty array.
   No guard or immunity policy in the engine: the mod decides (the compiled "a guarding box only when the enemy has no
@@ -2444,7 +2209,7 @@ Nathan's Tackle stuck; diagnosis `h5_named_motion_loop_diagnosis.md`), no held w
   shape). It is installed for a Lua source that names `enemy_boxes`, or names both `strike` and `target`, and for the
   WASM imports `enemy_boxes` / `strike_target`; with it, the collision lock (order 90) too.
 
-# v0.30: module templates and named field writes (audit A2, 2026-12-01; `PROXY_GENERIC_AUDIT_2026-11-30.md` §2.2; decided on Opus; built 2026-12-01, see I; overrides part F's options, the E2 Bat sync, `kEnemyTemplates` and part D2's end code where they differ)
+# v0.30: module templates and named field writes (2026-12-01, built 2026-12-01, see I, overrides part F's options, the E2 Bat sync, `kEnemyTemplates` and part D2's end code where they differ)
 
 One generic mechanism replaces the compiled CotM enemy options. Base-game facts about DLC enemy and shot modules
 become **template data**, which a generator turns into a table, like the character host's (`gen_charhost.py` ->
@@ -2561,7 +2326,7 @@ field <enemy id> <moment>[:before|:after] <name> <op> [<value>]
 | `activate` | After the module's own s3, and at the first think after `setup` (the s3 thunk only with activate lines) |
 | `died` | Around the module's own s32: before and after (the s32 thunk only with died lines) |
 | `death_start` | Once, at the first dying think, before the mod's `dying` event |
-| `death_beside` | A dying think with the answer's `template = "beside"` (in the sequence and on each dying frame after it): before and after the template's think, then `own_shots_only` |
+| `death_beside` | A dying think with the answer's `template = "beside"` (in the sequence and on each dying frame after it): before and after the template's think, then `own_shots_only` (its requests for other shots go, and the sprite pieces it threw) |
 | `after_think` | After the mod's think handlers when the declaration is `instead`, or the template's think did not run that frame (death sequences included): today's Bat sync point |
 
   `:before` / `:after` pick one side of `died` and `death_beside`; with no suffix a line runs on both sides. Other
@@ -2570,7 +2335,7 @@ field <enemy id> <moment>[:before|:after] <name> <op> [<value>]
   the mod is off (`behaviour_enemy_mod_off`). A pointer is read at each apply; 0 or an unreadable pointer skips that
   line. Each write is checked for its own bytes by the guarded small-write helpers (not `hubcore::block_ok`, which
   refuses blocks under 4 or over 4096 bytes, so a 1-byte or 0x44A8-byte check through it always fails); a refused write
-  skips that line alone. (Found 2026-12-01, df59267: the old `floor_walker` 0x44A8-byte check and the 1-byte
+  skips that line alone. (Found 2026-12-01: the old `floor_walker` 0x44A8-byte check and the 1-byte
   `no_collision_dying` / `sprite.ground` checks and the hit absorb went through `block_ok`, so they never wrote in the
   game since CotM part F; the field lines do write them, and GC2's old-vs-new reads differ there on purpose.)
 - **Where:** only the declared clone's own module object and the pointers its template names; never a base enemy
@@ -2652,52 +2417,7 @@ One deliberate difference: with a template that does not match, the base lines (
 run while the template lines do not; today `floor_walker`'s `collision_on = 1` was skipped with the rest. A mismatch is
 already a logged fault (the clone is not the template it names), so no mod depends on it.
 
-## G. Golden test (the proxy writer must pass it before the old code is deleted)
-
-**Record first, from today's code:** a test in `tools/hodproxy/tests/harness` (`test_bh_fields_golden`) drives the current
-option functions on fake guest objects and writes `tools/hodproxy/tests/harness/golden/a2_*.txt`: for each moment step, the
-ordered list of writes `(object-relative address, size, bytes)` recorded through the write helpers (`gc::wr`, `wrf`,
-`hubcore::wr8`, `gcopy`), with a stub template think between `before` and `after` that writes a marker (clears
-`corpse_mask`, sets every layer shown) so the after side is visible. The golden files are committed before the
-option code is removed.
-
-Fixtures (objects filled with 0xA5, sprite and layer blocks behind their pointers):
-
-1. Bat, `instead`: `poison_touch`, `floor_walker` (8), `no_collision_dying`: s2, first think, two living thinks,
-   death start, a 3-frame death sequence (not beside), one dying frame after.
-2. Bat, `beside`, `floor_walker 20`: s2, first think, a living think (no sync: the template ran), a beside sequence.
-3. Legion, `beside`: `hide_layers 1-30`, `no_corpses`: s3, first think, s32, death start, a 3-frame beside sequence,
-   two dying frames after it.
-4. Legion: `hide_layers 3-7` only (the range edge).
-5. Fixture 1 with the sprite pointer 0 (`sprite.ground` and the sync skipped).
-6. Shots: `legion_body` end and die (one think each), `zombie_soul` end over 3 thinks; `s.state`, `s.dir`,
-   `s.wall_left`, `s.wall_right` read before and after.
-
-**Pass:** the new code, given the F translation of each fixture's options, writes exactly the recorded list at every
-step (same addresses, sizes, bytes, order), and the shot reads give the recorded values. One extra fixture covers the
-F difference: fixture 1 with a mismatched think writes only the `attributes` and `collision_on` lines (its expected
-file is written by hand). Plus: a template field name that equals an engine name, a template with a bad fingerprint, and
-each refusal of B fail as specified; `gen_enemy_templates.py --check` is clean.
-
-Game check: GC2 in the audit (side by side, memory reads of the written fields), only with the user's OK.
-
-## H. Mod-side work (for the coordinator)
-
-- **Mod Loader** (`tools/hodlib/behaviourmod.py`, `hodmods.py`): load `tools/enemyhost/catalogue.json`; validate
-  `enemies[i].fields` against it (B: names, ops, values, counts, ranges, suffixes, the 32 cap, template needed, no
-  fields on shots) with the same messages as the proxy; take `base` names from the catalogue's templates (kind
-  `enemy` for enemies, `shot` for shots) instead of the hard-coded lists; write `field` lines after the enemy's
-  `option` lines; translate the five old `options` keys per F (order, log line) and stop writing those `option`
-  lines; keep `own_shots_only` and `bank` as options. Tests: each F row gives exactly its lines; each refusal; a mod
-  with both `options.floor_walker` and its own `fields` gets the translated lines first.
-- **CotM kit** (`tools/make_hodmods.py` ~2170-2190, the Catacombs `.hodmod`): write `fields` instead of the five
-  options (Poison Worm: poison + collision; Skeleton Bomber: walker 8 + collision, no poison: the compiled
-  `sbomb_module.cpp` never sets +0x1DC's 0x4000, only `pworm_module.cpp` does (correction 2026-12-01, GC2: the bomber's
-  +0x1DC reads the game's own 0x40000029); Cerberus: layers 1-30 + corpses, as F), raise the mod
-  version. The Bat sync and the shot ends need no markup.
-- **Later (K8):** drop the F translation and the `s.dir` alias in both the Mod Loader and the proxy.
-
-## I. Built (HoD proxy session, 2026-12-01, Opus)
+## I. Built (2026-12-01)
 
 Built as A-H say, with these additions and choices (the Mod Loader's checks are the same rules):
 
@@ -2711,7 +2431,6 @@ Built as A-H say, with these additions and choices (the Mod Loader's checks are 
   bytes), never `hubcore::block_ok`. The hit absorb uses it too (its 1-byte `block_ok` never passed in the game).
 - **Template match** = the think rva and its 8 code words (opcode 15 immediates masked), checked once when the vtable
   copy is made; a mismatch logs `its think is at +X, not template T's` or `its think's code is not template T's`.
-  Game check owed (GC2): that the clone's guest image holds the module's code words (else every template turns off).
 - **Template keys added** (base-game facts, so the sprite calls stop naming Bat / Legion): `"sprite": "<pointer
   name>"` (the layer `hod.enemy_sprite` / `hod.shot_sprite` write: bat `sprite`, legion `layers`, both shot
   templates a new pointer `layer` 0x258) and, for shots, `"extra_layers": "0x268"` (the begin/end pair `hide_layers =
@@ -2726,10 +2445,8 @@ Built as A-H say, with these additions and choices (the Mod Loader's checks are 
   to 48 bytes; a shot's `owner` traps there: a handle); its import signature is unchanged.
 - **Mark:** `hodfields 1` (the Mod Loader writes field lines only for a proxy that has it); the loader logs
   `N enemies and shots declared, M field lines (hodfields 1)` per mod.
-- **Tests:** `fields_golden` (run_all): the 8 recorded files match with the new code fed the F lines, `a2_9` (the
-  mismatch, by hand) matches, no `block_ok` call of a refused size, every B refusal, the template match, enemy reads
-  through the bridge; 67 checks. The game suite's enemy tests and the CotM proof's offline test (66) use field lines.
-# Familiars G6, G7, G7b (A4), G8: statuses, skill objects, the cast-kind table, soul orbs, liveness (HoD proxy session, 2026-12-01; plan `FAMILIARS_BEHAVIOUR_PLAN.md` §2, audit A4; decided on Opus; built)
+
+# Familiars G6, G7, G7b (A4), G8: statuses, skill objects, the cast-kind table, soul orbs, liveness (2026-12-01, built)
 
 - **G6 `hod.has_status(p, status)` -> bool or nil.** The player component's own query (p +0x924, its vtable +328,
   called (component, status) -> r3 low byte), as the compiled familiars' `status_active`; any player, a game call now
@@ -2782,10 +2499,10 @@ Built as A-H say, with these additions and choices (the Mod Loader's checks are 
   (the object events' kind while the object is in the game's table, -1 gone). xy go through the spawn slots
   ("behaviour-spawn"). wasmcheck HOD_IMPORTS updated.
 
-# v0.29 addendum: a `held` rule's phase as data (audit A5; HoD proxy session, 2026-12-01; decided on Opus; built)
+# v0.29 addendum: a `held` rule's phase as data (2026-12-01, built)
 
 The v0.29 `held` rules wrote ctrl +612 (2 while the button is held, 3 at the release) for every rule: Nathan's whip-spin
-side effect (Dana's hold-to-spin) inside a generic rule. Now a rule writes a phase field only when it names one:
+side effect (hold-to-spin) inside a generic rule. Now a rule writes a phase field only when it names one:
 
 - **Rule key** (`characters.json` entry `"held"`, optional): `"phase": {"field": "<name>", "held": n, "release": n}`.
   `field` is a catalogued field of the host template (`tools/charhost/templates/<host>.json` `"fields"`) on object
@@ -2795,28 +2512,25 @@ side effect (Dana's hold-to-spin) inside a generic rule. Now a rule writes a pha
   in the rule's motion) the field gets `held`; at the release (the update that requests `release`) it gets `release`.
   A rule without `phase` writes no phase field (its state change and motion work as before).
 - **Template field:** `attack_phase` (ctrl +612, `i32`, read: scripts may read it) is in the host templates (simon,
-  soma, maria, committed 7c9257d; the proxy's `charhost_templates.h` regenerated with them).
+  soma, maria; the proxy's `charhost_templates.h` regenerated with them).
 - **Nathan's host package** (its builder) may name `"phase": {"field": "attack_phase", "held": 2, "release": 3}` in
   its `held` rules to write the old values again (the field reads 2 while held, 3 at the release). Without it the
-  proxy writes no phase: runner 7's game run showed the game toggling +612 itself during the spin. The Mod Loader's
-  `behaviourmod.py` (`check_held`, `HELD_KEYS`) must accept the optional `phase` key before a package can name it
-  (Mod Loader side, owed).
+  proxy writes no phase: a game run showed the game toggling +612 itself during the spin. The Mod Loader's
+  `behaviourmod.py` (`check_held`, `HELD_KEYS`) must accept the optional `phase` key before a package can name it.
 - Code: `bh_mod.h` `CharHeld.phase_at / phase_held / phase_release`, `bh_character_api.h` `char_held_parse`,
   `charhost.h` (the update's release branch and `charhost_thunk_setstate`; the fixed `kAttackPhaseAt` write is gone).
-  Test: `tools/hodproxy/tests/harness/test_charhost.cpp` (a phase named: written 2 / 3; none named: ctrl +612 untouched; four
-  refused shapes).
-- Landed 2026-12-01 (HoD proxy writer) on top of held-spin fix 3 (the setState word written with its read-only page made writable). Runner 7's hand-written run showed the game toggling ctrl +612 itself during the spin, so the old fixed write was not what made the spin work. Rules without `phase` work as before minus the fixed write.
+- Landed 2026-12-01 (HoD proxy writer) on top of held-spin fix 3 (the setState word written with its read-only page made writable). A game run showed the game toggling ctrl +612 itself during the spin, so the old fixed write was not what made the spin work. Rules without `phase` work as before minus the fixed write.
 
-# K7 C4 prep: `mp_regen`, `motion_map`, `playtime`, mp_gain source "curse" (HoD proxy session, 2026-12-01; `proof-nathan-host/DSS_PLAN.md` G1, step 2, G3; decided on Opus; built)
+# K7 C4 prep: `mp_regen`, `motion_map`, `playtime`, mp_gain source "curse" (2026-12-01, built)
 
-For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_INVENTORY.md`).
+For the host Nathan's DSS.
 
 - **`hod.modifier{stat = "mp_regen", ...}`** (WASM `modifier` stat 10; no `source`): the natural MP regeneration per
   second, stats +0x2C (Simon's module sets 1.0 at each level/life init). No exe code reads it (the readers are in the
   character modules), so the proxy holds the field each player update, right after `before_update`, on every copy:
   while a modifier applies the field is `base x scale + add` (0-10000); a field that no longer holds the proxy's value
   (a new init, an equipment change) is the new base; once none applies the base goes back (only over the proxy's own
-  value). Dana's Nathan: `add = 1` (2.0/s on Simon's 1.0, equipment bonuses kept, as her init did).
+  value). the compiled Nathan mod: `add = 1` (2.0/s on Simon's 1.0, equipment bonuses kept, as her init did).
 - **mp_gain source 2 is `"curse"`** (`hod.mp_sources.curse`), the curse status's MP drain (8244E138: the status loop,
   a negative amount). It was named `"regen"`; natural regeneration never passes 8244E3C8 (its four exe callers: hit,
   curse, item, hearts). `source = "regen"` raises with that reason; `hod.mp_sources.regen` is nil.
@@ -2825,21 +2539,21 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   from the same update on (right after `before_update`). Each call replaces the whole map; an id that leaves it (nil:
   all) gets back the word it had before the first change (a named motion's or the native one), also once the
   character falls. At most 16 entries; ids within the template's motion table, anims 0-65535 (anything else raises).
-  A motion already playing keeps its animation until it starts again (as Dana's `Animations()`).
-  Per player object (B-proxy-motion-map-per-seat, 2026-12-07; before, one map per host seat was shared by every player
+  A motion already playing keeps its animation until it starts again (as the compiled mod's `Animations()`).
+  Per player object (2026-12-07; before, one map per host seat was shared by every player
   of that character): the call sets player p's map only; a new player object (its `character_spawn`) starts with none.
   A script that caches the map it sent must cache it per player (or call every update).
 - **`hod.get(p, "playtime")`** (also `p.playtime`, WASM `get_num`): this machine's player only (nil for a remote
   copy): its character's play time in seconds in this machine's save (save model +0x2474 + id x 4, u32, ids 1-15). The
-  game adds to it when it saves: a stage's own time comes on top (Dana adds her elapsed time).
+  game adds to it when it saves: a stage's own time comes on top (the compiled mod adds its elapsed time).
 - Code: `bh_rules.h` `MS_MP_REGEN`, `bh_move.h` `regen_base` / `regen_commit` (16 records keyed by the stats block; a
   full table takes a gone player's record, never a live one's), `features.h` `behaviour_mp_regen`; `bh_mod.h`
-  `HostChar.pmap` (B-proxy-motion-map-per-seat), `bh_character_api.h` `api_motion_map`, `bh_character.h` `char_motion_map`, `charhost.h`
+  `HostChar.pmap`, `bh_character_api.h` `api_motion_map`, `bh_character.h` `char_motion_map`, `charhost.h`
   `charhost_motion_map`; `bh_game.h` `PF_PLAYTIME`. Tests: test_bh_rules (mp_regen chain, record rules, the refused
   source), test_bh_char (motion_map entries and refusals), test_charhost (the words held, given back on a new map, a
   cleared map and a fallen mod), test_bh_game (playtime local only).
 
-# DSS G2: `hod.equip` (HoD proxy session, 2026-12-01; `proof-nathan-host/DSS_PLAN.md` G2, step 7 Card Swap; decided on Opus; built)
+# DSS G2: `hod.equip` (2026-12-01, built)
 
 - **`hod.equip(p, slot, item) -> bool`** (WASM `equip(p, slot, item) -> i32`): item id 1-8330 into equipment slot
   0-14; item 0 is the slot's default item (the equip menu's "remove": 822248A8(character, slot)). Deferred to p's drain
@@ -2847,7 +2561,7 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   handle. Slot or item out of range raises (WASM traps).
 - At the drain the bridge does what the equip menu's commit (823EBCC8) does with the seat: item 0 becomes the
   slot's default (172 for slots 0-1, else 0: an empty slot), set without a check as the menu does; any other item
-  first passes the game's check 8245A000(character, item, slot) (the item is owned in the save, the slot takes that item's kind, the character may
+  first passes the game's check 8245A000(character, item, slot) (the item is owned in the save, the slot takes that item's kind (on OpenHoD an item with a declared `slot`: that slot), the character may
   use it: 823C98B0), then the setter 8245A400(equipment, item, slot): the slot word, the item's skill preload, this
   machine's save-model loadout (82224948, save + 0x28 + (character - 1) x 60 + 4 x slot), and 8245ABE8's refresh. The
   stage-start loadout (82459E30) pairs the same two calls. character is the id the setter itself reads (player +0x924's
@@ -2861,7 +2575,7 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   and WASM, queued/remote/dead, the bridge's arguments, item 0, the refusal logged), test_bh_fields_golden
   (`equip_menu_calls`: the three game calls and their arguments, the refusals before any call).
 
-# DSS G5: ally strikes (HoD proxy session, 2026-12-01; v0.3 A and §D; `DSS_PLAN.md` G5, Uranus+Unicorn; Opus; built)
+# DSS G5: ally strikes (2026-12-01, v0.3 A and §D, Uranus+Unicorn, built)
 
 - **`hod.strike{..., power = -n, team = "ally"}`**: `team` is `"player"` (the default: power 1e-6 to 1e6, as before)
   or `"ally"` (power -1e6 to -1e-6); anything else raises, and so does a power whose sign doesn't match the team.
@@ -2884,10 +2598,10 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
 - Code: `bh_strike.h` (`StrikeReq::ally`, `api_strike` team, `strike_now` owner check, `wapi_strike`), `features.h`
   `behaviour_strike_one` (negative power for an ally request) and `behaviour_strike_attack` (no touch). Tests:
   test_bh_game (`test_bh_game_shield.inc` step 9: local and remote owners, the requests, the refusals;
-  `wasm_test/boxes.c`: a negative WASM power is an ally strike). Game check (runner): enemies take nothing from an
+  `wasm_test/boxes.c`: a negative WASM power is an ally strike). Not game-checked: enemies take nothing from an
   ally strike; a second player is healed (two machines, or a local second pad).
 
-# DSS G6: `hod.body_history` (HoD proxy session, 2026-12-01; §5.7; `DSS_PLAN.md` G6, Pluto+3's shadow echo; Opus; built)
+# DSS G6: `hod.body_history` (2026-12-01, §5.7, Pluto+3's shadow echo, built)
 
 - **`hod.body_history(p, n) -> x, y, frame, facing`** or nil (WASM `body_history(p, n, f64* dst4) -> i32` 1 / 0;
   frame -1 when unreadable): player p as its update n updates ago, 0 = its latest update, at most 47 (48 kept; n out
@@ -2908,7 +2622,7 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   `tools/hodlib/wasmcheck.py`. Tests: test_bh_game (`test_bh_game_history.inc`: n 0/3/8/47, a remote copy, an
   unreadable frame, the ring wrapping, a new stage, nothing recorded unless named; `wasm_test/boxes.c`).
 
-# DSS G7: the Martial Arts page, `hod.menu_text` (HoD proxy session, 2026-12-01; §5.9, v0.9 "Menus fully retained"; `DSS_PLAN.md` G7, Nathan's Tackle row; Opus; built)
+# DSS G7: the Martial Arts page, `hod.menu_text` (2026-12-01, §5.9, v0.9 "Menus fully retained", Nathan's Tackle row, built)
 
 - **Screen "martial"** (`hod.menu_screens.martial` = 6, appended: the other codes are unchanged): the `menu` event
   fires after the Martial Arts page's own update 823ED2E0 (the page sets its rows' widgets, then the event, then the
@@ -2920,7 +2634,7 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   An unknown slot, a non-string text or a
   bad text raises (WASM traps).
 - Slots in this build: **`"martial.<art>"`** (art 0-63, decimal, no leading zeros): the input row of the page entry
-  whose item is 0x8AD + art (Dana's Tackle: 11). Text: at most 16 bytes, each 0x20-0x7E; **`{attack}`** counts as one
+  whose item is 0x8AD + art (Nathan's Tackle: 11). Text: at most 16 bytes, each 0x20-0x7E; **`{attack}`** counts as one
   byte, the glyph of the button the save maps to attack (save byte 0 -> 41 42 58 59 5F 60 5D 5E 3C; button 2 without a
   save; a space past 8). Any other `{` raises. The page font draws 3 / 4 / 5 as down / down-forward / forward: the
   compiled Tackle row is `hod.menu_text("martial.11", "345{attack}")`. Base arts 0-10 may be replaced too (the exe's
@@ -2937,13 +2651,14 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   `features.h` `behaviour_martial_page` / `behaviour_martial_rows`, `tools/hodlib/wasmcheck.py`. Tests: test_bh_game
   (`test_bh_game_menutext.inc`, `wasm_test/menutext.c`), the golden test's `martial_rows`.
 
-# DSS `weapon_clip` and `anchor` (HoD proxy session, 2026-12-01; §5.2, §5.3; `DSS_PLAN.md` steps 3 and 5; Opus; built)
+# DSS `weapon_clip` and `anchor` (2026-12-01, §5.2, §5.3, built)
 
 - **`hod.weapon_clip(p, clip [, weapon]) -> true / false`** (WASM `weapon_clip(p, clip, weapon) -> i32`, clip -1 =
-  native, weapon -1 = any): while player p's weapon object of kind 1 (weapon +0x8C == 1, as the compiled whip clip)
-  plays its animation 0 or 1 (the attack's), it plays animation `clip` (0-65535) of its own sprite instead: the picture
-  (823D31C8 under the weapon's frame 824699B8) and the hit clips (823D4098 under 824699B8 and the collision query
-  82469D18). `weapon`: only that WEPN row (weapon +0x88). clip nil: native. Held until changed, the stage ends,
+  native, weapon -1 = any): while player p swings a hand weapon, in any pose, it plays animation `clip` (0-65535) of its own sprite instead, picture and hit boxes (a mod that wants a clip per pose sets it by p's motion). A clip that
+  changes in a swing goes on at the swing's time. Alucard's held shield is a weapon too. (OpenHoD, 2026-12-22:
+  `behaviour_swing_clip` sets the animation in the swing object's sprite holder, from
+  its start 824702F0 on and before each update 8246FEB0. Until then only the shield's component, 824699B8 and
+  82469D18, was hooked, as in the compiled Nathan, so no hand weapon changed.) `weapon`: only that WEPN row. clip nil: native. Held until changed, the stage ends,
   another object takes p's address, or the mod goes off / the character falls. p: a player of this mod's host
   character (any copy; each machine sets its own); false for any other player, raises for a mod with no host
   character. A clip past the sprite's animations plays nothing: 823D4098 checks it against the sprite resource's
@@ -2953,9 +2668,12 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
 - **`hod.anchor(p, x, y, seconds) -> true / false`** (WASM `anchor(p, x, y, seconds) -> i32`, seconds <= 0 =
   release, x / y NaN = where p is now): holds this machine's player p at (x, y) (p.x / p.y pixels; nil = where it is
   now) for `seconds` (0 < s <= 600; counted in its updates' dt, so rounded up to whole updates): after each native
-  update, before `after_update` and the body history, the six position words are written back (x: player +0x8D4,
-  +0x8DC, +0x8EC; y: +0x8D8, +0x8E0, +0x8F0, as Dana's AnchorSummon), so that update's movement, gravity and
-  knock-back do not move it. `hod.anchor(p, nil)` releases at once. The latest call wins (any mod). false: a remote
+  update, before `after_update` and the body history, the body's middle (+0x8EC / +0x8F0, what p.x / p.y read) is
+  set to (x, y) and the position (+0x8D4 / +0x8D8) and its copy (+0x8DC / +0x8E0) to (x, y) minus (middle -
+  position) as that update left them, so that update's movement, gravity and knock-back do not move it and the body
+  keeps its own offset (`hod.anchor(p, p.x, p.y, s)` holds it where it is). Nothing is written in an update where a
+  value is not finite. (Until 2026-12-19 all six words got (x, y), as the compiled mod's AnchorSummon: the player was held about
+  20 px higher than asked.) `hod.anchor(p, nil)` releases at once. The latest call wins (any mod). false: a remote
   copy (its own machine moves it) or the table is full (16). Ends when its time is used, at stage start / end, when
   another object takes p's address, or when its mod goes off. The velocity is not cleared (as AnchorSummon).
 - Code: `bh_weaponclip.h`, `bh_anchor.h`, `bh_api.h` / `bh_loader.h` (registration, wants flag, drop on free),
@@ -2964,7 +2682,7 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   rows, copy, refusals, off, clear), test_bh_game (`test_bh_game_anchor.inc`, `wasm_test/anchor.c`), the golden test's
   `weapon_clip_and_anchor`.
 
-# DSS gap 6 part 2 and input: `item_text`, `menu_footer`, `input.suppress` (HoD proxy session, 2026-12-01; §5.2, §5.9, v0.9 "Menus fully retained"; `DSS_PLAN.md` step 7; Opus; built)
+# DSS gap 6 part 2 and input: `item_text`, `menu_footer`, `input.suppress` (2026-12-01, §5.2, §5.9, v0.9 "Menus fully retained", built)
 
 - **`hod.item_text(item, text_id) -> true / false`** (WASM `item_text(item, text_id) -> i32`, text_id -1 = the game's
   own): item 0-8330's description in every menu that shows one (the item description 823C90C0's answer, read by
@@ -2995,7 +2713,7 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   `tools/hodlib/wasmcheck.py`. Tests: test_bh_game (`test_bh_game_menuitems.inc`, `test_bh_game_inputsup.inc`,
   `wasm_test/menuitems.c`), the golden test's `menu_items_rows`.
 
-# DSS gaps 2: `mastery`, attack `scale`, modifier `at_least` / `at_most`, the `character` filter (HoD proxy session, 2026-12-01; §5.1, v0.7 A/E; reserve 18's four gaps for host Nathan; Opus; built)
+# DSS gaps 2: `mastery`, attack `scale`, modifier `at_least` / `at_most`, the `character` filter (2026-12-01, §5.1, v0.7 A/E, built)
 
 - **`mastery` event** (§5.1 row; it was listed but never sent): `(player, kind, index, points) -> number`, the points
   instead (floored, 0-99999; nil: unchanged). Sent on this machine's player only, when the game awards mastery
@@ -3029,10 +2747,8 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   modifier limits in `ev_modifiers`), `bh_api.h` (`filter_key_ok`, `player_filter`, the import), `bh_rules.h`
   (`Modifier.lim/lo/hi`), `bh_rules_api.h` (`rl_limits`, `rules_limit_modifier`, `wapi_modifier_limits`),
   `features.h` (`behaviour_attack`, `behaviour_mastery`, hub row 8245D008 order 5), `tools/hodlib/wasmcheck.py`.
-  Tests: test_bh_events (scale chain, `ev_attack_scaled`, mastery answers and kinds), test_bh_rules (limits, Lua and
-  `wasm_test/rulemod.c`), test_bh_char (the character filter on the four events).
 
-# DSS step 4 gaps: `p.weapon_atk`, `hod.drain_hp`, `hod.clear_enemy_shots` (HoD proxy session, 2026-12-01; §5.2; the Nathan DSS step 4 hand-over's "Engine gaps"; Opus; built)
+# DSS step 4 gaps: `p.weapon_atk`, `hod.drain_hp`, `hod.clear_enemy_shots` (2026-12-01, §5.2, built)
 
 - **`p.weapon_atk`** (`hod.get(p, "weapon_atk")`, WASM `get_num`): the ATK of the weapon in equipment slot 0 alone,
   the game's 8245D178 (player +0x92C, the weapon's row): the row's collection-scaled ATK with no STR share. It is the P
@@ -3051,13 +2767,13 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   cases), `tools/hodlib/wasmcheck.py`. Tests: test_bh_game (`weapon_atk`, drain and clear at the drain, ranges;
   `wasm_test/equip.c`'s third update).
 
-# DSS step 6 gap: `hod.draw` `palette` and `palette_of` (HoD proxy session, 2026-12-01; §5.7; Nathan DSS 5-8's step 6; Opus; built)
+# DSS step 6 gap: `hod.draw` `palette` and `palette_of` (2026-12-01, §5.7, built)
 
 - **`palette = n`** (`hod.draw` and `hod.draw_quads`; 0-255): the draw uses palette row n of its sprite's palette table:
   the scratch sprite copy's row byte +0x55 (+0x54 reset, as before), as the compiled Nathan's `layer_sprite`; his
   Pluto + Golem shadow echo is row 1 of his body. Left out: row 0, as every draw before (byte-identical).
 - **`palette_of = "<resource name>"`** (both; 1-31 printable bytes, case-sensitive): the palette table of that loaded
-  game resource replaces the sprite's own, as the compiled Nathan's `effect_palette` (Dana's EffectPalette) draws the
+  game resource replaces the sprite's own, as the compiled Nathan's `effect_palette` draws the
   DSS effect frames with the invisible weapon "p_wpf0"'s: the game's sprite lookup by FNV-1 name (825BFF28) on a
   lookup copy of the drawing player's body sprite, its palette pointer res +0x24 written into a 112-byte copy of the
   drawn resource, the scratch sprite pointed at the copy; nothing shared is changed. Until the named resource is
@@ -3073,7 +2789,7 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   the same bytes at each use; a name is looked up again every pass, never kept), `tools/hodlib/wasmcheck.py`. Tests:
   test_bh_game (draw mode "palette"; `wasm_test/bodyart.c`), test_wasmcheck (the import table).
 
-# DSS step 6 gap 2: `hod.body_override` `palette_of` (HoD proxy session, 2026-12-01; §5.7; Nathan DSS step 6; Opus; built)
+# DSS step 6 gap 2: `hod.body_override` `palette_of` (2026-12-01, §5.7, built)
 
 - **`palette_of = "<resource name>"`** in `hod.body_override(p, {...})` (1-31 printable bytes, case-sensitive, as
   `hod.draw`'s): a draw of a body frame that the override's `frame_map` names (an entry's `from` is the frame the game
@@ -3098,10 +2814,10 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   WASM, `wasm_test/rulemod.c`), test_wasmcheck; dss.lua's offline `test_dss.lua` (the Skeleton's override, an engine
   without it).
 
-# Solid cells: `hod.solid_box`, `hod.solid_clear`, `hod.cell` (HoD proxy session, 2026-12-02; Dana's request 1, OoE's Cubus as a script mod; `CUBUS_TECHNICAL.md` §5-9; Opus; built)
+# Solid cells: `hod.solid_box`, `hod.solid_clear`, `hod.cell` (2026-12-02, OoE's Cubus as a script mod, built)
 
-**Decision: Dana's route 9.2 (the game's own overlay layer), with 9.1 (a hook on the cell read) as the fallback.**
-Checked against the generated code (`recomps/wrexxial/HarmonyRecomp/generated/default`) and the v0.6.0 exe:
+**The way: the game's own overlay layer, with a hook on the cell read as the fallback.**
+Checked against the generated code (`generated/default`) and the v0.6.0 exe:
 - **The overlay is always there with a stage map.** The stage load `sub_823C1DB8` stores the header at stage +16, the
   grid at +20, then allocates width x height bytes (`825FC4B0`), stores the pointer at +24 and zeroes it (`82655B00`).
   `sub_823C1FF0` frees it and stores 0 at +24. A stage with no map data has no grid either, and then every cell reads
@@ -3130,8 +2846,8 @@ Checked against the generated code (`recomps/wrexxial/HarmonyRecomp/generated/de
   axes: x to its column, and y on landing (`y = floor((y + 9) / 16) * 16 - 8`: the probe at y + 9 stops the block
   1 px high, or at a fraction, otherwise its box spans two cells); then `hod.solid_box(owner, x - 8, y - 8, x + 8,
   y + 8, ticks)`.
-- **`shape`** (7th argument, Dana's request 2026-12-04: a Cubus block on a half ledge): `"full"` (default, 0x03) or
-  `"bottom"`, the stock bottom half block 0x33 (rows 8-15 solid: `COLLISION_SHAPES_SCOPE.md` §1, game-tested; every
+- **`shape`** (7th argument, 2026-12-04: a Cubus block on a half ledge): `"full"` (default, 0x03) or
+  `"bottom"`, the stock bottom half block 0x33 (rows 8-15 solid, game-tested; every
   walker's floor, wall and ceiling probe already knows it). The half ledges 0x21 / 0x31 have their top 8 px into the
   cell, so a block resting on one has its top 8 px into the cell above: a `"bottom"` cell there is flush with the
   block's drawn top. The overlay byte holds the code (0x03 or 0x33), and clear / held test for that same byte; a cell
@@ -3147,15 +2863,15 @@ Checked against the generated code (`recomps/wrexxial/HarmonyRecomp/generated/de
   on. Fix: the behaviour row `behaviour_cell_read` on the cell read 823C31D8 answers 0x00 in rows 0-7 of a cell whose
   overlay byte is 0x33 (only script cells write 0x33 there; a level's own 0x33 in the grid stays stock) to every caller
   except the four probes (lr in [823C2468, 823C3150): 2468, 2720, 29C8, 2D80), which keep the real byte. That is
-  Extended collision's stand-in for a bottom quarter (`COLLISION_SHAPES.md` §5 3: 0x00 above row 8, 0x33 from row 8;
+  Extended collision's stand-in for a bottom quarter (0x00 above row 8, 0x33 from row 8;
   game-tested), so the floor probe still lands bodies on row 8, walls still stop at rows 9-15 and the head still bumps.
   The walk check itself (lr 82455F74) gets the air only while the body stands on that cell: its Ybot (r28 at the call)
   is row 7 of the same cell. A body passing the cell's side with a mid-body sample in rows 0-7 keeps the stock block,
-  which is all that stops it there (the wall probes free rows 0-8 of a bottom half; review round 2). The ground class
+  which is all that stops it there (the wall probes free rows 0-8 of a bottom half). The ground class
   82454AA8 reads at the feet row (row 8) and still sees 0x33. Shots and other direct readers see air in rows 0-7 of a
   script bottom cell. Cost: one relaxed load per cell read while no script cell exists (plus the hub's entry, on every
   start with behaviour mods). With Extended collision on, its probe ports read the real byte themselves and the row
-  sits in front of its cell-read port. Game-tested (GT-1c, 6d6ed863): on a bottom row the player walks along and off
+  sits in front of its cell-read port. Game-tested: on a bottom row the player walks along and off
   the end, and from the floor or a jump its side stops him like a full row (within 1 px; the proxy before it left him
   stuck); the head bump was not tried.
 - **`hod.solid_clear(owner [, x0, y0, x1, y1]) -> n`**: this mod's cells of that owner (nil: the mod's own), all or
@@ -3169,7 +2885,7 @@ Checked against the generated code (`recomps/wrexxial/HarmonyRecomp/generated/de
 **Lifetimes, so no cell gets stuck:** a cell goes when its `ticks` are used, its owner's handle goes stale or its mod
 goes off (a sweep at each stage frame mark, `ev_frame_mark`), at stage start and at stage end (before and after the
 stage_end handlers), at the mod's unload, and by `hod.solid_clear`. Times use the engine's stage frame counter
-(`g_frame_no`), not the wall clock (Dana's §7 edge case). A script that refreshes should ask for the rest of its time
+(`g_frame_no`), not the wall clock . A script that refreshes should ask for the rest of its time
 plus a margin, not 1-2 frames: the frame marks and the owners' updates are separate hooks.
 
 **Caps and budget:** 64 cells per mod, 256 in all. Lua charges 8 instructions per call plus 32 per cell of the box
@@ -3178,14 +2894,14 @@ plus a margin, not 1-2 frames: the frame marks and the owners' updates are separ
 
 **Locks:** one SRW leaf lock; under it only plain guest byte reads and writes (the bridge's `cell` op) and the handle
 table's own leaf lock (owner liveness), never a game call, so it can't join the collision lock's wait cycle
-(`KNOWN_BUGS.md`). The calls work from any handler, inside or outside a game scope.
+The calls work from any handler, inside or outside a game scope.
 
 **Falling blocks need no new call:** the floor probe is `hod.floor_push(x, y + 9)` (the game's push-out, which also
 counts every solid cell, so a landed block below answers too); `hod.cell` tells a script's cell from the stage's. A
-script that keeps its own block list (as Dana's module did) can test "a landed block directly below" exactly from it.
+script that keeps its own block list can test "a landed block directly below" exactly from it.
 
 **Online:** each machine runs its own scripts and fills its own cells; nothing is sent. A glyph's cast reaches the
-other machines as the game's spawn event, so a script driven by that cast runs on each of them (Dana's §8: every
+other machines as the game's spawn event, so a script driven by that cast runs on each of them (every
 machine simulates its own player, so the local player stands on the local copy).
 
 **Not yet checked in game:** the boot check of a proxy with these calls and the proof's standing test
@@ -3197,10 +2913,10 @@ crumbles). If the overlay misbehaves in a stage, route 9.1 is the fallback.
   `tools/hodlib/wasmcheck.py`. Tests: test_bh_game (`test_bh_game_solid.inc`: fills, refusals, refresh, clears,
   stale owner, time, cap, mod off, another map's overlay, stage end, unload; `wasm_test/solid.c`; the proof).
 
-# Dana's requests 2 and 7: attack `cancel`, hurt `by`, `hod.camera`, held attacks on remote copies (HoD proxy session, 2026-12-02; `DANA_REQUESTS_START_HERE.md` items 2 and 7; Opus)
+# Attack `cancel`, hurt `by`, `hod.camera`, held attacks on remote copies (2026-12-02)
 
 Generic engine features (nothing Nathan-specific in the proxy). Built: A, B, C (offline suites pass; not game-tested).
-D built later the same day (request 7c session; not game-tested). Not found: E.
+D built later the same day (not game-tested). Not found: E.
 
 - **A. `attack` answer `cancel = true`** (request 7a; Lua, as the other blocking answers): ends the chain (later
   handlers don't run) and drops the hit. The flags function 8246C408 has two exe callers (return address):
@@ -3216,15 +2932,15 @@ D built later the same day (request 7c session; not game-tested). Not found: E.
     (also after the mod is turned off). **Limit:** only that damage is dropped: the whip hit still touches breakables
     and gimmicks (their damage paths are not hooked), and an enemy may still react (flinch, hit-stop, sound, MP gain).
     A full drop needs the collider's target flags (+0xB0): later. Reading the descriptor +0x10 as the collider is by analogy with the strikes
-    (game-checked): game check D7-1.
+    (game-checked).
   - `scale` and `add_elements` of a cancelled hit are not applied.
-- **B. `hurt`'s sixth argument `by`** (request 7a, Pluto + Unicorn's native sub-weapons): the player behind the hurt's
+- **B. `hurt`'s sixth argument `by`** (Pluto + Unicorn's native sub-weapons): the player behind the hurt's
   source: the source itself when it is a player; else, when the source is neither a player nor an enemy (a shot
   wrapper, a game collider: a native sub-weapon's or a whip's hit, a mod's strike), the player its owner handle
   (+0xA4) names; else nil. Native sub-weapons don't go through `attack` (item A's reading): a script cancels its
   player's sub-weapon damage with an unfiltered handler `if by == p then return {cancel = true} end` (enemy targets:
   damage 0). A `character` filter matches the target's character, so an enemy target never reaches a filtered
-  handler: the sub-weapon handler must be unfiltered. Game check D7-2.
+  handler: the sub-weapon handler must be unfiltered.
 - **C. `hod.camera() -> x0, y0, x1, y1`** (request 7b; WASM `camera(f64* dst) -> i32`, 1 = four f64 written, 0 =
   none): this machine's view in stage pixels (y down, as `p.x` / `p.y` and the cells), nil without a camera. Static
   reading of v0.6.0: the camera object [0x8291D9B8] has the zoom at +664 and the scroll at +736 / +740 (+744 / +748:
@@ -3237,7 +2953,7 @@ D built later the same day (request 7c session; not game-tested). Not found: E.
   code; the check compares the box with `p.x` / `p.y` at the screen's edges. Code: `features.h`
   `behaviour_game_camera`, `bh_game.h` `GameBridge::camera`, `bh_game_api.h` `api_camera` / `wapi_camera`,
   `tools/hodlib/wasmcheck.py`.
-- **D. Held attacks on remote copies (request 7c; built, see below; a two-player test is owed).** The cause: a
+- **D. Held attacks on remote copies (built, see below; not tried with two players).** The cause: a
   `held` rule (v0.29) refuses its state's `release` only on the owner's machine (`charhost_thunk_setstate`: `local`);
   a remote copy runs the stock setState with no buttons, so its spin ends on the other screen. Design (generic: every
   host character with `held` rules):
@@ -3250,9 +2966,9 @@ D built later the same day (request 7c session; not game-tested). Not found: E.
   3. *Fail-safe:* a lost release or a stale record (over 1 s, the owner gone, the copy out of the rule's state) lets
      the stock function run: at worst the copy ends the spin early, as today; it never spins forever.
   4. No script call is needed (the rules are data); `hod.is_replay()` stays as it is.
-  **Built 2026-12-02 (request 7c session, Opus; not game-tested)**, with three changes to the design above:
+  **Built 2026-12-02 (not game-tested)**, with three changes to the design above:
   - *Not a new sub:* the game's handler skips its spawn block only for kind 11 **and** sub 1
-    (`RESEARCH_BEHAVIOUR_FACTS.md` Q3), so sub 2 would spawn. The held record is kind 11 / sub 1 with **r9 = 0** and
+   , so sub 2 would spawn. The held record is kind 11 / sub 1 with **r9 = 0** and
     **r10 = the mod tag** (bit 15 set): r4 = rule | layout tag << 4, r7 = held (0/1), r8 = a sequence number (u8),
     f1 = 0. Every other reader skips it: mod messages and state records carry the mod tag in r9 (`ev_net_seen` and
     the state-record branch need bit 15 there), the compiled ports match ASCII pairs, the cast path passes sub 1 on.
@@ -3269,25 +2985,17 @@ D built later the same day (request 7c session; not game-tested). Not found: E.
   Code: `charhost.h` (`charhost_held_out`, `charhost_held_copy`, `charhost_held_record`, `held_got`, the setState
   thunk's `got`), `bh_character.h` (`char_held_send`, `char_held_check`), `features.h` `behaviour_cast`. Test:
   `test_charhost` `test_held_record` (owner records, keep-alive, pacing; copy refuses while fresh, lets go after 1 s,
-  at held 0, reordered and foreign records). Owed (game, user's OK): boot check of the dev DLL, then D7-4.
-- **E. The Defensive Gear page's card slot (request 2): not found by static reading.** Every caller of the slot-icon
+  at held 0, reordered and foreign records).
+- **E. The Defensive Gear page's card slot: not found by static reading.** Every caller of the slot-icon
   function 823E0410 is one of the five icon columns `menu_icons` already hooks (823E6958 from 823E5950, 823EA810 from
   823E8F50, 823ED418 from 823ECAE0, 823F46A8 and 823F47C8 from 823F36F8; each loops slots 0-7 and draws slot 3 only
   while its screen's "Soma" byte is set). No other menu function reads those bytes or the character id for a Soma
   test before a slot 3 draw. The empty slot is likely the equipped item's icon or name (the item-category icon path
-  in 823E5950 / 823F36F8 at the selected slot, or the item list 823EA968), not the slot icon. Owed (game, D7-5): open
-  Alucard's Defensive Gear page with a card equipped and log which of these functions runs with slot 3 (a temporary
-  hub row with a log line), then hook that one generically.
-- Game checks owed (need the user's OK): boot check of the dev DLL first; D7-1 a cancelled whip and a cancelled
-  weapon query hit nothing (an `attack` handler returning cancel, enemy HP unchanged); D7-2 `by` is the player for a
-  thrown sub-weapon's hurt; D7-3 the camera box at the edges and with RS zoom; D7-4 two players (after D's build);
-  D7-5 the Defensive Gear capture.
-- Tests: test_bh_events (cancel answered, stops the chain, decided again; `by`), test_bh_game (`hod.camera` and nil
-  without a stage), test_wasmcheck (the import table).
+  in 823E5950 / 823F36F8 at the selected slot, or the item list 823EA968), not the slot icon.
 
-# Music: `hod.music`, `hod.music_now`, `hod.stage` (music zones session, 2026-12-02; the user's "a collision to change music"; Opus; built)
+# Music: `hod.music`, `hod.music_now`, `hod.stage` (2026-12-02, built)
 
-Research: `docs/research/MUSIC_SWITCH.md` (static reading of v0.6.0, not yet game-checked). Generic calls: nothing
+Generic calls (static reading of v0.6.0): nothing
 in them knows about zones; the built-in game mod **Music zones** (`tools/modloader/builtin/music-zones/`) is their
 first user.
 
@@ -3306,15 +3014,8 @@ first user.
 - Code: `features.h` `behaviour_game_music` / `behaviour_music_keep` / `behaviour_game_music_now` /
   `behaviour_game_stage_name`, `bh_game.h` `GameBridge::music` / `music_now` / `stage_name`, `bh_sound.h`
   `api_music` / `wapi_music` and the rest, `bh_api.h`, `tools/hodlib/wasmcheck.py`.
-- Tests: test_bh_game (`test_music_lua`: true / false / nil, the cap, bad cues, no call outside a scope;
-  `test_music_zones_script`: the real zones script, enter once, overlap order, walk-out keeps the music, "not now"
-  retried, remote players never switch, a new stage).
-- Game checks owed (need the user's OK): the proxy boot check; a zone switch; the "already playing" no-op; a boss
-  fight starting during a zone's switch (the game ignores a switch while one is under way); `p.y` at the feet or the
-  centre; two machines online.
-- **2026-12-04 (game-checked; reserve session for the coordinator, Opus):** the switch now acts while the stage's own
-  music plays (the game leaves its manager in state 2 then; `tools/hodproxy/musicstate.h`, MUSIC_SWITCH.md
-  "States"): zone switch and the "already playing" no-op PASS in the game. `p.x` / `p.y` are the player's body
+- **2026-12-04 (game-checked):** the switch now acts while the stage's own
+  music plays (the game leaves its manager in state 2 then; `tools/hodproxy/musicstate.h`): zone switch and the "already playing" no-op PASS in the game. `p.x` / `p.y` are the player's body
   box's centre (`sub_82448730`: the position +0x8D4 / +0x8D8 plus the middle of the box, +2432 left, +2436 top,
   +2440 right, +2444 bottom), and where the position sits differs per character (on a floor at 736: Soma 736,
   Alucard 711), so a thin zone along a floor missed. New player fields **`feet_x`, `feet_y`** (also
@@ -3323,9 +3024,7 @@ first user.
   Jonathan in the game). The Music zones script (version 2) tests the feet, and falls back to `p.x` / `p.y` on a
   proxy without them (`hod.get` raises on an unknown field; `p.feet_x` would only be nil). A boss fight's own music
   starts with zones in the level (game-checked); walking into another zone during the fight switches it away.
-  Tests: test_bh_game `test_music_zones_script` (a thin floor zone holds the feet, one at the centre's height does
-  not), `test_music_zones_old_proxy`.
-- **2026-12-05 (the user's request, from the 0.7.3 notes' known limit; reserve session, Opus):** a zone tested
+- **2026-12-05:** a zone tested
   only the feet, so one at head or chest height, or reached by a jump, never switched. New player fields
   **`box_left`, `box_top`, `box_right`, `box_bottom`** (`hod.get`, `p.<field>`, WASM `get_num`): the body box
   in world pixels, the Level Editor's frame, the game's own sums (`sub_82448730`'s): the position +0x8D4 / +0x8D8
@@ -3337,15 +3036,13 @@ first user.
   `test_music_zones_script` (zones at the feet, the middle and the head switch; one ending just above the head
   doesn't; one beside the body once the box's edge reaches it), `test_music_zones_old_proxy` (both fallbacks).
   Game-checked 2026-12-05 (Soma, body box x -4..4, y -40..-1): a zone above the head switched on a jump while the
-  feet stayed below it, one at chest height on walking in, none while standing under the high one
-  (game-test-results.md).
+  feet stayed below it, one at chest height on walking in, none while standing under the high one.
 
-# Dana's request 9: sub-weapons as Lua actors, `cast_fire` (HoD proxy session, 2026-12-02; `DANA_REQUESTS_START_HERE.md` item 9, third bullet; Opus; built)
+# Sub-weapons as Lua actors, `cast_fire` (2026-12-02, built)
 
 Rusty's four sub-weapons were compiled shot modules (`dllshotSubRusty{Wing,Hour,Bomb,Shld}`, SWPN DLC rows 20-23,
-items 0x623-0x626); compiled mod code is no longer allowed, so each becomes a script. Dana's module code was not
-available here: the needs below come from her notes (`HoD_mod_updates_for_tools_dev.md`, "Rusty as a mod") and the
-art (`PC98_RUSTY_FORMATS.md` 4: PAGE1 17-28 the bird, PAGE2 38-50 bursts, 51 the four-point star, 69-77 blades).
+items 0x623-0x626); compiled mod code is no longer allowed, so each becomes a script. The needs below come from the mod's notes and its
+art (PAGE1 17-28 the bird, PAGE2 38-50 bursts, 51 the four-point star, 69-77 blades).
 
 - **Gap list** (what a thrown sub-weapon as a Lua actor needs, and what the engine had):
 
@@ -3356,11 +3053,11 @@ art (`PC98_RUSTY_FORMATS.md` 4: PAGE1 17-28 the bird, PAGE2 38-50 bursts, 51 the
   | Move, terrain | Lua table in `after_update`; `hod.wall`, `hod.floor_push`, `hod.ceiling_push` | had |
   | Hits through the game's collider, once per enemy, homing | `hod.strike` (`key`, `repeat`, `target`), `hod.strike_touched`, the `hit` event's strike, `hod.nearest_enemy`, `hod.enemy_boxes` | had |
   | Damage from the row's own power at the cast's level | `hod.skill_power(p, "subweapon", index, level)` | had |
-  | Art from her PC-98 sheets, spin, flip, bursts | `rom-sprite` `pc98-tbl` → `hod.sprite` + `hod.draw{angle, flip, scale_x}` | had (the `angle` option was not in the reference table Dana had; it is in §10.3 now) |
+  | Art from Rusty's PC-98 sheets, spin, flip, bursts | `rom-sprite` `pc98-tbl` → `hod.sprite` + `hod.draw{angle, flip, scale_x}` | had |
   | Sounds | `rom-sound` `pc98-voice` / `pc98-pps` → `hod.sound_bank`, `hod.sound` | had |
   | Mastery | `hod.add_mastery(p, "subweapon", index, n)` | had |
   | Online | every machine runs the cast (and now `cast_fire`); hits only where `p.is_local` | had |
-  | Time Slow, Shadow Dance (buffs, no actor) | `hod.modifier{stat = "speed"}`, `hod.motion_map`, `hod.weapon_clip`, `hurt` `{cancel = true}`, `hod.body_history` + `hod.body_sprite` | had (Dana's own mapping) |
+  | Time Slow, Shadow Dance (buffs, no actor) | `hod.modifier{stat = "speed"}`, `hod.motion_map`, `hod.weapon_clip`, `hurt` `{cancel = true}`, `hod.body_history` + `hod.body_sprite` | had |
   | `hod.claim_skill{kind = "subweapon"}` | a cast-kind name | **small gap**: claim took only 1-11, every other skill call names too; now both |
 
   Not needed: `hod.spawn_actor` (§5.6, never built). A Lua table drawn with `hod.draw` and hitting with `hod.strike`
@@ -3381,36 +3078,24 @@ art (`PC98_RUSTY_FORMATS.md` 4: PAGE1 17-28 the bird, PAGE2 38-50 bursts, 51 the
   The native object is already skipped when the notice is queued: a notice that never arrives (the stage ends
   first, a full queue, a lock busy past the stage) means that throw makes nothing. Rare; no retry.
   A handled cast still costs its MP, like the sub-weapon it replaces; a script that wants it free refunds it with
-  `hod.restore_mp` (coordinator 2026-12-04).
+  `hod.restore_mp`.
   Every player cast goes through this launcher: the factory's other callers are enemy casts (82252A68) and held items
   (824501D0 / 824504F0), which the `cast` event doesn't cover either.
 - **Worked example:** `examples/lua/thrown_subweapon/` (main.lua + README.md): a spinning star from PAGE2 thrown at
   `cast_fire`, hits once per enemy, bursts (PAGE2 40-43) on a wall, a floor, its first hit or after 1 s; the README
   has the manifest pieces and how each of Rusty's four maps onto the calls.
-- Tests: `tools/hodproxy/tests/harness/test_bh_castfire.cpp` (24: delivery at the drain, the arguments, the filter, nothing for
-  a NaN point / unknown object / a mod that is off / an ended stage, WASM signature and arguments, the claim's kind
-  names, the example script loaded and run 70 updates); `run_all.ps1` suite `castfire`.
-- **Game checks** (2026-12-04, stock Simon, Ch1; game-test-results.md): R9-1, R9-2 PASS (after the proxy fix
-  ac10d45: no native object, one `cast_fire` per throw at the player's point). R9-3 PASS by construction: `cast` and
-  `cast_fire` came in the same frame on all 11 casts, so there is no frame for a hit to cut. R9-4: state 16 is the
-  air (a jump: 11 take-off, 14 rising, 16 in the air, 17 landing; crouching is 7/8, and a crouch cast stands up
-  into the throw state 23); the point is the player's own `p.x`, `p.y` in all three (dy 0). R9-6 PASS after two
-  fixes: `dir` (left throws flew right) and the example's hit test (`hod.strike_touched` stayed false on every
-  strike although the strikes hit; the example now uses the `hit` event's strike). A wall stops it, each enemy is
-  hit once per throw, `add_mastery` fires the `mastery` event. Still owed: R9-5 (two machines).
 - **`hod.strike_touched` fixed (2026-12-04):** it was never set in the game: the attack thunk's resolve read the
   registration id +0xAC after the collider's +0x10 step (82482128) had set it back to -1 (and a resolve right after
   the submit met nothing either). Now the proxy's enemy-HP hook marks the strike whose collider took HP (the hit
   event's strike): `strike_touched` is true from the script's next update while the strike's slot lives. A contact
   that takes no HP (a guard, the repeat window) doesn't count. Game-tested on a penned enemy; test_bh_char.
 
-# Equipment moves: `air_jumps`, `backdash` and `kick` modifiers (equip-move session, 2026-12-03; Dana's equip/de-equip question; Opus; built)
+# Equipment moves: `air_jumps`, `backdash` and `kick` modifiers (2026-12-03, built)
 
-Dana asked how equipment scripts can change the jump, the dive kick and the backdash (move speed and a slide already
-work). What the API had: `stat = "jump"` (v0.25: the take-off velocity of the ground and air jump). Missing: the
+How equipment scripts change the jump, the dive kick and the backdash (move speed and a slide already
+worked). What the API had: `stat = "jump"` (v0.25: the take-off velocity of the ground and air jump). Missing: the
 number of air jumps of an ordinary (base-game) character (only a host character had `move.air_jumps_max`), the
-backdash and the dive kick (both use constants of their own: `speed` and `jump` scale neither). The user (through the
-coordinator): extending the API is expected. Three new `hod.modifier` stats, all generic (no character named), all
+backdash and the dive kick (both use constants of their own: `speed` and `jump` scale neither). Three new `hod.modifier` stats, all generic (no character named), all
 the game's own values or fields:
 
 - **`stat = "air_jumps"`** (WASM `modifier` stat **11**): the air jumps p gets before landing. The chain starts from
@@ -3435,7 +3120,7 @@ the game's own values or fields:
   landing helper (Soma 830ABB10, Alucard 8301D020) clears the byte on every landing but enters 17/18 only when no air
   attack runs and no horizontal key is held; holding forward it enters 21, a hurt landing goes through 19/20, an air attack
   lands without a new state. With the reset list alone the count stayed at n and only the native air jump was left.
-  minor). The game's own rules stay: landing stores 0, and in water TryDoubleJump allows a jump whatever the byte
+  The game's own rules stay: landing stores 0, and in water TryDoubleJump allows a jump whatever the byte
   holds. Players: a base-game character whose ctrl vtable and module match a charhost template (vtable at the
   template's rva in a 64 KB-aligned module, state-object constructor and TryHurt fingerprints, `charhost.h
   base_template`). A host character's seat (ids 12-15, or a player charhost knows) is left alone; an unknown module:
@@ -3449,28 +3134,18 @@ the game's own values or fields:
   result (input 100 + +400, clamped 0-1000 %) and puts the old value back after (unless the game changed it).
 - **kick:** the dive kick (state 22, air mode ctrl+308 = 3) sets vx (+-260, or the stick's share) and vy (+450) once
   in its enter, with gravity and acceleration 0, and keeps them until a hit (the bounce, -300) or the landing (Simon
-  835B98A8 / 835B9AC0; Soma, Jonathan, Charlotte in `CHARLOTTE_DIVE_KICK.md`). After the update that entered state 22
+  835B98A8 / 835B9AC0; Soma, Jonathan and Charlotte likewise). After the update that entered state 22
   (number changed, or its time went back) with air mode 3 and vy > 0, vx and vy become k times themselves (the
   enter frame's own step at the old speed is not redone: (k - 1) x 7.5 px at most at 60 fps).
-- **The fall cap (FAIL EM7, runner 23, 2026-12-03; fixed after):** every module's shared body step (Simon 835B5B20)
+- **The fall cap (2026-12-03; fixed):** every module's shared body step (Simon 835B5B20)
   moves the body by the old vy (+332 += vy x dt), then stores vy + ay x dt and, above the module's cap (Simon
   835A1D98 = **480.0**), stores 480 and ay 0. vx has no cap. So a kick scaled past 480 (k > 1.067) kept its speed for
   one frame, then fell at 480. The engine keeps w = k x the entered vy per player and, after every later update of the
   same kick (still state 22, air mode 3), writes w back when the game left 0 < vy < w (`bh_move.h`
   `move_kick_follow`); vy <= 0 (the bounce), leaving the kick, or the modifier gone ends it. Each frame then moves at
   w (the step uses the vy we wrote). The shared cap is never changed (it is every fall's cap).
-- Tests: `test_bh_rules` (each parse and chain, rounding and holds, the air-jump counter for 0, 2 and 3 and the
-  landing reset, the +400 field value, kick's k; no `source`). Proxy compile: `check_proxy.ps1`.
-- **Game checks owed** (need the user's OK; none run): EM1 boot check; EM2 Soma (or Simon) with `air_jumps add = 1`:
-  three jumps before landing, then again after landing; EM3 `air_jumps scale = 0`: no air jump after the ground jump
-  or off a ledge, but still in water (the game's rule); EM4 withdraw mid-air: the native count from the next landing;
-  EM5 Charlotte with the triple-jump mod on and `air_jumps add = 1` (both free the byte: note what happens); EM6
-  `backdash scale = 1.5` on Simon, Soma, Charlotte, Shanoa: distance about 1.5x (log body+336 per frame), the walk
-  unchanged; EM7 `kick scale = 1.5` on Soma and Jonathan: the dive 1.5x as fast at the same angle (straight and
-  diagonal), the bounce on a hit unchanged; EM8 two machines: a remote copy's extra jumps, backdash and kick look the
-  same.
 
-# Equipment moves 2: `can_kick` and `air_backdash` (equip-move session, 2026-12-03; the user: "letting other characters kick, and a backdash in the air"; Opus; built)
+# Equipment moves 2: `can_kick` and `air_backdash` (2026-12-03, a backdash in the air too; built)
 
 Two more `hod.modifier` stats, generic (no character named), the game's own code and values:
 
@@ -3505,7 +3180,7 @@ Two more `hod.modifier` stats, generic (no character named), the game's own code
   function) is left alone and logged: can_kick does nothing for that character. Charlotte with `charlotte-jump-kick`
   on: her word holds the mod's `return 1`, a stock shape, so her N is 1 (`scale = 0` stops her).
 - **air_backdash:** after the module update, for a base-game local player (ctrl+556 = 1) in air mode 2 (rising) or 3
-  (falling; FAIL EM13, runner 24: Simon's jump is mode 2 in states 11/14 and 3 in 16, so a mode-2-only check missed
+  (falling: Simon's jump is mode 2 in states 11/14 and 3 in 16, so a mode-2-only check missed
   every press while falling) whose update neither left nor re-entered its state (a native use of the button,
   Richter's 39, wins), not in the dive kick (state 22, also mode 3 with +608 = 6), not attacking (+608 = 6, as the
   kick's callers check), out of water (+724 = 0), not in a hurt or the death state (template lists), on a press of
@@ -3513,20 +3188,8 @@ Two more `hod.modifier` stats, generic (no character named), the game's own code
   backdash's values (facing from ctrl+592; the backdash percent the `backdash` stat set for this update). The player
   keeps the air state and its animation; gravity goes on. Remote copies: their owner's position.
 - Host characters (seats 12-15) are left alone by both (their own states and rules).
-- Tests: `test_bh_rules` (parse, chains, the 0.5 threshold, scale 0, the push values for both facings and +400, the
-  per-landing count, an unknown stat still raising). Proxy compile: `check_proxy.ps1`.
-- **Game checks owed** (need the user's OK; none run): EM9 boot check, the `can_kick` install log line;
-  EM10 Yoko and plain Charlotte with `can_kick add = 1`: the dive after a double jump with Down + Jump (note the
-  animation; no hit expected without kick frames); EM11 Charlotte with `charlotte-jump-kick` and a second player's
-  Charlotte with `can_kick scale = 0`: only the first kicks; EM12 Soma `can_kick scale = 0`: no kick, the double jump
-  still works; EM13 Simon and Richter with `air_backdash add = 1`: one push back per jump, rising or falling (state 16:
-  its update 835B7E00 runs the drift 835BC9A0 through 835B7A58), none in the dive kick (Richter's own air move still
-  his), the push ends as the ground backdash's, a second press does nothing until landing, the walk and the ground
-  backdash unchanged, a landing mid-push leaves no drift (body+344 back to 0, as after a jump out of a ground
-  backdash); EM14 `air_backdash` with `backdash scale = 1.5`: a 1.5x push; EM15 two machines: the remote copy
-  follows.
 
-# Equipment moves 3: host characters, and Down + Jump with air jumps left (2026-12-04, Opus; built)
+# Equipment moves 3: host characters, and Down + Jump with air jumps left (2026-12-04, built)
 
 The sweep's #299 (game test 2026-12-04) found that `air_jumps`, `can_kick` and `air_backdash` did nothing on the Axe
 Armor host (seat 13), and logged nothing. The same modifiers pass on stock Alucard. They did nothing because the
@@ -3551,7 +3214,7 @@ replaces that rule.
   - A template without an air-jump state (`air_jumps`; none of the 12 today).
   - A base module that no template matches: `base_template` already logs this.
   - A word that isn't a stock `li r3,N; blr` (`can_kick`).
-- **Down + Jump with an air jump left (decided, Opus, copy the engine).** In every module, TryJumpKick runs before
+- **Down + Jump with an air jump left (decided, copy the engine).** In every module, TryJumpKick runs before
   TryDoubleJump. The kick needs ctrl+598 set ("the double jump was used"); the air jump needs it clear. `air_jumps`
   writes 0 after each air jump while more are allowed, so the kick could never start until the last air jump
   (#299's side effect on Alucard). Stock rule: after the double jump, Down + Jump kicks; before it, Down + Jump
@@ -3568,20 +3231,14 @@ replaces that rule.
     used, it would kick before the double jump, which the game never allows.
   - **`air_jumps` = 0:** 598 is 1 from take-off, so Down + Jump kicks on the first jump. That is the engine's own
     gate, with no double jump to wait for.
-- **Game checks owed:**
-  - EM16: the Axe Armor host with `air_jumps add 1`, `can_kick` and `air_backdash`: a third jump, the kick, one air
-    backdash, and the install lines in hodproxy.log.
-  - EM17: Alucard with `air_jumps add 1`. Down + Jump before any air jump: an air jump. After one: the kick. Jump
-    alone after one: the second air jump.
-  - EM18: a host whose clone fails the check: the log line, nothing else changes.
 
-# Debug view: `hod.key`, `hod.collision_boxes`, `hod.cells`, `hod.cell_runs`, `hod.cell_mask` (2026-12-03, Opus; built, not tried in game)
+# Debug view: `hod.key`, `hod.collision_boxes`, `hod.cells`, `hod.cell_runs`, `hod.cell_mask` (2026-12-03, built, not tried in game)
 
 Generic calls for mods and tools that show what the game is doing (the built-in Hitbox overlay is the first user).
-Design and the reasons: `docs/research/HITBOX_OVERLAY_DESIGN.md` §2. Code: `behaviour/bh_debugview.h` (Lua calls),
+Code: `behaviour/bh_debugview.h` (Lua calls),
 `behaviour/bh_colview.h` (the capture table), `tools/hodproxy/colview.h` (two hook rows inside the collision lock,
 order 96, at 823C4C40 and 823C5098, installed only when a mod's Lua names `collision_boxes` or its WASM imports it; the
-shape-mask bridge). WASM imports with the same meaning (Lua/WASM parity, user 2026-12-03; buffers are the caller's, as
+shape-mask bridge). WASM imports with the same meaning (Lua/WASM parity, 2026-12-03; buffers are the caller's, as
 the other imports; the same costs; an unknown key or a buffer outside the memory traps):
 `key(name, len) -> i32` (1 held, 0 not); `collision_boxes(dst, max) -> i32` (≤1024 boxes, 20 f64 each: kind 1 rect /
 2 circle / 3 quad, x0, y0, x1, y1, cx, cy, r, flags, list, query 0/1, owner 0 other / 1 player / 2 enemy, then the
@@ -3603,18 +3260,16 @@ cells, the bottom rows cut; rect i32[4] = cx, cy, w, h; the count, -1 for nil);
   (no game call) under a leaf SRW lock; the buffers flip on the engine's frame number.
 - **`hod.cells(x0, y0, x1, y1)`** and **`hod.cell_runs(x0, y0, x1, y1, classes)`**: the cell read's codes over an area
   (≤16384 cells), raw or merged natively into row runs by the script's 256-byte class string (0 out, 1-127 merge,
-  128-255 per cell; ≤4096 runs), so no script loops over cells.
+  128-255 per cell; ≤4096 runs), so no script loops over cells. On Android and Linux a whole view in one call can pass the
+  20 ms guard and get the mod turned off (14 system calls a cell): read a few 8 x 8 pieces a frame there and keep them, as
+  the Hitbox overlay does (its script: `hitbox_overlay.lua`).
 - **`hod.cell_mask(x, y)`**: a `collision_shapes` cell's kind, water and 16 row masks from the stage's published
   shape table (`Shape::mode`); nil for stock cells.
 
-Tests: `tools/hodproxy/tests/harness/test_bh_game_debugview.inc` (suite `game`: the table, key names, runs, the Lua calls, the
-Hitbox overlay script on the mock map); `tools/hodproxy/tests/harness/test_bh_parity.cpp` (`build_parity.cmd`; the WASM imports
-through a real module on a mocked stage, 27 checks, the same on the compiled tier with `run_aot.sh parity`).
-**Owed (game, runner):** boot check; the overlay's checks (design §4); a WASM module's debug-view calls.
 
-# Lua/WASM parity: the host-character, enemy and shot calls and events (2026-12-03, Opus; built, not tried in game)
+# Lua/WASM parity: the host-character, enemy and shot calls and events (2026-12-03, built, not tried in game)
 
-The user: "All calls should be available in both lua and wasm". After the debug view (above), the calls that were
+All calls are available in both Lua and WASM. After the debug view (above), the calls that were
 Lua-only become WASM imports with the same rules and costs (`bh_character_api.h`, `bh_game_api.h`; wasmcheck.py's
 table follows). Tables become arguments; "not given" is NaN (numbers) or -1 / 0 (integers); a refusal Lua raises traps.
 
@@ -3668,19 +3323,8 @@ have their WASM forms under other names (`get_num`, `debug_assert`, `net_send`, 
 `input_suppress`). Not in WASM because the engine never emits it (for Lua either; `hod.on` takes the name):
 `character_off`. It joins WASM when its hook exists. (`subweapon_cost` was built in v0.35: both languages.)
 
-Tests: `tools/hodproxy/tests/harness/test_bh_char.cpp` (the host calls from `wasm_test/charmod.c`, 166 checks with the rest),
-`test_bh_game_enemy_w.inc` in `test_bh_game.cpp` (`wasm_test/enemyw.c` on the enemy mocks); stage 4: the character
-events in `test_bh_char.cpp` (170 checks), the object events in `test_bh_events.cpp` `test_wasm_objects`
-(`wasm_test/objmod.c`, 176 with the rest); stage 5: `test_bh_events_answers.inc` (`wasm_test/ansmod.c`: every answer
-key, input's order, draw_body's drain, net_on's tags, a trap after an answer; 202 checks with the rest, the same on the
-compiled tier). In-game proof mods: `behaviour/proof/proof-wasm-parity` (`wasm-parity`: the debug view, the object and
-answered events, input, draw_body; `wasm-host`: the host-character calls and events; `wasm-enemy`: a declared Bat
-clone and shot clone's think, enemy_move, enemy_shot, dying and shot_think, shipped as the test mod
-`tools/make_test_wasm_enemy_mod.py` writes), which also load on the mocks (`test_wasm_parity_proof`,
-`test_wasm_host_proof`, `test_wasm_enemy_proof`). **Owed (game, runner):** the three proof mods' lines (their
-README); net delivery (two machines).
 
-# Equipment effects: an overview, and the body tint (equipment-effects session, 2026-12-03; the user: "can our custom equipment have many different types of special effects?"; Opus; built)
+# Equipment effects: an overview, and the body tint (2026-12-03, built)
 
 **Answer: yes.** A mod's own item (`item_slots`, kind `armor` or `weapon`) does nothing by itself beyond its row's
 own numbers; its special effects are a behaviour script that sees the item worn (`hod.get(p, "equip.<0-14>")` is the
@@ -3725,11 +3369,8 @@ row the character's `.col` has) or draw extra sprites, but not tint the body its
 - Code: `bh_rules.h` (BodyOverride `tint`, `body_tint_at`, `body_tint_apply`), `bh_rules_api.h` (the Lua option, the
   import), `bh_events.h` (`ev_body_override` / `ev_draw_body` give the tint), `bh_api.h` (the import), `features.h`
   (`behaviour_frame_draw`), `tools/hodlib/wasmcheck.py`. Tests: test_bh_rules (Lua and WASM, `wasm_test/rulemod.c`).
-- **Owed in game:** the boot check of a proxy with it, then the Prismatic Plodders example
-  (`examples/silly_soma_item`) on Soma: the pulse shows, the jump is about half as high, the stats drop by 1 on the
-  status screen, all back when the boots come off, still on after a stage change.
 
-# Scripted enemies online: the position record and `hod.is_host()` (online-sync session, 2026-12-04; `ONLINE_COOP_REPORT_2026-12-04.md` §2; Opus; answers E.2 for `instead` enemies)
+# Scripted enemies online: the position record and `hod.is_host()` (2026-12-04)
 
 **The problem [code].** The game runs every DLC enemy's think on every machine (`82252E88` -> s7 `vt+28`, no host
 gate) and tells the module whether it is the host (`82254F80` -> s86 `vt+344`). The stock class code splits the work:
@@ -3760,8 +3401,7 @@ with more than one member; offline and solo give 0) and, only then, `me = 82441B
 non-zero on every machine in a session) and, only when `me & 0xFF`, `82441F48(me)` (1 when that member hosts; it
 doesn't check the member lookup, so never without both guards). The proxy asks every 500 ms from a local player's
 update (whether or not any mod has enemies) and keeps one role: `offline` (not online), `host`, `guest`
-(`esync::role_of`). Until the first answer the role is `offline`, which behaves like the host. (Fixed 2026-12-04 after
-the release review: the first build took `82441B00()` alone as "host", so every machine was the host.)
+(`esync::role_of`). Until the first answer the role is `offline`, which behaves like the host. (Fixed 2026-12-04: the first build took `82441B00()` alone as "host", so every machine was the host.)
 
 **OE-2 `hod.is_host() -> bool`** (Lua; WASM `is_host() -> i32`): true offline and on the host, false on a guest.
 Anywhere, no scope needed (it reads the kept role).
@@ -3781,10 +3421,14 @@ kind u8, sub u8, r7 u8, r8 u8, f1 as f32) and sends it in that player's record [
   proxy or an unmodded machine passes it to the game, where kind 11 / sub 1 spawns nothing.
 
 **OE-4 The host sends.** Only while a declared `instead` enemy line exists. Every live (not dying) `instead` enemy line whose mod is on has its position noted by its
-think on the host. A local player's update then sends at most **2 records a frame** (well under the 31 records
-a packet holds), picking first the enemies that moved more than 2 px since their last record and were last sent at
-least 100 ms ago, then any not sent for 2 s, oldest first. A still enemy costs one record every 2 s; Catacombs-sized
-stages (59 scripted enemies) stay at 120 records a second at most, about 2.4 KB/s. Net ids above 4095 are not sent
+think on the host. A local player's update then sends the due records, the
+enemies that moved more than 2 px since their last record and were last sent at least 100 ms ago, and the still ones not
+sent for 2 s, oldest first; when not all fit, each kind has half the places and what the other leaves. A still
+enemy costs one record every 2 s. The budget is 120 records a second and on top 2 for each moving enemy and 0.5 for each
+still one (59 scripted enemies, all moving: 238 a second, about 4.8 KB/s). What
+bounds it is the packet: the player's waiting spawn events go out together, 31 at most (the game sends the count mod 32
+and loses the rest), so enemy records fill his list up to 16 events and leave the rest to casts, stones and mod messages
+(960 records a second at 60 FPS: 1,000 moving enemies get one a second each). Net ids above 4095 are not sent
 (one log line).
 
 **OE-5 The guest follows.** The record is kept per net id, stamped with this machine's time; the last two give the
@@ -3806,19 +3450,22 @@ still record). In a guest's think thunk, after the script's think and before the
 runs), shot lines, stock enemies and default chapters: no record is sent or applied. Dying enemies are left alone
 (type 9 carries deaths).
 
-**OE-7 Mods.** Nothing to change for existing mods; positions now agree. For identical attacks too, a script can
-decide on `hod.is_host()` and send its choice with `hod.net` (at most 4 a second). Payloads stay untrusted.
-(v0.74: decide on `hod.owns(e)` instead; on the proxy the owner is the host.)
+**OE-7 Mods.** Nothing to change for a script that reads the enemy's place (`e.x`, `e.y`) each think; positions now agree.
+A script that keeps a place of its own (copied once, then moved by its own numbers, with `hod.enemy_move` toward it) must
+take it from the body again where another PC decides, at the top of every think: `if hod.owns(e) == false then c.x, c.y =
+e.x, e.y end`. The engine steers the body there, not the script's variables, so without this line shots start off the body
+(Cerberus: 257 px), and on OpenHoD an enemy that changes owner leaps when this PC gets it. The
+script's state stays its own too: a new owner checks for floor under the enemy and lets it fall if there is none. Offline
+check: a test of the engine offline. For identical attacks too, a script can decide on `hod.is_host()` and send its choice with `hod.net` (at most 4 a second). Payloads stay untrusted.
+(v0.74: decide on `hod.owns(e)` instead, and the record comes from the enemy's owner: on OpenHoD that is the R1
+owner, not always the host; on the proxy they are the same.)
 
-**Owed (game):** the single-player regression check (no records offline; the CotM proof enemies as before), and the
-two-machine check in `owed-game-tests.md` (Cerberus in the same place on both, one death, the chest only at the end).
 
-# Equipment abilities: the game's own armour abilities by script (ability-grants session, 2026-12-04; the user: "Add this and any other accessory effects to be scriptable"; Opus; built)
+# Equipment abilities: the game's own armour abilities by script (2026-12-04, built)
 
 **The gap.** A mod's item could change stats and moves, but not carry one of the game's own armour abilities (the
 Thief Ring's drop boost, the Master Ring's mastery boost, the Spiked Boots' kick damage, ...) beyond the one its
-guardset row names, and no script could add one. Research: `docs/research/EQUIPMENT_ABILITIES.md` (every ability id,
-where the game sums it, where it is read).
+guardset row names, and no script could add one.
 
 **EA-1 The call.** `hod.modifier{player = p, stat = "ability.<name>" | "ability.<1-43>", add = n [, scale, at_least,
 at_most, seconds, order]}` -> handle, like any modifier (`hod.set_modifier`, `hod.withdraw`). The chain starts from 0;
@@ -3835,7 +3482,7 @@ total sees it (`82452ED0`, the status object's vt+340 in every character module,
 - **day/night stones** (24, 25): the engine calls the game's own `8245ECE8`, which adds n to the five stats while the
   clock is in the stone's hours;
 - **every other id**: n is added to the total.
-- A value total is held at -127..127. A grant the game would skip for a worn row (0, NaN, the wrong sign: ids 20-22,
+- A total has no bound of its own (from protocol 27, 2026-12-24; before: a value -127..127, a count 6). A grant the game would skip for a worn row (0, NaN, the wrong sign: ids 20-22,
   27, 30 take negative values only, the others positive) is skipped.
 - The worn-ring counters that don't read the total are hooked too: chests (`823AAC68` Thief Rings, `823AAD18` Soul
   Eater Rings; the game's cap of 2 kept) and heart pickups (`82382AF8` Heart Brooches, `82382BA0` Gold Rings).
@@ -3846,11 +3493,11 @@ Nothing is added in the special state (the game adds no worn armour then). Local
 machine's copy is ignored (its owner's sum carries it). A stage rule like the other modifiers: the "Equipment moves"
 §1 pattern applies.
 
-**EA-4 Decisions (Opus).** (a) The boots' character mask (0x63F) is an equip permission, not part of the ability, and
+**EA-4 Rules.** (a) The boots' character mask (0x63F) is an equip permission, not part of the ability, and
 no reader checks the character: a grant applies to whoever the script names (a Spiked Boots grant strengthens
-Charlotte's kick). (b) The game's caps are kept where it has them (chests 2); counts get 6 (one per armour slot) and
-values +-127 (another machine's copy of the record is filled from signed bytes) so a script can't push a total the
-game never sees from armour. (c) Copy the engine: no reader is re-implemented; the grant is one more worn row.
+Charlotte's kick). (b) The game's caps are kept where it has them (chests 2); counts got 6 and values
++-127 until 2026-12-24 (another machine's copy was filled from signed bytes); now neither has a bound: the message has the
+values whole (`net/loadout_wire.h`), and the drop rolls stay at a certain drop instead of wrapping. (c) Copy the engine: no reader is re-implemented; the grant is one more worn row.
 
 | Name (`ability.<name>`) | Id | Kind |
 | --- | --- | --- |
@@ -3894,19 +3541,15 @@ Ids without a name (7, 8, 16, 22, 38-40) take `ability.<id>`; no base item has t
 (Spiked Boots 50, Astral Ring 30, ...) is in the research note's table.
 
 **Can't be granted (or not shown to work):** Gambler Glasses and the Miser Ring: the total rises, but no reader of it
-was found (the drop-chance display and the money-based attack may count worn items in code not found); owed a game
-check.
+was found (the drop-chance display and the money-based attack may count worn items in code not found).
 
 **Code:** `bh_ability.h` (the rules, names, caps), `bh_events.h` `ev_ability_grants`, `bh_rules_api.h` (Lua, WASM
 stat 16), `features.h` `behaviour_ability_sum` / `_keep` / `_count`. Tests: test_bh_rules (Lua, WASM, the rules).
 Example: `examples/script_features/fused_ring` (a ring with Thief Ring + Master Ring).
-**Owed (game):** the boot check; the fused ring on a local player: `82452ED0(player, 14)` and `(player, 12)` read 1
-while worn (2 with a real Thief Ring) and 0 after it comes off; a penned enemy's drop roll and the mastery gain
-`8245D008` read it.
 
 ---
 
-# Statuses inflicted: `hod.add_status`, and poison / curse / stone on enemies by hits (status-infliction session, 2026-12-04; coordinator's brief, the Equipment effects gap; Opus; built; S1-S4 passed in the game 2026-12-04)
+# Statuses inflicted: `hod.add_status`, and poison / curse / stone on enemies by hits (2026-12-04, the Equipment effects gap, built)
 
 **RE (v0.6.0 TU2, generated code).**
 - **Players: `8244DCA0(player, status 0-2, flag; f1)`** is one function for both directions. Flag 0 is the cure (the
@@ -3930,7 +3573,7 @@ while worn (2 with a real Thief Ring) and 0 after it comes off; a penned enemy's
   poison (+524 flag, +528 timer, the 168 effect), curse (+536) or stone the enemy. This block runs inside the
   local-apply branch (`8224E700`): **only the attacker's machine applies an enemy's status**, as it does the HP.
 
-**Decisions (Opus).**
+**Rules.**
 1. **Enemies (a poison dagger, a cursing aura):** no new call. `hod.attack_rule{player = p, add_elements = {"poison"}}`
    adds the bit to the player's own weapon hits (the `attack` answer's `add_elements` does the same per hit), and
    `hod.strike{..., elements = hod.elements.poison | ...}` to a script's own strikes. The game's table decides
@@ -3959,16 +3602,16 @@ player, or seconds (not 0 and outside 1/60-3600) traps). `tools/hodlib/wasmcheck
 (the call through `GF_CURE_STATUS` with flag 1, the timer by `game_host_wr` on the player object, `kStatusTimerAt`).
 No new hook, no `features.h` change. **Tests:** test_bh_game (`test_add_status_lua`, `test_add_status_wasm`: queued, the
 drain's arguments, the timer writes, a refused status gets none, the errors, the WASM trap).
-**Game (2026-12-04, `game-test-results.md` "Statuses inflicted"; Soma, a penned zombie):** S1 `hod.add_status(p,
+**Game (2026-12-04; Soma, a penned zombie):** S1 `hod.add_status(p,
 "curse", 5)`: +2816 read 5.0 and counted down to 0, then cured. S2 poison with no seconds: +2812 30.0, 3 HP a second.
 S3 `ability.39` granted: a curse add was refused. S4 an `attack_rule` with `add_elements = {"poison"}`: the first whip
 set the zombie's +524 to 1 and +528 to 30, and its HP fell 1 a second (its +216 set to -100 for the test). All PASS.
 **Stone (game, 2026-12-04):** `hod.add_status(p, "stone")` petrifies; no timer (+2820 counts down from 0,
 never cures): a player who presses nothing stays stone for good (34 s measured), mashing frees them in about 1 s;
 `ability.40` refuses it; a stone whip stones an enemy (+544). Scripts that stone a player should cure it
-(`hod.cure_status`) if a soft-lock matters, or give it seconds (below). **Owed:** two machines online.
+(`hod.cure_status`) if a soft-lock matters, or give it seconds (below).
 
-**Timed stone (2026-12-04, the coordinator's follow-up; Opus):** a script writing `hod.add_status(p, "stone", 5)`
+**Timed stone (2026-12-04):** a script writing `hod.add_status(p, "stone", 5)`
 expects the stone to end after 5 s, so with seconds the engine ends it. At the drain, once the add took, `seconds` is
 written to stone's own slot +2820 (the one the game counts down each frame and never acts on) and the player's stone
 end is armed (`bh_game_api.h` `g_stone_end`, one per player number). `stone_end_tick`, at the end of the player's
@@ -3976,10 +3619,10 @@ update right after its drain (`bh_events.h` `ev_player_update`), cures the stone
 (`8244DCA0(p, 2, 0)`, as `hod.cure_status`) once +2820 reaches 0: the game's clock (it stops when the game does) and
 the game's cure path. It is withdrawn when the stone ends first (mashing, a cure), and dropped at stage start / end,
 when the player object changes, or when the mod that armed it goes off. A later timed add re-arms it; an untimed one
-(nil, or a hit's stone) keeps the game's behaviour. Known edge (minor): a stone that ends and comes back between two
+(nil, or a hit's stone) keeps the game's behaviour. Known edge: a stone that ends and comes back between two
 updates is cured at once. WASM: seconds now allowed for stone. **Tests:** test_bh_game `test_add_status_stone_end`
 (the write, not cured above 0, cured once at 0, withdrawn, stage drop, mod off) and the WASM stone with 3 s.
-**Timed stone, game (2026-12-04 03:30-03:35, `game-test-results.md` "Timed stone"):** `hod.add_status(p, "stone", 3)`
+**Timed stone, game (2026-12-04):** `hod.add_status(p, "stone", 3)`
 at script t 12.01 with no input: +2820 read 3.0 and counted down to 0 in 3.0 s; `has_status(p, "stone")` true at
 t 12.04-14.84 and false from t 15.09 on, the player not moving and no pad pressed. PASS.
 
@@ -3997,18 +3640,18 @@ t 12.04-14.84 and false from t 15.09 on, the player not moving and no pad presse
   dt the game's integrate last moved the enemy by), not by counting calls, so machines at different frame rates
   pause alike. **The picture is the script's:** the path gives only the velocity; set the walk / stand animation
   with `hod.enemy_sprite` when the state changes, or the enemy slides in the picture it had
-  (docs/research/ENEMY_PATROL_PATHS.md §8.1). The script moves the enemy itself with
+ . The script moves the enemy itself with
   `hod.enemy_move`. The record comes from the level's kind file: a game mod's enemy is the row `*` (any name at its
-  placement's spot), recorded AI-only, so the proxy never steers it (docs/research/ENEMY_PATROL_PATHS.md §8).
+  placement's spot), recorded AI-only, so the proxy never steers it.
 - **Build:** bh_game_api.h `api_enemy_path` / `wapi_enemy_path` ask `bh_path_step`, which hodproxy.cpp points at
   `g_ep_path_step` (`BH_ENEMY_PATH_STEP`); the offline harnesses have none and answer nil / -1.
 
-# Host characters' select voice, the `select-confirm` menu screen, `hod.sound` on menus (host select voice session, 2026-12-04; Dana's request; Opus; built)
+# Host characters' select voice, the `select-confirm` menu screen, `hod.sound` on menus (2026-12-04, built)
 
-Dana asked for a voice when a host character is confirmed on Character Select. The game's select voice 823DC320
+A voice when a host character is confirmed on Character Select. The game's select voice 823DC320
 (r3 = the character's number: 1-11 the base characters, 12-15 the host seats) plays a cue by name for 1-9 only
 (two sound ids per character on its stack, 502-529, English / Japanese by the word [0x8291CB84]; 82591790 copies the
-id's name from the table 0x821091C0, 128 bytes each, and calls 82591818(name, 0)). Simon, Getsu Fuma and every host seat are silent. Dana's script workaround failed for three reasons,
+id's name from the table 0x821091C0, 128 bytes each, and calls 82591818(name, 0)). Simon, Getsu Fuma and every host seat are silent. A script could not do it itself for three reasons,
 now fixed: the menu emits opened no game scope (so `hod.sound` made no call and answered false); the mods' banks were
 queued only from a player's update (in a stage), never on Character Select; the event's second value was always nil.
 
@@ -4016,7 +3659,7 @@ queued only from a player's update (in a stage), never on Character Select; the 
   "cue_ja": "<cue name>"}` (`cue_ja` optional: used when the game's voice language is Japanese). The Mod Loader checks
   it (`behaviourmod._host`; cue names `[A-Za-z0-9_]`, 1-63) and writes it into the `characters` data entry; the proxy
   (`bh_character_api.h` `char_select_voice`) takes the bank's paths from the mod's `assets` data file and adds it to the
-  mods' sound banks (not one of the mod's 4 `hod.sound_bank` calls; 16 in all still). A bad shape refuses the mod's
+  mods' sound banks (no count on an engine with growing tables, 2026-12-20; before it: not one of the mod's 4 `hod.sound_bank` calls, 16 in all). A bad shape refuses the mod's
   load. No compiled code: the proxy's generic hook plays the named cue.
 - **The hook** (`features.h` `behaviour_select_voice`, 823DC320, both callers: Character Select's confirm 82411BA8 and
   823F12C4): the game's own voice first (base characters unchanged), then, for a host seat whose mod is on and names a
@@ -4031,10 +3674,7 @@ queued only from a player's update (in a stage), never on Character Select; the 
   = 7, appended: the other codes are unchanged): once per confirm, after the game's voice, second value the confirmed
   character's number (every character, base ones too). WASM: the menu handler's (screen, character) with character
   -1 for nil, as before.
-- **Tests:** test_bh_events (select-confirm once with its character, the filter), test_bh_char (`select_voice`: the
-  cues, the bank listed and not counted, a bad bank or cue refuses, null loads, nothing for an off mod),
-  test_charhost_mods (the key's checks, no null written).
-- **Game (2026-12-04, Wrexxial v0.6.0, dev proxy md5 d96a4004...):** PASS. A Simon host on seat 13 with
+- **Game (2026-12-04, HarmonyRecomp v0.6.0):** PASS. A Simon host on seat 13 with
   `select_voice` VX_DEATH / VX_DEATH_LOSE1 (a boss bank the menus never load): the bank queued on Character Select;
   confirming the host logged `select voice of character 13: VX_DEATH_LOSE1 played`, peak 0.2-0.28 for ~2 s (menu
   music ~0.02-0.05), and `select-confirm 13`. Soma and Alucard kept their own voices (peaks 0.34 / 0.42) with
@@ -4043,17 +3683,17 @@ queued only from a player's update (in a stage), never on Character Select; the 
   Select keeps the banks for the stage. Note: the confirm is the colour picker's A, not the list's. Not tried:
   `cue_ja` with the Japanese voice setting; online (each machine plays its own confirm).
 
-# Voice language per character: `hod.voice_language` and the Voice language mod (voice-language session, 2026-12-05; the user's request; Opus; built)
+# Voice language per character: `hod.voice_language` and the Voice language mod (2026-12-05, built)
 
-The user asked for English or Japanese voices chosen per character (bosses too) instead of the game's one switch.
+English or Japanese voices chosen per character (bosses too) instead of the game's one switch.
 The game's switch is the word [0x8291CB84] (0 English, 1 Japanese), set from the profile at the Character Select
 confirm 82411E2C (from [0x82931B84] and profile setting 10), the title 8247B908 and boot 822217F8; the menus have no
 option for it. Setting it outright also changes the menu font (through [0x82931B84]), so the switch is never set for
-long. Its readers (every `lwz -13436` of the exe, Wrexxial v0.6.0):
+long. Its readers (every `lwz -13436` of the exe, HarmonyRecomp v0.6.0):
 
 | Reader | What it chooses |
 |---|---|
-| 825912B8 (bank queue by path) | a file name beginning `VX_` / `VXJ_` becomes the switch's twin (`SEL` banks excepted), as ENEMY_SOUNDS_RUNTIME.md |
+| 825912B8 (bank queue by path) | a file name beginning `VX_` / `VXJ_` becomes the switch's twin (`SEL` banks excepted) |
 | 825910F0 (bank queue by id) | the id table 0x828F5190 (64 rows {id, group, xsb index, xwb index}): group 2 rows are ids 10-29 in pairs, even English, odd Japanese (ALUCARD, SOMA, JONATHAN, CHARLOTTE, SHANOA, DRA, DEATH, BRONEL, ASH, PAPPET); the loader names xsb index k from 0x82105BE0 + k x 0x80 (8258FED8) |
 | 825919B0 (play by name) | swaps the cue's `VX_` / `VXJ_` to the switch's, then 82591818(name, 0); 825993B0 and 82599468 (the positional and voice plays by name) go through it |
 | 823DC320 (select voice) | the id pair of the character's `VX_<c>_SELECT` / `VXJ_<c>_SELECT` (both in SE_Presets, always loaded); 82591790 then plays it by name with 82591818 |
@@ -4065,8 +3705,9 @@ voice `VX_SOM_SELECT`; DLC `VX_JULIUS`/`JUL`, `VX_YOKO`/`YOK`, `VX_RICHTER`/`RIC
 host seats `VX_CH<seat>` / `VX_C<seat>_`; bosses `VX_DRA`, `VX_DEATH`, `VX_ASH`, `VX_BRONEL`/`BRN`, `VX_PAPPET`/`PAPET`;
 other enemies' voices in SE_Presets (`VX_MAJO_`, `VX_SUCB_`, ...). Getsu Fuma and Axe Armor have none.
 
-- **`hod.voice_language(tag, lang)`** (bh_sound.h; load only; 64 tags; `"*"` every tag not set; lang `"en"`, `"ja"`,
-  `"game"`; a later call replaces). A tag not set is tried without its trailing digits (`SOM4` -> `SOM`), then `"*"`.
+- **`hod.voice_language(tag, lang)`** (bh_sound.h; load only; any number of tags; `"*"` every tag not set; lang `"en"`, `"ja"`,
+  `"game"`; a later call replaces). A tag not set is tried without its last digit (the player's number: `C131` -> `C13`, since
+  2026-12-15), then without its trailing digits (`SOM46` -> `SOM`), then `"*"`.
   A tag matches whole, so a character's bank tag and cue tag are two tags: Soma's bank `VX_SOMA` is `SOMA`, her cues
   `VX_SOM_*` are `SOM`; set both (the Voice language mod does). With only `SOM` set, no Japanese bank is queued and the
   swapped cues play nothing (the SB run B finding, 2026-12-05: not a fast-start bug; fast start with both: bank queued).
@@ -4083,12 +3724,9 @@ other enemies' voices in SE_Presets (`VX_MAJO_`, `VX_SUCB_`, ...). Getsu Fuma an
   Richter, Maria, Simon, host seats 12-15, Dracula, Death, Astarte, Brauner, Puppet Master, other enemies and bosses
   (`"*"`); each "The game's setting" (default), English or Japanese. Every character row is set ("game" too) so `"*"`
   never reaches a character.
-- **Tests:** test_bh_events `test_voice_language` (the lookup, the refusals, the name parser),
-  test_voice_language.py (the mod, its rows and options, 24 / 25 options), test_hubmasks (88 functions),
-  test_hubfeatures. Game: see game-test-results.md.
 
-# Item icon merge, as built (follow-up 5 of v0.21 J; reserve session, 2026-12-05; Opus; built, offline tests)
-**What v0.21 G still added beyond 262d20d (item-icon-art + rom-icon chaining):** chaining already lets several icon
+# Item icon merge, as built (2026-12-05, built, offline tests)
+**What v0.21 G still added beyond item-icon-art + rom-icon chaining:** chaining already lets several icon
 recipes of one mod, and of every mod, add icons to the one base sheet (each run on the sheet as the mods before left
 it; the same icon in its cell is kept; a loader note when a package ships its own sheets). What it could not do was
 let two mods that picked the same cell both be on: the second was refused ("cell N is taken"), and its rows named the
@@ -4108,14 +3746,12 @@ cell as a fixed number. That is the gap built here; the rest of G is left out or
   native call needed) and add `hod.icon` then. G's acceptance 2 waits for that call.
 - **Left out:** the loader-owned `hod-icons` package (no official package ships sheets; the Mod Loader's note covers a
   mod package that does); per-icon `fallback` cells (out of free cells is a clear refusal, as before); retiring
-  `sotn-card-icon` and G's acceptance 3 (Dana's Familiars port is no longer shipped, 2026-12-02); the run-time refusal
+  `sotn-card-icon` and G's acceptance 3; the run-time refusal
   of literal cells (nothing writes rows at run time).
-- **Game check (owed, optional):** the row word and sheet pixels are checked offline; the game reads them as it
-  already does for the Jump Boots (cell 120). One run with two such mods would confirm both icons in the menu.
 
-# Base-module motions, and Charlotte's two mods on the API (v0.21 J follow-up 1; Behaviour API follow-up A, 2026-12-05; decided on Opus; game-checked CM1-CM5, 2026-12-05)
+# Base-module motions, and Charlotte's two mods on the API (2026-12-05, game-checked CM1-CM5, 2026-12-05)
 
-v0.21 J left Charlotte's two built-in mods on code and memory patches and named what they still needed: `air_jumps`
+At first Charlotte's two built-in mods on code and memory patches and named what they still needed: `air_jumps`
 for the triple jump, `can_kick` plus her kick frames and a remap of her actions 45/46 for the jump kick. The remap
 had no call: `hod.motion_map` serves only a mod's own host character. This section adds the generic base-module
 motion write (v0.18 C / v0.21 D's JSON `"motions"`, built differently) and ports both mods.
@@ -4165,34 +3801,17 @@ players' toggles carry over; the shipped files are rebuilt with the tools):
   sprite recipe and its option are unchanged.
 - Together: Down + Jump after the first air jump kicks and Jump alone takes the second air jump. The game check
   showed the patched v5 + v4 do the same (state for state), so nothing changes for players here.
-- Versions 7 (triple jump) and 6 (kick) are the same scripts with Wrexxial v0.6.0 marked tested (2026-12-05).
+- Versions 7 (triple jump) and 6 (kick) are the same scripts with HarmonyRecomp v0.6.0 marked tested (2026-12-05).
 - **Differences from the patches, accepted:** the triple jump's count lives in the engine, not her code, so a host
   character built on her template is not changed (v5's code rewrite reached every clone of her library); a full modifier
-  table (a soft limit) leaves that player without the change until the next stage. Builds: Wrexxial v0.6.0 only
+  table (a soft limit) leaves that player without the change until the next stage. Builds: HarmonyRecomp v0.6.0 only
   (the behaviour engine's), not Dojutsu or v0.5.1, which the old versions listed.
-- **Tests (offline):** test_bh_loader `test_motions` (the line, the three load refusals, an off mod, the merge and
-  the records); `tools/modloader/test_charlotte_mods.py` (the shipped files are the builder's, the old UUIDs, the
-  start's motion lines for both choices, the block checks, clashes, an older proxy refused).
-- **Game check 2026-12-05 (CM1-CM5 PASS, CM6 owed):** side by side with the patched v5 / v4 (HEAD~1's tools), both
-  runs on the same dev proxy, in Chapter 1 and the water test level (`projects/zz_test_triple_water.json`), Charlotte,
-  one ViGEm pad, her controller's state read from memory every 2 ms. Details: game-test-results.md.
-  - CM1: the proxy boots; `charlotte-jump-kick: 2 base-module motion(s) (hodmotions 1)`, both mods loaded,
-    `base motions: 2 word(s) of player 0's motion table (template charlotte) written`.
-  - Motion words: new = her copy 45/46 = 53/54, the module image left at 30/29; patched v4 = image and copy 53/54.
-    Slide choice: 16/16 in both.
-  - CM2: two air jumps, the third refused, in both; landing gives them back. Water: every stroke allowed; swimming
-    out, the stroke that leaves the water and then two air jumps, the next presses refused, in both.
-  - CM3: straight and diagonal kicks enter the dive state (22) with the same frames as v4; the hit does the same
-    damage (6) and the same after-hit states. CM4: Down + Jump after one air jump, and after both, kicks, in both.
-  - CM5: the slide choice shows her slide pose at the kick, as v4's.
-  - CM6 (a remote Charlotte's kick frames on a second machine) needs two machines: owed. The proxy writes every
-    copy, remote ones too.
 - The patch code is gone from the builder (git has v5 / v4); `make_hodmods.py` keeps `TRIPLE_BUILDS`, which other
   patches use.
 
-# Package sound banks and an honest `hod.sound` (proxy session, 2026-12-05; coordinator 14's task; Opus; built, game-checked 2026-12-05)
+# Package sound banks and an honest `hod.sound` (2026-12-05, built, game-checked 2026-12-05)
 
-Found in the Castlevania rom-sound game check (c94f64b): `hod.sound_bank` queued every bank as
+Found in the Castlevania rom-sound game check: `hod.sound_bank` queued every bank as
 `D:\data\sound\<name>.xsb`, which the game opens only for its own files and the Mod Loader's redirects, so a bank in
 a mod's package (`package:`) never loaded, and `hod.sound` still answered true (the game plays a cue by name with no
 lookup: 82591818 only claims a cue slot; the audio thread looks the name up later, 825CDB84..825CDBB0).
@@ -4203,6 +3822,15 @@ lookup: 82591818 only claims a cue slot; the audio thread looks the name up late
   `--user_data_root`, else `<exe folder>\user`) that hold both files: exactly one package: queued on its mount,
   `DLCnn:\data\sound\<name>.xsb` (the game's 8259B9C0(*0x8291D9D4, NN), as a DLC boss's voices are). None, or two
   packages: logged, not loaded. A package the game didn't mount: logged once, not loaded. Decided once per bank.
+- **Voice language (2026-12-20):** 82590680 loads the path it is given; the game's swap of
+  `VX_` / `VXJ_` is in 825912B8 above it, while a cue's name is always swapped, so a `VX_` bank was silent in Japanese.
+  `behaviour_banks_keep` picks now (`bhsnd::bank_use`): the twin (`VXJ_<x>` of `VX_<x>` and back) from the same place when
+  the mod has both its files, by `hod.voice_language`'s choice for the bank's tag, else the game's switch; the twin is
+  also queued when the language changes while the bank is loaded. No twin, or both named by mods: as named. A voice
+  cue no loaded bank has in the language asked plays under its other name when a bank has that (`behaviour_cue_known`).
+  A `select_voice` is asked in its character's language (tag `C<seat>` / `C<TAG>`), its bank's other cues in the bank's
+  own tag's: the files for both are queued (`bank_select_langs`), and the cue is played under that very name, or its
+  twin's when only that is loaded. Without a `VXJ_` cue the bank named stays beside the twin. Test: test_bh_soundlang.cpp.
 - **A bank that never loads:** 10 s of stage time after it was queued, a bank still not in the game's list is logged
   once ("did not load").
 - **`hod.sound`:** before playing, the proxy takes the bank loader's mutex ([0x82930B10], 4 ms at most; banks are
@@ -4211,19 +3839,10 @@ lookup: 82591818 only claims a cue slot; the audio thread looks the name up late
   bank: not played, false, logged (8 times at most). Not known (the mutex busy, memory unreadable): played as before,
   but false. The game code it calls is checked once by its words (8259B9C0, 82657AA8, 82657AB0, 825CDB84); on a
   mismatch it logs once, banks are queued on `D:` only (as before) and `hod.sound` plays as before but answers false.
-- **Tests (offline):** tools\hodproxy\tests\harness\test_bh_soundfind.cpp (build_soundfind.cmd): the swaps, the lookup on a
-  fake guest (found, absent, unreadable, no call), bank names, package numbers, `--user_data_root` parsing, and the
-  package scan on a temp folder.
-- **Game checks (2026-12-05, all PASS; game-test-results.md):** SB1 boot check; SB2 a behaviour mod's `package:` bank loads (the log's "from package NN")
-  and its cue is heard, `hod.sound` true; SB3 a cue in no loaded bank: false and the log line, nothing played;
-  SB4 a `file:` bank and a game bank still play (true); SB5 a voice cue under each voice language answers true.
-  SB5 as run: Soma's voice true and heard in English; under `hod.voice_language("SOM", "ja")` set at load,
-  false, and nothing played: her Japanese bank was never queued in that fast-start chapter (a voice-language
-  matter; `hod.sound` answers what plays). The package bank was mounted as DLC14: for package 63 (the game's name).
 
 ## A mod's sprites in its own package (2026-12-05, built; not tried in the game yet)
 
-Found in the Order of Shadows game check GT-1b (a470f627): `example-oos-art`'s package (HoDGameMod_63) held
+Found in the Order of Shadows game check: `example-oos-art`'s package (HoDGameMod_63) held
 `data/oos/p_desmd.opd`, but the boot logged `behaviour-art: no art (data/oos/p_desmd.opd is not there)`: the art check
 asked only for a game file or a redirect (redirects.h `game_file`), and the load asked for the bare `data/...` path,
 which reaches only `D:`. Sprites now follow the banks' rule:
@@ -4235,19 +3854,16 @@ which reaches only `D:`. Sprites now follow the banks' rule:
   its bare file name, so only one of them could load).
 - **Loading it:** at the first request of a stage the package's mount name is asked for (the game's 8259B9C0, after
   the same code check as the banks) and the preload gets `DLCnn:data/<path>`, the form the game's own resource paths
-  use (`"%s:data/enemy/dictionary/enemy_%03d.dds"`; Dana's Glyphs found `DLCnn:\data\...` crashes the loader). The log
+  use (`"%s:data/enemy/dictionary/enemy_%03d.dds"`; `DLCnn:\data\...` crashes the loader). The log
   line `art requested (attempt n) as DLCnn:data/...` shows it. A package the game didn't mount: logged once, not
   loaded. The lookup by the sprite's names is unchanged.
-- **Tests (offline):** tools/hodproxy/test_artfind.cpp: the package scan on a temp folder (one package, two,
-  the same package under two profiles, official and misnamed folders, a folder named like the file) and
-  `--user_data_root` parsing.
 
-# Modder tools, as built (v0.21 J follow-ups 2-4; Behaviour API follow-up B, 2026-12-05; decided on Opus; built, not tried in game)
+# Modder tools, as built (2026-12-05, built, not tried in game)
 
-v0.21 J listed v0.20 B-G, v0.20 I, v0.21 E and F as "to build" (follow-ups 2-4). Follow-up B built them in seven
-commits: 9115a9b (part 1: log columns, warnings, last 5 logs, live log, static name checks), 6720c3a (part 2: debug
-draws), c8bceb2 (part 3: WASM tracebacks), 4d465fd (part 4: input tools and `hod.trace`), 5c31cee (part 5: reload),
-12fdac4 (part 6: `hod.debug.record` and `hodtools test`), b23640c (part 7: `fields`, `hooks`, `stats`, `mark` /
+v0.20 B-G, v0.20 I, v0.21 E and F. They are built, in seven
+parts: (part 1: log columns, warnings, last 5 logs, live log, static name checks), (part 2: debug
+draws), (part 3: WASM tracebacks), (part 4: input tools and `hod.trace`), (part 5: reload),
+(part 6: `hod.debug.record` and `hodtools test`), (part 7: `fields`, `hooks`, `stats`, `mark` /
 `measure`, `net`). Each call exists for Lua and WebAssembly (imports in `bh_api.h` `kImps`, mirrored in
 `tools/hodlib/wasmcheck.py` `HOD_IMPORTS`; Lua names dumped to `tools/hodlib/hod_names.json`). The engine headers
 (`tools/hodproxy/behaviour/bh_*.h`, named below) hold the full rules. Where this part and v0.20 / v0.21 F differ, this
@@ -4255,14 +3871,14 @@ part wins. The modder-facing reference: `docs/HODMOD_REFERENCE_FOR_AI.md` 10.3, 
 
 **Logs and warnings (v0.20 A, B; part 1; `bh_mod.h`, `hodproxy.cpp`, `tools/modloader/proxylog.py`).**
 - Built: each engine log line now has the tick and the owner after the time (`t=<frame> p<n>`, `-` for none), the
-  columns v0.21 J found missing. One `memory warning` line when a mod passes 75% of its memory cap (once per start);
+  columns. One `memory warning` line when a mod passes 75% of its memory cap (once per start);
   one line per soft limit hit per start (the draw list's 512 draws, the draw buffer, 768 strikes).
 - Built: the HoD proxy keeps the last 5 starts' logs (`hodproxy.log`, `hodproxy.1.log` .. `hodproxy.4.log`); the
   editor's Play start rotates them the same way (`enemyproxy.rotate_proxy_logs`; `hodproxy.prev.log` is gone).
 - Built: the Mod Loader's **Mod log...** tails the log live (`GET /api/proxylog`), filtered by mod, level and text,
   with the older four logs to look back at.
 - Differs: no on-screen copy of a warning (v0.20 B's 3 s on screen); warnings are log lines only. Per-handler budget
-  warnings stay as v0.21 J found them (the per-frame 75% `budget warning`).
+  warnings stay (the per-frame 75% `budget warning`).
 
 **Static `hod.*` name checks (v0.20 F "Build-time checks"; part 1; `tools/hodlib/luanames.py`).** Every
 `hod.<name>` and `hod.<table>.<name>` a mod's Lua spells out is checked against `hod_names.json` (the engine's own
@@ -4277,12 +3893,12 @@ unknown key at run time.
   own update (elsewhere false). This frame only.
 - Cap: 256 debug draws a frame **per player** (each text one), inside the draw list's 512 draws and 2048 quad
   corners; past it false and one limit line. `watch`: 32 names a mod, values cut at 48 characters, a column per mod.
-- `opts.space`: "world" (stage pixels) or "screen" (a 1280x720 view of this machine's camera).
+- `opts.space`: "world" (stage pixels) or "screen" (a 1280x720 view of this machine's camera; on a picture that isn't 16:9 its largest 16:9 part, in the middle: `screen_area` in `bh_screenfit.h`, 2026-12-21, `hod.draw` too).
 - The art is the `debug-font-art` sprite (`p_dbg00.opd`: an 8x8 white block and a 5x7 font, glyphs 32-126), which the
   Mod Loader serves whenever a script mod that is on has Debug on (`hodmods.py add_debug_art`); a debug-mode mod
   takes it as one of its sprites at load. Until the stage has it loaded the calls return false. Text: printable
   ASCII, at most 128 characters, lower case drawn as upper case.
-- Not built: v0.20 C's built-in visualisers and `hod.debug.show` (v0.21 J: replaced by `hod.key`,
+- Not built: v0.20 C's built-in visualisers and `hod.debug.show` (replaced by `hod.key`,
   `hod.collision_boxes`, `hod.cells` and the Hitbox overlay mod).
 
 **WASM tracebacks (v0.20 B; part 3; `bh_wasmtrace.h`, wasm3 patches in `vendor/apply_wasm3.py`).** Up to 16 frames
@@ -4376,13 +3992,8 @@ are not separate names. One trace per mod and player; 16 at once. Not debug-only
 - `net([on])` (debug; WASM `debug_net`): every net message the mod sends (sent or not, and why) or receives on this
   machine goes into the log. What is sent does not change.
 
-**Owed in game (none tried yet):** a boot check of the dev proxy with parts 1-7 (HOD_PROXY_START_HERE §8.5); then
-`examples/script_features/debug_tools` (draws in world and screen space, watch), `input_tools` (the hold in the air,
-history and trace lines), a WASM trap with a `.wasm.map`, Reload of a Lua and a WASM debug mod ("stage" and "now"),
-a debug-mode recording replayed with `--from-log`, `debug_inspect` on a real Charlotte seat / player module (hooks
-"ok"), and `hod.debug.net` between two machines.
 
-# v0.31: borrowed moves, the characters entry's `"borrow"` (Build a character v2, 2026-12-05; coordinator 14's task; `CHARACTER_PARTS_DESIGN.md` §9; Opus; built, not game-checked)
+# v0.31: borrowed moves, the characters entry's `"borrow"` (Build a character v2, 2026-12-05, built, not game-checked)
 
 A host character can run another player module's own native state (a "donor" state: Simon's whip, Charlotte's
 attack) in one of its script slots. The proxy loads the donor's module through the game's own loader, builds the
@@ -4408,7 +4019,7 @@ builds each state object is read from the 12 modules' code by a generator.
   - `attack` (optional, 0 or 1; added 2026-12-05 after GT-1b): the donor state is one of the game's weapon attacks
     (the base attack code, state 23 with ctrl+0x260 = kind), and its enter starts the exe's attack record for that
     weapon kind (below). Without it a borrowed weapon attack is cut after a few frames and does no damage
-    (`CHARACTER_PARTS_DESIGN.md` §9.5). Anything else (2, 0.5, a string, true) refuses the load.
+   . Anything else (2, 0.5, a string, true) refuses the load.
 - **Limits:** at most 4 borrows per character (fewer on a host with fewer slots). Borrow k takes the host template's
   slot `nslots - 1 - k` (the last ones, from the top down); script states keep theirs from the first one up, so
   borrows and script states together are at most the template's slot count. A parse error refuses the mod's load with
@@ -4465,22 +4076,8 @@ builds each state object is read from the 12 modules' code by a generator.
   the slot, if any, are not repeated.
 - **Online:** the donor module must be on both PCs (the same DLC); both machines build the object and remap the same
   way; the state record's layout tag differs when the moves differ (refused, as before).
-- **Tests (offline):** tools\hodproxy\tests\harness\test_bh_char.cpp `test_borrow` (the parse, both "from" forms, field order and
-  values, remap by name / number / script state, no remap outside the state or with the mod off, set_state targets,
-  16 refusals at load, the generated Simon 23 and Jonathan 23 rows; `"attack"` kept, none -1, three refusals);
-  tools\hodproxy\tests\harness\test_charhost.cpp `test_borrow` (the enter thunk: with `"attack": 0` the record's four words
-  and the direction call before the donor's enter; a remote copy writes none); tools\charhost\test_nativemoves.py
-  (check_borrow takes 0 / 1, refuses 2, 0.5, true); `gen_charhost_borrow.py --check`.
-- **Game checks owed:** B1 boot check; B2 Soma host with Simon's 23 (`"fields": {"0x260": 0}`) entered by
-  `hod.set_state(p, "<name>")` from an input claim: the loaded and set-up lines, the swing plays (motion 0xBB),
-  it hits and does damage, back to idle; B3 a second stage: no second "loaded" line, the set-up line again, no crash at
-  stage end; B4 a remap target taken; B5 a refused borrow (Jonathan 23 on Soma) logs and the slot goes to idle;
-  B6 a real Simon player in the party with the borrow across two stages; B7 online, two PCs;
-  B8 (`"attack": 0`, 2026-12-05) Simon, Charlotte and Axe Armor 23 borrowed by a Soma host: each swing lasts its full
-  motion (about 0.33 s, not 4-6 frames), hits a penned enemy every time it connects (not only once after a plain X),
-  the attack can't be cancelled by moving; note what the weapon object draws.
 
-# Strike repeat keys 0-127 (strike-keys session, 2026-12-05; coordinator 14's task, the user's question about key 4; Opus; game-checked 2026-12-05)
+# Strike repeat keys 0-127 (2026-12-05, game-checked 2026-12-05)
 
 - **`hod.strike{..., key = k}` takes k = 0-127** (was 0-3); `strike` and `strike_target` (WASM) too. Strikes with one
   key share a target's repeat immunity, as before. A key out of range, or not whole, still raises in Lua ("key must be
@@ -4509,12 +4106,10 @@ builds each state object is read from the 12 modules' code by a generator.
 - Code: `bh_strike.h` (`kStrikeKeyMax`, `strike_key_byte`, the Lua check, `wapi_strike` / `wapi_strike_target`),
   `features.h` `behaviour_strike_one`. Tests: test_bh_game (step 10: keys 4, 127, 0 reach the game; -1 / 128 / 1.5
   raise; the 128 bytes distinct and >= 0x80, 0-3 unchanged; WASM boxes: keys 127 and 4), the Nathan host proofs'
-  checks. Offline runner: Dana's Nathan (v11) with Uranus + Salamander: the summon's view strike (key 4) and its
+  checks. Offline runner: the compiled Nathan mod with Uranus + Salamander: the summon's view strike (key 4) and its
   particles strike; before, `key must be a number from 0 to 3` turned the mod off.
-- **Game check PASS** (2026-12-05, lock slot 27): Dana's Nathan v11 through the Mod Loader, Uranus + Salamander, RB:
-  the summon ran about 7 s, two penned enemies lost HP (5000 -> 4772 each), no error, the mod stayed on.
 
-# Saved equipment and the save's items with no player: `hod.saved_equip`, `hod.owned(nil, ...)` (Dana's request, 2026-12-04; built, compiled, not tried in the game)
+# Saved equipment and the save's items with no player: `hod.saved_equip`, `hod.owned(nil, ...)` (2026-12-04, built, compiled, not tried in the game)
 
 - **Why:** the host Nathan's Attribute cards show their pair with the equipped Action card through `hod.item_text` /
   `hod.menu_footer` (DSS gap 6 part 2). In a stage his script reads `equip.12` and the card counts off his player. On
@@ -4538,7 +4133,7 @@ builds each state object is read from the 12 modules' code by a generator.
 - **Checks:** clang `-fsyntax-only` of hodproxy.cpp with the release build's flags (build.cmd) is clean; no test run
   here (the tests weren't run on this machine). wasmcheck.py knows `saved_equip` `i(ii)`.
 
-# `hod.cast_skill`'s direction: the game's facing word (Dana's report, 2026-12-04; built, compiled, not tried in the game)
+# `hod.cast_skill`'s direction: the game's facing word (2026-12-04, built, compiled, not tried in the game)
 
 - **Symptom:** Nathan v11's Pluto + Serpent makes its second sub-weapon with `hod.cast_skill{kind = "subweapon", index,
   level, dir}`. Facing left it flew left; facing right it also flew left, with `dir` 1 and with 0 (0 is turned into
@@ -4552,7 +4147,7 @@ builds each state object is read from the 12 modules' code by a generator.
   player's facing). `hod.spawn_shot` (`behaviour_game_spawn_shot`) still passes its `dir` as it was: its users are
   enemy kits' shot modules, which were not checked here and work as they are.
 
-# The `death` event and the "first" log lines (Catacombs online leftovers, 2026-12-05; coordinator 14's task; Opus; built, not game-checked)
+# The `death` event and the "first" log lines (Catacombs online leftovers, 2026-12-05, built, not game-checked)
 
 GT-2c2 found that `behaviour: first death (thread n)` printed for a player's death, so it could not show Cerberus's.
 **The API is as designed:** `death` (and `dying`, `hurt`, `hit`, ...) fires for every death of every object it covers,
@@ -4568,10 +4163,9 @@ It is a boot diagnostic (the hook runs, on which thread), never evidence that on
   every machine that runs the enemy (host and guests).
 - A mod that wants its own evidence logs from its filtered `dying` / `death` handler (`hod.log`).
 
-# v0.32: script art in every stage, and `menu_footer` on the Martial Arts page (Gabriel Belmont report, 2026-12-06; proxy session for coordinator 14; Opus; built, not game-checked)
+# v0.32: script art in every stage, and `menu_footer` on the Martial Arts page (2026-12-06, built, not game-checked)
 
-Two reports from the Gabriel Belmont mod's author against 0.8.0 (`work/gabriel_report_1206/REPORT.md`). Both are
-generic: every mod gets them; nothing in the proxy names that mod.
+Two fixes that every mod gets (against 0.8.0).
 
 - **`hod.sprite` art loads again in every stage.** The proxy (`bh_art.h` `art_keep`) sent the game's skill-resource
   preload once per resource manager (`[0x8291D920]`, "one per stage") and took a new manager address as the sign of a
@@ -4600,22 +4194,22 @@ generic: every mod gets them; nothing in the proxy names that mod.
   often it fires.
 - **The in-stage pause menu [settled 2026-12-06, game check]:** the START menu in a stage (Resume Game, Help &
   Options, Achievements, Leaderboards, Download Content, Exit Game) has no Martial Arts page, and no `menu` event
-  fires while it is open; the Martial Arts page exists only in the lobby's menu before a mission (user, 2026-12-06).
+  fires while it is open; the Martial Arts page exists only in the lobby's menu before a mission (2026-12-06).
   Nothing to add for it. The text below is the reading from code before that check.
   Before: no screen there calls the footer, so before this change no `menu` event fired
   while it was open. Code that opens a book page of type 17 from a stage object (82399608: `ui+0x395 = 1`,
   `ui+0x398 = 17`) suggests the pause menu is book page 17 (823ED5A8, update 823EDAA8), whose Martial Arts tab is
   enabled by a count of owned arts (823ED898). If its Martial Arts list is the type-20 page above, the event and the
-  footer line now work there too; if it is drawn by page 17 itself, neither does yet. The game check decides; a
+  footer line now work there too; if it is drawn by page 17 itself, neither does yet. Not game-checked; a
   `menu` screen for page 17 is the next step if needed. [static only]
 - Code: `bh_art.h` (`Art::stage_for`, `art_keep`'s `stage`), `features.h` `behaviour_art_keep`,
   `behaviour_martial_detail` / `behaviour_martial_update` / `behaviour_martial_cost` (hooks 823ED1C8, 823EC8C8;
   `hubmasks.h` regenerated). No new imports.
 
-# v0.33: `hod.item_name`, an item's shown name at run time (item-name session, 2026-12-06; coordinator 14's task, a modder's request; Opus; built, not game-checked)
+# v0.33: `hod.item_name`, an item's shown name at run time (2026-12-06, built, not game-checked)
 
 A modder's Offensive Gear item should rename itself as its owner's sub-weapon mastery rises ("Leather Whip", then
-"Chain Whip"; the tier rule is `work/simon_whip_1206/FINDINGS.md`). `item_text` (DSS gap 6 part 2) changes the
+"Chain Whip"). `item_text` (DSS gap 6 part 2) changes the
 description only, and §5.9's free strings were left out because they "would need text rows made at run time". They
 don't: the game copies every text into a buffer its caller owns.
 
@@ -4624,7 +4218,7 @@ don't: the game copies every text into a buffer its caller owns.
   the description's +60, table 1). Its 51 call sites: 46 hand the id to the text copy 823DC188(buffer, 256, id) (two
   of them, 82434FE8 and 8243B110, beside the price 823C9C98), three to the text widgets' 823DE440 (the id kept, read
   later), the pickup popup 82448F08 keeps it for its widget [the read path inferred], and the pickup message 82460F40
-  only tests it for -1 ("has a name" decides the name popup above the player). The shop list (`SHOP_RE.md` §2) skips
+  only tests it for -1 ("has a name" decides the name popup above the player). The shop list skips
   an item whose formatted name is empty. None writes the id to the save or to a network message.
 - **Every text read ends in 825B3890** (manager, buffer, size, category, table, index -> 0 found, 1 too long, 2 no
   such string, 3 no such file): 823DC188 into the caller's buffer, 825B3598 into the manager's own 1032-byte one,
@@ -4658,11 +4252,9 @@ don't: the game copies every text into a buffer its caller owns.
   `wapi_item_name_text`), `bh_api.h` (registration), `features.h` `behaviour_item_name` / `behaviour_text_lookup`
   (hooks 823C8D50, 825B3890; `hubmasks.h` regenerated; both prologues movable), `tools/hodlib/wasmcheck.py`,
   `hod_names.json`. No new imports. Tests: the golden test's `item_name_rows`; test_bh_game's `test_itemname_lua` /
-  `test_itemname_wasm` (17 checks). Example: `work/simon_whip_1206/whip_tier_names.lua`.
-- **Game check owed:** a renamed weapon in the equipment screen, the shop, the pickup popup; a text id row in another
-  language; boot (`features: on`, game code all 100 hooked functions TU2's).
+  `test_itemname_wasm` (17 checks).
 
-# v0.34: gravity modifier (gravity session, 2026-12-06; GRAVITY_PLAN, Sonnet build; built, not game-checked)
+# v0.34: gravity modifier (2026-12-06, built, not game-checked)
 
 Amends v0.25's "gravity stays a later stat" line: it is a stat now.
 
@@ -4683,13 +4275,10 @@ Amends v0.25's "gravity stays a later stat" line: it is a stat now.
 - Per player on every machine, local physics only (not saved, not sent). Host characters: the modifier multiplies their
   `move.gravity_scale`. `hod.set(p, "move.gravity_scale", k)` stays host-only; `hod.gravity(h, px_per_s2)` stays unbuilt.
 - No new hook or import; `wasmcheck.py` and `hod_names.json` need no change (no stat list in them).
-- Tests: test_bh_rules (k, held value, the hold's records and the body+348 rule, Lua and WASM acceptance and refusals).
-- **Game check owed:** G1-G6 and O1 of the plan (flat test level; ctrl+708 290 at rest with scale 0.5, body+348 in the
-  air, peak about 2x, air time about 1.4x, double jump, toggle mid-air, water, host Simon).
 
-## v0.35: `subweapon_cost` built (2026-12-06; game check owed)
+## v0.35: `subweapon_cost` built (2026-12-06; not game-checked)
 
-The event and the modifier stat both work now (Lua and WebAssembly). Plan: `work/api_plans_1206/SUBWEAPON_COST_PLAN.md`.
+The event and the modifier stat both work now (Lua and WebAssembly).
 
 - **Hook:** 823CA298 (item type r3, index r4 -> the u16 MP cost in r3; 17-byte prologue, size 0x720). It has four exe
   callers; only the throw's, inside the shared sub-weapon input 82450C88 (return 0x82450ED8), is changed. The other three
@@ -4706,7 +4295,7 @@ The event and the modifier stat both work now (Lua and WebAssembly). Plan: `work
   own update (the throw), as `cast`.
 - **Modifier:** `hod.modifier{stat = "subweapon_cost", scale, add, at_least, at_most, order, seconds, player, item = id}`
   (WASM stat 18, `MS_SUBWEAPON_COST`; `MS_LAST` moves). `item` (1-65535; refused for any other stat) limits the
-  modifier to that item (stored as `atk`'s `weapon` is). WASM (follow-up 2026-12-06; it had no item field before):
+  modifier to that item (stored as `atk`'s `weapon` is). WASM (2026-12-06; it had no item field before):
   `modifier`'s `source` is the item id 1-65535 for stat 18, as stat 6's is the weapon index; -1 every item; 0 or above
   65535 traps. Lua's `source`, `weapon` and `part` are refused. Modifiers run first, then the handlers.
 - **Rounding:** the final cost is `floor(x + 0.5)` clamped to 0-65535; 0 is a free throw.
@@ -4714,14 +4303,10 @@ The event and the modifier stat both work now (Lua and WebAssembly). Plan: `work
   (`item` tells them apart). **Not covered:** Charlotte's spells, Maria's beasts, the held items (824501D0's 0x100 path),
   host characters whose template replaces B, Nathan's DSS port (module code, it refunds itself). Rusty's DLC shot modules
   only if they use this path [guess].
-- Tests: test_bh_events (Lua chain, rounding, answers ignored, WASM acceptance and bad signature, WASM answer), test_bh_rules
-  (stat, `item` filter and refusals, clamps, WASM stat 18, stat 19 refused), fields golden (the call site: the throw's
-  return address only, remote, dead, item range, no wanter). Hook fingerprint: hubmasks.h (101 functions).
-- **Game check owed:** plan section 5 S1-S8 (custom test level, knife and axe, a bullet soul; MP before and after).
 
 ## v0.36: enemy keys (2026-12-06; Mod Loader only, no proxy change)
 
-Section 9's enemy keys, settled (plan `work/api_plans_1206/ENEMY_KEYS_PLAN.md`). Section 9 predates the clone kit; an
+Section 9's enemy keys, settled. Section 9 predates the clone kit; an
 enemy's data now lives in the manifest's `enemy_kit` (`"module": "DLL_xxxxx"`, `"slot": "auto"`), so a second copy in the
 behaviour block would be two places for one fact:
 
@@ -4740,11 +4325,8 @@ behaviour block would be two places for one fact:
 - **Dropped:** `assets.textures` and `draw_quads` `source = {texture}`. The proxy draws quads through the game's own sprite
   draw, so a texture is a one-frame `.opd` sprite listed under `assets.sprites`, drawn with `source = {sprite, frame}`
   (u/v 0..1 spans the frame). Refused with a message that says so.
-- **Game check owed (touch):** a penned melee clone on a custom test level: `["curse"]` -> curse timer +2816 (10.0 counting
-  down), `["stone"]` -> +2820, `["poison"]` -> +2812 (30.0), and ability 39 refuses the curse; read +0x1DC of the clone.
-- Tests: `tools/hodlib/test_behaviourmod.py` (each message, masks, order, refusals, the 32-line cap).
 
-## v0.37: menu event character (2026-12-06; built, offline-tested; game check owed)
+## v0.37: menu event character (2026-12-06; built, offline-tested; not game-checked)
 
 The `menu` event's second argument is the character id on the equipment screen (`"equip"`), where it was nil: the footer
 hook (features.h `behaviour_menu_footer`, `behaviour_equip_character`) reads the game context's byte +0xFC1 (GameData+4033,
@@ -4753,10 +4335,9 @@ object or outside 1-63. A generic mod can now tell whose equipment screen is ope
 `hod.saved_equip(id, slot)`. The Character Select screen (`"select"`, the character under the cursor) and
 `"select-confirm"` already passed an id; the other footer screens and `"martial"` still pass nil. Section 5.9, the `menu`
 row of the event table and the section 9 patterns of the save-data notes name `hod.saved_equip` / `hod.owned(nil, ...)`
-instead of the never-built `hod.save_slot`. `hod.saved` is not built (`SAVE_SLOT_PLAN.md`).
-- **Game check owed:** on the equipment screen before a stage, log the second argument and compare it with a guest read of
-  `0x829345A0 + 0xFC1`; one character, then another after Character Select.
-# v0.38: `hod.menu_value`, the status pages' numbers (menu_value session, 2026-12-06; MENU_VALUE_PLAN, Opus build; built, not game-checked)
+instead of the never-built `hod.save_slot`. `hod.saved` is not built.
+
+# v0.38: `hod.menu_value`, the status pages' numbers (2026-12-06, built, not game-checked)
 
 Replaces §5.9's "`hod.menu_value(name, value)` ... names from a fixed list" and §F's `{add = n}` note.
 
@@ -4806,10 +4387,8 @@ Replaces §5.9's "`hod.menu_value(name, value)` ... names from a fixed list" and
   `features.h` (`behaviour_menu_values`; the status summary split), `tools/hodlib/wasmcheck.py` (one import, appended:
   the master renumbers nothing, imports are by name), `hod_names.json`. Tests: the golden test's `menu_value_rows`;
   test_bh_game's `test_menuvalue_lua` / `test_menuvalue_wasm` (`test_bh_game_menuvalue.inc`, `wasm_test/menuvalue.c`).
-- **Game check owed** (MENU_VALUE_PLAN §5.2): a lobby status page (per-character rows, INT/CON places), the START menu
-  status in a stage (HP "1/max" after damage), the resistance page (poison/curse), an equipment screen's preview, the
-  refresh timing.
-# v0.39: the martial-art launcher (Reserve 30, 2026-12-06; MARTIAL_LAUNCHER_PLAN; built, not game-checked)
+
+# v0.39: the martial-art launcher (2026-12-06, built, not game-checked)
 
 Amends G7b's cast kind 10 row ("power only"): `hod.cast_skill{kind = "martial_art"}` now performs an art.
 
@@ -4825,8 +4404,7 @@ Amends G7b's cast kind 10 row ("power only"): `hod.cast_skill{kind = "martial_ar
 - **true means "placed like a pressed command".** The game's starter (in the neutral states' updates) still makes its
   own checks that frame: this machine's player, can-act (ctrl+596), not busy (entry 42), MP >= cost. A state that may
   not be cancelled (mid-attack, hurt) refuses it with nothing spent. The starter pays the cost: **a script never
-  spends MP for an art launched this way** (the Tackle double payment; the game's check and payment: `proxy_notes/RESEARCH_BEHAVIOUR_FACTS.md` "Martial arts:
-  how the game checks and pays MP").
+  spends MP for an art launched this way** (the Tackle double payment; the game's check and payment).
 - **Characters:** Jonathan, Julius, Maria, Richter (type-10 commands), and host characters on those templates, whose
   `commands` data answers the martial query (their entry for a command replaces the stock one). A host state that
   replaced the command's state runs as for a pressed command.
@@ -4848,15 +4426,8 @@ Amends G7b's cast kind 10 row ("power only"): `hod.cast_skill{kind = "martial_ar
 - Code: `bh_game.h` (`GF_MARTIAL` = 18, `GF_COUNT` 19), `bh_skill_api.h` (`martial_cast`, `martial_put`,
   `martial_take`, the Lua and WASM kind-10 branch), `features.h` (`kBhMartialRow`, `behaviour_martial_find`,
   `behaviour_martial`, the `behaviour_input` step), `charhost.h` (`behaviour_martial_host`). No new hook.
-- Tests: `tools/hodproxy/tests/harness/test_bh_martial.cpp` (`build_martial.cmd`, wasm `wasm_test/martialmod.c`: Lua and WASM,
-  the refusals, the one request, its drop after 2 frames, at a stage end, the game's own pending request winning);
-  the golden test's `martial_bridge` (the command scan, host seat, entry 89's arguments and f1).
-- **Game check owed** (flat test level, one penned zombie; reads: ctrl = player +0x924): Jonathan with an owned art
-  launched from a key: ctrl+352 / +356 / +364 the frame of the call, then ctrl+572 the command's state, MP down by the
-  row's cost once, the motion and hit; the same art pressed (the same fields and ctrl+376); an art not owned (nil:
-  confirms ctrl+836); MP under the cost (nil); mid-attack (true, nothing happens, nothing spent); Simon and Shanoa
-  (nil); online, the guest sees the host's art.
-# v0.40: Lua/WASM parity and the store's replay rule (parity session, 2026-12-06; PARITY_PLAN parts 1 and 2a-2d, Sonnet build; built, not game-checked)
+
+# v0.40: Lua/WASM parity and the store's replay rule (2026-12-06, built, not game-checked)
 
 - **1. The store is read-only while `hod.is_replay()` is true** (v0.22 E's rule, now built). In a `display` handler
   (the display event or a state's display function, `EV_DISPLAY`) `hod.store.set`, `clear`, `set_version` and WASM
@@ -4883,15 +4454,13 @@ Amends G7b's cast kind 10 row ("power only"): `hod.cast_skill{kind = "martial_ar
   `bh_reload.h` (`wm_hollow` empties the table).
 - **Imports:** 2 new (`draw_pivot`, `on_miss`, at the end of `kImps`); `wasmcheck.py` lists them; `hod_names.json`
   unchanged (WASM-only names). No hook, no hub row. No new event, stat or enum value.
-- **Tests:** test_bh_store `test_replay_rule` and its WASM checks (156); test_bh_events `test_wasm_objects` (the 5-argument
-  hit, a strike's and a plain hit); test_bh_rules (WASM atk by weapon, 65536 traps); test_bh_game `test_body_wasm`
-  (draw_pivot reaches the DrawCmd, 4097 traps); test_bh_castfire `test_wasm_miss` (busy lock, trap, refusals, wm_hollow).
-- **Game check owed (rides on others):** a host character test mod whose display handler writes the store (one log line,
-  no key on disk after stage_end); a 5-argument WASM hit handler logging the strike handle against `strike`'s.
-# v0.41: `hod.modify_item`, give or take a mod's declared items (grant_item session, 2026-12-06; coordinator 14's API batch; `work/api_plans_1206/GRANT_ITEM_PLAN.md`; built, not game-checked)
+
+# v0.41: `hod.modify_item`, give or take a mod's declared items (2026-12-06, built, not game-checked)
+
+[unchecked] Whether a martial art given this way works at once or only after equipping.
 
 **The call.**
-- Renamed from `hod.grant_item` on 2026-12-07 (user: it gives and takes); the old name never shipped, so no alias.
+- Renamed from `hod.grant_item` on 2026-12-07 (it gives and takes); the old name never shipped, so no alias.
 - Lua: `hod.modify_item(p, item, change)` or `hod.modify_item(p, kind, index, change)` -> bool. The item forms are
   `hod.owned`'s: an item id 1-8330, or a kind (1-15 or a name in `hod.item_kinds`) and its index 0-65535. Use the
   `items` data file's `id` (or its `type` and `index`).
@@ -4936,7 +4505,7 @@ live player with a character id 1-15:
   made (...)").
 - No new hook and no fingerprint: plain game calls through `hub::call`, as `behaviour_equip`.
 
-**Official items (addendum 2026-12-07, user: "Allow it").** A `behaviour.items` entry may also name one of the game's
+**Official items (addendum 2026-12-07).** A `behaviour.items` entry may also name one of the game's
 own items: `{"official": <index>, "kind": "<itemslots.KINDS name>", "name": <optional text>}`, e.g.
 `{"official": 2, "kind": "consumable"}`. The index is 0 to the kind's `official` - 1 (`hodlib/itemslots.py` `KINDS`:
 weapon 145, armor 250, subweapon 20, soul 90, darkmagic 5, spell 26, glyph 8, spirit 3, beast 5, martial 11,
@@ -4946,7 +4515,7 @@ item registry or the save remap. Indexes from `itemslots.BASE_COUNT[kind]` up ar
 armor 231+, subweapon 12+, soul 53+, spell 23+, glyph 5+, consumable 62+, special 9+): when that DLC's table is not
 installed the mod is incompatible at Start, so no save entry is written for an item the game has no row for. The proxy
 is unchanged (it matches the file's `id`, or `type` and `index`). `hodtools test` gives an official entry its real
-numbers. [unchecked] in the game: `C-api-grant-official`.
+numbers. Not checked in the game.
 
 **The Mod Loader.** A behaviour mod whose scripts name `modify_item` (a byte scan of its Lua and WASM files,
 `behaviourmod.grants_items`) is listed with `grants_items` and `backup: ["saves"]`: the confirm before it goes on says
@@ -4959,15 +4528,10 @@ numbers. [unchecked] in the game: `C-api-grant-official`.
 `CO_GRANT`), `bh_loader.h` (the read after the data), `bh_game.h` (`GF_MODIFY_ITEM` = 18, `GF_COUNT` 19), `features.h`
 (`behaviour_modify_item`), `bh_api.h` (Lua table, WASM import at the end), `wasmcheck.py`, `hod_names.json`,
 `behaviourmod.py` (`grants_items`), `hodmods.py` / `loader.js` (the notice), `hodmodtest/runner.cpp`.
-**Tests:** test_bh_game (`test_bh_game_grant.inc`: Lua and WASM, both forms, queued / remote / dead, raises and traps,
-the refusal log, the `items` file's shapes), test_bh_fields_golden (`grant_calls`: the calls in order, the clamps, the
-slot removes), test_modtest (the runner), test_behaviourmod (the data name refused in a .hodmod, `grants_items`).
-**[unchecked], for the game check:** +76 and the slot-14 count byte on a partial take; whether `8245A7D0` passes the
-`equip` event's hook; whether a newly owned martial art (kind 12) works at once or only after equipping.
-**Game check owed:** G1-G7 of the plan (a plain test level; save byte and loadout words read from guest memory).
+
 ## v0.42: `menu_draw` (part 1: Character Select; 2026-12-06, built; not tried in the game yet)
 
-Plan: `work/api_plans_1206/MENU_DRAW_PLAN.md` (Reserve 27). Replaces §5.9's `hod.menu_draw` sketch for Character
+Replaces §5.9's `hod.menu_draw` sketch for Character
 Select; the equipment / status screens and the Martial Arts page are part 2 (they raised in this build; part 2,
 v0.51, draws on them).
 
@@ -5002,8 +4566,8 @@ hod.menu_draw_clear([screen]) -> count            -- this mod's rows withdrawn (
 **WASM.** `menu_draw(screen, name*, name_len, sprite, frame, f64 x, f64 y, flags, tint, f64 scale_x, f64 scale_y,
 f64 angle, f64 opacity, palette, f64 depth) -> i32`, signature `i(i*iiiFFiiFFFFiF)` (flags: bit 0 additive, bit 1
 flipped; tint 0xRRGGBB; palette -1 or 0-255; name_len 0: `"1"`; sprite < 0 withdraws the row; 1 / 0; a bad value
-traps; no pivot, as `draw`); `menu_draw_clear(screen) -> i32` `i(i)` (screen -1: every screen; the count). f64 where
-the plan said f32, to match `draw`.
+traps; no pivot, as `draw`); `menu_draw_clear(screen) -> i32` `i(i)` (screen -1: every screen; the count). f64, to match
+`draw`.
 
 **Engine facts.**
 
@@ -5017,8 +4581,7 @@ the plan said f32, to match `draw`.
   template copied to the guest block "behaviour-menu" (0x340 bytes), its depth +0x60 moved by the row's `depth`, then
   `gc::copy_draw` on that copy with the row's resource, frame and options (list 0xFF: the template's own, never raised
   or lowered). The draw hook reads the row table with a try-lock and draws its last copy of the same screen when a mod
-  holds the table that instant (never waits). (The plan's three-buffer epoch was not needed: the menu draws run on the
-  game thread only.)
+  holds the table that instant (never waits). (The menu draws run on the game thread only.)
 - Loading: `gc::art_keep` / `art_resource` now take the lookup instance (`body`) instead of the owner (the stage pass
   passes owner +0x2C: no change there); the menu pass passes the template, with the stage generation as its key (a
   menu between stages has its own: it requests again). Only sprites with a row on the shown screen are kept.
@@ -5030,18 +4593,8 @@ the plan said f32, to match `draw`.
 - No new hook, fingerprint or hub row. No wants flag: the row count gates the work (the hook is installed already).
 - `frame_rect` still learns only from stage draws.
 
-**Tests.** test_bh_game `test_bh_game_menudraw.inc` + `wasm_test/menudraw.c` (set / replace / withdraw / clear,
-screen names and codes, select-confirm, other screens, body sprites, list / relative / palette_of raise, names,
-ranges, the frame count, load order, a full table and an off mod's row reused, rows freed with the mod; WASM set,
-default name, flags, withdraw, clear, the trap). Golden `menu_draw_rows` (the template and its +334 gate, keep and
-lookup on the template, one draw per row with the template copy's depth moved and the list kept, a frame past the
-count / an off sprite / another screen skipped, a busy table, no manager, no template, no rows).
 
-**Game checks owed** (Character Select; one ViGEm pad, no focus, `winshot.py`): G1 a marker at (0, 0), (960, 540),
-(1919, 1079), flip and depth -1 / +1 against the portraits; G3 `[0x8291D920]`, `[0x8291D9C4]` on Character Select,
-in the lobby and back from a stage, the proxy log's "art requested" / "art found", `sprite_ready`; a `menu` handler
-cycling frames for 10 s (no flicker); withdraw and mod off remove the row the next frame.
-# v0.43: `hod.menu_palette`, a host character's palette row in the menus (menu_palette session, 2026-12-06; MENU_PALETTE_PLAN step A and B; Opus; built, not game-checked)
+# v0.43: `hod.menu_palette`, a host character's palette row in the menus (2026-12-06, built, not game-checked)
 
 Replaces §5.9's `hod.menu_palette(p_or_slot, rows)`: the lookup sees only the sprite, never a player or a lobby slot,
 and the menus draw one body sprite for every player who picked a character, so the call is per costume.
@@ -5079,7 +4632,7 @@ and the menus draw one body sprite for every player who picked a character, so t
 - **Not in it:** new colours at run time (§5.7's `hod.palette`): the palette is a GPU texture the parser 823CBD10
   makes once, shared by every user of the stem; the package's `.col` already carries any rows a costume needs. A
   `palette_of` option (another resource's palette) would fit the same hook later.
-- **[unchecked]** (the game check settles them): whether +8 hashes the stem or the folder path (both matched); that the
+- **[unchecked]:** whether +8 hashes the stem or the folder path (both matched); that the
   preview's frame draws reach 823D7170 inside the select draw (as Nathan's E4 recolour assumes); which menus draw the
   body sprite (Character Select's preview and swatches, the lobby's player list, the results screen).
 - Code: `bh_menupal.h` (the table, `menu_palette_answer`, `char_menu_palettes`, `api_menu_palette`,
@@ -5089,16 +4642,8 @@ and the menus draw one body sprite for every player who picked a character, so t
   `behaviour_palette_lookup`, the hub row on 823D7170 with `nathan-dss`'s fingerprint; already in `hubmasks.h`),
   `tools/hodlib/wasmcheck.py`, `hod_names.json`, `behaviourmod.py` (`HOST_KEYS` + `menu_palettes`, checked; left out
   of the data when empty, as `borrow`). One new WASM import (`menu_palette`, at the end of the table).
-- Tests: test_bh_char `test_menupal_lua` / `test_menupal_wasm` (`test_bh_char_menupal.inc`, `wasm_test/menupal.c`;
-  36 checks); the golden test's `menu_palette_rows` (the formula, the stage, the preview scope); test_charhost_mods
-  (`menu_palettes` parse and refusals); test_wasmcheck.
-- **Game check owed** (one window, a host test character at seat 12, no level except for step 4): a mod with
-  `hod.menu_palette(0, 40)` and a `.col` whose row 40 is a loud colour. 1. Character Select: the preview in costume 1
-  shows row 40, costumes 2-8 unchanged. 2. The lobby's player list (and any other screen that draws the body): costume
-  1 shows row 40; label each screen. 3. Withdraw from a `menu` handler: the native colours the next frame. 4. The test
-  level (`mklevel_mp.py`): the stage body keeps its own row. 5. Guest reads on Character Select: the preview sprite's
-  +8 hash and +0x55 (settles the first [unchecked]).
-# v0.44: `hurt_react` and `hod.hurt_rule` through the setState word (hurt_react session, 2026-12-06; HURT_REACT_PLAN; built, not game-checked)
+
+# v0.44: `hurt_react` and `hod.hurt_rule` through the setState word (2026-12-06, built, not game-checked)
 
 Overrides H5-6's refusal and the templates' `events.hurt_react` "supported": false. A host character (seats 12-15) can
 send a hit to one of its states in place of the native flinch or knockback. This machine's player only.
@@ -5131,6 +4676,23 @@ send a hit to one of its states in place of the native flinch or knockback. This
 - **Order:** the old state's exit has already run (TryHurt calls vt[2] first; a script state's `exit(p, nil)`); the
   redirect only picks the next state. Redirecting to the state being left re-enters it. Not super-armour: to ignore hits
   use `damage_rule` / invulnerability.
+- **One hit, one answer (2026-12-23):** an answer takes the hit's kind (ctrl+692 = 0) before the
+  stock setState, as the game's own hurt states do. Before, it stayed and TryHurt answered the same hit again in every
+  update. Kept only for a state that reads and takes it itself: the character's (or a borrowed state's donor's) own hurt
+  states 26, 27, 28, 30, and 29 for kind 13. A new kind during the reaction is asked about again.
+- **Protected as the game's own reaction:** the exe drops the hit lock (player+2464) when the kind is 0 in any state but
+  26-28 and 36, so an attack that keeps touching him would restart the reaction. While he is in the script or borrowed state
+  an answer sent him to, the lock the hit set stays on: no other hit lands, and the attacks' repeat timers (0.25-2 s) start
+  when he leaves it. Only for 2 s at most, only when the game picked 26-28, and not when the answer is the state he is
+  already in: a guard, a flying state or a mod's own stone state can be hit, as the game's own can. An answer that names one of the game's own states keeps the game's rules.
+- **Kind 13 is no hit** but a floor effect some tiles set in every frame (Maria, Charlotte, Shanoa, Yoko): `"any"` is 1-12
+  now, and 13 is dropped during a reaction. A `hurt_react` handler still gets it and should answer nil;
+  one that answers every kind starts over and over on such a floor. With `"any"` those four show their own state 29 there.
+- **States a character lacks (2026-12-23):** Soma, Julius, Jonathan, Richter and Alucard have
+  no state 29. A hurt rule's `state` or `from`, a held rule's `state` or `release`, a borrowed move's `state` or `remap` target
+  that names one is refused at load, with the character and his states. `hod.set_state` to one answers false, and a
+  `hurt_react` answer with one keeps the native reaction (one log line). Empty script slots count as lacking too.
+- **`hurt_kind`** is 0 in a script state's `enter`: take the kind from `hurt_react`, or name a state per kind in the rules.
 - **Online:** nothing new. The owner's state reaches the others through PAMA and the state record's `display`, as
   `hod.set_state`; a remote copy's own TryHurt call passes through.
 - **Logs:** the set-up line is now "setState rules: N held, hurt_react on/off, setState word ..." (was "held rules:
@@ -5141,18 +4703,24 @@ send a hit to one of its states in place of the native flinch or knockback. This
 - **Templates:** `events.hurt_react` is `"supported": true` with `"via"` in all 12; the `hurt_reactions` table stays
   `answerable: false` (its note says why). `hod_names.json` + `hurt_rule`. Event `EV_HURT_REACT` appended after
   `EV_CAST_FIRE` (the master may renumber).
-- **Tests:** `test_charhost.cpp` `test_hurt_react` (Simon's image: the call-site words, `tryhurt_call` for Simon,
-  Soma TU2/plain and a clone base; rules by kind, native, from; other lr, death, remote, mod off; the handler first,
-  nil, unknown / death answers, a busy lock, `hod.hurt_rule` late, `hod.set_state` inside; ten refused data shapes,
-  nine rules, `hod.hurt_rule` shapes and names, no host character); `test_bh_char.cpp` (hurt_react with / without a
-  host); `test_template.py`, `test_host_files.py` (`check_hurt`).
-- **[unchecked] for the game check:** which lr a clone reports (both accepted; the first-call and hurt_react lines show
+- **[unchecked]:** which lr a clone reports (both accepted; the first-call and hurt_react lines show
   it); that no frame of the native pose shows; a hit in a native state and in a script state both redirect; death
   unchanged; online `display` on the remote copy.
-# v0.45: small calls (small-calls session, 2026-12-06; SMALL_CALLS_PLAN, Opus build; built, not game-checked)
+
+# v0.45: small calls (2026-12-06, built, not game-checked)
 
 Three calls built, four dropped. Amends §4 (selectors), §5.8 (sound) and §8 ("live sounds 32"); the older lines above
 carry a "built" or "dropped" note.
+
+## A sound's place (2026-12-27, train-24)
+
+- **`hod.sound(cue, x, y)`** and `me:sound` / `me:voice` belong to their place: they fade with the distance, by the player's zoom and "Play All
+  SFX". The game does it for every sound whose bank entry has its distance block; the tools put the block in each bank they make or take in.
+- **`hod.sound_everywhere(cue) -> bool, handle`** (feature `sound-everywhere`): the cue without a place, as the game's menus play theirs
+  (82591818): no distance and no side, whatever the bank says. Limits, time and handles as `hod.sound`. WASM `sound_everywhere(cue*, n) -> i32`
+  a sound handle, 0 none.
+- **Online:** none, for both: each machine plays what its own scripts play. The scripts run for every player's character on every machine, so
+  play the sound for all of them, at that player's `x`, `y`.
 
 ## Sound handles (amends §5.8)
 
@@ -5165,7 +4733,7 @@ carry a "built" or "dropped" note.
 - **`hod.sound_playing(h) -> bool or nil`**: the game still plays the cue. false also for a stale or another mod's
   handle; an ended cue's handle is spent. nil: no game call now.
 - A non-sound argument raises (`h must be a sound handle`).
-- **Caps:** 32 live sound handles per mod. At the cap every ended cue is reclaimed first (each live one asked once);
+- **Caps:** 32 live sound handles per mod (OpenHoD: any number). At the cap every ended cue is reclaimed first (each live one asked once);
   past it the cue still plays with no handle (logged once a start).
 - **Lifetime:** a handle belongs to the mod that played it and to the stage it was played in: `stage_start` and
   `stage_end` make it stale (the stage teardown stops every cue anyway). A mod that fails closed, or is reloaded, has
@@ -5198,11 +4766,10 @@ carry a "built" or "dropped" note.
   `hod.cast_skill`'s objects).
 - **Order and count are machine-local** (guest addresses differ online): never keep machines in step by them.
 - **Cost:** one game call's charge plus one unit per 256 entries read (Lua budget and WASM gas). The walk reads 4 KB at
-  a time (`block_ok`), at most 65536 entries. A full object registry (3072) leaves objects out.
+  a time (`block_ok`), at most 65536 entries. The engine's object registry (`bh_objects.h`) grows with the stage (8192 slots at first, doubled at
+  3/4 full): the bound is the engine's 65,536 script handles (the WASM 16-bit index), not a fixed 3072 (2026-12-13). A full handle table still leaves new objects out.
 - **WASM:** `actors(i32 kind (1 player, 2 enemy, 3 actor, 4 shot), i32* dst, i32 cap 0-96) -> i32` the count, -1 no
   stage; a bad kind or cap traps.
-- **Game check owed (and an open question):** whether placed enemies and gimmicks get `spawn` events at all; the
-  answer goes here.
 
 ## `hod.preload_shot(category, id)` (run time)
 
@@ -5228,30 +4795,13 @@ carry a "built" or "dropped" note.
 - **`hod.floor_below(x, y)`**: one `hod.cells(x, y, x, y + range)` column (its `codes`, top down) finds the first
   floor cell below, then
   `hod.floor_push(x, cell_top + 15)` gives the exact surface on a slope or half block.
-- **`hod.with_override`, `hod.base_call`, `hod.override_during`**: orphaned by v0.21 J; the `speed` / `jump` /
+- **`hod.with_override`, `hod.base_call`, `hod.override_during`**: not built; the `speed` / `jump` /
   `attack_speed` / `air_jumps` / `can_kick` modifiers, the `air_jumps` / `can_kick` / `air_backdash` rules and the host
   templates' fields cover them. `bh_timeguard.h`'s excluded calls are lock waits only.
 
-## Code and tests
+# v0.46: `hod.hurt_self` (2026-12-06, built, not game-checked)
 
-- `bh_sound.h` (`sound_handle_new`, `sound_find`, `sound_stop_now`, `sound_playing_now`, `sound_stops_queue` /
-  `sound_stops_drain`, `api_stop_sound`, `api_sound_playing`, `wapi_sound_play`, `wapi_stop_sound`,
-  `wapi_sound_playing`), `bh_game_api.h` (`actors_now`, `api_actors`, `wapi_actors`, `preload_shot_now`,
-  `api_preload_shot`, `wapi_preload_shot`), `bh_game.h` (bridge `sound_h`, `stop_sound`, `sound_alive`, `actors`,
-  `shot_preload`), `bh_mod.h` (`ModSound`, `ModPreloads`), `bh_events.h` (`ev_undo`, `ev_stage_clear`), `bh_reload.h`,
-  `features.h` (`behaviour_game_sound_h`, `behaviour_game_stop_sound`, `behaviour_game_sound_alive`,
-  `behaviour_game_actors`, `behaviour_game_shot_preload`, `behaviour_preload_ok`; the drain in the player update), 5
-  new WASM imports, `wasmcheck.py`, `hod_names.json`. No new hook.
-- Tests: the golden test's `small_calls_game` (12 checks); test_bh_game's `test_smallcalls_lua` /
-  `test_smallcalls_wasm` (`test_bh_game_smallcalls.inc`, `wasm_test/smallcalls.c`; 36 checks).
-- **Game check owed** (one custom test level: flat floor, two penned zombies, a candle if the editor has one): a looping
-  cue stopped by a key; `sound_playing` logged each second; leaving the stage and a script error while a loop plays;
-  `#hod.actors{kind = "enemy"}` at `stage_start` and the first frame, and a `spawn` handler's count; a thrown
-  sub-weapon in `hod.actors{kind = "shot"}` with the same handle its `spawn` gave; a soul not equipped: `cast_skill` ->
-  nil, `preload_shot`, then the cast makes the object.
-# v0.46: `hod.hurt_self` (planner build, 2026-12-06; HURT_SELF_PLAN.md, Opus plan; built, not game-checked)
-
-Builds v0.3 A's `hod.hurt_self` and v0.10's `reaction = false` line (NOT_BUILT #5).
+Builds v0.3 A's `hod.hurt_self` and v0.10's `reaction = false` line.
 
 - **Lua:** `hod.hurt_self(p, amount [, opts]) -> bool`, `opts = {reaction = true, lethal = false, elements = names or
   mask, from = "front" | "back"}`. The earlier form `(p, amount [, reaction [, lethal]])` is accepted too (a boolean
@@ -5271,7 +4821,7 @@ Builds v0.3 A's `hod.hurt_self` and v0.10's `reaction = false` line (NOT_BUILT #
   r1+423 = the caller's sp+87 (its frame is 336 bytes); `hub::call_ex` (new `Services` member; `hodproxy.cpp`
   `hub_call_ex`, `bcx_call`'s frame bytes) writes it into the call frame's zeroed stack-argument area. The hazard's
   own power is [0x82103B00] = 10.0; ours is the amount. The hit point is 16 px on the `from` side of the player's
-  position +0x8D4 / +0x8D8 (by its facing) and 24 px up [unchecked: game check K3].
+  position +0x8D4 / +0x8D8 (by its facing) and 24 px up [unchecked].
 - **What the game does with it** [code, `sub_8244BF10`]: refused (no change) while the player is dead or dying, in
   its i-frames (the +0x9A0 hit lock a reaction hit sets) or another invulnerable state, and for a remote copy.
   Reaction: DEF, Ancient Armor / Berserker / Fury Plate, the knock-back kind (Hercules Ring, Feather Gear), the HP
@@ -5298,7 +4848,7 @@ Builds v0.3 A's `hod.hurt_self` and v0.10's `reaction = false` line (NOT_BUILT #
   game's own hit lock.
 - **Online:** nothing is written to a remote copy (BF10 refuses them, and 8244E268's HP write is local only). Other
   machines see the owner's HP through the game's own player record and the flinch / knock-back through its state
-  sync [guess: game check O1]. The damage number is likely shown only on the owner's machine (each machine runs its own
+  sync [guess]. The damage number is likely shown only on the owner's machine (each machine runs its own
   8244B258 for real hits; no other machine runs a hurt_self); a mod that wants it shown sends `hod.net` and draws it.
   A lethal self-hurt dies through the game's own death flow [O2].
 - `hod.drain_hp` stays: no number, no event, never below 1.
@@ -5308,14 +4858,8 @@ Builds v0.3 A's `hod.hurt_self` and v0.10's `reaction = false` line (NOT_BUILT #
   `GF_HURT_SELF` case, `behaviour_player_hurt`'s source, `behaviour_self_hp`, `behaviour_self_hurt_when`, the hub
   row), `hub.h` (`Services::call_ex`, `FrameByte`, `hub::call_ex`), `hodproxy.cpp` (`hub_call_ex`, `bcx_call`'s frame
   bytes), `hubmasks.h`, `tools/hodlib/wasmcheck.py`, `hod_names.json`, `tools/hodmodtest/runner.cpp` (the mock).
-- Tests: `test_bh_hurtself.cpp` (`build_hurtself.cmd`, 42: both forms, the opts and element bits, every refusal and
-  trap, owner-only, the cap, the loop guard, source == target); the fields golden `hurt_self_rows`, `self_hp_rows`,
-  `player_hurt_rows` (the call's arguments and frame byte, the hit point, the mark, the clamp's cases, the hook's
-  source).
-- **Game check owed** (plan §6.2; a flat test level, Simon then Alucard): R1-R7, K3 (the hit point's side and offsets),
-  O1 / O2 (two instances: the other machine's HP, number, flinch, death). Unknowns: the hit point's offsets, the other
-  machines' view.
-# v0.47: option keys (option-keys session, 2026-12-06; OPTION_KEYS_PLAN, Opus build; built, not game-checked)
+
+# v0.47: option keys (2026-12-06, built, not game-checked)
 
 Keys the engine refused as "not in this engine build". No new hook: everything lands in the existing hooks
 (8244BF10 player damage, 8246C408 weapon flags, the stat getters, the claim readers).
@@ -5339,8 +4883,7 @@ Keys the engine refused as "not in this engine build". No new hook: everything l
   characters"). The seat is looked up at each cast (a roster swap moves a character to another seat); an id that
   can't be read matches nothing (fail closed, as v0.23 B). WASM `claim_skill_character(i32 h, name ptr, i32 len) ->
   i32`: a setter on a claim handle (len 0 clears; a name that isn't one of the mod's host characters, an added row or a
-  claim with a player traps; 0 when h is not one of the mod's claims). A deviation from the plan, which took a
-  character id: the name survives a roster swap, the id doesn't.
+  claim with a player traps; 0 when h is not one of the mod's claims). By name, not by character id: the name survives a roster swap, the id doesn't.
 - **`hod.damage_rule{..., after_hit_seconds = s}`** (1/60-60): the rule applies only within s seconds after the
   target's last hit that took HP (timed i-frames after a hit, v0.7). The hit that arms it is never changed by it: the
   rules are read before that hit's damage lands, the stamp is made after (`features.h behaviour_player_hurt`, when HP
@@ -5350,12 +4893,6 @@ Keys the engine refused as "not in this engine build". No new hook: everything l
 - Files: `bh_rules.h` (the fields, `rule_round`, the stamps), `bh_rules_api.h` (the keys, `rl_keys`' removed list, the
   three imports), `bh_events.h` (`ev_claims`, `ev_damage_rules`, `ev_attack_rules`, `ev_modifiers`, `ev_note_hurt`),
   `bh_api.h` (the imports), `features.h` (the stamp), `tools/hodlib/wasmcheck.py`.
-- Tests: test_bh_rules (round modes and order, `part`'s message; two attack scales and their swings; a claim for one of
-  two host characters of a mod; after_hit before, inside, after the window; the three imports and their traps, each
-  in its own load).
-- **Game check owed:** `{player = p, scale = 2, hits = 3}`: three whip swings with double numbers, then normal;
-  `{target = p, after_hit_seconds = 3, cancel = true}`: one hit, 2 s in the zombie with no HP loss, a hit at 4 s
-  (custom flat test level, one penned zombie; HP at the player's stats +4).
 
 **Part 2 (the second commit): absorb, heals, enemy targets, layer, the dropped keys.**
 
@@ -5365,7 +4902,7 @@ Keys the engine refused as "not in this engine build". No new hook: everything l
   The hook turns the power negative (`f1 = -amount`), clears the status bits in r7 and calls the next hook: 8244BF10's
   own heal branch (f1 < 0 and player +0x930 == 1: the recovery 8244E268, green number and online sync included) does
   the rest. WASM: `damage_rule_ex` op 4. Three cases refuse the hit instead (r3 = -1, as `cancel`): an amount of 0
-  reached (a `set = 0` or `scale = 0` rule before the absorb; follow-up 2026-12-06: the hook passed `f1 = -0` before,
+  reached (a `set = 0` or `scale = 0` rule before the absorb; 2026-12-06: the hook passed `f1 = -0` before,
   which is no heal and reaches the damage branch), a source that is one of compiled Nathan's own colliders (`nathan::own_collider`; Nathan's E13 hook runs
   after ours, hub order 20 against 5, and de-duplicates negative powers by (owner, source), so an absorb from it could
   be dropped as a repeat; the release proxy has no Nathan), and an absorbed hit whose heal the heal rules then refuse.
@@ -5385,7 +4922,7 @@ Keys the engine refused as "not in this engine build". No new hook: everything l
   player: `cancel`, `scale`, `set` (and `seconds`, `after_hit_seconds`, `order`) work on the enemy HP transaction
   (82246DF0) as they do for players, read only for hits on the mod's own declared enemies. Another mod's live enemy
   or a live base-game enemy raises "target: only your own enemies (this mod's enemy lines)"; a stale or dead enemy
-  gives nil (the handle rule of §3, as WASM's 0; follow-up 2026-12-06: it raised before); `absorb`,
+  gives nil (the handle rule of §3, as WASM's 0; 2026-12-06: it raised before); `absorb`,
   `strip_status` and `heals` on an enemy raise. A rule whose enemy is gone is dropped when the table makes room.
   `after_hit_seconds` on an enemy uses the hit stamps of `behaviour_enemy_hp`. Local, as every rule [unchecked: an
   enemy's hit is decided on every machine that runs the transaction, so each machine needs the rule; a mod makes it
@@ -5408,16 +4945,8 @@ Keys the engine refused as "not in this engine build". No new hook: everything l
   targets, `damage_rule_ex`), `features.h` (`behaviour_player_hurt`'s heal and absorb paths, `behaviour_enemy_hp`'s
   stamp, the draw's list bit), `nathan.h` (`own_collider`), `bh_drawlist.h`, `bh_art.h` (`kListAbsolute`),
   `bh_draw_api.h` (`layer`, the two imports), `bh_api.h`, `tools/hodlib/wasmcheck.py`.
-- Tests: test_bh_rules (absorb after a scale, absorb stops the chain, a caller that can't heal gets a cancel; heals
-  true / only / left out; the raising combinations; the dropped keys; WASM heal and absorb rules and the
-  absorb-with-heals trap; a damage rule on the mod's own enemy, made in its `hurt` handler, cancels only that enemy's
-  hits, and another mod's enemy and absorb / heals / strip on an enemy raise), test_bh_game (`layer` names, exact
-  list, `layer` with `list` and a bad name raise).
-- **Game check owed:** `{target = p, when = {elements = {"fire"}}, absorb = true}` against a penned enemy whose hit
-  carries fire: HP rises by the hit's damage with a green number (second instance: the other player sees it too);
-  `{target = p, heals = "only", scale = 2}` with an ally strike's heal; a `cancel` rule on a mod's own enemy;
-  `hod.draw(..., {layer = "bg"})` behind and `{layer = "front"}` in front of the player and the tiles.
-# v0.48: `hod.hurtbox` (replace / grow / touch) (hurtbox session, 2026-12-06; coordinator 14's API batch, `work/api_plans_1206/HURTBOX_PLAN.md`; built, not game-checked)
+
+# v0.48: `hod.hurtbox` (replace / grow / touch) (2026-12-06, built, not game-checked)
 
 The audit's `hod.hurtbox{owner, box, on_touch}` (a new game collider registered as a hittable record) is **not**
 built: when a proxy collider's records are in the lists relative to this frame's attacks is unknown (a resolve right
@@ -5429,15 +4958,14 @@ inside the collision lock with handlers that may read it as an entity [guess]. T
 - **What the game does [code, 8244A450 loc_8244AD30; TU2 image words checked]:** the player update 82447D40 calls the
   box builder 8244A450 every frame for every player on this machine, remote copies too. Box 0 is the current body
   frame's art box 0 plus the feet point (+0x8D4, +0x8D8), or, on a frame with no art box, the character's default box
-  +0x980..+0x98C (ctrl entry 164, crouched while ctrl+308 == 1; `PLAYER_DEFAULT_HURTBOX.md`). It is registered at
+  +0x980..+0x98C (ctrl entry 164, crouched while ctrl+308 == 1). It is registered at
   **8244ADF0** `bl 823C4C40` (returning to 8244ADF4) with a rect shape on the caller's stack (`addi r3,r1,480` at
   8244ADEC; kind 1, corners at shape+8..+20), flags `0x80000008 | +0xB38` (+0xB38: the invulnerability bits), r6 the
   player's own handle (+4). The record id goes to `*(+0x994)[0]`, which the player's own hurt query (8244B018 ->
   8244BF10) resolves: contact damage, enemy shots and stage objects all meet this box. Spiked Mail's record
   (0x80000084, 8244AE68) reuses the same stack shape, so it follows the box.
 - **`hod.hurtbox{owner = p, box = {l, t, r, b} [, crouch = {l, t, r, b}] [, mode = "replace" | "grow"]} -> handle or nil`:**
-  - `replace` (the default): box 0 is `box`, its sides in px from the feet point, y down (as the table in
-    `PLAYER_DEFAULT_HURTBOX.md` §3; Soma's stock box is `{-4, -40, 4, -1}`), mirrored in x while p faces left (ctrl
+  - `replace` (the default): box 0 is `box`, its sides in px from the feet point, y down (Soma's stock box is `{-4, -40, 4, -1}`), mirrored in x while p faces left (ctrl
     +0x250 == 1). `crouch` is used while p's posture ctrl+308 is 1 (the game's own rule), else `box`; it defaults to `box`.
   - `grow`: `box` (and `crouch`) are deltas added to the game's own box, art or default: `l += box[1]`, `t += box[2]`,
     `r += box[3]`, `b += box[4]`, mirrored in x while facing left (`l += -box[3]`, `r += -box[1]`), so animation-driven
@@ -5486,12 +5014,6 @@ inside the collision lock with handlers that may read it as an entity [guess]. T
   game's corner order, other sites, non-rect, non-player, empty table, the site words); test_bh_game's
   `test_hurtbox_lua` / `test_hurtbox_wasm` (checks, precedence across mods, 8 a player, withdraw, mod off, stage end,
   the site refusal).
-- **Game check owed** (custom test level: flat floor, walls, one penned zombie, one enemy that shoots; hitbox overlay
-  on): Soma `replace {-12, -60, 12, -1}`: the overlay's box 0 is 24 x 59 and the zombie hurts where the stock 8 px box
-  would not meet it; entity +0x980..+0x98C still -4, -40, 4, -1. `replace {-1, -3, 1, -1}`: shots fly over. A crouch
-  box switches on holding down; turning left mirrors it. `grow {-8, 0, 8, 0}` on a jump frame: the art box 16 px wider.
-  `hod.withdraw`: the stock box the same frame. Boot: `features: on`, the row listed. Optional online: the host's box
-  decides the host's damage.
 
 ## Phase 2: touch boxes (`mode = "touch"`) and the `hurtbox_touch` event
 
@@ -5509,7 +5031,7 @@ inside the collision lock with handlers that may read it as an entity [guess]. T
   it with the handle `hod.hurtbox` returned), `attacker` the player or enemy behind the touching record (nil: a hazard,
   or nothing known), `kind` one of `"weapon"` (a player's main weapon), `"subweapon"`, `"strike"` (a mod's
   `hod.strike`), `"shot"` (an enemy shot), `"enemy"` (an enemy body or its attack), `"player"`, `"hazard"`, `"other"`.
-  A box never reports its own owner's attacks. Deviation from the plan: no `on_touch = fn` field (handlers can only be
+  A box never reports its own owner's attacks. There is no `on_touch = fn` field (handlers can only be
   registered at load or in `stage_start`; a closure per box would need a new per-handle callback store).
 - **How:** each owner update (`ev_player_update`, before its drain; outside the collision lock) reads the last
   complete frame of the collision capture (`bh_colview.h`, the one `hod.collision_boxes` reads; a live touch box keeps
@@ -5524,7 +5046,7 @@ inside the collision lock with handlers that may read it as an entity [guess]. T
 - **Installed only when** a loaded mod's Lua source names both `hurtbox` and `touch`, or its WASM imports
   `hurtbox_touch`: that turns on the capture rows (`g_wants_colview`, as `hod.debug.collision_boxes`; a reload that adds
   them is refused under that name). The capture costs a copy per registration and query while armed (the debug view's
-  cost, `HITBOX_OVERLAY_DESIGN.md`).
+  cost).
 - **Online:** local information: each machine sees the touches of its own collision lists (a remote copy's box sees
   what touches it on this screen). Nothing is sent.
 - **WASM:** `hurtbox_touch(i32 p, f64 l, t, r, b, i32 team (0 enemy, 1 player), f64 repeat) -> i32` handle (0 none);
@@ -5537,10 +5059,8 @@ inside the collision lock with handlers that may read it as an entity [guess]. T
   (signature, import, gating), `bh_loader.h` (gating), `tools/hodlib/wasmcheck.py`. Tests: test_bh_game's
   `test_hurtbox_touch_lua` / `test_hurtbox_touch_wasm` (teams, kinds, attackers, the owner's own attack left out,
   repeat 0.5 and 0, 16 a mod, the checks, withdraw, mod off, stage end, WASM kinds and traps).
-- **Game check owed** (the custom level above, overlay on): Soma with a touch box `{-30, -60, 30, 0}` team "player"
-  logs "shot" with the enemy when a shot passes through it and "enemy" when the zombie walks in; a second player's whip
-  logs "weapon" with that player on a team "enemy" box; Soma's own whip logs nothing.
-# v0.49: `hod.last_stop` / `hod.clear_stop` (api-last-stop session, 2026-12-06; coordinator 15's round 2, `NOT_BUILT.md` row 14; Opus; built, not game-checked)
+
+# v0.49: `hod.last_stop` / `hod.clear_stop` (2026-12-06, built, not game-checked)
 
 Brings back the v0.13/v0.16 calls that v0.45 dropped, in a simpler form: one record per mod (the latest stop), not one
 per (owner, event). Amends v0.13 ("What a stop does"), v0.16 and the v0.45 "Dropped" note; those lines carry a note.
@@ -5571,11 +5091,10 @@ per (owner, event). Amends v0.13 ("What a stop does"), v0.16 and the v0.45 "Drop
   (two `kFns` entries), `hod_names.json`. **Tests:** `test_bh_lua`'s `test_last_stop` (13 checks: nil before, the
   record's fields, kept on reread, clear true / false, a nested stop counted once under the outer name, a handler's
   event and number).
-- **Game check owed** (custom test level): a mod whose `after_update` spins past 20 ms on a key press logs
-  `hod.last_stop()` from its next `frame` handler (`handler = "after_update"`, `nth = 1`, `count = 1`), then
-  `hod.clear_stop()` and the next read is nil; a second press within 10 s shows `recent = 2`, a third turns the mod off.
 
-# v0.50: `menu_column {as_character}`, a host character's icon columns drawn as a base character's (menu_column session, 2026-12-06; `work/api_audit_1206/NOT_BUILT.md` row 15; Opus; built, not game-checked)
+# v0.50: `menu_column {as_character}`, a host character's icon columns drawn as a base character's (2026-12-06, built, not game-checked)
+
+[unchecked] The Enchanted slot may show but not be selectable: other code still sees the character's own byte.
 
 Builds the `menu_column` half of v0.3 A's card-icon pair (the `menu_slot_icon` half is the v0.28 `menu_icons` table).
 Replaces the event form `menu_column(screen, column) -> {as_character = base}` with a declared key on the host
@@ -5610,19 +5129,10 @@ character's entry, as v0.2 F made menus tables: the answer is per character and 
   current character is 12-15 with a host entry naming the key; base-game enemies are never touched.
 - **Beside `menu_draw` part 2 (v0.51):** part 2 hooks the six page draws (vtable +24: 823E7F18, 823E56C8, 823F3478,
   82432640, 824384D0, 823EC780), none of this section's addresses, so the two keep separate rows (merged 2026-12-06).
-- **Tests (offline):** `test_bh_fields_golden` `menu_column_rows` (the byte per seat and base during the call and put
-  back, the +216 / +456 / +224 columns, no screen, no game object, the fast path off); `test_charhost`
-  `test_menu_column` (the key loads per seat, 7 refused shapes, mod off, base 11, a reload without the key);
-  `tools/modloader/test_charhost_mods.py` (the Mod Loader's check and `host_keys`).
-- **Game check owed (user's OK):** MC-1 a host (seat 13) with `as_character = 1` and no `menu_icons` row: the Enchanted
-  slot (frame 14) and its name on each equipment screen (only the draws are wrapped: the screens' open and cursor
-  code still see the native byte, so the slot may show but not be selectable [unchecked], as with `menu_icons`); MC-2 with a `menu_icons` row: that row's icon; MC-3
-  `as_character = 2`: no Enchanted slot; MC-4 Soma, Alucard and a host without the key unchanged; MC-5 the mod off:
-  native. (TEST_STATUS_INDEX row "Host `menu_column`".)
 
-# v0.51: `menu_draw` part 2: the equipment / status screens and the Martial Arts page (menu_draw part 2 session, 2026-12-06; MENU_DRAW_PLAN RE steps (b) (c) (d); Opus; built, not game-checked)
+# v0.51: `menu_draw` part 2: the equipment / status screens and the Martial Arts page (2026-12-06, built, not game-checked)
 
-Plan: `work/api_plans_1206/MENU_DRAW_PLAN.md` (part 2). Extends v0.42: `hod.menu_draw` now draws on every
+Extends v0.42: `hod.menu_draw` now draws on every
 `hod.menu_screens` screen, not only `"select"`.
 
 **API (no new call, no new import).** `hod.menu_draw` / `hod.menu_draw_clear` as v0.42, with `screen` any of
@@ -5638,9 +5148,9 @@ that is open but not shown (its draw's own test fails) draws none of them.
   handlers run: the footer screens' refresh 823E4AB0 and the Martial Arts update 823EC8C8, so the `menu` event too),
   then **all 11 render lists cleared** (82472688 per list, 82222D4C-82222DA8), then the tasks' draws, the UI draw
   82417850 -> 82417CF8 (per page slot, UI manager +800 + 8i: vtable +20, the page's widgets +8 / +64, vtable +24),
-  then the submit 82472C88 (82222EC8). So a sprite queued in the update (where the plan wanted to draw, from the
+  then the submit 82472C88 (82222EC8). So a sprite queued in the update (from the
   footer / martial hooks) is freed by the clear before the submit: part 2 draws from the pages' **draw** instead.
-- [data, TU2 image `work/re/default_image.bin`] The six pages' vtables all read [dtor, 823D9F48, 823D8B20, update
+- [data, TU2 image] The six pages' vtables all read [dtor, 823D9F48, 823D8B20, update
   +12, +16, +20, draw +24]:
 
   | Screen | Vtable | Update (+12) -> the footer / page code | Draw (+24) | Shown byte (page +156 data) |
@@ -5677,16 +5187,9 @@ show on these pages (the draw phase is [code], the result not seen); **[unchecke
 **[unchecked: G3]** the resource manager in the lobby (as v0.42: when it is 0 nothing is drawn and one line is
 logged).
 
-**Tests.** test_bh_game (`test_bh_game_menudraw.inc`: rows on `equip`, `martial`, `menu-8243A600`, each on its own
-screen, cleared per screen; WASM a row on screen 1). Golden `menu_draw_pages` (the lobby template and its list-10 /
-null checks, the six shown bytes, a row drawn only while its page's byte is set, on a copy of the lobby template with
-its list kept; another screen, an off-list template, no page data: nothing). Proxy build: clean.
 
-**Game checks owed** (lobby; one ViGEm pad, no focus, `winshot.py`): G2 a marker row on `equip`, the five footer
-screens as they are reached, and `martial` (open the Martial Arts page); the rows go when the page closes; a page
-turn shows no row of the other page; with G1 / G3 as v0.42.
 
-# v0.52: `assets.textures`, `hod.texture` and `draw_quads{source = {texture}}` (textures session, 2026-12-06; `work/api_audit_1206/NOT_BUILT.md` row 16; Opus; built, not game-checked)
+# v0.52: `assets.textures`, `hod.texture` and `draw_quads{source = {texture}}` (2026-12-06, built, not game-checked)
 
 Overrides §1's "a texture is a one-frame sprite" note, §5.7's "`source={sprite, frame}` only", the Mod Loader note
 "`textures` is refused" (§ "Mod Loader side, 2026-11-30", `assets`) and v0.36's "Dropped: `assets.textures`". A mod
@@ -5703,7 +5206,7 @@ sprite first.
   ordinary mod sprite: loaded once per stage with the game's own preload, kept by the proxy's keep (`art_keep`, up to
   4 requests a stage), dropped by the game with the stage's resource manager at the stage's end, and drawn on whatever
   list `layer` / `list` / `depth` name (v0.47) [code; the from-scratch enemies' sprites, written by the same
-  writers, are game-proven: TEST_STATUS_INDEX "An enemy made from scratch can be the stage's boss" PASS] [data].
+  writers, are game-proven: An enemy made from scratch can be the stage's boss] [data].
 - **The `.hodmod`:** `"assets": {"textures": [{"id": "glow", "png": "files/behaviour/glow.png"}], ...}`. 1-16
   textures; `id` as a sprite id (`^[a-z0-9][a-z0-9-]{0,39}$`, each once among the textures); `png` one of the mod's
   own files under `files/` (the mod's own art: the tools never put game art in a mod). Each picture: a PNG, 2-128
@@ -5742,18 +5245,8 @@ sprite first.
   redirects); proxy `behaviour/bh_texture.h` (`texture_config`, `api_texture`, `wapi_texture`, `texture_source`),
   `bh_mod.h` (`ModTex`), `bh_loader.h` (the load step), `bh_draw_api.h` (`source.texture`), `bh_api.h` (tables),
   `tools/hodlib/wasmcheck.py`, `hod_names.json`.
-- **Tests (offline):** `tools/hodlib/test_texture_art.py` (the files read back with `opdfile.read`, `csrcol`; sizes,
-  colours, alpha, refusals, the stem, determinism, the check's new files), `test_behaviourmod.py` (parse, data file),
-  the engine's `test_bh_game` (`tools/hodproxy/tests/harness/test_bh_game_draw.inc` `test_texture`, run at the end of
-  `test_draw`: the load step, `hod.texture`, `source = {texture}`, refusals, a bad data entry, WASM `texture` from
-  `wasm_test/texture.c`; `build_game.cmd` needs its `texture.wasm` line).
-- **Game check owed** (custom test level, flat floor, no enemies): a Lua mod with two textures (a 64x32 red-white
-  stripe, a 16x16 green dot with transparent corners) draws the stripe as a quad above the player (`layer = "front"`)
-  and the dot with `hod.draw` at the player's feet: both visible, the right colours, the dot's corners see-through,
-  the stripe's u 0..0.5 quad shows only the red half; a stage restart draws them again; the proxy log has no "not
-  loaded" line. The WASM twin draws the same.
 
-# v0.53: Gunner feedback fixes (reserve 59, 2026-12-06; coordinator 15's brief, `docs/research/GUNNER_FEEDBACK_1206.md`; Opus; built, not game-checked)
+# v0.53: Gunner feedback fixes (2026-12-06, built, not game-checked)
 
 An outside mod author's notes (a Lua character on the Simon host, 0.8.1) found the CPU time guard switching a mod off
 for work that wasn't the script's. No new call; three rules change.
@@ -5769,7 +5262,7 @@ for work that wasn't the script's. No new call; three rules change.
   toward it, `kSoundFrameMs`): past it a start makes no call and answers as when nothing played (`hod.sound` false and
   no handle, `hod.music` nil: ask again later), with one "limit" line a start. Start the rest next frame. The cost is
   measured around each call and reported at stage_end: `<mod>: sound calls this stage: n, average a ms, longest b ms,
-  r starts refused (past 4 ms a frame)` (the number the game check reads).
+  r starts refused (past 4 ms a frame)`.
 - **A time stop's line says where the time went:** `<mod>: handler stopped by the CPU time guard (n of 3 within 10 s):
   <handler>[ #nth], script CPU <ms> ms, game sound calls <k> (<ms> ms, not counted)`; the handler label and rank are
   `hod.last_stop`'s. The Mod Loader shows the last start's stops (count, last handler, and "turned off" with its
@@ -5787,19 +5280,13 @@ for work that wasn't the script's. No new call; three rules change.
 - **Code:** `bh_sound.h` (`SoundExcl`, `snd_guard`, the six calls), `bh_mod.h` (`mod_log_must`, `mod_log_dropped`, the
   counters), `bh_lua.h` (the stop line, the per-entry sound counters), `bh_wasm.h`, `bh_events.h` (stage_end),
   `bh_pure.h`, `bh_character_api.h` (`char_in_hurt`).
-- **Tests (offline):** `test_bh_game_gunner.inc` (two 15 ms cue starts in one handler: no stop; the dropped-lines line;
-  a must line past a full engine cap), `test_bh_lua` `test_last_stop` (the stop line), `test_bh_char` `test_hero`
-  (set_state refused in 28 and death, taken after), `tools/modloader/test_stopsnote.py`.
-- **Game check owed** (`C-proxy-gunner-feedback`, custom test level): a Lua mod with its own bank starts two cues in one
-  `after_update` every frame for 30 s: no "CPU time guard" line; a host-character mod's `set_state` during the
-  knock-back answers false and the player lands normally. Plus the proxy boot check of this build.
 
-# v0.54: icon cells past 127: each icon sheet's own cells (reserve 59, 2026-12-06; coordinator 15, user decision "build all five"; `T-loader-icon-cells-past-127`; Opus; built, not game-checked)
+# v0.54: icon cells past 127: each icon sheet's own cells (2026-12-06, built, not game-checked)
 
 The four base icon sheets (`data/gimmick/icon/icon00_<sheet>.dds`, 256 px wide, 16 cells a row) are not all 128
 cells: `item` and `sub` are 128 px high (128 cells), `weapon` 256 (256 cells), `armor` 384 (384 cells). The base
 armor sheet draws in cells 0-251 and the weapon sheet in 0-139 (checked 2026-12-06 with `item_icons.cell_is_empty` on
-the Wrexxial install), so the game draws past cell 127, and a recipe that stops at 127 can't add an armour icon to
+the older install), so the game draws past cell 127, and a recipe that stops at 127 can't add an armour icon to
 a free armor cell (252-383).
 
 - **Rule:** a `rom-icon` icon's `cell` and an `item-icon-art` `cell` ... `cell8` take 0 to the named sheet's cells
@@ -5809,18 +5296,14 @@ a free armor cell (252-383).
   armour icon can land in 252-383 too.
 - **Rows:** the icon word is a 16-bit field (soul and consumable rows at +52, `item_slots` `[52, "u16", ...]`; the
   armour and weapon rows' offsets differ: `guardset.dat` looks like +68, high byte 0 in the base rows, unconfirmed), so
-  no row change; the game check settles the armour width. No proxy or script API change; nothing differs between Lua and WASM.
+  no row change; the armour width isn't game-checked. No proxy or script API change; nothing differs between Lua and WASM.
 - **Code:** `tools/hodlib/item_icons.py` (`SHEET_CELLS`, `SHEET_CELLS_TEXT`, `parse`), `tools/hodlib/resrecipes.py`
   (`item-icon-art`).
-- **Tests (offline):** `tools/hodlib/test_font_icons.py` (armor 383 / weapon 255 taken, armor 384 / weapon 256 /
-  sub 128 refused, a drawing in armor cell 300 with the game's cells kept).
-- **Game check owed** (`C-loader-icon-cells-past-127`): an armour row whose icon word names a new cell past 251,
-  drawn by `item-icon-art` in the armor sheet: the equipment screen draws it.
 
-# v0.55: stat getters `str`, `def`, `lck` (reserve 59, 2026-12-06; coordinator 15, user decision "build all five", split approved by coordinator 15: only these three; `T-api-stat-getters`; Opus; built, not game-checked)
+# v0.55: stat getters `str`, `def`, `lck` (2026-12-06, built, not game-checked)
 
 **Only `str`, `def` and `lck` exist.** `con`, `mnd` and `mp_max` are not built: the game has no getter or field for
-them on record, and nothing is guessed (`T-api-stat-getters-con-mnd-mp`). Reading `p.con`, `p.mnd` or `p.mp_max` is
+them on record, and nothing is guessed. Reading `p.con`, `p.mnd` or `p.mp_max` is
 nil, as any unknown player field. (v0.58: `mp_max` now exists, a plain read of the stats block. v0.60: `con` and `mnd`
 now exist too, the component's two virtual parts summed by the bridge: see "v0.60".)
 
@@ -5844,13 +5327,8 @@ the same read): numbers, nil outside a game scope or when the read fails, as `p.
   codes 245-247 (`field_is_call`): not traced by `hod.trace` (as `int`), listed by `hod.debug.fields`.
 - **Code:** `bh_game.h`, `bh_game_api.h` (`kPlayerFields`, `player_field_read`), `features.h`
   (`behaviour_game_call`), `bh_trace.h`; `tools/hodmodtest/runner.cpp` (the call names and mock values).
-- **Tests (offline):** `test_bh_game` (the three reads, each through its own call; con / mnd nil), `test_bh_events`
-  (43 debug fields), `test_bh_api` (str / lck not traced).
-- **Game check owed** (`C-proxy-stat-getters`, custom test level): a Lua mod logs `p.str`, `p.def`, `p.lck`, `p.int`
-  once a second; the status page shows the same STR, DEF, LCK with no modifiers; a `hod.modifier{stat = "str", add =
-  5}` raises `p.str` by 5. Plus the proxy boot check.
 
-# v0.56: `hod.ray_cell`, the first stopping cell along a line (reserve 59, 2026-12-06; coordinator 15, user decision "build all five"; `T-api-ray-cell`; Opus; built, not game-checked)
+# v0.56: `hod.ray_cell`, the first stopping cell along a line (2026-12-06, built, not game-checked)
 
 A batched wall query: one call walks the stage cells a segment crosses, in order, and answers the first that stops it.
 Before this, a line-of-sight check took one `hod.cell` per step or a `hod.cells` rectangle per column.
@@ -5875,14 +5353,8 @@ Before this, a line-of-sight check took one `hod.cell` per step or a `hod.cells`
   (`classes` is 256 bytes); a bad area, use_classes or memory range traps.
 - **Code:** `bh_debugview.h` (`dv_ray`, a plain template the tests drive with a fake reader; `api_ray_cell`,
   `wapi_ray_cell`), `bh_api.h` (both tables), `tools/hodlib/wasmcheck.py`, `tools/hodlib/hod_names.json`.
-- **Tests (offline):** `test_bh_game_debugview.inc` (Lua on the mock map: a terrain cell, an overlay cell from below,
-  the default passing a ledge, a class table stopping on it, false, off the map, a bad table), `test_bh_parity`
-  (WASM: the default, a class table, the corner rule, false, -1; `dv_ray` leftwards and from a stopping start).
-- **Game check owed** (`C-proxy-ray-cell`, custom test level): a Lua mod draws a line from the player to a point 200
-  px ahead each frame and logs `hod.ray_cell`'s answer: it names the first wall block in a flat test room, passes a
-  one-way platform, and stops at a half block.
 
-# v0.57: `hod.cpu_ms()`, a handler's own CPU clock, debug mode only (reserve 59, 2026-12-06; coordinator 15, user decision "build all five" with "debug-only is fine"; `T-api-cpu-ms`; Opus; built, not game-checked)
+# v0.57: `hod.cpu_ms()`, a handler's own CPU clock, debug mode only (2026-12-06, built, not game-checked)
 
 - **Lua:** `hod.cpu_ms()` -> the script CPU this handler entry has used so far (ms, a float): the clock the 20 ms
   time guard reads (thread cycles since the entry began, lock waits and the game's sound calls left out, v0.53). A
@@ -5895,12 +5367,8 @@ Before this, a line-of-sight check took one `hod.cell` per step or a `hod.cells`
 - **Cost:** 8 instructions (Lua) / the get cost (WASM).
 - **Code:** `bh_debugx.h` (`api_cpu_ms`, `wapi_cpu_ms`), `bh_api.h` (both tables), `tools/hodlib/wasmcheck.py`,
   `tools/hodlib/hod_names.json`.
-- **Tests (offline):** `test_bh_events` (Lua in debug mode: a number >= 0 that grows across a loop, and in the main
-  chunk; not debug: nil; WASM in debug mode: finite and growing).
-- **Game check owed** (`C-proxy-cpu-ms`, custom test level, debug on): a Lua mod logs `hod.cpu_ms()` before and after
-  a 200k-step loop in `after_update`: the difference is a few ms and close to `hod.debug.stats()`' row for it.
 
-# v0.58: player field `mp_max` (reserve 59, 2026-12-06; coordinator 15; `T-api-stat-getters-con-mnd-mp` narrowed to con and mnd; Opus; built, not game-checked)
+# v0.58: player field `mp_max` (2026-12-06, built, not game-checked)
 
 `p.mp_max` (`hod.get(p, "mp_max")`; WASM `get_num(p, name, len)` with "mp_max"): the player's max MP, a number; nil
 (WASM NaN) when the player's stats block can't be read, as `hp_max`.
@@ -5910,21 +5378,17 @@ Before this, a line-of-sight check took one `hod.cell` per step or a `hod.cells`
 - **Evidence (code, every playable module):** each character module's max-MP getter is `lwz r11,88(r3); lfs f0,32(r11);
   lfs f13,20(r11); fadds` (found in all 12 of Alucard, Simon, Soma, Charlotte, Jonathan, Axe Armor, Shanoa, Maria,
   Richter, Fuma, Julius, Yoko), next to the max-HP getter (+28 + +16) that `hp_max` already reads. The MP setter
-  (Alucard `83016720`) clamps the new MP to the same sum before storing +8 (`RESEARCH_BEHAVIOUR_FACTS.md` Q4).
+  (Alucard `83016720`) clamps the new MP to the same sum before storing +8.
 - **What it is not:** the status page's shown number when a mod changed it with `hod.menu_value("mp_max", ...)` (that
   changes the drawing only). Remote copies: the value their snapshot left in the block.
 - **Field list:** the 29th player field (`hod.debug.fields`: after `box_bottom`, before `equip.0`).
 - **Code:** `bh_game.h` (`PF_MP_MAX`), `bh_game_api.h` (`kPlayerFields`), `features.h` (`behaviour_game_field`),
   `tools/hodmodtest/runner.cpp` (default 50).
-- **Tests (offline):** `test_bh_game` (`p.mp_max` reads the field), `test_bh_events` (44 fields, equip.0 at F[30]).
-- **Game check owed** (`C-proxy-mp-max`, custom test level): a Lua mod logs `p.mp_max` for Soma at the start and after
-  equipping an MP-raising armour; it equals the status page's MP max both times, and `p.mp` never goes past it.
 
-# v0.59: remote mirror for script states (`mirror = true`, `hod.mirror`, `hod.mirrored`) (reserve 59, 2026-12-06; coordinator 15, the user approved the remote mirror; `T-api-remote-mirror`; Opus; M1 and M2 built, not game-checked; M3 waits on `C-online-remote-mirror-rate`)
+# v0.59: remote mirror for script states (`mirror = true`, `hod.mirror`, `hod.mirrored`) (2026-12-06, M1 and M2 built, not game-checked; M3: see v0.68)
 
 **Why.** A host character's remote copy ran only `display`, once, at its enter: a script state looked right on the
-owner's machine and frozen on the others (Gunner feedback item 11). What the game already gives a remote copy
-(`charhost/REMOTE_COPY_RE.md`): its own module update every frame, the owner's state id and 8-bit arg, facing and
+owner's machine and frozen on the others. What the game already gives a remote copy: its own module update every frame, the owner's state id and 8-bit arg, facing and
 position through PAMA, HP/MP through its records, and hits that take HP only on the attacker's machine (`8224E700`). So
 a mirror needs no input stream: the copy runs the state's own code without buttons and gets the few numbers PAMA
 doesn't carry. Least bandwidth first: M1 sends nothing, M2 rides the existing state record.
@@ -5964,7 +5428,7 @@ motion, a, b; v0.23 C), now also mid-state:
 - Bandwidth: none beyond the record budget that exists (8 records a second per character, 20 bytes each). Losses: a
   lost record leaves the copy on the older bytes until the next change.
 
-**M3: a per-frame stream (built 2026-12-10, see "v0.68").** `C-online-remote-mirror-rate` passed (one record a frame
+**M3: a per-frame stream (built 2026-12-10, see "v0.68").** The rate was measured (one record a frame
 each way on two instances: loss ≤ 1 %, no reordering, no queue drops), so `mirror = "stream"` / `"buttons"` exist.
 
 - **Code:** `bh_mod.h` (`ScriptStateDecl::mirror`), `bh_character_api.h` (the `mirror` option, Lua and WASM; the mirror
@@ -5972,17 +5436,8 @@ each way on two instances: loss ≤ 1 %, no reordering, no queue drops), so `mir
   (`char_state` phases 5 / 6 for the copy's update and exit; the owner's record sends; `char_record_send` reports
   success; `char_state_mirror`), `charhost.h` (the copy's update thunk, its exit at the state change, an in-state
   record's bytes), `bh_api.h` (both tables), `tools/hodlib/wasmcheck.py`, `tools/hodlib/hod_names.json`.
-- **Tests (offline):** `test_charhost` `test_mirror`: the owner's enter record (7/200), `hod.mirror` refused outside a
-  mirror state, `hod.mirrored` on the owner, `hod.mirror(p, 9)` sent as a second record of the same slot and not again
-  while unchanged; on a copy the update runs as a replay before the record (nil, `hod.mirror` false), then reads 7/200,
-  then 9/0 from an in-state record without display running again, the exit runs once as a replay, and the copy sends
-  nothing.
-- **Game check owed** (`C-online-remote-mirror`, two instances or two PCs, folded into an autoplay run): a host
-  character mod with a `mirror` state whose update draws a bar from `hod.mirrored(p)` and whose owner calls
-  `hod.mirror` with a counter each half second: the remote copy's bar follows within about a second, its update logs
-  each frame with `hod.is_replay()` true, its exit logs once, and enemy HP changes only from the owner's hits.
 
-# v0.60: player reads `con` and `mnd` (2026-12-07; `T-api-stat-getters-con-mnd-mp`, con and mnd only; RE by Opus 2026-12-07; built, not game-checked)
+# v0.60: player reads `con` and `mnd` (2026-12-07, con and mnd only, built, not game-checked)
 
 `p.con`, `p.mnd` (`hod.get(p, "con")` ...; WASM `get_num(p, name, len)` with "con" / "mnd"): numbers, nil (WASM NaN)
 outside a game scope or when the read fails, exactly as `p.str`, `p.def`, `p.lck` (v0.55).
@@ -6011,20 +5466,13 @@ outside a game scope or when the read fails, exactly as `p.str`, `p.def`, `p.lck
   `player_field_read`), `features.h` (`behaviour_game_call`), `bh_trace.h` (the refusal text), `bh_rules_api.h` (a note
   by `kStatsLater`); `tools/hodmodtest/runner.cpp` (call names `con_total`, `mnd_total`; mock fields `con`, `mnd`,
   default 20).
-- **Tests (offline):** `test_bh_game` (`p.con`, `hod.get(p, "mnd")` through their own calls), `test_bh_fields_golden`
-  `con_mnd_bridge` (the slots, the component as r3, the sum; a bad method, no component, not a player, a failed call:
-  false), `test_bh_events` (46 debug fields, `con` at F[30], equip.0 at F[32]), `test_bh_api` (con / mnd not traced).
-- **Game check owed** (`C-proxy-con-mnd` in `TEST_STATUS_INDEX.md`; custom test level, folded into a
-  Game-sense autoplay run): a Lua mod logs `p.con` and `p.mnd`
-  for one character with no CON / MND equipment and again after equipping an item that raises each; both equal the
-  status page's CON and MND each time. Plus the proxy boot check.
 
-# v0.61: `hod.reset_attack(p)`, the game's attack reset without a state change (2026-12-07; coordinator 23, Nathan's landed air whip; built, not game-checked)
+# v0.61: `hod.reset_attack(p)`, the game's attack reset without a state change (2026-12-07, Nathan's landed air whip, built, not game-checked)
 
-**Why.** Dana's Nathan ends an air whip that lands (the game turns it into the standing whip, state 23, in the landing
+**Why.** The compiled Nathan mod ends an air whip that lands (the game turns it into the standing whip, state 23, in the landing
 check, Simon rva 0x1D198) with `hod.set_state(p, 1)`. Stand's enter (0x16618) never touches the attack fields, so
 attack_kind (ctrl+608) stays at the whip's 0, and the air states try the double jump (0x1CFB8) only while it is 6: the
-next double jump was lost (game-test-results "Dana's Nathan v12 (seat 13)"). Ending in landing state 17 instead resets
+next double jump was lost (seen with the compiled Nathan mod v12, seat 13). Ending in landing state 17 instead resets
 it (17's enter 0x18018 calls 0x17EC0, which runs the state object's reset vt[4] 0x1CB18), but 17's enter also queues
 the landing sound (0x1DA48) that the conversion already queued the update before: the thud plays twice. A script
 needs the reset alone.
@@ -6049,15 +5497,10 @@ needs the reset alone.
   fall back to `hod.set_state(p, 17)` there.
 - **Code:** `bh_character_api.h` (`char_reset_attack`, `api_reset_attack`, `wapi_char_reset_attack`), `bh_api.h` (both
   tables), `gen_charhost.py` (`RESET_ATTACK_ENTRY`, the code check), `tools/hodlib/wasmcheck.py`, `hod_names.json`.
-- **Tests (offline):** `test_bh_char` (Lua: the three fields on this machine's player, false and untouched on a remote
-  copy, `hod.reset_attack(nil)` raises; WASM: the three fields, a 0 player traps).
-- **Game check owed** (`C-api-reset-attack`, folded into `work/hodsense_1206/kits/nathan_ndj.json` L3, run with this
-  proxy): Nathan with the PR's main.lua lands an air whip, stands, keeps the next double jump, and the landing sound
-  is queued in one update and heard once (L2, state 17: two).
 
-# v0.62: `hod.rooms`, `hod.room_at`, the game's rooms as enemy AI reads them (2026-12-08; user request, the hitbox overlay's AI view; `T-overlay-ai-view` step 1; Opus; built, not game-checked)
+# v0.62: `hod.rooms`, `hod.room_at`, the game's rooms as enemy AI reads them (2026-12-08, the hitbox overlay's AI view, built, not game-checked)
 
-**Why.** The user asked for the hitbox overlay to show how the AI reads the room (`docs/research/AI_VIEW_OVERLAY_DESIGN.md`).
+**Why.** The hitbox overlay shows how the AI reads the room.
 The game's room of a point is the high byte of its stage grid word (`sub_823C3150`, the same byte the proxy's
 `stage_room_rect` reads); enemy AI compares it with its targets' (Menace's target pick only takes players in his room).
 Both calls only read it; nothing is re-derived.
@@ -6072,17 +5515,12 @@ Both calls only read it; nothing is re-derived.
 - **Code:** `bh_game.h` (`SOLID_ROOM`), `features.h` (`behaviour_game_cell` answers it), `bh_debugview.h` (`dv_room_runs`,
   `dv_room_at`: plain templates the tests drive with a fake reader; `api_rooms`, `api_room_at`), `bh_api.h`,
   `tools/hodlib/hod_names.json`.
-- **Tests (offline):** `test_bh_game` (runs merge equal rooms along a row and leave room 0 out, stop at their max, a
-  failed read is no room; `room_at` answers the room and its extent, 0 off the map or for no room, at the map's edge).
 - **Use:** the built-in hitbox overlay's AI layer (key End): room borders, each enemy's room tinted, its target line
   and wall senses.
-- **Game check owed** (`C-proxy-rooms`, folded into a Game-sense autoplay run with the overlay on): in a custom test level
-  with two rooms, `hod.room_at` at each player's spot names the room the level writer gave it, and the overlay's
-  borders lie on the rooms' edges in a capture.
 
-# v0.63: `hod.ai_view`, what the proxy's own enemy code decided about the room (2026-12-08; user request, the hitbox overlay's AI view; `T-overlay-ai-view` step 2; Opus; built, not game-checked)
+# v0.63: `hod.ai_view`, what the proxy's own enemy code decided about the room (2026-12-08, the hitbox overlay's AI view, built, not game-checked)
 
-**Why.** The second of the four views the user chose: boss copies' mapped areas. A boss copy (Enemy Maker "its own
+**Why.** The overlay's second view: boss copies' mapped areas. A boss copy (Enemy Maker "its own
 AI") runs the stock boss's code with the stock room's values moved into the copy's room for each wrapped call
 (`RoomScope`, `hodproxy.cpp`); the overlay shows that room and the shapes the copy decides with.
 - **`hod.ai_view()` -> array** (at most 64): one record per enemy the proxy's own code ran for in the last complete
@@ -6103,15 +5541,10 @@ AI") runs the stock boss's code with the stock room's values moved into the copy
 - **Code:** `bh_aiview.h` (the table: `add`, `record`, `take`, double buffer as `bh_colview.h`), `bh_debugview.h`
   (`api_ai_view`), `bh_api.h`, `hodproxy.cpp` (`AiShapeSpec` / `kAiSpecs`, `RoomScope::ai_view`, `dra_ai_view`),
   `tools/hodlib/hod_names.json`.
-- **Tests (offline):** `test_bh_game` (the table: shapes cut and refused, a frame's last record per enemy, flips, stale
-  buffers, the 64 cap; the Lua call's fields; the overlay draws a recorded area and its shape).
-- **Game check owed** (`C-proxy-ai-view`, folded into a Game-sense autoplay run with the overlay on): in a custom level
-  with a Menace (or Brauner) copy away from its stock room, `hod.ai_view` names it with its own room, and a capture
-  shows its area and shapes inside that room.
 
-# v0.64: `hod.ai_view` gains the AI engine's senses (2026-12-08; user request, the hitbox overlay's AI view; `T-overlay-ai-view` step 3; Opus; built, not game-checked)
+# v0.64: `hod.ai_view` gains the AI engine's senses (2026-12-08, the hitbox overlay's AI view, built, not game-checked)
 
-**Why.** The third view the user chose: what our AI engine's senses read for an Enemy Maker base clone with an AI
+**Why.** The third view: what our AI engine's senses read for an Enemy Maker base clone with an AI
 (`tools/enemyai/hodai_exe.h`), so a mod maker sees why it turned, chased or stopped.
 - **`hod.ai_view()` records gain `src`:** `"room"` (the room code: boss copies, v0.63) or `"engine"` (the AI engine's
   think of a base clone). An engine record has `who` = the base class's name (`"zombie"` ...), no `room` / `stock`,
@@ -6128,16 +5561,10 @@ AI") runs the stock boss's code with the stock room's values moved into the copy
 - **Cost:** nothing while no script asked (one atomic load per think); with one, a few stores per probe and one record.
 - **Code:** `hodai_exe.h` (`Senses`, `Services::view`, `ExeHost::senses`, the taps), `hodproxy.cpp` (`bcx_ai_view`,
   the think call), `bh_aiview.h` (`Rec::src`), `bh_debugview.h` (`src`).
-- **Tests (offline):** `tools/enemyai/senses_test.py` (probe points per side, the fixed probe, a flyer's ledge probe,
-  sight clear and blocked, nothing noted without a view, `think()` filled only when the AI steps); `test_bh_game`
-  (`src` per record; the overlay draws an engine record's probes, a NO answer fainter, and its sight ray).
-- **Game check owed** (`C-proxy-ai-senses`, folded into a Game-sense autoplay run with the overlay on): in a custom
-  level with a base clone that has an AI patrolling between walls, `hod.ai_view` gives its record with `src` "engine"
-  and `WALL` / `NO WALL` points on the side it goes, and a capture shows them.
 
-# v0.65: `hod.debug_feed`, shapes an outside tool writes for a script's overlay (2026-12-08; user request, the hitbox overlay's AI view; `T-overlay-ai-view` step 4; Opus; built, not game-checked)
+# v0.65: `hod.debug_feed`, shapes an outside tool writes for a script's overlay (2026-12-08, the hitbox overlay's AI view, built, not game-checked)
 
-**Why.** The fourth view the user chose: Game-sense's room read (its nav map) drawn in the game. Generic: any tool can
+**Why.** The fourth view: Game-sense's room read (its nav map) drawn in the game. Generic: any tool can
 draw into a script's overlay through a text file; nothing in the proxy knows Game-sense.
 - **`hod.debug_feed(name [, stamp [, max]])` -> shapes, stamp** (max 1-4096, default 4096: at most that many of the
   first shapes built, for a frame handler's budget; the overlay passes 1200 and Game-sense writes at most 1200 lines): the shapes in `<exe folder>\hodmods\debug\<name>.txt` (name:
@@ -6160,17 +5587,10 @@ draw into a script's overlay through a text file; nothing in the proxy knows Gam
   the text changed. The overlay draws the feed after the enemies' senses and areas.
 - **Code:** `bh_feed.h` (namespace `bhfeed`: `parse`, `name_ok`, `get`), `bh_debugview.h` (`api_debug_feed`),
   `bh_api.h`, `tools/hodlib/hod_names.json`; the overlay's `draw_feed` (`hitbox_overlay.lua`, colour `ai_feed`).
-- **Tests (offline):** `test_bh_game` (the line format and bad lines, the 4096 cap, names, the file cache: no file, the
-  once-a-second look, unchanged and changed files, a removed file, more feeds than slots; the Lua call, its stamp and
-  errors; the overlay draws a feed's rect, point and line in their colours); `py -3 tools/hodsense/hs_feed.py`
-  (selftest: the lines from a nav map, the 4096 cap, the whole-file write, the writer thread).
-- **Game check owed** (`C-proxy-debug-feed`, folded into a Game-sense autoplay run with `--overlay-feed` and the
-  overlay on): `gamesense.txt` appears in the copy's `hodmods\debug`, `hod.debug_feed("gamesense")` gives its shapes,
-  and a capture shows the stand spots on the floors and the rooms' extents.
 
-# v0.66: draws in screen space, `space = "screen"` (2026-12-08; user request, the hitbox overlay's legend; `T-overlay-readable`; Opus; built, not game-checked)
+# v0.66: draws in screen space, `space = "screen"` (2026-12-08, the hitbox overlay's legend, built, not game-checked)
 
-The user, watching the hitbox overlay: "the Legend flickers as the screen scrolls and looks awful". Cause: a mod's draws
+The hitbox overlay's legend flickered as the screen scrolled. Cause: a mod's draws
 are world pixels, queued in the player's update and drawn later in its owner draw. The legend was made world-space from
 `hod.camera()` read in the update; the game draws the frame with the camera as it is in the owner draw (after the
 update; a busy lock can also draw last frame's list), so the legend lagged the scroll by a varying amount and its
@@ -6186,15 +5606,11 @@ one-texel text landed between back buffer pixels, resampled differently each fra
 - **The hitbox overlay** draws its legend this way (its backing and swatches as screen-space quads, its text in the
   debug art's second sprite, a bold outlined font, `p_dbg01.opd`); the world's boxes, cells and the AI view's labels
   stay world-space.
-- **Tests:** harness `test_bh_game_draw.inc` (space marks draw and draw_quads, "world" does not, another value raises)
-  and `test_bh_game_debugview.inc` (the overlay's legend screen-space on whole pixels, the world's draws not).
-- **Game check owed** (`C-api-draw-screen`, folded into the overlay's Game-sense autoplay run, kit `overlay_readable`):
-  while the view scrolls, burst frames show the legend at the same screen pixels every frame, its text sharp.
 
-# v0.67: draws on exact back buffer pixels: `snap = true`, and screen space without the shake (2026-12-08; `T-overlay-flicker-light`; Opus; built, not game-checked)
+# v0.67: draws on exact back buffer pixels: `snap = true`, and screen space without the shake (2026-12-08, built, not game-checked)
 
-The user, watching the hitbox overlay: "It's more of a judder than a flicker". A game run with every-frame bursts
-(GTC 2, 2026-12-08 14:38) showed three causes: (1) the game's sprite draw takes whole world pixels (`copy_draw` rounds
+The legend still juddered. A game run with every-frame bursts
+showed three causes: (1) the game's sprite draw takes whole world pixels (`copy_draw` rounds
 x / y), and a world pixel is about two back buffer pixels, so a draw put on an exact back buffer pixel (space
 "screen", v0.66) still landed up to one pixel off, differently each frame while the view scrolled (the legend's
 glyphs shimmered); (2) small point-sampled text at a fractional point and scale (the AI view's labels, 1.2 back buffer
@@ -6212,7 +5628,7 @@ world by up to 10 px while the game's HUD stayed put (the projection adds the sh
   world pixel and its packet's four vertices (the frame's rectangle, frame pixels, y up: the quads' route) are then
   scaled, shifted by the pivot and moved by what the rounding left. With an angle or flip the draw goes the old
   way (the point rounded to a world pixel).
-  **Fix 2026-12-12 (B-api-screen-text-zoom):** the draw is now given the scale the frame lands at (and the vertices
+  **Fix 2026-12-12:** the draw is now given the scale the frame lands at (and the vertices
   are written in its units, `bh_screenfit.h`), not 1: the game's sprite draw moves a frame's u / v by half a pixel of
   the size it expects (`c / (frame size * scale * zoom +664)`, 823D2648), so at scale 1 in a zoomed-out view (0.68)
   the move was 0.74 texel and the debug panel's 5x7 letters lost a row and a column. At zoom 1 nothing changes.
@@ -6220,17 +5636,12 @@ world by up to 10 px while the game's HUD stayed put (the projection adds the sh
 - **WASM:** `draw*` flags bit 4: snap.
 - **The hitbox overlay** draws its in-world labels with `snap = true` (each glyph by `pivot_x`), its legend in screen
   space as before.
-- **Tests:** harness `test_bh_game_draw.inc` (snap marks a world draw and keeps its pivot; a non-boolean raises;
-  `hod.draw_quads` refuses it); the placement itself is the owner draw's (game check).
-- **Game check owed** (`C-api-draw-snap`, folded into the overlay's Game-sense autoplay run, kit `overlay_flicker`):
-  every-frame bursts while the view scrolls and in a shake: the legend's pixels identical in every frame; a label's
-  glyphs keep their shape frame to frame and stay on their box.
 
-# v0.68: the mirror stream, M3 (`mirror = "stream"` / `"buttons"`, `hod.stream`, `hod.streamed`) (Reserve 263, 2026-12-10; coordinator 29; `T-api-remote-mirror-stream`; Opus; built, not game-checked)
+# v0.68: the mirror stream, M3 (`mirror = "stream"` / `"buttons"`, `hod.stream`, `hod.streamed`) (2026-12-10, built, not game-checked)
 
 **Why.** M2's bytes go at most 8 a second, latest value wins: enough for a gauge, not for a copy that should follow
-the owner frame by frame (a charge that builds while a button is held, an aim that sweeps). `C-online-remote-mirror-rate`
-(2026-12-10, two instances, NETPROBE: one 20-byte record a frame each way for 60 s) showed the spawn-event channel
+the owner frame by frame (a charge that builds while a button is held, an aim that sweeps). A measurement
+(2026-12-10, two instances: one 20-byte record a frame each way for 60 s) showed the spawn-event channel
 carries 60 records a second per player with no loss after the join, no reordering and no queue drops, so a per-frame
 record is affordable.
 
@@ -6285,27 +5696,14 @@ the owner's cadence, about RTT/2 behind):
   hook's dispatch; `behaviour_input` hands over the held buttons), `bh_lua.h` / `bh_wasm.h` / `bh_store_api.h` /
   `bh_game_api.h` (a `replay` flag: `hod.is_replay()` and the replay refusals also hold during an input replay),
   `bh_api.h` (both tables), `tools/hodlib/wasmcheck.py`, `tools/hodlib/hod_names.json`.
-- **Tests (offline):** `test_charhost` `test_stream` (24 checks): the owner sends nothing before the first
-  `hod.stream`, then one record a frame (1002..1006, slot | mode, the tag, sequence + 1); `"buttons"` sends the held
-  buttons each frame and `hod.streamed` gives their edges on the owner, `hod.stream` refused there; a second update in
-  the same engine frame sends nothing. On a copy: nil and `hod.stream` refused before a record; one record a frame,
-  the oldest first; a quiet frame keeps the word; a duplicate and a late record dropped, a gap skipped; a burst of 6
-  caught up to the newest 2; a forged mode, another mod's tag and another slot's record never reach the state; in the
-  buttons state `input` runs as a replay before the update (32/32/0, held on 32/0/0, let go 0/0/32, quiet 0/0/0); the
-  copy sends no stream record.
-- **Game check owed** (`C-online-remote-mirror-stream`, two instances, folded into an autoplay run): a host character
-  mod with a `"stream"` state whose owner calls `hod.stream(p, frame counter)` every update and a `"buttons"` state;
-  the copy logs `hod.streamed(p)` each update and its `input` replays: the stream values arrive one per frame in
-  order (few gaps, none reordered), the buttons copy's input replays log the owner's presses, and the owner's own
-  input is unchanged.
 
-# v0.69: `hod.mastery`, the mastery points this machine's save holds (2026-12-11; user request: "add the mastery read for scripts and Game-sense"; `T-api-mastery-read`; Opus; built, not game-checked)
+# v0.69: `hod.mastery`, the mastery points this machine's save holds (2026-12-11, built, not game-checked)
 
 **Why.** Scripts could award mastery (`hod.add_mastery`) and see each award (`mastery` event), but never read the
-points: `work/simon_whip_1206/whip_tier_names.lua` had to estimate a sub-weapon's level from throws and counted awards
+points: a script had to estimate a sub-weapon's level from throws and counted awards
 (a low estimate until the next throw). Game-sense kits could not check the points either.
 
-- **What the game keeps [code + docs, SAVE_NUMBER_KEYED_FIELDS.md]:** 16 characters x 50 u32 words at the save model
+- **What the game keeps [code + docs]:** 16 characters x 50 u32 words at the save model
   (game object 82933588 + 0x1018) + 0x98E x 4 (= save + 0x2638): character id c's word n at + (c - 1) x 200 + 4 x n,
   capped at 99999. The award 8245D008 turns (kind, index) into an item id and, through 823C8BE8 (id minus the kind's
   base) with the character's id (vt+576 = vtable entry 144, the id `p.character` reads), into word n = the skill's
@@ -6330,18 +5728,10 @@ points: `work/simon_whip_1206/whip_tier_names.lua` had to estimate a sub-weapon'
 - **Code:** `bh_game.h` (`GameBridge::saved_mastery`), `features.h` (`behaviour_game_saved_mastery`, beside
   `behaviour_game_saved_equip`), `bh_strike.h` (`mastery_now`, `api_mastery`, `wapi_mastery`), `bh_api.h` (both
   tables), `tools/hodlib/wasmcheck.py`, `tools/hodlib/hod_names.json`; `tools/hodsense/hs_save.py`, `hs_run.py`.
-- **Tests (offline):** `test_bh_game` `test_mastery_lua` / `test_mastery_wasm` (own player by its character id,
-  character numbers 10 and 16, index 49; nil / -1 for index 50 and a remote player; bad kind, index and character
-  raise or trap; nil without the bridge read); `hodsense.py save --selftest` (snapshot, show, diff, a short block)
-  and the run selftest's `mastery` helper.
-- **Game check owed** (`C-api-mastery-read`; custom test level, folded into a Game-sense autoplay run): a Lua mod logs
-  `hod.mastery(p, "subweapon", i)` and `hod.mastery(<character>, "subweapon", i)` for Simon's sub-weapon at the start
-  and after a few throws or `hod.add_mastery` awards; each equals the save word Game-sense reads
-  (`mastery(save, 10, i)`) and rises by the `mastery` event's points. Plus the proxy boot check.
 
-# v0.70: script hot reload (2026-12-12; user pick from the feature brainstorm, item 11: "edit a Lua mod while the game runs and see the change without restarting"; `T-api-hot-reload`; Opus; built, not game-checked)
+# v0.70: script hot reload (2026-12-12, built, not game-checked)
 
-**Why.** Reload exists since follow-up B part 5 (the "Reload without restarting" block in "Modder tools, as built",
+**Why.** Reload exists since 2026-12-05 (the "Reload without restarting" block in "Modder tools, as built",
 `bh_reload.h`): the Mod log dialog's Reload writes the mod's scripts and data again and the engine swaps them in. Three
 gaps kept it from being a hot-reload loop: a reload whose new scripts fail (a typo, an error in the top level) turned
 the mod **off** until the next start; every reload lost all script globals; and a reload needed a click in the Mod
@@ -6417,7 +5807,7 @@ Loader after each save. This part closes them. Where it differs from part 5 or v
   The copy is kept only for Debug mods (the only ones a reload takes) and only for scripts and data (at most the
   mod's 4 MB of data plus its scripts), outside the mod's 16 MB count.
   **On screen:** the result shows for 5 s on the engine's stop-overlay line (the bottom-left yellow line of
-  `T-api-stop-overlay`, debug mode only): `<mod>: reload <n> done`, `... refused: <why>` or `... failed, old version
+ , debug mode only): `<mod>: reload <n> done`, `... refused: <why>` or `... failed, old version
   runs: <why>`. The full line is in the log and the Mod log dialog, as before. A runtime error in a handler *after* a
   reload that worked is a normal stop (the existing rules: the stop overlay, `hod.last_stop`); the reload doesn't
   undo itself then.
@@ -6428,22 +5818,8 @@ Loader after each save. This part closes them. Where it differs from part 5 or v
 - **Code:** `bh_reload.h` (pre-check, carry, rollback, the note), `bh_loader.h` (`load_runtimes` reads through the
   last-good copy: `SrcSnap`, `src_read`), `bh_lua.h` (`lm_fail_closed` says "the reload is undone" while reloading),
   `tools/hodlib/hotreload.py`, `tools/hodtools.py` (`reload`).
-- **Tests (offline):** `test_bh_events` `test_reload` (extended) and `test_hot_reload`: a change shows; a syntax error
-  and bad JSON are refused with the old version running and its globals kept; a top-level error, an `on_reload` error
-  and a new-hook need roll back to the last good version (on, old code, carried state); `on_unload` / `on_reload`
-  carry nested tables, refuse functions and cycles; 100 reloads leave the handler count, timers, the mod's handles and
-  memory count, and the graves bounded; the store's values and pointer unchanged; online refused. `hodtools reload`
-  self-test (`py -3 -I tools/hodlib/hotreload.py --selftest`: request, answer, watch debounce against a fake Mod
-  Loader).
-- **Game check owed** (`C-api-hot-reload`; custom test level, folded into a Game-sense autoplay run): a Debug Lua mod
-  that draws a counter; while the stage runs, `hodtools reload` with a changed colour (it shows), a syntax error (the
-  old one keeps drawing, the overlay line shows), a top-level error (rolled back), and an `on_unload` / `on_reload`
-  pair keeping the counter. Plus the proxy boot check before any release.
-- **Review (one Sonnet round, 3 majors, applied above):** a "now" reload's lost modifiers and handles (the contract
-  stated), store writes of a failed version (the transaction), and the live loop needing `"now"` (stated; the tool
-  prints the mode).
 
-# v0.71: the script debug panel, and `hod.watch` (2026-12-12; user request: "an in-game overlay showing a script's variables and events live, building on the existing AI overlay"; `T-api-debug-panel`; Reserve 273, Opus; built, not game-checked)
+# v0.71: the script debug panel, and `hod.watch` (2026-12-12, built, not game-checked)
 
 **Why.** A script author sees a script's state only through `hod.log` lines read after the run, or through
 `hod.debug.watch` / `hod.debug.text` draws the script must make itself (and which stop when the script errors or is
@@ -6460,8 +5836,7 @@ state the script is in.
   key and F12 Steam's screenshot key), or on the pad **both stick clicks held together for 1 s** on one pad (every
   face button, bumper, trigger and BACK / START already acts in a stage; BACK opens the chat wheel on press). Known
   side effects of the pad hold: the right stick click's press steps the camera zoom once (press it to step on; kept
-  on purpose, 2026-12-12: the game zooms on the press, before a hold can be told apart, and the panel reads at any zoom
-  since B-api-screen-text-zoom),
+  on purpose, 2026-12-12: the game zooms on the press, before a hold can be told apart, and the panel reads at any zoom),
   and a hitbox overlay set to its optional pad hold (`start = "*_pad"`, the left stick click held 1 s) toggles too.
   Each open steps: closed → the first Debug mod (load order) → the next → ... → closed. The engine reads the keys
   itself once per global frame (their held state with `GetAsyncKeyState`'s high bit, its own last state for the edge:
@@ -6507,7 +5882,7 @@ state the script is in.
   the mod's lock every frame the panel is open, values have no stable order or size, and a WASM module has no named
   globals at all (its state is linear memory): a costly Lua-only feature that would show mostly noise. `hod.watch`
   lets the script name the few values that matter, for both runtimes, at a fixed small cost.
-- **Drawing (the proxy's own overlay layer, since B-api-screen-text-zoom, 2026-12-12):** the panel is not drawn with
+- **Drawing (the proxy's own overlay layer, 2026-12-12):** the panel is not drawn with
   game sprites. Once a global frame, at the end of a player's update (the first player index to publish in that
   frame), the engine formats the panel from the selected mod's data (its records under a try of its lock, the rings
   under their own locks; a busy lock keeps last frame's panel) into a snapshot; it is shown while that mod is off too.
@@ -6518,7 +5893,7 @@ state the script is in.
   rows of the letters at zoom != 1 and at back buffers that are not 720 high ("LUA" read "LUN"). **Scale:** a whole
   number from the back buffer's real size, `max(1, min(round(h / 540), round(w / 960)))`: 720 high 1, 1080 2, 1440 3,
   2160 4; every letter pixel is a solid s x s square. Font: its own copy of the debug-font art's 5x7 letters
-  (`ovl_raster.h`, the in-world labels' font the user accepted, 2026-12-08; lower case drawn as upper case), 6 px a
+  (`ovl_raster.h`, the in-world labels' font, 2026-12-08; lower case drawn as upper case), 6 px a
   letter, 10 px a line (times s), on an opaque near-black backing (0x101010: a copy can't blend). Place: top right,
   8 px (times s) from the right edge, from y = 64 / 720 of the height, the box's left part cut on a buffer too narrow.
   It stays still while the view scrolls or zooms (it is not in the world). No publish for 1 s (out of a stage, the
@@ -6542,34 +5917,21 @@ state the script is in.
   the per-frame sum, the event hook, the watch values), `bh_mod.h` (`mod_log` / `mod_log_must` → the log ring),
   `bh_debugdraw.h` (`hod.debug.watch` keeps its value), `bh_events.h` (the key step at the global frame, the publish,
   the owner draw), `bh_api.h` (both tables), `tools/hodlib/wasmcheck.py`, `tools/hodlib/hod_names.json`.
-- **Tests (offline, harness `test_bh_panel`):** `hod.watch` kept / refused (not debug, panel on another mod), rows
-  shared with `hod.debug.watch`, the 33rd name, the name errors; WASM `watch` the same and its traps; the log ring (an
-  error line, a time stop, kinds, 16-line wrap; events never evict it) and the event ring (coalescing, wrap, nothing
-  while closed); the per-frame CPU sum; the key step (closed → Debug mods → closed, non-debug mods skipped, a held key
-  steps once, the pad hold after 60 frames on one pad); the formatted lines; the queued draws (screen space, the
-  letter cap, the backing, none without art, one owner); zero cost when closed (no ring entry, no format, no draw,
-  watch false).
-- **Game check owed** (`C-api-debug-panel`; custom test level, a Debug Lua mod and a Debug WASM mod, folded into a
-  Game-sense autoplay run when testing opens again): CTRL+INSERT and the pad hold open, step and close the panel; it
-  shows the handlers' CPU, `hod.watch` values changing live, the event ring, and a deliberate error (a Lua error after
-  a few seconds) in red after the mod is off; the panel stays still while the view scrolls (the user's look); what the
-  pad hold does in play besides. Plus the proxy boot check.
 
 ---
 
-# v0.72: `hod.enemy_fill`, a flat-colour silhouette for any enemy (2026-12-13; 0.10.0 item C, Reserve 365)
+# v0.72: `hod.enemy_fill`, a flat-colour silhouette for any enemy (2026-12-13)
 
-From static RE of the Wrexxial generated code (`external/Harmony-of-Despair/generated/default`); not game-tested.
+From static RE of the older PC build's generated code (`external/Harmony-of-Despair/generated/default`); not game-tested.
 
 - **Engine facts.** The sprite draw `823D2648` (r3 the sprite, r8 the vertex colour 0xRRGGBBAA) reuses its cached
   packet (+160) while byte +164 is 0, but always ends in `823D1938(sprite, packet)`, which reads the u16 at sprite +92
   and stores that pixel shader into the packet (+76) at every draw: so a +92 changed for one draw takes effect even
-  with a cached packet. Shaders (the design's RE): 0 default, 1 grayscale (the stone look), 2 negaposi, **3 constant
+  with a cached packet. Shaders: 0 default, 1 grayscale (the stone look), 2 negaposi, **3 constant
   colour** (the texture's alpha in the vertex colour: the heal / poison / curse flashes' 8222C8F8 / 8222D398 set +92 =
   3), 4 addspot, 5 optcam, 6 mask, 7 edge. An enemy's drawn parts are the two part vectors at enemy +264/+268 and
   +248/+252 (begin / end of part pointers); part +4 is its sprite (`8225C4A0`, the parts' vt+148, writes the shader at
-  *(part +4) +92). Not checked here: that 3 is the constant-colour shader (no shader names in the repo; the design's
-  RE is trusted).
+  *(part +4) +92). Not checked here: that 3 is the constant-colour shader (no shader names are known).
 - **Lua:** `hod.enemy_fill(e, colour, seconds) -> boolean`. e any enemy handle (`hod.nearest_enemy`,
   `hod.enemy_boxes`, events), colour an integer 0x000000-0xFFFFFF, seconds 0-3600 (the PC's clock, as strikes'; it
   runs on while the game is paused). colour nil, or 0 seconds: removed (true). The latest call for an enemy wins, from
@@ -6588,8 +5950,8 @@ From static RE of the Wrexxial generated code (`external/Harmony-of-Despair/gene
   game's hottest function) looks the sprite up (one relaxed load when no fill is live, else a binary search under a
   shared lock) and, for a hit, writes +92 = 3 and r8 = colour << 8 | the game's alpha, calls the game's draw, and puts
   +92 back. Nothing lasting is written.
-- **Death pieces (B-api-enemy-fill-death, 2026-12-13, Reserve 475; static RE, game check owed).** GTC 12 saw a filled
-  Skeleton (`ya_skl`) draw its death collapse in its normal colours (fill_stone run 19:56, LOOK FAIL). Cause: the
+- **Death pieces (2026-12-13; static RE, not game-checked).** A filled
+  Skeleton (`ya_skl`) drew its death collapse in its normal colours. Cause: the
   enemy and its handle live on through the death (the handle goes only at the object's destroy, about 1.5 s later),
   but its death is drawn by another draw function. Its death start (vt+0x88 `8236DA80`) hides its body (+264 [0])
   and shows its death sprite (+248 [0]); state 5 then moves each **cell** of that sprite's frame apart and fades it
@@ -6610,21 +5972,15 @@ From static RE of the Wrexxial generated code (`external/Harmony-of-Despair/gene
   filled (none seen so far).
 - **Code:** `bh_fill.h` (new), `bh_api.h` (both tables, the WASM flag), `bh_loader.h` (the source flag, a freed mod's
   fills), `bh_reload.h` (WantSnap, a reloaded mod's fills), `bh_events.h` (the stage clears), `features.h`
-  (`behaviour_fill_gather`, `behaviour_fill_of`, `behaviour_fill_draw`, `behaviour_draw_when`; since
-  B-api-enemy-fill-death `behaviour_fill_cell_draw`, `behaviour_fill_cell_when`, `hubmasks.h`), `tools/hodlib/wasmcheck.py`,
+  (`behaviour_fill_gather`, `behaviour_fill_of`, `behaviour_fill_draw`, `behaviour_draw_when`; since then
+  `behaviour_fill_cell_draw`, `behaviour_fill_cell_when`, `hubmasks.h`), `tools/hodlib/wasmcheck.py`,
   `tools/hodlib/hod_names.json`.
-- **Tests (offline, harness `test_bh_castfire`):** set, the latest call's colour and time, every argument error, a
-  player refused, nil / 0 s removal, the 64-per-mod limit and its log line, a filled enemy's colour still changes at
-  the limit, a mod off, the stage's end, a stale enemy (false), a gone enemy dropped at the gather, a freed mod; the
-  boot flag from Lua source and from a WASM import; WASM set / remove / traps (`wasm_test/fillstone.c`).
-- **Game check owed** (`C-api-enemy-fill`; custom test level with two penned melee enemies, a Lua mod, folded into a
-  Game-sense autoplay run): see v0.73's list. Plus the proxy boot check.
 
 ---
 
-# v0.73: `hod.strike{..., status_seconds = s}`, a timed enemy stone (2026-12-13; 0.10.0 item D, Reserve 365)
+# v0.73: `hod.strike{..., status_seconds = s}`, a timed enemy stone (2026-12-13)
 
-From static RE of the Wrexxial generated code; not game-tested.
+From static RE of the older PC build's generated code; not game-tested.
 
 - **Engine facts.** The game never ends an enemy's stone by itself; it lasts until death. The take is in `82246DF0`
   (the enemy's damage, on the attacker's machine): with the attack's bit 0x8000 (kept by `82227B70` per the enemy's
@@ -6635,7 +5991,7 @@ From static RE of the Wrexxial generated code; not game-tested.
   `82241300` stones its copy (bit 4, if +466 == 0 and +544 == 0). The stone ends only at the constructor, the kills
   and the cure-all `82257160`, whose stone part is: +544 = 0; each +264-vector part whose vt+36 is true: +76 = 1 and
   vt+148(part, 0); each +248-vector part whose vt+36 is true: vt+148(part, 0) (it then also clears poison
-  +524/+528/+532, curse +536/+540 and the +548 effect). **Correction to the design:** it read the second loop as
+  +524/+528/+532, curse +536/+540 and the +548 effect). **Note:** it read the second loop as
   ungated; `sub_82257160` gates it by vt+36 too.
 - **Lua:** a new `hod.strike` field `status_seconds` (0.1-3600). Only with `elements` carrying stone
   (`hod.elements.stone`); else an error, as are an ally strike, a value outside 0.1-3600 or not a number. Without it:
@@ -6667,57 +6023,44 @@ From static RE of the Wrexxial generated code; not game-tested.
   `enemystone.h` (new, game-free: the timers, the record, the send queue, the tick's decisions), `features.h`
   (`behaviour_stone_take`, `behaviour_stone_end`, `behaviour_stone_tick`, the take in `behaviour_enemy_hp`, the
   receive in `behaviour_cast`), `tools/hodlib/wasmcheck.py`.
-- **Tests (offline):** harness `test_bh_castfire`: every field error, a made strike's status read back from its tag
-  (2.5 s and its mod), a stale tag and a mod off give none, a plain stone strike has none; WASM `strike_ex` with 2.5 s,
-  with 0, and its trap. `test_enemysync` (`enemystone.h`): the record's packing and refusals, arm / extend (never
-  shorter) / end when due, every drop (dying, cured, another object, mod off, stage), a failed end tried again, a
-  receiver's wait for its copy and its timeout, records extending, the send queue (one per net id, cap, other stages
-  dropped) and the full table.
-- **Game checks owed** (`C-api-enemy-fill`, `C-api-strike-status-seconds`; one custom test level with two penned
-  melee-only enemies and a Lua mod, folded into a Game-sense autoplay run; a second instance for the online part):
-  1. `hod.enemy_fill(e, 0xFF0000, 3)` on one enemy: it draws as a red silhouette that keeps its animation and shape;
-     the other enemy draws normally; after 3 s it draws normally again (shots at 100%).
-  2. The fill on an enemy in its hurt flash and while fading out at death: the alpha still fades.
-  3. A fill colour change mid-way (a second call) and `hod.enemy_fill(e, nil)`: the colour changes / goes at once.
-  4. `hod.strike{..., elements = hod.elements.stone, status_seconds = 2}` on a stone-able enemy: it turns grey and
-     stops (memory: +544 = 1); after about 2 s it moves again with its normal colours (+544 = 0, its parts' sprites
-     +92 = 0), and takes damage again.
-  5. A second timed strike 1 s into the stone extends it (ends about 2 s after the second hit, not the first).
-  6. The same strike without `status_seconds`: the enemy stays stone (the game's way) past 5 s.
-  7. A stone-immune enemy (a boss): no stone, no timer (log has no "first timed enemy stone").
-  8. The enemy killed while stoned: no error, no un-stone of whatever takes its address.
-  9. Online (two instances): the attacker's timed stone ends on both machines within about 0.5 s of each other
-     (each machine's +544 read), and the receiver's log shows nothing unusual; with the fill also sent by a `net:`
-     message, both draw it.
-  10. The proxy boot check (both hooks installed: "sprite frame draw" with a mod naming `enemy_fill`; since
-      B-api-enemy-fill-death also "sprite cell draw (enemy_fill)" and "sprite cell draw 2 (enemy_fill)").
 
-# v0.74: `hod.owns(e)`, the enemy's owner decides (2026-12-13; `T-api-owner-not-host`, Reserve 453, Opus)
+# v0.74: `hod.owns(e)`, the enemy's owner decides (2026-12-13)
 
-**The change.** Scripts and the scripted-enemy record asked "am I the host?". Now they ask "do I own this enemy?".
-On the HoD proxy the owner is always the session's host, so nothing changes there.
+**The change.** On OpenHoD, R1 gives every enemy an **owner**: the PC of the player in its room, else the nearest one,
+with hysteresis; the host only at spawn and when the owner leaves. The game's own
+"is host" decisions for type-15 enemies and bosses already follow the owner there (R1 step 4c). Scripts and the
+scripted-enemy record still asked "am I the host?", so a script's choices and an `instead` enemy's position kept
+coming from the host even while a guest owned the enemy. Now they ask "do I own this enemy?".
 
 **OW-1 `hod.owns(e) -> boolean?`** (Lua; WASM `owns(i32 e) -> i32`, `"i(i)"`): true when this machine decides for
-enemy `e`: offline (and before the online role is known) always; online on the HoD proxy (Wrexxial 0.6.0, no owner
-table) on the session's host, as `hod.is_host()`. An enemy without a net id (never shared) is this
+enemy `e`: offline (and before the online role is known) always; online on the HoD proxy (HarmonyRecomp 0.6.0, no owner
+table) on the session's host, as `hod.is_host()`; online on OpenHoD on the PC that owns `e` under R1 (when R1 is off
+for the session, or before its table is ready in a stage, the host). An enemy without a net id (never shared) is this
 machine's. nil (WASM -1) when `e` is gone; a non-enemy argument raises (WASM traps). Any enemy, any time, no scope
-needed.
+needed. The answer can change during a fight (a handoff): ask each time a choice is made, not once at spawn.
 - Use: make an enemy's choice where `hod.owns(e)` is true and send it with `hod.net`, as the game's type 10 / 15 do;
   every machine applies what it receives. `hod.is_host()` stays for choices that belong to the session, not to one
   enemy.
 - Code: `bh_net.h` (`api_owns`, `wapi_owns`), `bh_game.h` (GameBridge `enemy_owned`, `game_enemy_owned`), `features.h`
-  (`behaviour_game_enemy_owned`), `enemysync.h` (`esync::owns`, `g_owner_fn`). Tests:
+  (`behaviour_game_enemy_owned`), `enemysync.h` (`esync::owns`, `g_owner_fn`); OpenHoD sets `g_owner_fn` to its R1
+  table at boot (`src/hod/behaviour/bh_host.cpp`, `src/online/game/desync_game.cpp` `OwnsEnemy`). Tests:
   test_enemysync (owner, handoff), test_bh_castfire (`test_owns`).
 
 **OW-2 The `instead` record follows the owner** ("Scripted enemies online" OE-4/OE-5 with "host" read as "owner").
 After an `instead` enemy's script think, the machine that owns it notes its position and every other machine steers
-its copy to the owner's record. On the proxy the owner is the host, so nothing changes there. The sender
-runs on the host only.
+its copy to the owner's record. A machine that stops owning an enemy forgets its entry at once (`esync::forget`), so
+after a handoff only the new owner sends. On the proxy the owner is the host, so nothing changes there. The sender
+runs on every online machine on OpenHoD (each sends only the enemies it owns), on the host only on the proxy.
+- Known limit: records already in flight from the old owner when the handoff happens still arrive (at most a frame
+  or two of them) and the receiver steers to whichever is newest; rule 2 of R1 (smooth over exact) accepts the short
+  pull. The receiver does not check which machine sent a record.
 
 **OW-3 Unchanged.** Offline play; the HoD proxy (every answer is the host's, as before); `hod.is_host()`; `hod.net`;
-`beside` enemies (the template's own split).
+`beside` enemies (the template's own split, which on OpenHoD already follows the owner for the classes R1 step 4c
+answers).
 
-# v0.75: the player field `body.anim`, the animation the body plays (2026-12-13; `T-sense-trace-anim`, Reserve 436, Opus)
+
+# v0.75: the player field `body.anim`, the animation the body plays (2026-12-13)
 
 **The change.** Which animation a player's body plays was only seen through the `anim` event, which fires when the
 animation (or its drawn frame) changes. A test or a script that must know it on any update (`hod.trace`, a check
@@ -6731,10 +6074,257 @@ any time; a plain read. `p.body` (G1) now holds `{frame = n, anim = n}` (anim ni
 still nil when the frame is). `hod.trace` takes it as a field like any other player field: one value per update.
 - Code: `bh_game.h` (`PF_BODY_ANIM`), `bh_game_api.h` (field table, `p.body`), `features.h`
   (`behaviour_game_field`). Test: test_bh_game (`test_body_art`: hod.get and p.body.anim).
-- Game check: folded into `C-charmods-move-art` (kit `work/gtc7/make_charmod_art.py`: the observer traces
-  `body.anim`; A1 expects animation 28 on most updates of the slash run). A proxy without this field traces
-  `body.anim=nil`.
 
+# v0.76: `hod.enemy_info(e)`, what an enemy is and how big (2026-12-15, OpenHoD only, feature `enemy-info`, built, not game-checked)
+
+**The change.** A script got an enemy's handle (from `hit`, `hod.nearest_enemy`, `hod.enemy_boxes`) but could not ask
+which enemy it is, how big it is, or whether a player could grab it.
+
+**EI-1 `hod.enemy_info(e) -> table?`** for any enemy handle, at any time: the base game's, an official DLC's, a mod's.
+nil when the enemy is gone; an argument that is no enemy raises. Cost 64.
+
+| Field | Meaning |
+|---|---|
+| `uuid` | the enemy type's UUID, the one thing to compare or store; nil when the record has none |
+| `record` | its record name (`"zombi"`, `"DLL_FCzombi"`); nil without a record |
+| `base` | for a copy the tools made: the record name of its source (`"zombi.190"` -> `"zombi"`, a recoloured DLC enemy -> the official one); else `record`. A DLC enemy with a module of its own (an own AI or a new enemy) has no source here: `record` |
+| `boss` | the game's boss byte, or a boss class or a copy of one |
+| `flying` | the game's gravity does not pull it now (its gravity or its collision is off). It can change while it moves or dies; nil until the enemy has started |
+| `w`, `h` | its usual size, px: the middle value over its last 60 frames with a hurt shape, so one long attack pose changes nothing. nil before its first shape |
+| `box` | `{l, t, r, b}`, the rectangle around its hurt shapes now, px from its position, y down, in the facing it has now. nil when it has had none for more than 2 frames: nothing of it can be hit |
+| `grabbable` | whether a grab would take it now, as far as the enemy goes (not the player's own state) |
+| `why` | when it would not: `"boss"`, `"parts"` (several objects, or a class not checked), `"fixed"` (belongs to its spot), `"dying"`, `"stoned"`, `"hidden"` (nothing to hit), `"not active"`, `"busy"` (holds a player), `"held"`, `"not all players can"`, `"no stage"` |
+
+Sizes are of the body that can be hit, not of the picture, and leave guarding shapes (`guard`) out. Bosses answer
+`"boss"` for now; each kind is opened once it is checked.
+
+**EI-2 WASM `enemy_info(i32 e, ptr dst, i32 len) -> i32`** (`"i(i*i)"`): 0 no such enemy, else 136, the block's size;
+the first min(len, 136) bytes are written, so a later, longer block keeps its start. A wrong kind of handle or a bad
+buffer traps. Little-endian: `u32 flags` (1 boss, 2 flying, 4 grabbable, 8 has uuid, 16 has box, 32 has size, 64 started:
+flying is known), `i32 why` (0 ok, 1 no stage, 2 not all players can, 5 boss, 6 parts, 7 fixed, 8 dying, 9 hidden, 10 stoned,
+11 not active, 12 held, 13 busy), `f64 w, h, l, t, r, b`, `u8 uuid[16]` (big-endian), `char record[32], base[32]`
+(NUL-padded).
+
+**EI-3 The recording.** A Lua source that names `enemy_info`, or the WASM import, installs the box table of
+`hod.enemy_boxes` (823C4C40, the collision lock) and turns on the size rows beside it (`bh_boxes.h` `record_size`: 512
+enemies, cleared at a stage's start). Other mods run as before. A reload that first names it is refused like
+`hod.enemy_boxes`, unless the start already installed the box table.
+- Code: OpenHoD `src/hod/behaviour/bh_enemyinfo.h`, `src/hod/grab/grab_game.cpp` (`InfoOf`), `src/hod/spawn/spawn.cpp`
+  (`RecordOf`, `BaseOf`). Test: `src/hod/tests/test_enemyinfo.cpp`.
+
+# v0.77: `hod.grab`, `hod.throw` and their family: grab, ride and throw any enemy (2026-12-15; OpenHoD only, feature `enemy-grab`; built, not game-checked)
+
+**The change.** A script could hit an enemy or turn it to stone, but not take hold of one: only a mod's own enemies could
+be moved. Now a player's script picks up any allowed enemy (the game's, an official DLC's, a mod's), carries or rides it,
+and throws it into walls and other enemies.
+
+**EG-1 The calls (Lua).** All act for this PC's own living player `p`; `hod.held` answers for any player. A wrong kind of
+argument, an unknown field or a value out of range raises. Cost 64 each, `hod.held` 16.
+
+| Call | Answer |
+|---|---|
+| `hod.grab(p, e [, opts])` | true, or false and why |
+| `hod.grab_offset(p, x, y)` | boolean: moves the held enemy; a ride becomes a carry. x, y -512 to 512 |
+| `hod.throw(p [, opts])` | boolean: throws what p holds (carried or ridden) |
+| `hod.release(p)` | boolean: puts it down |
+| `hod.held(p)` | the enemy and `"held"` or `"thrown"` (its last throw still flies), or nil |
+
+`hod.grab`'s options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `mode` | `"carry"` | `"carry"`: the enemy stays at (x, y) from p's feet, x mirrored with p's facing. `"ride"`: the enemy stays where it is and p's feet are at (x, y) from the top of its body |
+| `x`, `y` | 0 | px, -512 to 512, y down: `y = -64` is over the head of a carrier |
+| `time` | 5 | s until it gets free by itself, 0.02 to 30 |
+| `freeze` | true | its picture stands still |
+| `keep_on_hurt` | false | true: a hit on p does not make p let go |
+| `grab_damage` | 0 | EG-3 |
+
+`hod.throw`'s options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `vx`, `vy` | 0 | px/s, -1200 to 1200, y down. Not mirrored: use `p.facing` |
+| `gravity` | 1 | 0 to 4 times the game's (600 px/s per s) |
+| `time` | 3 | s of flight at most, 0.02 to 3 |
+| `bounce` | 0 | 0 to 1: the share of the speed kept at the first wall, once |
+| `through` | true | flies on through an enemy it hits; false: that enemy is a wall to it |
+| `elements` | 0 | elements and statuses of the hit on other enemies: names (`{"fire", "poison"}`) or `hod.elements` bits |
+| `throw_damage`, `land_damage`, `hit_damage`, `target_damage` | 0 | EG-3 |
+
+The calls check at once and are done at the next stage update, in the order they were made: several in one handler work.
+So after `hod.grab` says true, `hod.held(p)` still answers nil in that handler; go by the event `grabbed`. `hod.grab` and
+`hod.throw` in one handler throw the enemy from the place where it stands, not from the hand.
+
+Why a grab says no: `"boss"`, `"parts"`, `"fixed"`, `"dying"`, `"stoned"`, `"hidden"`, `"not active"`, `"held"`, `"busy"` (as
+`hod.enemy_info`'s `why`, v0.76), `"hands full"`, `"not allowed"` (the author's switch, v0.79), `"no player"`, `"not an enemy"`, `"no stage"`, `"not all players can"` (online, when
+a player's build has no grab) and `"too many calls"` (64 wait). Bosses say no until each kind is checked.
+
+**EG-2 The events.** Once per moment, on every PC, player first:
+
+| Event | When |
+|---|---|
+| `grabbed(p, e)` | p holds it now |
+| `thrown(p, e)` | it flies |
+| `throw_land(p, e, surface)` | `"floor"`, `"wall"` or `"ceiling"`: the landing (EG-3), once per throw. With amounts for some surfaces only, a throw that ends on another one, or by time, gives none |
+| `throw_hit(p, e, target)` | it hit another enemy, once per enemy and throw. On the thrower's PC only |
+| `grab_end(p, e, reason)` | the last event of every grab: `"released"`, `"landed"`, `"wall"`, `"hit"` (an enemy stopped it), `"time"`, `"hurt"`, `"player_died"`, `"enemy_died"`, `"taken"` (another player has the enemy, it could no longer be grabbed at the update, or online its PC never answered; `grabbed` came before only when the grab had counted), `"stage_end"`, `"mod_off"`, `"left"` |
+
+`e` or `target` is nil when it is gone already. An event whose player is gone is not sent, so scripts never see `"left"`; and a
+mod that was switched off gets no events, so it never sees its own `"mod_off"`.
+Online, a grab released before it counted gives `"released"` without `grabbed`.
+
+**EG-3 Damage: four moments, each with its own amount.** Left out or 0: none. An amount is a strike's `power`, as in
+`hod.strike`, rounded to a whole number and at most 1,000,000: the enemy's own defence counts, so it need not be the HP lost.
+
+| Moment | Amount | Who is hurt | How often |
+|---|---|---|---|
+| the grab | `grab_damage` | the grabbed enemy | once |
+| the start of the throw | `throw_damage` | the thrown enemy | once |
+| its landing | `land_damage`: a number, or `{floor =, wall =, ceiling =}` | the thrown enemy | once per throw, not per bounce |
+| it hits another enemy | `hit_damage` | the thrown enemy | once per enemy it hits |
+| | `target_damage` | the enemy it hits | once per enemy it hits |
+
+- The landing is the first contact with a surface that has an amount; with no amounts, the first contact.
+- Each hit is the player's own, through the game's hit code: kills, EXP and drops are the thrower's. An enemy
+  thrown below the stage dies, for the thrower too.
+- A moment's damage waits up to 60 frames for an enemy that can't be hurt just then, then it is dropped with a log line.
+  An enemy in the way counts as hit (event, `hit_damage`) once the game took the hit; with `target_damage` 0, at the contact.
+- An enemy that dies from `throw_damage` falls where the throw starts. To see it fly first, use `land_damage`.
+- These are real hits of the player: a candle or another breakable thing in their way is hit too. They use the strike keys
+  120 to 127: don't give your own `hod.strike` one of those.
+- The last frame of a flight makes no hit: an enemy touched only in the last few pixels before a landing is missed.
+
+**EG-4 WASM.**
+
+| Import | Signature | Answer |
+|---|---|---|
+| `grab(p, e, mode, f64 x, f64 y, f64 time, f64 grab_damage, flags)` | `"i(iiiFFFFi)"` | 1, or the reason as a negative number. mode 0 carry, 1 ride; flags 1 freeze, 2 keep_on_hurt |
+| `grab_offset(p, f64 x, f64 y)` | `"i(iFF)"` | 1 / 0 |
+| `throw_held(p, ptr block, i32 len)` | `"i(i*i)"` | 1 / 0; len is 96 |
+| `release_held(p)` | `"i(i)"` | 1 / 0 |
+| `held(p, ptr state)` | `"i(i*)"` | the enemy or 0; the i32 at `state`: 0 nothing, 1 held, 2 thrown |
+
+There are no defaults: every value is given, in EG-1's ranges, else the call traps. The throw's block, little-endian: `f64 vx,
+vy, gravity, time, bounce, throw_damage, land_floor, land_wall, land_ceiling, hit_damage, target_damage`, `u32 flags` (1
+through), `u32 elements`. Reasons of `grab`: -1 no stage, -2 not all players can, -3 no player, -4 not an enemy, -5 boss, -6
+parts, -7 fixed, -8 dying, -9 hidden, -10 stoned, -11 not active, -12 held, -13 busy, -14 hands full, -17 not allowed (v0.79: the author's "Can be grabbed": no), -100 too many calls.
+Events through `on`: `grabbed`, `thrown` `v(ii)`; `throw_land` `v(iii)` (0 floor, 1 wall, 2 ceiling); `throw_hit` `v(iii)`;
+`grab_end` `v(iii)` (0 to 11 in EG-2's order). An enemy that is gone is 0.
+
+**EG-5 Online.** The grabbing PC decides: it gets the enemy from the PC that runs it, moves it, and makes every hit; the
+others show it. So `hod.grab` may say true and end as `"taken"` a moment later. Nothing for a script to do.
+
+**EG-6 Who pays.** A Lua source that names `grab`, or the WASM import, installs the hooks of `hod.strike` and
+`hod.enemy_boxes` at the start; a reload that first names it is refused like those, unless they are installed already. With
+nobody grabbing, enemies run the game's own code. A mod lists `enemy-grab` in `needs_features`.
+- Code: OpenHoD `src/hod/behaviour/bh_grab.h`, `src/hod/grab/`, `src/online/game/grabsync*`. Tests: `test_grab*.cpp`,
+  `test_grabsync.cpp`. Example: `examples/script_features/enemy_grab/`.
+
+# v0.78: a mod's enemies and shots without a slot; `{shot = "name"}` (2026-12-20, OpenHoD only, features `enemy-by-module` and `shots-by-name`, built, tested offline only, not game-checked)
+
+**The change.** A mod's `behaviour.enemies` and `behaviour.shots` named a clone slot (a fixed guest address), 16 a mod, 48 in
+all. Now an entry may name no slot: its module is found by its file, and nothing about it is limited by a count. Old entries with a `slot` work as before; a mod is all one form or all the other
+(a mix is refused when the mod is read).
+
+**MS-1 The manifest.** An enemy or shot has `"module": <a name of the mod's own enemy_kit>` and no `slot`; its `id` is the script's
+name for it (`filter = {enemy = id}`). `"preload_shots"` takes `{"shot": "<a shot id of this block>"}` beside the old
+`{"category", "id"}`. The mod's `needs_features` lists `enemy-by-module`, and `shots-by-name` when the block has `shots`; a block with
+`shots` must be `api` 2, which then needs `script-values` (a format 1 block may say `api` 2 only for this). The Mod Loader asks the
+game's stamp before it starts the mod; a game without the features, or one that is not an OpenHoD build, refuses it.
+
+**MS-2 `behaviour.txt`.** `enemy <id> module <guest path> beside|instead` and `shot <id> module <guest path> beside|instead`; the
+path is `dll/enemy/<file>.dll` or `dll/shot/<file>.dll`, lower case, the module's file name on this PC (picked at each PC, kept). After
+every enemy and shot line: `preload <enemy id> shot <shot id>`. There is no limit on the number of lines, preload lines or
+the file's size. The engine asks the object (its enemy stand-in or shot wrapper) for the module it runs, and matches the path;
+it never reads an address, so a module may sit anywhere and move between stages. An engine without the feature refuses the whole
+file over the unknown line, which is why the loader asks first.
+
+**MS-3 Shot arguments (Lua, `api` 2).** `{shot = "<id>"}`, one of this mod's own shot lines, stands where `{item = ...}` or
+`category` and `id` stand in `hod.enemy_shot(e, {shot = "ball", ...})` and `hod.preload_shot({shot = "ball"})` (the table takes
+`shot` or `item` alone). In `hod.spawn_shot(s, {shot = "ball", ...})` a shot without a number works for a **category 11** shot only: the game's shot
+factory also reads the item tables by (category, id) for every other category, so a spell's or soul's shot is named by its item,
+`{item = ...}`, else the call raises (a shot by name in the older slot form has no such rule). In all three calls `{shot = ...}` raises
+when the mod has no shot of that name, and when the game doesn't have the shot now (its module is not loaded). A bare number stays 0..0xFFFF and names the game's own shots. A shot without a number in
+its module (`shots-by-name`) has a key above 0xFFFF that is good for this start and this PC only; no script, level or save sees it.
+There is no `hod.shot` in Lua; WebAssembly has the import `shot(ptr, len) -> i32` (api 2), the value of the mod's own shot of that
+name, 0 when the name is unknown or the game does not have the shot now (never nil).
+
+**MS-4 WebAssembly.** The `shot` value of a shot without a number is `0x51000000 | declaration index` (24 bits); the old form
+(category and id in 16 bits) is unchanged. `wasm_is_shot` covers both tags, so a handle's next generation still leaves them out.
+`enemy_shot` (as `id`), `spawn_shot` (as `kind`) and `preload_shot` (as `category`) take either, and the other argument is ignored; a value of another mod's shot, or an index past the declarations, traps
+("the shot is not one of this mod's"). While the game has no such shot loaded `enemy_shot` and `spawn_shot` answer as they do with
+no result and `preload_shot` answers -1, and the call pays its cost.
+
+**MS-5 Not game-checked.** That the script runs on its enemy, a second stage after another module took the first one's address,
+two mods with the same names, and a shot by name in a game.
+- Code: `tools/hodproxy/behaviour/bh_enemies.h`, `bh_loader.h`, `bh_game_api.h`, `bh_values_api.h`, `features.h`; tools
+  `hodlib/behaviourmod.py`, `cotmkit.py`. Tests: the harness `test_bh_game_enemy.inc`, `test_bh_values_shots.inc`,
+  `test_bh_fields_golden.cpp`; `test_behaviourmod.py`, `test_enemy_kit.py`.
+
+
+---
+
+# v0.79: authors choose which enemies can be grabbed; `entity.get` tells grab state (2026-12-22; OpenHoD only, feature `enemy-grab`; built, tested offline only, not game-checked)
+
+- **"Can be grabbed": default / yes / no**, per enemy type (Enemy Maker, kept by UUID) and per placement (Level Editor). The Mod Loader writes them to `kinds\enemy_grab.txt` (as built). The placement beats the type, and the type beats the default. A `"boss"` or `"parts"` refusal is never overruled.
+- **no:** `hod.grab` and `hod.enemy_info` say `"not allowed"`; the WASM `grab` gives -17.
+- **yes:** also opens a `"fixed"` enemy, which stays refused by default.
+- **Game API 31:** `entity.get` on an enemy also answers `size`, `box` (both `hod.enemy_info`'s, null until a loaded mod asks for enemy sizes), `grabbable`, `grab_why`, `grab_allow`, `held` (`"held"`, `"thrown"` or null), `holder` (a player handle) and `held_remote`. Lua and WASM calls are unchanged.
+
+# v0.80: `hod.things`: the game's own breakable things are grabbed and thrown (2026-12-27; OpenHoD only, feature `grab-things`; built, tested offline only, not game-checked)
+
+**The change.** `hod.grab` took enemies only. Now it also takes what the game places as a candle, in every chapter, a DLC's too:
+candles, lamps, torches, urns, clocks, statues with a light. **A script that grabs enemies as before doesn't pick one up:**
+they are no enemies, so `hod.enemy_boxes` and `hod.nearest_enemy` don't find them; `hod.things` does.
+
+**GT-1 `hod.things{x =, y =, hw =, hh =}` -> array**, nearest to (x, y) first: every whole thing whose box meets the area. All four fields are
+needed; hw, hh 0 to 4096; an unknown field raises. Reads only, any handler. Cost 32 + 16 a thing.
+**Until the opening countdown ends the array is empty**, with no error (about 2.3 s of `after_update` in a game test): the runtime lists
+the stage's things only then. Ask when you need one, not once in `stage_start` or the first `after_update`; a script that wants them all
+asks again until it gets some, now and then and not for ever: a stage can have none.
+
+| Field | Meaning |
+|---|---|
+| `thing` | its handle, for `hod.grab`. An actor's handle, not an enemy's: `hod.enemy_info` answers nil for it |
+| `kind` | `"candle"` for all of them today |
+| `x`, `y` | the middle of its bottom edge, stage pixels |
+| `w`, `h` | the size of what can be hit of it; the picture can be larger (a clock: 32 x 64, drawn 64 x 64) |
+| `grabbable`, `why` | whether a grab takes it now; else `"held"`, `"not active"` (the stage still loads it), `"not all players can"` |
+
+**GT-2 The calls of v0.77 with a thing.** `hod.grab(p, thing [, opts])`, `hod.grab_offset`, `hod.throw`, `hod.release` and `hod.held` work as with an
+enemy. Different:
+- Its place is the middle of its bottom edge: `y = -56` carries it over the head whatever it looks like.
+- It can only be carried: `mode = "ride"` answers `"bad arguments"`.
+- **It breaks when the grab ends, whatever ended it:** a landing, a wall, an enemy, time, `hod.release`, a hit on the holder, the holder's death
+  or leaving. It breaks once, with its own sound, picture and drop. Only a grab that never counted (online, `"taken"`) puts it back whole.
+- It breaks at the first enemy it hits, which takes `target_damage`; `through` and `bounce` don't count.
+- It has no HP: `grab_damage`, `throw_damage`, `land_damage` and `hit_damage` do nothing, and nothing can hit it in the hand or in flight.
+- `why` can also be `"dying"` (it is broken) and `"fixed"`: another object of the stage, or a candle that comes back in Survival.
+- Break walls, block grids, crumbling floors, chests, pushable crates and lamps that are no candles are not among them.
+
+**GT-3 The events** `grabbed`, `thrown`, `throw_land`, `throw_hit` and `grab_end` carry the thing's handle where an enemy's would be, for every
+mod: use `hod.enemy_info(e)` and expect nil. A thing broken by another player's hit in the same moment ends as `"enemy_died"`.
+
+**GT-4 WASM.** `things(f64 x, y, hw, hh, ptr dst, i32 max) -> i32`: how many there are; at most `max` blocks of 48 bytes are written, little-endian:
+`i32 thing, i32 kind` (1 a candle)`, i32 why` (0 grabbable, else `grab`'s reason as a positive number)`, i32 0, f64 x, y, w, h`. `grab` takes the handle.
+
+**GT-5 Online.** The host decides who gets a thing; the others see it in the same hand and in the same flight. At the end each PC breaks its own
+copy at the same place, so each player gets the drop the game gives them, as for any candle. Protocol 34.
+- Code: OpenHoD `src/hod/grab/grab_game.h` (`Thing`), `src/hod/behaviour/bh_grab.h`, `src/online/game/grabsync*`. Tests: `test_grab_script.cpp`,
+  `test_grab_online.cpp`, `test_grabsync.cpp`. Example: `examples/script_features/enemy_grab/`.
+
+# v0.81: a level's own things: `hod.pick_up_hint(p)`, `hod.break_thing(e)`, `object` and `number` in `hod.enemy_info` (2026-12-27; OpenHoD only, Lua, feature `maker-objects`; built, tested offline only, not game-checked)
+
+**The change.** The Enemy Maker makes things that are no enemies (a barrel, a table). HoD Tools' own script lifts, throws and
+explodes them; these are what it needed beside `hod.grab`.
+
+- **MO-1 `hod.enemy_info(e).object`:** true for such a thing. The enemy calls and events take and give it as an enemy, so a script that counts kills leaves it out.
+  `hod.nearest_enemy` never answers one. **`number`:** the enemy's number in the stage, the same on every PC, for a log or a message; nil when it has none.
+  In WASM's `enemy_info` block `object` is flag 128; `number` is Lua only.
+- **MO-2 `hod.pick_up_hint(p) -> "shown" | "busy" | nil`:** the game's own prompt with "Pick up", in its language. Ask every update. It never takes the place of one of the
+  game's, and each of those takes its. The button is bit `0x400` of the `input` event, whatever the player has put it on.
+- **MO-3 `hod.break_thing(e) -> boolean`:** it breaks at its next frame, not while it is held or flies. Its death is told to the other PCs, so ask on one.
 
 ---
 
@@ -6745,15 +6335,15 @@ writes LuaLS / EmmyLua annotations. It follows the engine headers (`tools/hodpro
 amendments above; where they differ, the engine wins. Lines in ```hodapi blocks: `class`, `.field`, `alias`, `fn`,
 `event`, `const` and `skip` (a name the spec mentions that the engine doesn't have). `-- text` is the hover text; a line
 starting with two spaces continues it. Types are LuaLS syntax; `any` means the engine takes several shapes (the doc says
-which). WASM names are not listed (§8.3 and the engine headers). Keep this index in step with `hod_names.json`: a name
+which). The lines give the `api 1` forms; what differs for an `api 2` script is said in the doc or in SCRIPT_VALUES.md. The
+limits and the WebAssembly imports follow the block. Keep this index in step with `hod_names.json`: a name
 added to the engine needs a `fn` or `const` line here, and a call the engine drops becomes a `skip` line.
 
 ```hodapi
 # ---------------------------------------------------------------- handles and value types
 class Handle  -- An engine object handle (opaque userdata). A stale handle reads nil and most calls answer false or nil.
 alias Sprite = integer  -- A sprite value from hod.sprite, hod.texture or hod.body_sprite.
-alias ElementMask = integer  -- Element and status bits (hod.elements), or 0.
-alias Elements = integer|string[]  -- A mask of hod.elements bits, or a list of their names ({"fire", "holy"}).
+alias Elements = integer|string[]  -- A mask of hod.elements bits, or a list of their names ({"fire", "holy"}). An unknown name raises.
 alias CastKind = integer|"weapon"|"subweapon"|"soul"|"dark_magic"|"spell"|"glyph"|"spirit"|"beast"|"weapon_skill"|"martial_art"|"union"  -- A cast kind 1-11 or its hod.cast_kinds name.
 alias ItemKind = integer|"money"|"hearts"|"weapon"|"armor"|"subweapon"|"soul"|"darkmagic"|"spell"|"glyph"|"spirit"|"beast"|"martial"|"consumable"|"special"  -- An item type 1-15 or its hod.item_kinds name.
 alias Status = integer|"poison"|"curse"|"stone"  -- A status: a name, or 0 poison, 1 curse, 2 stone.
@@ -6763,7 +6353,7 @@ alias DrawLayer = "far"|"bg"|"characters"|"front"|"front_pers"  -- An exact draw
 alias MenuScreenName = "select"|"equip"|"martial"|"menu-823E6340"|"menu-823F4090"|"menu-82434480"|"menu-8243A600"|"select-confirm"  -- A menu screen name (hod.menu_screens).
 alias Box = {x0: number, y0: number, x1: number, y1: number}|{x: number, y: number, w: number, h: number}|number[]  -- A rectangle for hod.debug.box: corners, x/y/w/h, or a list {x, y, w, h}.
 
-class Player : Handle  -- A player handle. Reading p.<field> is the same as hod.get(p, "<field>"); nil when it can't be read now.
+class Player : Handle  -- A player handle. Reading p.<field> is the same as hod.get(p, "<field>"); nil when it can't be read now. Host-character fields and equip.0-14 are read with hod.get only. `api 2`: p.character is a character value.
 .field index: integer  -- The player number.
 .field character: integer?  -- The character id the game runs this player as (the select screen's number; a host seat's own id).
 .field hp: number  -- Current HP.
@@ -6795,6 +6385,7 @@ class Player : Handle  -- A player handle. Reading p.<field> is the same as hod.
 .field mnd: number?  -- MND total with equipment and timed effects (hod.modifier can't change it).
 .field playtime: integer  -- The save's play time.
 .field body: {frame: integer, anim: integer?}?  -- p.body.frame: the frame the game last drew the body with; nil right after an animation restart. p.body.anim (v0.75): the animation the body plays now (the anim event's clip).
+.field equip: table<string, ItemValue>?  -- `api 2` only: the worn items by slot name (p.equip.main_hand); an empty slot is nil. `api 1`: hod.get(p, "equip.0").
 
 class Enemy : Handle  -- An enemy handle (any enemy; calls that change one take only the mod's own enemies).
 .field x: number  -- World x.
@@ -6807,7 +6398,7 @@ class Enemy : Handle  -- An enemy handle (any enemy; calls that change one take 
 .field alive: boolean  -- The enemy is alive.
 .field target_x: number  -- x of the point its AI targets.
 .field target_y: number  -- y of the point its AI targets.
-.field death_ticks: integer  -- Ticks into its death sequence.
+.field death_ticks: integer  -- What is left of its own death sequence, in 1/60 s at any frame rate (it counts down to 1), else 0.
 .field on_floor: integer  -- Non-zero while it stands on a floor.
 .field wall_left: integer  -- Non-zero when a wall touches its left side.
 .field wall_right: integer  -- Non-zero when a wall touches its right side.
@@ -6824,9 +6415,12 @@ class Shot : Handle  -- A shot handle. Fields read only on a shot of the mod's d
 .field ends: integer  -- Ends the template asked for while hod.shot_keep held it.
 
 class Actor : Handle  -- An actor handle (a stage gimmick). No named fields.
-class Rule : Handle  -- A handle from a rule, claim, modifier, hold or box call; give it to hod.withdraw.
+class Rule : Handle  -- A handle from a claim, damage rule, attack rule, modifier or hurtbox call; give it to hod.withdraw.
 class SoundHandle : Handle  -- A playing sound from hod.sound.
-class Bytes  -- A read-only view of a `bins` file (hod.bytes).
+class Bytes  -- A read-only view of a `bins` file (hod.bytes): #b is its length in bytes.
+.field len: fun(self: Bytes): integer  -- The length in bytes.
+.field unpack: fun(self: Bytes, format: string, offset: integer): any  -- b:unpack(format, offset): up to 32 values read at a byte offset (from 0), little-endian. Past the end raises.
+  Format codes: b B (1 byte), h H (2), i I (4; the capital is unsigned), f (32-bit float), x (skip a byte); a count may follow ("H4"), spaces are ignored.
 class DataView  -- A read-only view of a `data` JSON file: v.key, v[1], #v, pairs(v). Writes raise.
 class Vars  -- An object's own table (hod.vars): v.key, v.key = value; lives until the object is removed.
 
@@ -6842,23 +6436,37 @@ class OnOpts  -- The options of hod.on. Unknown keys raise.
 .field result?: CastAnswer  -- item_use / pickup: the answer when a run returns none (default "native"; non-native only at load).
 .field miss?: CastAnswer  -- cast / item_use / pickup: the answer when the handler can't run (busy, error). Default: result. Load only.
 
+class ItemValue  -- `api 2`: an item. Compare with ==; never a number of this start.
+.field id?: string  -- The mod's own id for it, or nil.
+.field uuid: string  -- Its UUID.
+.field kind: string  -- Its kind's name, as in hod.item_kinds ("other" for item type 15).
+.field name?: string  -- Its name in the game's language.
+.field official: boolean  -- An item of the game (not a mod's).
+
+class CharacterValue  -- `api 2`: a character. Compare with ==.
+.field id?: string  -- The mod's own id for it, or nil.
+.field uuid: string  -- Its UUID.
+.field name?: string  -- Its name in the game's language.
+.field official: boolean  -- A character of the game (not a mod's).
+
 class EventFilter  -- Filter keys; each event reads only some (see its event line).
 .field player?: Player|true  -- A player handle, or true for every player's own frame / tick.
 .field character?: string  -- The local name of one of this mod's host characters.
 .field kind?: any  -- spawn/remove/death: "player"|"enemy"|"actor"|"shot"; cast events: a CastKind; item events: an ItemKind.
 .field index?: integer  -- The skill or item index (0 or more).
+.field item?: ItemValue|string  -- `api 2`: the item instead of kind and index, a value or a name.
 .field how?: "button"|"pickup"  -- item_use only.
 .field screen?: MenuScreenName  -- menu only.
 .field enemy?: string  -- think / dying: the id of one of this mod's enemy lines.
 .field shot?: string  -- shot_think: the id of one of this mod's shot lines.
 
-class HurtAnswer  -- What a hurt handler may return.
+class HurtAnswer  -- What a hurt handler may return. Values out of range are held in range; other keys are ignored.
 .field amount?: number  -- The new damage (0 to 1e9).
-.field cancel?: boolean  -- No hit at all (no reaction); ends the chain.
-.field strip_status?: Elements  -- Status bits removed from the hit.
-.field absorb?: boolean  -- The hit heals instead (only the answer of the mod that declared the target).
+.field cancel?: boolean  -- No damage and, for a player, no hit reaction; ends the chain.
+.field strip_status?: Elements  -- Status bits removed from the hit (a player's hit only).
+.field absorb?: boolean  -- The damage lands but the enemy's own hit reaction doesn't start (only for the mod's own enemy; another mod's is ignored).
 
-class InputAnswer  -- What an input handler may return.
+class InputAnswer  -- What an input handler may return. Only the low 16 bits of the words count.
 .field consume?: boolean  -- The game sees no buttons this read.
 .field buttons?: integer  -- The held word to use instead.
 .field pressed?: integer  -- With buttons: the pressed word (default: the edge against the last held).
@@ -6870,7 +6478,7 @@ class AttackAnswer  -- What an attack handler may return.
 .field cancel?: boolean  -- The hit deals nothing (a whip still breaks candles); ends the chain.
 
 class DyingAnswer  -- What a dying handler may return.
-.field sequence_ticks?: integer  -- The script runs its own death for this many ticks (0-1800), then the base death runs.
+.field sequence_ticks?: integer  -- The script runs its own death for this many 1/60 s (0-1800, the same time at any frame rate), then the base death runs.
 .field template?: "beside"|"instead"  -- "beside": the template's think also runs during the sequence.
 
 class HurtReactAnswer  -- What a hurt_react handler may return (nil: the game's reaction).
@@ -6884,61 +6492,62 @@ class StateDef  -- hod.state's table (host characters, at load only). Unknown ke
 .field display?: fun(p: Player, a: integer?, b: integer?)  -- Runs on remote copies (a replay: draw and sounds only).
 .field motion_end?: fun(p: Player)  -- Runs when the state's motion ends.
 .field motion?: string  -- One of the character's motion names, played on entry.
-.field cancel?: table  -- Which inputs may cancel the state (see the spec's host-character sections).
+.field cancel?: table  -- Does nothing (the log says so once, as the mod loads): leave it out and call hod.set_state from update to end the state early.
 .field air?: boolean  -- An airborne state.
 .field character?: string  -- Which host character (left out: the mod's only one).
 .field mirror?: boolean|"stream"|"buttons"  -- Send the state to remote copies; "stream" / "buttons" every frame (hod.stream).
 
 class HurtRuleDef  -- hod.hurt_rule's table (host characters, at load only).
 .field character?: string  -- Which host character.
-.field kind?: integer|integer[]|"any"  -- The hurt kind(s) 1-13, or "any".
+.field kind?: integer|integer[]|"any"  -- The hurt kind(s) 1-13, or "any" (1-12; 13 is a floor effect: name it).
 .field native?: integer  -- The native reaction state 26-30.
 .field from?: string|integer  -- Only from this state (script id or native number).
 .field state: string|integer  -- The state to go to instead.
 
 class ClaimOpts  -- hod.claim_skill's table.
-.field kind: CastKind  -- The cast kind.
-.field index: integer  -- The skill index.
-.field result?: CastAnswer  -- The answer while claimed.
-.field mp_cost?: number  -- MP cost of the claimed cast.
+.field kind?: CastKind  -- The cast kind. Needed, with index, unless item is given.
+.field index?: integer  -- The skill index, 0-65535.
+.field item?: ItemValue|string  -- `api 2`: the skill's item, a value or a name, instead of kind and index.
+.field result?: CastAnswer  -- The answer while claimed (default "handled").
+.field mp_cost?: number  -- MP the cast takes on top of what the item costs, 0-9999 (default 0).
 .field player?: Player  -- Only this player (not with character).
 .field order?: integer  -- Chain order.
 .field character?: string  -- Only this host character of the mod (not with player, not on an added row).
 
-class DamageRuleOpts  -- hod.damage_rule's table: one of cancel, scale, set or absorb.
+class DamageRuleOpts  -- hod.damage_rule's table: one of cancel, scale, set or absorb, or strip_status (alone or with one of them).
 .field target: Player|Enemy  -- A player, or one of the mod's own live enemies (cancel / scale / set only).
-.field when?: {elements?: Elements, status?: Elements}  -- Only hits with these bits.
+.field when?: {elements?: Elements, status?: Elements}  -- Only hits with these bits. {} or 0: no condition. An unknown name, or a status under elements, raises.
 .field cancel?: boolean  -- The hit is dropped.
-.field scale?: number  -- Damage x scale.
-.field set?: number  -- Damage set to this.
-.field absorb?: boolean  -- Players: the hit heals instead.
-.field strip_status?: Elements  -- Status bits removed from the hit.
-.field seconds?: number  -- The rule lasts this long.
+.field scale?: number  -- Damage x scale, 0-1e6.
+.field set?: number  -- Damage set to this, 0-1e9.
+.field absorb?: boolean  -- Players: the hit heals instead (not with heals).
+.field strip_status?: Elements  -- Players: status bits removed from the hit (not with heals).
+.field seconds?: number  -- The rule lasts this long, 1/60 s to a year. Left out: until withdrawn; a rule made during a stage also ends with it.
 .field order?: integer  -- Chain order.
 .field after_hit_seconds?: number  -- Only within this long (1/60-60 s) after the target's last hit that took HP.
-.field heals?: true|"only"  -- Players: also (or only) the heals that reach the damage hook.
+.field heals?: boolean|"only"  -- Players: also (or only) the heals that reach the damage hook (not with when). Default false.
 
 class AttackRuleOpts  -- hod.attack_rule's table: add_elements or scale is needed.
 .field player: Player  -- Whose native swings it covers.
 .field add_elements?: Elements  -- Bits added to each covered hit.
 .field scale?: number  -- Damage x scale (0-1000).
-.field hits?: integer  -- Ends after this many covered swings.
-.field seconds?: number  -- Ends after this long.
+.field hits?: integer  -- Ends after this many covered swings, 1-1000000.
+.field seconds?: number  -- Ends after this long, 1/60 s to a year.
 .field order?: integer  -- Chain order.
 
 class ModifierOpts  -- hod.modifier's table.
 .field stat: string  -- "mp_gain", "str", "int", "def", "lck", "atk", "mp_regen", "speed", "jump", "attack_speed", "backdash",
   "kick", "air_jumps", "can_kick", "air_backdash", "subweapon_cost", "gravity", or "ability.<name or 1-43>".
 .field player?: Player  -- Only this player.
-.field add?: number  -- Added after scale.
-.field scale?: number  -- Multiplies the value.
+.field add?: number  -- Added after scale, -1e9 to 1e9 (default 0).
+.field scale?: number  -- Multiplies the value, 0-1e6 (default 1).
 .field source?: "hit"|"curse"|"item"|"hearts"|"other"  -- mp_gain only: which gains it changes.
-.field weapon?: integer  -- atk only: just this weapon index (0-65535).
-.field item?: integer  -- subweapon_cost only: just this item id.
+.field weapon?: integer  -- `api 1`, atk only: just this weapon index (0-65535). `api 2` raises: use item.
+.field item?: integer|ItemValue|string  -- subweapon_cost only: just this item id (1-65535). `api 2`: a value or a name, for atk (a weapon) and subweapon_cost.
 .field at_least?: number  -- The value after this modifier is held at or above this.
 .field at_most?: number  -- The value after this modifier is held at or below this.
 .field round?: "none"|"floor"|"ceil"|"nearest"  -- Rounding after scale and add, before the limits.
-.field seconds?: number  -- The modifier lasts this long.
+.field seconds?: number  -- The modifier lasts this long, 1/60 s to a year.
 .field order?: integer  -- Chain order.
 
 class SetModifierOpts  -- hod.set_modifier's table.
@@ -6949,11 +6558,11 @@ class SetModifierOpts  -- hod.set_modifier's table.
 .field round?: "none"|"floor"|"ceil"|"nearest"  -- New rounding.
 
 class BodyOverrideOpts  -- hod.body_override's table (no table: cleared).
-.field frame_map?: table<integer, integer>  -- {[from] = to}: body frames drawn as other frames.
+.field frame_map?: table<integer, integer>  -- {[from] = to}: body frames drawn as other frames (at most 32 entries; OpenHoD: any).
 .field palette?: integer  -- Palette row 0-255.
 .field palette_of?: string  -- Use this loaded resource's palette table (with frame_map frames).
 .field hide?: boolean  -- Do not draw the body.
-.field tint?: integer|table  -- 0xRRGGBB, or {c1, ..., c8, period = seconds}: colours blended in turn.
+.field tint?: integer|table  -- 0xRRGGBB, or {c1, c2, ..., period = seconds}: colours blended in turn (1-8; OpenHoD: any number; period 0.1-60 s, default 1).
 
 class StrikeOpts  -- hod.strike's table. Unknown keys raise.
 .field owner: Player  -- This machine's live player (strikes hit only on the caster's machine).
@@ -6962,10 +6571,10 @@ class StrikeOpts  -- hod.strike's table. Unknown keys raise.
 .field hw: number  -- Half width (1-4096 px).
 .field hh: number  -- Half height (1-4096 px).
 .field power: number  -- The damage the game takes (above 0, at most 1e6; an ally strike: below 0).
-.field elements?: Elements  -- Element and status bits.
+.field elements?: Elements  -- Element and status bits, as names ({"fire", "poison"}) or a mask. Not for an ally strike.
 .field repeat?: number  -- The repeat-hit window (0-2 s, default 1). A Lua keyword: write ["repeat"] = s.
 .field key?: integer  -- 0-127: strikes with one key share a target's repeat-hit window.
-.field life?: number  -- 0.01-0.5 s (default 0.12).
+.field life?: number  -- 0.01-0.5 s (default 0.12), on the stage's time: a pause doesn't use it up.
 .field regions?: boolean  -- Clip to the stage, one strike per collision region.
 .field target?: Enemy  -- Re-centre on this enemy's nearest box each frame (not with regions).
 .field min_y?: number  -- With target: the box's top is clipped at this y.
@@ -6974,16 +6583,17 @@ class StrikeOpts  -- hod.strike's table. Unknown keys raise.
 
 class HurtboxOpts  -- hod.hurtbox's table.
 .field owner: Player  -- Whose box.
-.field box: number[]  -- {l, t, r, b} in px from the feet point, y down (replace), or deltas (grow), or the touch box.
-.field crouch?: number[]  -- {l, t, r, b} while crouched.
+.field box: number[]  -- {l, t, r, b} in px from the feet point, y down (replace), or deltas (grow), or the touch box; each within 512.
+.field crouch?: number[]  -- {l, t, r, b} while crouched (not with touch).
 .field mode?: "replace"|"grow"|"touch"  -- Default "replace". "touch" only reports touches (the hurtbox_touch event).
 .field team?: "enemy"|"player"  -- touch: who touches it (default "enemy": the players' attacks).
 .field repeat?: number  -- touch: one source once in this time (0-5 s, default 0.5). Write ["repeat"] = s.
 
 class CastSkillOpts  -- hod.cast_skill's table. Unknown keys raise.
 .field player: Player  -- This machine's player, from its own update.
-.field kind: CastKind  -- The cast kind ("martial_art" performs the character's own art and returns true).
-.field index: integer  -- 0-0xFFFF.
+.field kind?: CastKind  -- The cast kind ("martial_art" performs the character's own art and returns true). Needed, with index, unless item is given.
+.field index?: integer  -- 0-0xFFFF.
+.field item?: ItemValue|string  -- `api 2`: the skill's item, a value or a name, instead of kind and index.
 .field level?: integer  -- 0-98, 0-based (default 0).
 .field x?: number  -- Default p.x.
 .field y?: number  -- Default p.y.
@@ -6998,8 +6608,8 @@ class DrawOpts  -- hod.draw's options. Unknown keys raise.
 .field opacity?: number  -- 0..1.
 .field flip?: boolean  -- Mirror the frame.
 .field tint?: integer  -- 0xRRGGBB.
-.field pivot_x?: number  -- Pivot x (texels).
-.field pivot_y?: number  -- Pivot y (texels).
+.field pivot_x?: integer  -- Pivot shift x in the frame's own pixels, -4096 to 4096.
+.field pivot_y?: integer  -- Pivot shift y in the frame's own pixels, -4096 to 4096.
 .field depth?: number  -- -1e6..1e6; never below the body's own depth.
 .field list?: integer  -- Render list 0-6; raised only, never lowered (not with layer).
 .field layer?: DrawLayer  -- An exact layer (not with list).
@@ -7021,8 +6631,8 @@ class DrawQuadsOpts  -- hod.draw_quads's table.
 .field space?: "world"|"screen"  -- As hod.draw.
 
 class MenuDrawOpts  -- hod.menu_draw's options.
-.field screen: MenuScreenName  -- The menu screen ("select-confirm" raises).
-.field name?: string  -- The row's key on that screen (default "1"; the same key replaces).
+.field screen: MenuScreenName|integer  -- The menu screen, a name or a hod.menu_screens code ("select-confirm" raises).
+.field name?: string  -- The row's key on that screen, 1-31 characters without spaces (default "1"; the same key replaces).
 .field depth?: number  -- Relative to the menu's own sprites.
 .field scale_x?: number  -- As hod.draw.
 .field scale_y?: number  -- As hod.draw.
@@ -7032,8 +6642,8 @@ class MenuDrawOpts  -- hod.menu_draw's options.
 .field tint?: integer  -- As hod.draw.
 .field blend?: "alpha"|"add"  -- As hod.draw.
 .field palette?: integer  -- As hod.draw.
-.field pivot_x?: number  -- As hod.draw.
-.field pivot_y?: number  -- As hod.draw.
+.field pivot_x?: integer  -- As hod.draw.
+.field pivot_y?: integer  -- As hod.draw.
 
 class SpriteOpts  -- hod.sprite's options.
 .field names?: string[]  -- 1-4 resource names the game may know the file by (31 bytes each).
@@ -7054,25 +6664,29 @@ class ShotSpriteOpts  -- hod.shot_sprite's table: only the keys given change.
 .field hide_layers?: boolean  -- Hide the setup's extra layers.
 
 class EnemyShotOpts  -- hod.enemy_shot's table.
-.field id: integer  -- The shot id.
-.field category?: integer  -- Default 11.
+.field id?: integer  -- The shot id, 0-0xFFFF. Needed unless shot or item is given.
+.field shot?: string  -- `api` 2, OpenHoD: one of this mod's own shot lines (v0.78), instead of id and category.
+.field item?: ItemValue|string  -- `api 2`: a skill's item, instead of id and category.
+.field category?: integer  -- 0-11, default 11 (`api 2`: not given; id alone is a game enemy shot).
 .field x?: number  -- Default: the enemy's x.
 .field y?: number  -- Default: the enemy's y.
-.field power?: number  -- Default 1.
-.field attributes?: integer  -- Default 0x40000000.
+.field power?: number  -- 0-1000, default 1.
+.field attributes?: integer  -- 0-0xFFFFFFFF, default 0x40000000.
 .field marker?: integer  -- Default 0 (read back as the shot's marker).
 
-class SpawnShotOpts  -- hod.spawn_shot's table. kind and id are needed.
-.field kind: integer  -- The game's skill kind 0-11.
-.field id: integer  -- 0-0xFFFF.
+class SpawnShotOpts  -- hod.spawn_shot's table. `api 1`: kind and id are needed. `api 2`: item or shot.
+.field kind?: integer  -- The game's skill kind 0-11 (not a hod.cast_kinds number).
+.field id?: integer  -- 0-0xFFFF.
+.field shot?: string  -- `api` 2, OpenHoD: one of this mod's own shot lines, a category 11 shot only (v0.78); a skill's shot by `item`.
+.field item?: ItemValue|string  -- `api 2`: the skill's item, a value or a name.
 .field x?: number  -- Default s.x.
 .field y?: number  -- Default s.y.
 .field dir?: integer  -- Default s's direction, or 1.
-.field level?: integer  -- Default s.level.
+.field level?: integer  -- 0-98, default s.level.
 
 class ActorsOpts  -- hod.actors's table.
 .field kind: "enemy"|"shot"|"actor"|"player"  -- Which objects ("actor" = gimmicks).
-.field max?: integer  -- 1-96 (default 96).
+.field max?: integer  -- 1-96 (default 96); OpenHoD with mod-lists-grow: 1-65536 (default: every one).
 
 class EnemyBoxesOpts  -- hod.enemy_boxes's table.
 .field x: number  -- Centre x.
@@ -7089,7 +6703,59 @@ class EnemyBox  -- One of hod.enemy_boxes's results.
 .field y1: number  -- Bounds, world.
 .field kind: "rect"|"circle"|"quad"  -- The shape (the bounds enclose it).
 .field guard: boolean  -- A hit there does no damage.
-.field part: integer  -- 1-255, stable per body part this session.
+.field part: integer  -- from 1, stable per body part this session.
+
+class ThingsOpts  -- hod.things's table (OpenHoD, feature grab-things). All four are needed; unknown fields raise.
+.field x: number  -- Centre x.
+.field y: number  -- Centre y.
+.field hw: number  -- Half width 0-4096.
+.field hh: number  -- Half height 0-4096.
+
+class ThingInfo  -- One of hod.things's results.
+.field thing: Actor  -- Its handle, for hod.grab.
+.field kind: "candle"  -- What it is: a candle, lamp, torch, urn, clock ... (the game has one code for all).
+.field x: number  -- The middle of its bottom edge, world.
+.field y: number  -- Its bottom edge, world.
+.field w: number  -- The width of what can be hit of it, px; the picture can be larger.
+.field h: number  -- The height of that, px.
+.field grabbable: boolean  -- Whether a grab would take it now.
+.field why?: string  -- Why not: "held", "not active" or "not all players can".
+
+class EnemyInfo  -- hod.enemy_info's result (OpenHoD, feature enemy-info).
+.field uuid?: string  -- The enemy type's UUID: compare this, not the names.
+.field record?: string  -- Its record name.
+.field base?: string  -- A copy's source record name; else as record.
+.field boss: boolean  -- A boss, or a copy of one.
+.field object?: boolean  -- A level's own thing (a barrel, a table), no enemy (feature maker-objects; nil on an older build). A script that counts deaths leaves these out; hod.nearest_enemy does.
+.field number?: integer  -- Its number in the stage, the same on every PC (feature maker-objects).
+.field flying?: boolean  -- The game's gravity does not pull it now; nil until it has started.
+.field w?: number  -- Its usual width, px (nil before its first hurt shape).
+.field h?: number  -- Its usual height, px.
+.field box?: number[]  -- {l, t, r, b} of its body now, px from its position; nil when nothing can be hit.
+.field grabbable: boolean  -- Whether a grab would take it now.
+.field why?: string  -- Why not, a word of hod.grab's why list.
+
+class GrabOpts  -- hod.grab's options (OpenHoD, feature enemy-grab). Unknown fields raise.
+.field mode?: "carry"|"ride"  -- carry (default): the enemy is held at x, y from p's feet. ride: p sits on it.
+.field x?: number  -- px, -512 to 512; carry: mirrored with p's facing.
+.field y?: number  -- px, y down, -512 to 512.
+.field time?: number  -- Seconds until it gets free, 0.02-30 (default 5).
+.field freeze?: boolean  -- Its picture stands still (default true).
+.field keep_on_hurt?: boolean  -- A hit on p doesn't make p let go (default false).
+.field grab_damage?: number  -- To the grabbed enemy, once, as a strike's power, 0-1e6 (default 0).
+
+class ThrowOpts  -- hod.throw's options (OpenHoD, feature enemy-grab). Unknown fields raise.
+.field vx?: number  -- px/s, -1200 to 1200 (not mirrored: use p.facing).
+.field vy?: number  -- px/s, y down, -1200 to 1200.
+.field gravity?: number  -- 0-4 times the game's (default 1).
+.field time?: number  -- Seconds of flight at most, 0.02-3 (default 3).
+.field bounce?: number  -- 0-1: the share of the speed kept at the first wall, once.
+.field through?: boolean  -- Flies on through enemies it hits (default true).
+.field elements?: Elements  -- Element and status bits of the hit on other enemies, as names or a mask.
+.field throw_damage?: number  -- To the thrown enemy, at the throw.
+.field land_damage?: number|{floor?: number, wall?: number, ceiling?: number}  -- To the thrown enemy, once, at its landing.
+.field hit_damage?: number  -- To the thrown enemy, for each enemy it hits.
+.field target_damage?: number  -- To each enemy it hits.
 
 class CollisionBox  -- One of hod.collision_boxes's results.
 .field kind: "rect"|"circle"|"quad"  -- The shape.
@@ -7130,8 +6796,8 @@ class HoldForOpts  -- hod.input.hold_for's table.
 .field player: Player  -- This machine's player.
 .field first: "jump"|integer  -- The press held back ("jump" = 0x10).
 .field with: "down"|integer  -- The press it waits for ("down" = 0x8).
-.field window?: integer  -- 1-3 reads.
-.field when: {airborne?: boolean, states?: integer[]}  -- Required: airborne, or one of 1-8 states.
+.field window: integer  -- 1-3 reads. Required.
+.field when: {airborne?: boolean, states?: integer[]}  -- Required: airborne = true, or states = a list of 1-8 state numbers; not both.
 
 class StopRecord  -- hod.last_stop's result.
 .field why: "time"  -- Why it stopped.
@@ -7143,13 +6809,13 @@ class StopRecord  -- hod.last_stop's result.
 .field recent: integer  -- Stops in the 10 s up to it.
 
 # ---------------------------------------------------------------- core
-const hod.api: integer = 1  -- The API version.
-fn hod.on(event: string, fn: function, opts?: OnOpts)  -- Adds a handler (see the event lines). Only while the mod loads or in stage_start; 64 a mod.
+const hod.api: integer = 1  -- The script's own API version: 1, or 2 for an `api 2` script on OpenHoD.
+fn hod.on(event: string, fn: function, opts?: OnOpts)  -- Adds a handler (see the event lines). Only while the mod loads or in stage_start. Any number on OpenHoD; 64 a mod on the older proxy.
 fn hod.log(level: LogLevel, ...: any)  -- Writes the values to the mod's log at that level ("debug" only in debug mode).
 fn hod.data(name: string) -> any  -- One of the mod's data files: a read-only view of the JSON (a plain value for a scalar). Unknown names raise.
 fn hod.bytes(name: string) -> Bytes  -- One of the mod's `bins` files, read-only. Unknown names raise.
-fn hod.vars(h: Handle) -> Vars  -- The object's own table (players, enemies, actors, shots); players keep it across death.
-fn hod.after(s: number, fn: function) -> integer  -- Runs fn once after s seconds (1/60 s up to a year); returns the timer id.
+fn hod.vars(h: Handle) -> Vars  -- The object's own table (players, enemies, actors, shots); players keep it across death. All are dropped at each stage's start and end.
+fn hod.after(s: number, fn: function) -> integer  -- Runs fn once after s seconds (1/60 s up to a year); returns the timer id. Any number on OpenHoD; 256 live timers a mod on the older proxy.
 fn hod.every(s: number, fn: function) -> integer  -- Runs fn every s seconds; returns the timer id.
 fn hod.cancel(id: integer) -> boolean  -- Stops a timer; true when it was one of this mod's live timers.
 fn hod.deferred(h?: Handle) -> boolean  -- Whether an action for h now waits for the owner's drain (false only inside a player's own update).
@@ -7163,8 +6829,8 @@ fn hod.get(h: Handle, field: FieldName) -> any  -- Reads a named field (nil: not
 fn hod.set(h: Player, field: FieldName, v: number) -> boolean  -- Writes a host character's field (this mod's own character, on its owner's machine only).
 fn hod.players() -> Player[]  -- The stage's live players.
 fn hod.actors(opts: ActorsOpts) -> Handle[]?  -- The live objects of a kind from the game's table (nil without a stage). Order differs between machines.
-fn hod.is_host() -> boolean  -- False only on an online guest.
-fn hod.owns(e: Enemy) -> boolean?  -- True when this machine decides for enemy e (offline; the host on the proxy); nil when e is gone.
+fn hod.is_host() -> boolean  -- False only on an online guest. Right from stage_start on, also in spawn while the stage loads.
+fn hod.owns(e: Enemy) -> boolean?  -- True when this machine decides for enemy e (offline; the host on the proxy; its R1 owner on OpenHoD); nil when e is gone. Right from stage_start on.
 fn hod.is_replay() -> boolean  -- True inside a display handler (a remote copy: draw and sounds only; the store is read-only).
 fn hod.stage() -> string?  -- The stage's name, e.g. "stage31_99"; nil between stages.
 fn hod.stage_size() -> number?, number?  -- The stage's width and height in pixels; nil without a stage.
@@ -7175,47 +6841,49 @@ fn hod.clear_stop() -> boolean  -- Forgets the last_stop record; true when there
 fn hod.cpu_ms() -> number?  -- Debug mode only: this handler entry's script CPU so far in ms; nil otherwise.
 fn hod.watch(name: string, value: any) -> boolean  -- Keeps value as a row of the script debug panel (debug mode, while the panel shows the mod). Call it every frame.
 fn hod.key(name: string) -> boolean  -- The key or pad button is held now ("F1", "A", "SPACE", "PAD_A", ...). Keys count only while the game's window is in front.
+  Names: A-Z, 0-9, F1-F24, NUM0-NUM9, SHIFT, CTRL, ALT, SPACE, TAB, ENTER, ESC, BACKSPACE, INSERT, DELETE, HOME, END, PAGEUP, PAGEDOWN, UP, DOWN, LEFT, RIGHT;
+  PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_START, PAD_BACK, PAD_LS, PAD_RS, PAD_LB, PAD_RB, PAD_A, PAD_B, PAD_X, PAD_Y. Another name raises.
 fn hod.trace(opts: TraceOpts) -> boolean  -- Logs the named fields of a player after each of its next updates. False: 16 traces already.
 
 # ---------------------------------------------------------------- shared values and the store
 fn hod.shared.get(key: string) -> any  -- A copy of a shared value (a new table for a table), or nil.
-fn hod.shared.set(key: string, value: any)  -- Copies a value in (key 1-64 bytes); nil deletes it.
+fn hod.shared.set(key: string, value: any)  -- Copies a value in (key 1-64 bytes; a boolean, number, string up to 4 KB or flat table; the older proxy takes tables up to 256 entries); nil deletes it.
 fn hod.store.ready() -> boolean  -- The mod's save store is loaded.
-fn hod.store.get(key: string) -> any  -- A copy of the stored value, or nil.
+fn hod.store.get(key: string) -> any, string?  -- A copy of the stored value, or nil. `api 2`: nil and "not installed" for an item or character that isn't there this start.
 fn hod.store.set(key: string, value: any) -> boolean, string?  -- Stores a copy (nil deletes): true, or false and the reason.
 fn hod.store.keys() -> string[]  -- The keys, sorted.
-fn hod.store.clear() -> boolean  -- Empties the store.
+fn hod.store.clear() -> boolean, string?  -- Empties the store; false and "newer mod version" when the data is a newer mod version's.
 fn hod.store.version() -> integer  -- The store's data version.
-fn hod.store.set_version(n: integer) -> boolean  -- Sets the data version (set it last when migrating).
+fn hod.store.set_version(n: integer) -> boolean, string?  -- Sets the data version, 0 or more (set it last when migrating); false and "newer mod version" as clear.
 fn hod.store.status() -> "ok"|"new"|"backup"|"lost"|"newer"|"debug"|"off"|"in_use"|"newer_mod"  -- The store's state.
 fn hod.store.flush() -> boolean  -- Writes the store now: only in stage_end and menu handlers, at most once per 10 s.
 fn hod.store.size() -> integer, integer  -- Bytes used and bytes allowed.
 fn hod.store.writable() -> boolean  -- A write would be kept now.
 
 # ---------------------------------------------------------------- network
-fn hod.net.send(p: Player, name: string, value: integer) -> boolean  -- Sends value (0-65535) under name ([a-z0-9_-], 1-40) to every machine running the mod; from p's own update, 4 a second.
+fn hod.net.send(p: Player, name: string, value: integer) -> boolean, integer?  -- Sends value (0-65535) under name ([a-z0-9_-], 1-40) to every machine running the mod; from p's own update, 4 a second. OpenHoD: also how many players it doesn't reach.
 fn hod.net.on(name: string, fn: fun(sender: Player, value: integer))  -- Receives hod.net.send messages; at load or in stage_start. Values are untrusted.
 
 # ---------------------------------------------------------------- characters
 fn hod.heal(p: Player, hp: number) -> boolean  -- Heals through the game's recovery (green number, synced) at p's drain; this machine's live player only.
 fn hod.drain_hp(p: Player, hp: number) -> boolean  -- Lowers HP at p's drain, never below 1: no number, no event, no death.
-fn hod.hurt_self(p: Player, amount: number, opts?: {reaction?: boolean, lethal?: boolean, elements?: Elements, from?: "front"|"back"}) -> boolean  -- Hurts this machine's player through the game's damage path at its drain.
+fn hod.hurt_self(p: Player, amount: number, opts?: {reaction?: boolean, lethal?: boolean, elements?: Elements, from?: "front"|"back"}) -> boolean  -- Hurts this machine's player through the game's damage path at its drain. An unknown option raises.
   The hurt and hit events see source == target. reaction defaults to true, lethal to false.
-fn hod.spend_mp(p: Player, mp: number) -> boolean  -- Takes MP now, from p's own update; false when p has too little.
+fn hod.spend_mp(p: Player, mp: number) -> boolean  -- Takes MP now (above 0, at most 1e6), from p's own update; false when p has too little.
 fn hod.restore_mp(p: Player, mp: number) -> boolean  -- Gives MP through the game's recovery at p's drain.
-fn hod.add_mastery(p: Player, kind: CastKind, index: integer, points: integer) -> boolean  -- Awards 1-16 mastery points (subweapon, glyph, spirit, beast only).
-fn hod.mastery(who: Player|integer, kind: CastKind, index: integer) -> integer?  -- Mastery points in this machine's save (who: its player or character 1-16).
-fn hod.skill_power(p: Player, kind: CastKind, index: integer, level: integer) -> number?  -- The game's power formula for a skill at level (0-based); a heal is negative.
-fn hod.equip(p: Player, slot: integer, item: integer) -> boolean  -- Puts item (0: the slot's default) into slot 0-14 at p's drain, with the game's checks.
-fn hod.saved_equip(character: integer, slot: integer) -> integer?  -- The item in character 1-16's slot 0-14 in this machine's save (0 empty).
-fn hod.owned(p: Player?, item_or_kind: integer|ItemKind, index?: integer) -> integer?  -- Copies owned in this machine's save, by item id or by (kind, index). p nil: this machine's save.
+fn hod.add_mastery(p: Player, kind: CastKind, index: integer, points: integer) -> boolean  -- Awards 1-16 mastery points (subweapon, glyph, spirit, beast only). `api 2`: (p, item, points).
+fn hod.mastery(who: Player|integer, kind: CastKind, index: integer) -> integer?  -- Mastery points in this machine's save (who: its player or character 1-16). Index 0-49; on OpenHoD also 50 and up and mod skills (OpenHoD's own store). `api 2`: (who, item), who a player, a character value or a name.
+fn hod.skill_power(p: Player, kind: CastKind, index: integer, level: integer) -> number?  -- The game's power formula for a skill at level (0-based, 0-255); a heal is negative. `api 2`: (p, item, level).
+fn hod.equip(p: Player, slot: integer, item: integer) -> boolean  -- Puts item (0: the slot's default) into slot 0-14 at p's drain, with the game's checks. Item 0-8330; on OpenHoD also a mod item's extension id (refused at the drain when no loaded mod has it). `api 2`: item is a value, a name or nil (empty the slot); slot may be a name.
+fn hod.saved_equip(character: integer, slot: integer) -> integer?  -- The item in character 1-16's slot 0-14 in this machine's save (0 empty). `api 2`: (who, slot) gives an item value or nil.
+fn hod.owned(p: Player?, item_or_kind: integer|ItemKind, index?: integer) -> integer?  -- Copies owned in this machine's save, by item id or by (kind, index). p nil: this machine's save. Item 1-8330; on OpenHoD also a mod item's extension id, or a (kind, index) past the kind's stock range (0 for an id no mod has). `api 2`: (p or nil, item).
 fn hod.modify_item(p: Player, item_or_kind: integer|ItemKind, index_or_change: integer, change?: integer) -> boolean  -- Gives (1-9) or takes (-1 to -9) copies of an item the mod declares, at p's drain.
-  Forms: (p, item, change) or (p, kind, index, change). Permanent in the save.
+  Forms: (p, item, change) or (p, kind, index, change). Permanent in the save. `api 2`: (p, item, change) only.
 fn hod.has_status(p: Player, status: Status) -> boolean?  -- p has the status now; nil outside a handler that runs game code.
 fn hod.cure_status(p: Player, status: Status) -> boolean  -- Cures the status at p's drain (the Remedy's own call).
-fn hod.add_status(p: Player, status: Status, seconds?: number|{seconds: number}) -> boolean  -- Gives the status at p's drain with the game's checks; seconds 1/60-3600 sets its timer.
-fn hod.anchor(p: Player, x?: number, y?: number, seconds?: number) -> boolean  -- Holds this machine's player at (x, y) for up to 600 s; hod.anchor(p) releases.
-fn hod.weapon_clip(p: Player, clip?: integer, weapon?: integer) -> boolean  -- While p's whip-kind weapon attacks, play animation clip of its sprite instead (nil or -1: native).
+fn hod.add_status(p: Player, status: Status, seconds?: number|{seconds: number}) -> boolean  -- Gives the status at p's drain with the game's checks; seconds 1/60-3600 sets its timer. An unknown option raises.
+fn hod.anchor(p: Player, x?: number, y?: number, seconds?: number) -> boolean  -- Holds this machine's player's body middle (p.x, p.y) at (x, y) for seconds (needed, up to 600); a nil x or y: where p is now. hod.anchor(p) releases.
+fn hod.weapon_clip(p: Player, clip?: integer, weapon?: integer) -> boolean  -- While p swings a hand weapon, play animation clip of its sprite instead (nil or -1: native).
 fn hod.clear_enemy_shots(p: Player, radius: number, dx?: number, dy?: number) -> boolean  -- At p's drain, removes enemy shots within radius (1-256 px) of p's position + (dx, dy).
 fn hod.guard_box(p: Player) -> number?, number?, number?, number?  -- p's native held-guard rectangle l, t, r, b (world); nil when none.
 fn hod.body_history(p: Player, n: integer) -> number?, number?, integer?, integer?  -- x, y, frame, facing of p n updates ago (0-47).
@@ -7226,11 +6894,14 @@ fn hod.hurtbox(opts: HurtboxOpts) -> Rule?  -- Replaces or grows p's real hurt b
 fn hod.state(def: StateDef)  -- Declares a script state of a host character; at load only.
 fn hod.set_state(p: Player, state: string|integer) -> boolean  -- Switches this machine's player to a script state (id) or native state number.
 fn hod.hurt_rule(def: HurtRuleDef)  -- Adds a hurt reaction rule for a host character; at load only.
-fn hod.character(p: Player) -> string?  -- The mod's local name for p's character, or nil.
+fn hod.character(p: Player|string|CharacterValue) -> string|CharacterValue|nil  -- The mod's local name for p's character, or nil. `api 2` (OpenHoD, SCRIPT_VALUES.md): a character value, for a player or a name ("hero", "game:character/shanoa", a UUID); nil for a name nothing has.
+fn hod.item(name: string|ItemValue) -> ItemValue?  -- `api 2` (OpenHoD, SCRIPT_VALUES.md): the item called so: the mod's own id, "game:<kind>/<name>" or a UUID; nil for a name nothing has.
+fn hod.text(key: string) -> any  -- `api 2` (OpenHoD, SCRIPT_VALUES.md): one of the mod's own text_keys, for the calls that take a text; nil when the mod has no such key.
+fn hod.stage_uuid() -> string?  -- `api 2` (OpenHoD, SCRIPT_VALUES.md): the UUID of the running stage's chapter, or nil.
 fn hod.grounded(p: Player) -> boolean?  -- On the ground; nil when p is not one of the mod's host characters.
-fn hod.native_off(p: Player, group: string, off: boolean) -> boolean  -- Turns a native move group off or on ("subweapon", "weapon_y", "whip", "action_53").
+fn hod.native_off(p: Player, group: string, off: boolean) -> boolean  -- Turns a native move group off or on ("subweapon", "weapon_y", "whip", "action_53"). A group the template needs off can't be turned on (false); an unknown one raises.
 fn hod.play_motion(p: Player, name: string) -> boolean  -- Plays one of the character's motions on any copy of p.
-fn hod.motion_map(p: Player, map?: table<integer, integer>) -> boolean  -- {[motion id] = anim}: which animation a native motion plays (at most 16; nil: all back).
+fn hod.motion_map(p: Player, map?: table<integer, integer>) -> boolean  -- {[motion id] = anim}: which animation a native motion plays (at most 512, on the older proxy 16; nil: all back).
 fn hod.mute_native_voice(p: Player, on: boolean) -> boolean  -- Silences the character's native voice cues while on.
 fn hod.facing(p: Player, dir: integer) -> boolean  -- Turns this machine's player: 1 right, -1 left.
 fn hod.reset_attack(p: Player) -> boolean  -- The game's own attack reset (no state change); use with hod.set_state to end a native attack early.
@@ -7243,11 +6914,12 @@ fn hod.streamed(p: Player) -> integer?, integer?, integer?  -- "stream": the wor
 fn hod.claim_skill(opts: ClaimOpts) -> Rule  -- Claims a skill row: casts of it answer the claim's result.
 fn hod.cast_skill(opts: CastSkillOpts) -> Handle|boolean|nil  -- Makes the skill's object for p (no pose, no MP, no cast event); nil when the factory makes none.
 fn hod.preload_shot(category: integer|CastKind, id: integer) -> boolean?  -- Asks the game to load a skill's resources this stage: true asked, false 16 asks already, nil not possible here.
+  category: a hod.cast_kinds name, or the game's skill kind 0-11 (not a hod.cast_kinds number). `api 2`: (item), or ({shot = "<name>"}).
 fn hod.soul_orb(from: Enemy, to: Player, x: number, y: number) -> Handle?  -- The game's soul-steal orb (a look only: heal when hod.exists turns false).
 fn hod.damage_rule(opts: DamageRuleOpts) -> Rule?  -- Changes hits on a target without a handler; nil when the table is full.
 fn hod.attack_rule(opts: AttackRuleOpts) -> Rule?  -- Adds elements to or scales a player's native swings.
 fn hod.modifier(opts: ModifierOpts) -> Rule?  -- A stat modifier the game applies whenever it reads the stat.
-fn hod.set_modifier(h: Rule, opts: SetModifierOpts) -> boolean  -- Changes a modifier.
+fn hod.set_modifier(h: Rule, opts: SetModifierOpts) -> boolean  -- Changes a modifier. Raises when at_least would be above at_most, with the limits it already has.
 fn hod.rule_uses(h: Rule) -> integer?  -- Hits a damage rule changed or swings an attack rule covered; nil otherwise.
 
 # ---------------------------------------------------------------- attacks and enemies
@@ -7256,8 +6928,38 @@ fn hod.strike_touched(s: Handle) -> boolean  -- One of the strike's hits took HP
 fn hod.enemy_fill(e: Enemy, colour: integer?, seconds: number?) -> boolean  -- Draws any enemy as a flat 0xRRGGBB silhouette for seconds (0-3600) on this machine; nil colour or 0 s removes it.
 fn hod.nearest_enemy(x: number, y: number, r: number) -> Enemy?, number?, number?  -- The live enemy nearest (x, y) within r (at most 2000 px) and its position.
 fn hod.enemy_boxes(opts: EnemyBoxesOpts) -> EnemyBox[]?  -- Up to 64 enemy hurt shapes from the last 100 ms that meet the area, nearest first.
+fn hod.enemy_info(e: Enemy) -> EnemyInfo?  -- What an enemy is, how big, and whether it can be grabbed (OpenHoD, feature enemy-info). nil when it is gone.
+fn hod.grab(p: Player, e: Enemy|Actor, opts?: GrabOpts) -> boolean, string?  -- This PC's player grabs or rides an enemy, or carries a thing of hod.things (OpenHoD, feature enemy-grab): true, or false and why. Done at the next stage update.
+  why: "no stage", "no player", "not all players can" (online), "boss", "parts", "fixed", "dying", "hidden", "stoned", "not active", "held", "busy", "hands full" or "not allowed".
+fn hod.grab_offset(p: Player, x: number, y: number) -> boolean  -- Moves the held enemy from p's feet; a ride becomes a carry (OpenHoD).
+fn hod.things(opts: ThingsOpts) -> ThingInfo[]  -- The game's own breakable things (candles, lamps, urns, clocks ...) whose box meets the area, nearest first (OpenHoD, feature grab-things). hod.grab takes them; one breaks when its grab ends.
+fn hod.throw(p: Player, opts?: ThrowOpts) -> boolean  -- Throws the enemy p holds (OpenHoD).
+fn hod.release(p: Player) -> boolean  -- Puts the enemy p holds down (OpenHoD).
+fn hod.held(p: Player) -> (Enemy|Actor)?, ("held"|"thrown")?  -- The enemy or thing p holds, or its last throw that still flies; any player (OpenHoD).
+fn hod.spawn_enemy(kind: string, x: number, y: number, opts?: {facing?: integer, param?: integer}) -> integer?, string?  -- Asks for an enemy at a stage point (OpenHoD, feature spawn-enemy): a ticket for hod.spawned, or nil and why.
+  kind: an enemy record name or UUID the stage has (placed there, or listed to spawn); no bosses, no official chapters, online only the host.
+fn hod.spawned(ticket: integer) -> (Enemy|false)?, string?  -- A spawn's enemy; nil while it waits; false and why when refused or gone (OpenHoD).
+fn hod.switch(name: string, on?: boolean) -> boolean?, string?  -- Works a door, lever, lift or the like that the level gives this name (OpenHoD, feature stage-orders): true opens, starts or lights it, false shuts, stops or puts it out, nothing: the other way round. true, or nil and why.
+  A level's own script only; online only the host, and every PC does it. An unknown name raises. A lift stops at the next point of its path.
+fn hod.switched(name: string) -> boolean?  -- Whether a named lever is on, a plate is pressed, a search zone is found or an enemy switch has fired; of anything else what was last asked for; nil: not known (OpenHoD, feature stage-orders).
+fn hod.copy_blocks(x0: number, y0: number, x1: number, y1: number, x: number, y: number) -> boolean?, string?  -- Copies an area of the level as it was made (picture and collision) so that its left top corner is at (x, y) (OpenHoD, feature stage-blocks). true, or nil and why.
+  Whole 16 px cells. Online only the host, and every PC does it. Only in a level the Level Editor built for a script that changes blocks.
+fn hod.clear_blocks(x0: number, y0: number, x1: number, y1: number) -> boolean?, string?  -- Takes the blocks of an area away: no picture, no collision (OpenHoD, feature stage-blocks). As hod.copy_blocks.
+fn hod.restore_blocks(x0: number, y0: number, x1: number, y1: number) -> boolean?, string?  -- The blocks of an area as the level was made (OpenHoD, feature stage-blocks). As hod.copy_blocks.
+fn hod.clear_stage() -> boolean  -- Clears the running stage (OpenHoD): the boss chest appears, opening it ends the stage; the level needs one. false: already asked or clearing, or Survival.
+fn hod.next_chapter(uuid: string|nil) -> boolean  -- The chapter that starts once this stage is cleared (OpenHoD, feature next-chapter), by its UUID, over the level's own setting; nil: none, the menus open. The last call counts. false: Survival, or no stage.
+  The save and the results come first. A chapter that isn't installed gives the player a notice, and the menus open. Online the host's choice counts, and the room goes on together from the preparation page: call it from code every PC runs.
+fn hod.pick_up_hint(p: Player) -> "shown"|"busy"|nil  -- The game's own button hint with "Pick up", in its language, at this PC's player (OpenHoD, feature maker-objects). Ask every update, else it goes.
+  "busy": a chest's, a mirror's or a switch's hint stands there, and the button is theirs. nil: the player can't act now, or no handler that may call the game (after_update may).
+fn hod.break_thing(e: Enemy) -> boolean  -- A level's own thing (hod.enemy_info's object) breaks at its next frame: its last pictures, its sound, its drops and the death event, without a blow or a number (OpenHoD, feature maker-objects). false: no such thing, or broken already.
+  Online ask on one PC, the one hod.owns names; the others hear of its end as of any enemy's.
+fn hod.skeletons_go_on(on?: boolean) -> boolean  -- Whether the running stage goes on when every player is a skeleton (OpenHoD, feature skeletons-go-on), over the level's own setting, until the stage ends; nothing: true. false: Survival, or no stage.
+  Then no time is lost for a beaten skeleton, a lone player comes back as one too, and at the clear skeletons become themselves again. Online call it from code every PC runs.
+fn hod.end_survival(result?: Player|{[integer]: integer}) -> boolean?, string?  -- Ends the running Survival round (OpenHoD, feature survival-end), for everyone: nothing: the players' scores decide; a player: this one wins; {[p.index] = points}: the most points win. true, or nil and why.
+  Points 0-99999 take the scores' place, on the results page too; a player left out has none; equal most points: all of them win; nobody has any, or {}: a draw. Online only the host's call counts; no player has to be alive. End the round before the game's 180 s are up. Take p.index from the player: online it is 32 or more.
+fn hod.mod_characters() -> {uuid: string, voice: string}[]  -- The installed mod characters on a template body, with the tag hod.voice_language takes (OpenHoD).
 fn hod.enemy_move(e: Enemy, vx: number, vy: number) -> boolean  -- Sets the velocity (px/s) of one of the mod's own enemies.
-fn hod.enemy_path(e: Enemy, speed?: number, flying?: boolean) -> number?, number?, ("walk"|"wait"|"end")?  -- One frame along the level's patrol path: vx, vy and the step.
+fn hod.enemy_path(e: Enemy, speed?: number, flying?: boolean) -> number?, number?, ("walk"|"wait"|"end")?  -- One frame along the level's patrol path: vx, vy and the step. speed 0-4800 px/s (0 or none: the path's own).
 fn hod.enemy_kill(e: Enemy) -> boolean  -- The mod's own live enemy dies the game's way (drops, kill count).
 fn hod.enemy_boss_start(e: Enemy) -> boolean  -- Starts the boss fight and its music for the mod's own enemy.
 fn hod.enemy_shot(e: Enemy, opts: EnemyShotOpts) -> boolean  -- The mod's own enemy fires a shot.
@@ -7285,43 +6987,45 @@ fn hod.solid_box(owner: Handle?, x0: number, y0: number, x1: number, y1: number,
 fn hod.solid_clear(owner: Handle?, x0?: number, y0?: number, x1?: number, y1?: number) -> integer  -- Empties this mod's cells of that owner, all or in a box.
 
 # ---------------------------------------------------------------- drawing
-fn hod.sprite(path: string, opts?: SpriteOpts) -> Sprite  -- A sprite file by game path ("data/....opd"); while the mod loads only (999 a mod, 65536 in all; was 64 / 255 in 0.10.0; the game's file table must keep 128 records free, else not loaded: one log line).
+fn hod.sprite(path: string, opts?: SpriteOpts) -> Sprite  -- A sprite file by game path ("data/....opd"); while the mod loads only (999 a mod, 65536 in all; before OpenHoD's file-table-any the game's file table must keep 128 records free, else not loaded: one log line).
 fn hod.sprite_ready(sprite: Sprite) -> boolean  -- The sprite is loaded for this stage (or the shown menu).
 fn hod.texture(id: string) -> Sprite, integer  -- One of the mod's assets.textures: its sprite and frame. Unknown ids raise.
 fn hod.body_sprite(p: Player) -> Sprite?  -- A sprite value meaning p's own body sprite as drawn; nil for a stale p.
 fn hod.frame_rect(sprite: Sprite, frame: integer) -> number?, number?, number?, number?  -- The frame's x, y, w, h in its own pixels; nil until the game drew it once.
-fn hod.draw(sprite: Sprite, frame: integer, x: number, y: number, opts?: DrawOpts) -> boolean  -- Draws one frame this frame; only from a player's own update. False when the list is full.
-fn hod.draw_quads(opts: DrawQuadsOpts) -> boolean  -- Draws textured quads (2048 vertices a frame).
+fn hod.draw(sprite: Sprite, frame: integer, x: number, y: number, opts?: DrawOpts) -> boolean  -- Draws one frame this frame; only from a player's own update (its frame, tick, before_update, after_update, equip, anim or cast handlers; elsewhere it raises). False when the list is full.
+fn hod.draw_quads(opts: DrawQuadsOpts) -> boolean  -- Draws textured quads (2048 vertices a frame; the same handlers as hod.draw).
 fn hod.overlay.ready() -> boolean  -- The proxy's overlay layer is drawing (a D3D12 swap chain hooked); false: draw with hod.draw_quads instead. Lua only.
 fn hod.overlay.quads(verts: table[], opts?: table) -> boolean  -- Quads on the overlay layer, 4 vertices a quad ({x, y, u, v, color} or {x, y, color}, 0xAARRGGBB); opts.space "world" or "screen". One frame.
 fn hod.overlay.text(x: number, y: number, str: string, opts?: table) -> boolean  -- Text on the overlay layer (<=128 printable ASCII); opts color, size, style ("collision", "ai", "panel"), outline, space. One frame.
 fn hod.overlay.text_width(str: string, opts?: table) -> number, number  -- Width and line height of a text in 1280x720 screen pixels for that size and style.
 
 # ---------------------------------------------------------------- sound and music
-fn hod.sound(cue: string, x: number, y: number) -> boolean, SoundHandle?  -- Plays a loaded bank's cue at (x, y); false over the 4 ms sound budget a frame.
-fn hod.sound_bank(xsb: string, xwb: string) -> boolean  -- Queues a sound bank with every stage.
+fn hod.sound(cue: string, x: number, y: number) -> boolean, SoundHandle?  -- Plays a loaded bank's cue at (x, y), on this machine: quieter with the distance, silent far away (the tools put the distance in every bank a mod makes or brings); false when it didn't play, past 16 sounds a frame (not on OpenHoD) or past the mod's 4 ms of sound work a frame.
+fn hod.sound_everywhere(cue: string) -> boolean, SoundHandle?  -- Plays a loaded bank's cue with no place, as loud all over the map, on this machine (OpenHoD, feature sound-everywhere; test type(hod.sound_everywhere)). Else as hod.sound.
+fn hod.sound_bank(xsb: string, xwb: string) -> boolean  -- Queues a sound bank ("data/sound/<name>.xsb" and ".xwb") with every stage. While the mod loads only.
 fn hod.stop_sound(h: SoundHandle) -> boolean  -- Stops a sound at once.
 fn hod.sound_playing(h: SoundHandle) -> boolean?  -- The cue is still playing.
-fn hod.music(cue: string) -> boolean?  -- Switches this machine's music: true switching or playing, false no such track, nil not now (ask later).
+fn hod.music(cue: string) -> boolean?  -- Switches this machine's music: true switching or playing, false no such track, nil not now (ask later). 4 calls a frame.
 fn hod.music_now() -> string?  -- The cue playing.
 fn hod.voice_language(tag: string, lang: "en"|"ja"|"game") -> boolean  -- While the mod loads only: voices with this tag ("*" every tag) play in that language.
 
 # ---------------------------------------------------------------- menus
-fn hod.menu_text(slot: string, text?: string) -> boolean  -- A retained text row, e.g. "martial.<art>" (16 bytes, "{attack}" allowed); nil withdraws.
-fn hod.item_text(item: integer, text_id?: integer) -> boolean  -- The item's description as a game text id; nil withdraws.
-fn hod.item_name(item: integer, name?: integer|string) -> boolean  -- The item's name: a game text id or 1-63 ASCII characters; nil the game's own.
+fn hod.menu_text(slot: string, text?: string) -> boolean  -- A retained text row, "martial.<art>" with art 0-63 (16 bytes, "{attack}" allowed); nil withdraws. `api 2`: slot is the martial art's item.
+fn hod.item_text(item: integer, text_id?: integer) -> boolean  -- The item's description as a game text id; nil withdraws. Item 0-8330. `api 2`: (item, a string or hod.text(key)).
+fn hod.item_name(item: integer, name?: integer|string) -> boolean  -- The item's name: a game text id or 1-63 ASCII characters; nil the game's own. Item 0-8330. `api 2`: (item, a string or hod.text(key)).
 fn hod.menu_footer(item: integer, lv?: integer, mp?: integer) -> boolean  -- The item's menu footer shows "LV." and MP numbers (0-99999); both nil withdraw.
-fn hod.menu_value(name: string, value?: integer|{set?: integer, add?: integer}, character?: integer) -> boolean  -- A number shown on the status pages only ("str", "atk", "resist.fire", ...); nil withdraws.
+fn hod.menu_value(name: string, value?: integer|{set?: integer, add?: integer}, character?: integer) -> boolean  -- A number (-99999 to 99999) shown on the status pages only; nil withdraws. No character: every one; `api 2`: a player, a character value or a name.
+  name: "hp", "mp", "hp_max", "mp_max", "atk", "atk1", "atk2", "def", "str", "int", "con", "mnd", "lck", or "resist." and slash, strike, pierce, fire, ice, lightning, holy, dark, poison, curse or stone.
 fn hod.menu_draw(sprite: Sprite?, frame: integer|MenuDrawOpts, x?: number, y?: number, opts?: MenuDrawOpts) -> boolean  -- Draws a frame on a menu screen until withdrawn; (nil, {screen, name}) withdraws a row.
-fn hod.menu_draw_clear(screen?: MenuScreenName) -> integer  -- Withdraws this mod's menu_draw rows (on one screen or all); the count.
+fn hod.menu_draw_clear(screen?: MenuScreenName|integer) -> integer  -- Withdraws this mod's menu_draw rows (on one screen or all); the count.
 fn hod.menu_palette(costume: integer, row?: integer, character?: string) -> boolean  -- The palette row (0-255) a host character's body uses in the menus in costume 0-7; nil the game's row.
 
 # ---------------------------------------------------------------- input
 fn hod.input.suppress(p: Player, buttons: integer, reads: integer) -> boolean  -- Hides these buttons from the game for p's next reads (0-3600); 0 releases.
 fn hod.input.history(p: Player, n?: integer) -> {held: integer, pressed: integer}[]?  -- The last n (1-16) input reads of this machine's player, newest first.
 fn hod.input.inject(p: Player, buttons: integer, reads: integer) -> boolean  -- Adds these buttons to p's next reads (0-3600); 0 ends it.
-fn hod.input.hold_for(opts: HoldForOpts) -> Rule?  -- Holds back a press up to a window so it arrives together with a second one.
-fn hod.input.release(handle: Rule) -> boolean  -- Ends a hold_for.
+fn hod.input.hold_for(opts: HoldForOpts) -> integer?  -- Holds back a press up to a window so it arrives together with a second one: a number for hod.input.release (not for hod.withdraw); nil when none is left or p is not this machine's.
+fn hod.input.release(handle: integer) -> boolean  -- Ends a hold_for.
 
 # ---------------------------------------------------------------- debug tools (calls marked debug do nothing unless the mod's Debug option is on)
 fn hod.debug.on() -> boolean  -- The mod runs in debug mode.
@@ -7339,7 +7043,7 @@ fn hod.debug.mark(name: string) -> boolean  -- Debug: starts a measured span in 
 fn hod.debug.measure(name: string) -> integer?, number?  -- Debug: instructions and CPU ms since name's mark.
 fn hod.debug.net(on?: boolean) -> boolean  -- Debug: log this mod's net sends and receives (default true).
 fn hod.debug.record(opts: RecordOpts) -> boolean  -- Debug: records a player's events and reads into the log (for hodtools test --from-log).
-fn hod.collision_boxes() -> CollisionBox[]  -- The collision shapes of the last complete frame (up to 1024); the first call after a pause is empty.
+fn hod.collision_boxes() -> CollisionBox[]  -- The collision shapes of the last complete frame (up to 1024; OpenHoD: all); the first call after a pause is empty.
 fn hod.ai_view() -> table[]  -- What the proxy's enemy code decided in the last complete frame, one record per enemy; the first call is empty.
 fn hod.debug_feed(name: string, stamp?: integer, max?: integer) -> any, integer?  -- Shapes an outside tool wrote to hodmods/debug/<name>.txt and its stamp; false, stamp when unchanged; nil no file.
 
@@ -7396,6 +7100,8 @@ const hod.menu_screens.martial: integer = 6  -- Menu screen: the Martial Arts pa
 const hod.menu_screens.select-confirm: integer = 7  -- Menu screen: Character Select's confirm (menu_draw refuses it).
 
 # ---------------------------------------------------------------- events (hod.on(name, fn [, opts]))
+# api 2: cast, cast_preload, cast_fire, mastery, item_use, pickup, equip and subweapon_cost call fn(p, e), menu fn(e): SCRIPT_VALUES.md 4
+# events without a Filter note take no filter; (OpenHoD) events raise in hod.on on the HoD proxy
 event frame(p: Player?, dt: number)  -- Once a frame (global, p nil); with filter player = p or true, each player's own frame. Filter: player, character.
 event tick(p: Player?, dt: number)  -- Once per 1/60 s of frame time (at most 4 a frame); per player with filter player. Filter: player, character.
 event before_update(p: Player, dt: number)  -- Before a player's native update. Filter: player, character.
@@ -7420,7 +7126,7 @@ event subweapon_cost(p: Player, item: integer, cost: number) -> number?  -- The 
 event anim(p: Player, clip: integer, frame: integer, motion: integer)  -- A player's body animation clip or drawn frame changed. Filter: player, character.
 event draw_body(p: Player, frame: integer, palette: integer)  -- A player's body is about to be drawn (a notice; register at load only). Filter: player, character.
 event menu(screen: integer, character: integer?)  -- A menu screen draws (hod.menu_screens code; character on the equipment screen). Filter: screen.
-event store(reason: string)  -- The store is ready: "loaded", or "profile" after a profile change. Migrate here.
+event store(reason: string)  -- The mod's save store is ready; reason is always "loaded". Migrate here.
 event think(e: Enemy, dt: number)  -- One of the mod's own enemies thinks (instead of or beside its base think). Filter: enemy.
 event dying(e: Enemy) -> DyingAnswer?  -- One of the mod's own enemies starts dying (once). Filter: enemy.
 event shot_think(s: Shot, dt: number)  -- One of the mod's own shots thinks. Filter: shot.
@@ -7434,6 +7140,17 @@ event item_use(p: Player, kind: integer, index: integer, how: "button"|"pickup")
 event pickup(p: Player, kind: integer, index: integer, x: number, y: number, src: Handle?) -> CastAnswer?  -- An item is about to be given (x, y: the player's position). Filter: kind, index, player. Options result=, miss=.
 event hurt_react(p: Player, kind: integer, native: integer, from: integer) -> HurtReactAnswer?  -- A host character's native hurt reaction is chosen (Lua only). Filter: player, character.
 event hurtbox_touch(h: Rule, attacker: Handle?, kind: string)  -- A touch-mode hod.hurtbox was touched: kind "weapon", "subweapon", "strike", "shot", "enemy", "player", "hazard" or "other".
+event grabbed(p: Player, e: Enemy?)  -- A player holds an enemy now (OpenHoD, feature enemy-grab; every PC).
+event thrown(p: Player, e: Enemy?)  -- The held enemy flies (OpenHoD).
+event throw_land(p: Player, e: Enemy?, surface: "floor"|"wall"|"ceiling")  -- The thrown enemy's landing, once per throw (OpenHoD).
+event throw_hit(p: Player, e: Enemy?, target: Enemy?)  -- The thrown enemy hit another one, once per enemy; the thrower's PC only (OpenHoD).
+event grab_end(p: Player, e: Enemy?, reason: string)  -- The grab or throw is over: "released", "landed", "wall", "hit", "time", "hurt", "player_died", "enemy_died", "taken", "stage_end", "mod_off" or "left" (OpenHoD).
+event room_changed(p: Player, room: integer, from: integer)  -- A player is in another room (OpenHoD). from -1: the first room of this stage.
+event boss_defeated(e: Enemy)  -- A boss is defeated (OpenHoD).
+event stage_cleared(how: "boss"|"rules"|"script")  -- The stage is cleared (OpenHoD). "script": by hod.clear_stage.
+event gimmick(g: Actor, message: "trigger"|"on"|"off", sender: Handle?)  -- A stage gimmick gets a message (OpenHoD).
+event switched(name: string, on: boolean)  -- A named lever, plate, search zone or enemy switch of the level changed, on every PC in the same order (OpenHoD, feature stage-orders; a level's own script).
+event boss_room(room: integer, state: "fight"|"done")  -- A level's boss room starts its fight or is done (OpenHoD, feature boss-rooms).
 # net:<name> is not registered with hod.on: use hod.net.on(name, fn(sender, value)).
 
 # ---------------------------------------------------------------- named in the spec, not in the engine
@@ -7469,6 +7186,7 @@ skip hod.destroy_hazard  -- Not built.
 skip hod.hazards  -- Not built.
 skip hod.point_solid  -- Not built: hod.cell.
 skip hod.state_rule  -- Not built: hod.hurt_rule and state events.
+skip hod.check  -- Not built: the air_jumps and can_kick modifiers.
 skip hod.shot_set  -- Not built: hod.shot_move, hod.shot_place, hod.shot_sprite.
 skip hod.base_call  -- Not built.
 skip hod.debug.show  -- Not built: the hod.debug draws and the debug panel.
@@ -7481,3 +7199,476 @@ skip hod.result  -- Named in the spec's text (a deferred spend_mp's result); the
 global on_unload() -> any  -- Optional. The OLD scripts' hook, called once before a reload tears them down. Return plain Lua data (no handles, functions or cycles) to carry it to on_reload. Lua only.
 global on_reload(old_state?: any)  -- Optional. The NEW scripts' hook, called once after the new top level and before the mod is on again, with a copy of what on_unload returned (nil if none or it failed). Lua only.
 ```
+
+### Limits (as built)
+
+A call past a soft limit gives nil or false and the mod goes on; a bad argument raises (Lua) or traps (WebAssembly). A script error, a spent
+instruction budget or a trap turns the mod off for the rest of the start. A Lua handler past its 20 ms is cut and the mod goes on
+(`hod.last_stop`); the third cut within 10 s turns the mod off. A WebAssembly handler past it turns the mod off at once. "Player" below: each player's update counts on its own.
+
+| What | Limit |
+| --- | --- |
+| One handler call | Lua 200,000 instructions, WebAssembly 2,000,000 ops; 20 ms of the script's own CPU |
+| The top level, `hod_init`, `stage_start` | 10 times that (2,000,000 instructions, 20,000,000 ops, 200 ms) |
+| A mod, per player and frame | 1,000,000 Lua instructions, 4,000,000 ops; twice that for this machine's player as one of the mod's host characters |
+| All mods, per frame | 2,000,000 Lua instructions (10 ops count as one): past it handlers are skipped or answer their default, no mod is turned off |
+| Memory | Lua 16 MB a mod; WebAssembly 256 pages (16 MB), declared |
+| `hod.on` | 64 handlers a mod, Lua and WebAssembly together; order -1000000 to 1000000 |
+| Timers | 256 a mod, 1/60 s to a year |
+| Claims, damage rules, attack rules, modifiers | 64 of each a mod |
+| `hod.strike` | 768 live a mod, 2048 in all (OpenHoD: any number, last section) (`regions`: one for each collision region) |
+| `hod.hurtbox` | 8 a player (`touch`: 16 a mod), 64 in all of each; a touch box follows 64 attackers at once, a further one waits for a free place |
+| `hod.solid_box` | 64 cells a call and a mod, 256 in all; 1-3600 ticks |
+| `hod.draw`, `hod.draw_quads` | 512 draws and 2048 vertices a frame, a mod and player; 999 sprites a mod |
+| `hod.debug` draws | 256 a frame a player, 32 `hod.debug.watch` rows; within the 512 draws |
+| `hod.overlay` | 16384 quads and 1024 texts a frame, all mods |
+| Sound | 16 `hod.sound` and 4 `hod.music` calls a frame, 4 ms of sound work a frame |
+| `hod.net.send` | 4 a second a player |
+| `hod.vars` | 64 keys an object; OpenHoD: any number (last section) |
+| `hod.shared` | 256 keys, 256 KB; strings 4 KB, tables 256 entries; OpenHoD: strings 4 KB only (last section) |
+| `hod.store` | 16,384 keys, 1 MB; strings 4 KB, tables 256 entries (OpenHoD: any number), keys 64 bytes; `flush` once in 10 s |
+| `data`, `bins` files | 4 MB of JSON (32 deep); 8 binary files, 32 MB |
+| `hod.preload_shot` | 16 different shots a stage |
+| `hod.hurt_self` | 4 a player and frame |
+| `hod.menu_draw` | 64 rows, all mods |
+| `hod.trace`, `hod.debug.record`, `hod.input.hold_for` | 16, 8 and 16 running, all mods (OpenHoD: any number of `hold_for`) |
+| Script log | 64 KB a start, 1 MB in debug mode; 4 KB a line |
+| Lua strings | `string.rep` and `table.concat` 64 KB, `string.format` 4 KB; `find`, `match`, `gmatch`, `gsub`: a text of 4 KB, a pattern of 128 characters |
+
+### WebAssembly
+
+A module imports functions from `"hod"` only, WebAssembly 1.0 (MVP), at most 4 MB, with a declared memory maximum of at most 256 pages. It exports
+`hod_init()`, which registers the handlers; there is no header file: declare the imports you use
+(`__attribute__((import_module("hod"), import_name("heal"))) int hod_heal(int p, double hp);`). The Mod Loader checks names and signatures at
+install (`tools/hodlib/wasmcheck.py`). How to compile and pack: `examples/wasm/README.md`.
+
+**Rules for every import**
+
+- An argument without a type is an i32. `ptr`, `f64*`, `f32*`, `i32*` are addresses in the module's memory. Text is an address and a length, no end mark.
+- A handle is an i32, 0 for nil. `kind(h)`: 1 player, 2 enemy, 3 actor, 4 shot, 0 none (`api 2`: 5 item, 6 character).
+- The rules, ranges and limits are those of the Lua call. true / false is 1 / 0. A bad argument traps, and that turns the mod off.
+- nil is 0 for a handle, NaN for an f64 result, and -1 for `cell`, `cells`, `cell_runs`, `ray_cell`, `wall`, `grounded`, `has_status`, `owns`, `owned`, `mastery`, `saved_equip`
+  (`api 2`: 0), `rule_uses`, `actors`, `input_history`, `music`, `preload_shot`, `sound_playing` and `enemy_path`.
+- A call with `buf, cap` gives the whole length and writes only when it fits: ask with `cap` 0, then again. `data`, `data_str`, `data_key` and
+  `shared_str` give -1 when there is nothing there; `store_get`, `stage`, `music_now`, `character` and `decl_id` give 0.
+- `data*` take the data file's name and a JSON pointer (`/spells/0/power`). `store_get`, `store_set`, `store_keys` hold JSON text (`json_len` 0 deletes the key).
+
+```
+// Core, data, timers, shared values
+log(level, ptr text, len)
+rand() -> f64
+rand_int(f64 a, f64 b) -> f64
+data(ptr file, file_len, ptr path, path_len, ptr buf, cap) -> i32
+data_num(ptr file, file_len, ptr path, path_len) -> f64
+data_len(ptr file, file_len, ptr path, path_len) -> i32
+data_str(ptr file, file_len, ptr path, path_len, ptr buf, cap) -> i32
+data_key(ptr file, file_len, ptr path, path_len, i, ptr buf, cap) -> i32
+bytes_len(ptr file, file_len) -> i32
+bytes_read(ptr file, file_len, offset, ptr dst, len) -> i32
+after(f64 seconds, handler) -> i32
+every(f64 seconds, handler) -> i32
+cancel(id) -> i32
+shared_num(ptr key, key_len) -> f64
+shared_set_num(ptr key, key_len, f64 value) -> i32
+shared_str(ptr key, key_len, ptr buf, cap) -> i32
+shared_set_str(ptr key, key_len, ptr text, text_len) -> i32
+shared_del(ptr key, key_len) -> i32
+deferred(h) -> i32
+exists(h) -> i32
+kind(h) -> i32
+is_host() -> i32
+owns(e) -> i32
+is_replay() -> i32
+key(ptr name, len) -> i32
+
+// Events and net
+on(ptr event, len, handler, order) -> i32
+on_miss(ptr event, len, handler, order, miss) -> i32
+answer(ptr key, len, f64 value) -> i32
+net_on(ptr name, len, handler, order) -> i32
+net_send(p, ptr name, len, value) -> i32
+
+// Store
+store_ready() -> i32
+store_get(ptr key, key_len, ptr buf, cap) -> i32
+store_set(ptr key, key_len, ptr json, json_len) -> i32
+store_keys(ptr buf, cap) -> i32
+store_clear() -> i32
+store_version() -> i32
+store_set_version(version) -> i32
+store_status() -> i32
+store_flush() -> i32
+store_size(i32* out) -> i32
+store_writable() -> i32
+
+// Players
+players(i32* dst, max) -> i32
+get_num(h, ptr field, len) -> f64
+set(p, ptr field, len, f64 value) -> i32
+heal(p, f64 hp) -> i32
+drain_hp(p, f64 hp) -> i32
+hurt_self(p, f64 amount, opts, elements) -> i32
+spend_mp(p, f64 mp) -> i32
+restore_mp(p, f64 mp) -> i32
+add_mastery(p, kind, index, points) -> i32
+mastery(p, character, kind, index) -> i32
+skill_power(p, kind, index, level) -> f64
+equip(p, slot, item) -> i32
+saved_equip(character, slot) -> i32
+owned(p, kind, index) -> i32
+modify_item(p, kind, index, change) -> i32
+has_status(p, status) -> i32
+cure_status(p, status) -> i32
+add_status(p, status, f64 seconds) -> i32
+anchor(p, f64 x, f64 y, f64 seconds) -> i32
+weapon_clip(p, clip, weapon) -> i32
+clear_enemy_shots(p, radius, dx, dy) -> i32
+guard_box(p, f64* dst) -> i32
+body_history(p, n, f64* dst) -> i32
+body_override(p, palette, hide, i32* pairs, npairs) -> i32
+body_override_palette(p, palette, hide, i32* pairs, npairs, ptr palette_of, palette_of_len) -> i32
+body_override_tint(p, palette, hide, i32* pairs, npairs, ptr palette_of, palette_of_len, i32* colours, ncolours, f64 period) -> i32
+hurtbox(p, mode, f64 l, f64 t, f64 r, f64 b, f64 crouch_l, f64 crouch_t, f64 crouch_r, f64 crouch_b) -> i32
+hurtbox_touch(p, f64 l, f64 t, f64 r, f64 b, team, f64 repeat) -> i32
+
+// Host characters
+hod_state(ptr json, len, enter, update, exit, display) -> i32
+set_state(p, ptr id, len, number) -> i32
+character(p, ptr buf, cap) -> i32
+grounded(p) -> i32
+native_off(p, ptr group, len, off) -> i32
+play_motion(p, ptr name, len) -> i32
+motion_map(p, i32* pairs, n) -> i32
+mute_native_voice(p, on) -> i32
+facing(p, dir) -> i32
+reset_attack(p) -> i32
+mirror(p, a, b) -> i32
+mirrored(p, i32* out) -> i32
+stream(p, v) -> i32
+streamed(p, i32* out) -> i32
+
+// Skills, rules, modifiers
+claim_skill(kind, index, result, f64 mp_cost, p, order) -> i32
+claim_skill_character(h, ptr name, len) -> i32
+cast_skill(p, kind, index, level, f64 x, f64 y, dir) -> i32
+preload_shot(category, id) -> i32
+soul_orb(e, p, f64 x, f64 y) -> i32
+damage_rule(target, elements, status, op, f64 value, strip, f64 seconds, order) -> i32
+damage_rule_ex(target, elements, status, op, f64 value, strip, f64 seconds, order, heals, f64 after_hit_seconds) -> i32
+attack_rule(p, add, hits, f64 seconds, order) -> i32
+attack_rule_ex(p, add, f64 scale, hits, f64 seconds, order) -> i32
+modifier(p, stat, source, f64 add, f64 scale, f64 seconds, order) -> i32
+set_modifier(h, f64 add, f64 scale) -> i32
+modifier_limits(h, f64 at_least, f64 at_most) -> i32
+modifier_round(h, mode) -> i32
+withdraw(h) -> i32
+rule_uses(h) -> i32
+
+// Attacks, enemies, shots
+strike(p, f64 x, f64 y, f64 hw, f64 hh, f64 power, elements, f64 repeat, key, f64 life, regions) -> i32
+strike_ex(p, f64 x, f64 y, f64 hw, f64 hh, f64 power, elements, f64 repeat, key, f64 life, regions, f64 status_seconds) -> i32
+strike_target(p, f64 x, f64 y, f64 hw, f64 hh, f64 power, elements, f64 repeat, key, f64 life, e, f64 min_y) -> i32
+strike_touched(h) -> i32
+nearest_enemy(f64 x, f64 y, f64 r, f64* dst) -> i32
+enemy_boxes(f64 x, f64 y, f64 hw, f64 hh, e, f64* dst, max) -> i32
+enemy_fill(e, colour, f64 seconds) -> i32
+actors(kind, i32* dst, cap) -> i32
+decl_id(h, ptr buf, cap) -> i32
+enemy_move(e, f64 vx, f64 vy) -> i32
+enemy_path(e, f64 speed, flying, f64* dst) -> i32
+enemy_kill(e) -> i32
+enemy_boss_start(e) -> i32
+enemy_shot(e, id, category, f64 x, f64 y, f64 power, attributes, marker) -> i32
+enemy_sprite(e, has, anim, flip, shown, palette) -> i32
+shot_move(s, f64 vx, f64 vy) -> i32
+shot_place(s, f64 x, f64 y) -> i32
+shot_end(s, die) -> i32
+shot_mode(s, mode) -> i32
+shot_keep(s, on) -> i32
+shot_sprite(s, has, anim, flip, shown, f64 rotation, f64 scale_x, f64 scale_y) -> i32
+shot_owner(s) -> i32
+spawn_shot(s, kind, id, f64 x, f64 y, dir, level) -> i32
+
+// Stage and terrain
+stage(ptr buf, cap) -> i32
+stage_size(f64* dst) -> i32
+camera(f64* dst) -> i32
+floor_push(f64 x, f64 y) -> f64
+ceiling_push(f64 x, f64 y) -> f64
+wall(f64 x, f64 y) -> i32
+cell(f64 x, f64 y) -> i32
+cells(f64 x0, f64 y0, f64 x1, f64 y1, ptr dst, max, i32* rect) -> i32
+cell_runs(f64 x0, f64 y0, f64 x1, f64 y1, ptr classes, i32* dst, max) -> i32
+cell_mask(f64 x, f64 y, i32* out) -> i32
+ray_cell(f64 x0, f64 y0, f64 x1, f64 y1, ptr classes, use_classes, f64* out) -> i32
+solid_box(owner, f64 x0, f64 y0, f64 x1, f64 y1, ticks) -> i32
+solid_box_shape(owner, f64 x0, f64 y0, f64 x1, f64 y1, ticks, shape) -> i32
+solid_clear(owner, f64 x0, f64 y0, f64 x1, f64 y1) -> i32
+
+// Drawing
+sprite(ptr path, len) -> i32
+sprite_ready(sprite) -> i32
+texture(ptr id, len, i32* frame_out) -> i32
+body_sprite(p) -> i32
+frame_rect(sprite, frame, f32* dst) -> i32
+draw(sprite, frame, f64 x, f64 y, f64 scale_x, f64 scale_y, f64 angle, f64 opacity, flags, tint) -> i32
+draw_placed(sprite, frame, f64 x, f64 y, f64 scale_x, f64 scale_y, f64 angle, f64 opacity, flags, tint, f64 depth, list) -> i32
+draw_layer(sprite, frame, f64 x, f64 y, f64 scale_x, f64 scale_y, f64 angle, f64 opacity, flags, tint, f64 depth, layer) -> i32
+draw_palette(sprite, frame, f64 x, f64 y, f64 scale_x, f64 scale_y, f64 angle, f64 opacity, flags, tint, f64 depth, list, palette, ptr palette_of, palette_of_len) -> i32
+draw_pivot(sprite, frame, f64 x, f64 y, f64 scale_x, f64 scale_y, f64 angle, f64 opacity, flags, tint, f64 depth, list, palette, ptr palette_of, palette_of_len, pivot_x, pivot_y) -> i32
+draw_quads(sprite, frame, ptr verts, count, flags) -> i32
+draw_quads_placed(sprite, frame, ptr verts, count, flags, f64 depth, list) -> i32
+draw_quads_layer(sprite, frame, ptr verts, count, flags, f64 depth, layer) -> i32
+draw_quads_palette(sprite, frame, ptr verts, count, flags, f64 depth, list, palette, ptr palette_of, palette_of_len) -> i32
+
+// Sound and music
+sound(ptr cue, len, f64 x, f64 y) -> i32
+sound_play(ptr cue, len, f64 x, f64 y) -> i32
+sound_everywhere(ptr cue, len) -> i32
+stop_sound(h) -> i32
+sound_playing(h) -> i32
+sound_bank(ptr xsb, xsb_len, ptr xwb, xwb_len) -> i32
+music(ptr cue, len) -> i32
+music_now(ptr buf, cap) -> i32
+voice_language(ptr tag, len, lang) -> i32
+
+// Menus
+menu_text(ptr slot, slot_len, ptr text, text_len) -> i32
+item_text(item, text_id) -> i32
+item_name(item, text_id) -> i32
+item_name_text(item, ptr text, len) -> i32
+menu_footer(item, lv, mp) -> i32
+menu_value(ptr name, name_len, mode, value, character) -> i32
+menu_draw(screen, ptr name, name_len, sprite, frame, f64 x, f64 y, flags, tint, f64 scale_x, f64 scale_y, f64 angle, f64 opacity, palette, f64 depth) -> i32
+menu_draw_clear(screen) -> i32
+menu_palette(costume, row, ptr character, len) -> i32
+
+// Input
+input_suppress(p, buttons, reads) -> i32
+input_history(p, i32* dst, n) -> i32
+input_inject(p, buttons, reads) -> i32
+input_hold_for(p, first, with, window, airborne, i32* states, nstates) -> i32
+input_release(id) -> i32
+
+// Debug
+debug_on() -> i32
+debug_assert(cond, ptr text, len)
+debug_box(f64 x, f64 y, f64 w, f64 h, color, flags, f64 width) -> i32
+debug_line(f64 x1, f64 y1, f64 x2, f64 y2, color, flags, f64 width) -> i32
+debug_point(f64 x, f64 y, color, flags, f64 size) -> i32
+debug_text(f64 x, f64 y, ptr text, len, color, flags, f64 scale) -> i32
+debug_watch(ptr name, name_len, ptr text, text_len) -> i32
+watch(ptr name, name_len, ptr text, text_len) -> i32
+debug_record(p, ptr names, len, ticks) -> i32
+debug_fields(h, ptr buf, cap) -> i32
+debug_hooks(ptr base, len, ptr buf, cap) -> i32
+debug_stats(ptr buf, cap) -> i32
+debug_mark(ptr name, len) -> i32
+debug_measure(ptr name, len) -> f64
+debug_net(on) -> i32
+cpu_ms() -> f64
+trace(p, ptr names, len, ticks) -> i32
+collision_boxes(f64* dst, max) -> i32
+
+// OpenHoD only
+spawn_enemy(ptr kind, len, f64 x, f64 y, facing, param) -> i32
+spawned(ticket) -> i32
+enemy_info(e, ptr dst, len) -> i32
+grab(p, e, mode, f64 x, f64 y, f64 time, f64 grab_damage, flags) -> i32
+grab_offset(p, f64 x, f64 y) -> i32
+throw_held(p, ptr block, len) -> i32
+release_held(p) -> i32
+held(p, i32* state_out) -> i32
+things(f64 x, f64 y, f64 hw, f64 hh, ptr dst, max) -> i32
+item(ptr name, len) -> i32
+character_value(ptr name, len) -> i32
+value_str(v, ptr field, field_len, ptr buf, cap) -> i32
+text(ptr key, len) -> i32
+item_text_str(item, ptr text, len) -> i32
+stage_uuid(ptr buf, cap) -> i32
+shot(ptr name, len) -> i32
+shared_value(ptr key, key_len) -> i32
+shared_set_value(ptr key, key_len, value) -> i32
+```
+
+**Values that are not in the Lua line**
+
+| Import | Values |
+| --- | --- |
+| `log` | level 0 debug, 1 info, 2 warn, 3 error |
+| `after`, `every` | `handler`: the table index of a `void(i32 id)` function |
+| `store_status` | 0 ok, 1 new, 2 backup, 3 lost, 4 newer, 5 debug, 6 off, 7 in_use, 8 newer_mod |
+| `draw*`, `draw_quads*` | `flags`: 1 additive, 2 flipped (not quads), 4 before the body, 8 screen space, 16 snap (not quads); `tint` 0xRRGGBB (0xFFFFFF: none); `depth` NaN, `list` -1, `layer` -1, `palette` -1, `palette_of_len` 0: not given; `layer` 0 far, 2 bg, 3 characters, 5 front, 6 front_pers (another number traps) |
+| `verts` | 20 bytes a vertex: f32 x, y, u, v, then i32 color 0xAARRGGBB |
+| `menu_draw` | `screen` a `hod.menu_screens` code; `flags` 1 additive, 2 flipped; `sprite` below 0 withdraws the row; `name_len` 0: "1"; `palette` -1 none |
+| `menu_value` | `mode` 0 set, 1 add, -1 withdraw; `character` 0 every one |
+| `item_text`, `item_name`, `menu_footer`, `menu_palette` row | -1: the game's own (`menu_footer`: -1 hides that number, both withdraw). `item_name_text`, `item_text_str`, `menu_text`: a length of -1 withdraws |
+| `modifier` | `stat`: 1 mp_gain, 2 str, 3 int, 4 def, 5 lck, 6 atk, 7 speed, 8 jump, 9 attack_speed, 10 mp_regen, 11 air_jumps, 12 backdash, 13 kick, 14 can_kick, 15 air_backdash, 16 ability, 17 gravity, 18 subweapon_cost. `source`: -1 any; mp_gain a `hod.mp_sources` code, atk the weapon index, ability the ability id 1-43, subweapon_cost the item id |
+| `modifier_limits`, `modifier_round` | NaN: no limit on that side; `mode` 0 none, 1 floor, 2 ceil, 3 nearest |
+| `damage_rule`, `damage_rule_ex` | `op`: 0 strip only, 1 cancel, 2 scale, 3 set, 4 absorb (`_ex` only); `heals` 0 damage, 1 both, 2 heals only; `seconds` and `after_hit_seconds` 0: none |
+| `claim_skill`, `on_miss` | `result`, `miss`: 0 native, 1 handled, 2 refuse; `p` 0: every player |
+| `body_override*` | `palette` -1: the game's; `pairs`: (from, to), 0-32 of them; `colours` 0-8 |
+| `strike*` | `key` -1: none; `power` below 0: an ally strike; `min_y` -infinity and `status_seconds` 0: none |
+| `enemy_shot`, `spawn_shot` | `x`, `y` NaN: the enemy's or shot's own; `dir` 0 and `level` -1 (`spawn_shot`): the shot's own |
+| `cast_skill` | no defaults: `x`, `y` real numbers, `dir` 1 or -1 (`get_num` gives the player's `x`, `y`, `facing`) |
+| `anchor` | `seconds` 0 or less releases; `x`, `y` NaN: where p is now |
+| `hurt_self` | `opts`: 1 reaction, 2 lethal, 4 from the back (0: no reaction; Lua's default is 1) |
+| `hurtbox`, `hurtbox_touch` | `mode` 0 replace, 1 grow; `crouch_l` NaN: no crouch box; `team` 0 enemy, 1 player |
+| `enemy_sprite`, `shot_sprite` | `has`, the values given: 1 anim, 2 flip, 4 shown, 8 palette (enemy), 16 rotation, 32 scale_x, 64 scale_y, 128 hide_layers (shot) |
+| `shot_mode`, `shot_end` | 0 its line's, 1 beside, 2 instead; `die` 1: the death spray |
+| `enemy_path`, `ray_cell`, `held` | 1 walk, 0 wait, 2 end (`dst`: vx, vy); 1 hit, 0 none (`out`: cx, cy, code, hx, hy); the enemy, with `state_out` 1 held, 2 thrown |
+| `cell`, `cell_mask` | the code, + 0x100 for a script's cell; 0 none, else 1 solid, 2 platform, 3 hazard, 4 hazard platform, + 0x100 for water (`out`: 16 row masks) |
+| `cells`, `cell_runs` | one byte a cell, `rect` = cx, cy, w, h; `classes` 256 bytes, 4 i32 a run (cx, cy, n, code) |
+| `solid_*`, `actors`, `players`, `enemy_boxes`, `collision_boxes` | the count. `owner` 0: the mod itself; `solid_clear` with `x0` NaN: all; `actors`' kinds as `kind`. 8 f64 an enemy box (enemy, x0, y0, x1, y1, kind 1-3, guard, part). 20 f64 a collision box (kind 1-3, x0, y0, x1, y1, cx, cy, r, flags, list, query, owner 0 other / 1 player / 2 enemy, 4 corners x, y) |
+| `nearest_enemy`, `guard_box`, `camera`, `stage_size`, `body_history`, `frame_rect` | the Lua results in their order in `dst`; 1 or the enemy when there is one |
+| `store_size`, `mirrored`, `streamed` | i32s in Lua's order; `streamed` gives 1 for a "stream" state, 2 for "buttons" (`out` has room for 3) |
+| `input_history`, `input_hold_for` | 2 i32 a read (held, pressed); `airborne` 1 with `nstates` 0, or 0 with 1-8 states |
+| `facing`, `voice_language` | 1 or -1; `lang` 0 English, 1 Japanese, -1 the game's |
+| `debug_*` | `flags` 1 screen space, bits 8-15 the box's fill; `color`, `width`, `size`, `scale` 0: the default. `debug_measure` gives ops |
+| `owned`, `modify_item`, `mastery` | `kind` -1: `index` is the item id (`mastery`: not); `mastery` with `p` 0 takes `character` |
+| `spawn_enemy`, `spawned`, `grab` | a refusal is a number below 0; `grab`: `mode` 0 carry, 1 ride, `time` at least 0.02 (no default; 0 traps), `flags` 1 freeze, 2 keep_on_hurt |
+| `set_state` | `len` 0: the state is `number`, else the id at the pointer |
+| `solid_box_shape` | `shape` 0 full, 1 the bottom half |
+| `damage_rule*`, `attack_rule*` | element and status masks: a bit of the wrong kind traps |
+| `hurtbox`, `hurtbox_touch`, `debug_fields` | a player or object that has gone: 0, and `[]` for `debug_fields` |
+| `throw_held` | `block`, 96 bytes: f64 vx, vy, gravity, time, bounce, throw_damage, floor, wall and ceiling land_damage, hit_damage, target_damage; i32 flags (1 through), elements |
+| `enemy_info` | 136 bytes: i32 flags (1 boss, 2 flying, 4 grabbable, 8 uuid, 16 box, 32 size, 64 flying known), i32 why; f64 w, h, l, t, r, b; 16 bytes UUID; 32 bytes record, 32 bytes base |
+
+`hod_state`: `json` holds Lua's `id`, `motion`, `air`, `character`, `mirror`; `enter(p, from)` (void, or an i32 `a | b << 8` for the remote copies), `update(p, f64 dt)`,
+`exit(p, to)` and `display(p, a, b)` are table indices, -1 for none. A state is its native number, or -(place in the order of declaration + 1) for a script state; 0 none.
+
+**Handlers.** `on(name, len, handler, order)` takes the table index of a function of exactly this form (all i32 unless marked):
+
+| Event | Form |
+| --- | --- |
+| `frame`, `tick`, `before_update`, `after_update` | `void(p, f64 dt)`; `frame` and `tick`: p 0, the global frame only |
+| `stage_start`, `stage_end`, `store(reason)` | `void()`, `void()`, `void(i32)` |
+| `spawn`, `remove`, `death`, `revive`, `character_spawn`, `land` | `void(h)` |
+| `cast` | `i32(p, kind, index, level)`: 0 native, 1 handled, 2 refuse |
+| `cast_preload` | `i32(p, kind, index)` |
+| `cast_fire` | `void(p, kind, index, level, f64 x, f64 y, dir)` |
+| `item_use` | `i32(p, kind, index, how)`: how 1 button, 2 pickup |
+| `pickup` | `i32(p, kind, index, f64 x, f64 y, src)` |
+| `equip`, `anim`, `menu`, `draw_body` | `void(p, slot, item)`, `void(p, clip, frame, motion)`, `void(screen, character)`, `void(p, frame, palette)` |
+| `hurt` | `void(target, source, f64 amount, elements, status, by)`; `answer`: amount, cancel, strip_status, absorb |
+| `hit` | `void(attacker, target, f64 hp_lost, elements)`, or with a fifth i32, the strike |
+| `attack` | `void(p, hit)`; `answer`: add_elements, scale, cancel |
+| `mp_gain` | `void(p, f64 amount, source)`; `answer`: amount |
+| `mastery` | `void(p, kind, index, points)`; `answer`: points |
+| `subweapon_cost` | `void(p, item, f64 cost)`; `answer`: cost |
+| `input` | `void(p, held, pressed, released)`; `answer`: buttons, pressed, released, consume |
+| `think`, `shot_think` | `void(h, f64 dt)` |
+| `dying` | `i32(e)`: the sequence's ticks, + 0x10000 for "beside" |
+| `state_enter`, `state_exit`, `display` | `void(p, state)`, `void(p, state)`, `void(p, state, a, b)` (-1: not known) |
+| `hurtbox_touch` | `void(h, attacker, kind)`: 0-7 in the order of the Lua line |
+| `room_changed`, `boss_defeated`, `stage_cleared`, `gimmick`, `boss_room` (OpenHoD) | `void(p, room, from)`, `void(e)`, `void(how)`, `void(g, message, sender)`, `void(room, state)`; the words are numbers from 0 in Lua's order |
+| `grabbed`, `thrown`, `throw_land`, `throw_hit`, `grab_end` (OpenHoD) | `void(p, e)`, `void(p, e)`, `void(p, e, surface)`, `void(p, e, target)`, `void(p, e, reason)`; likewise |
+| `net_on` | `void(sender, value)` |
+
+`answer("amount", 6, value)` inside the handler gives one field of Lua's answer table (true is 1). There are no filters: test the arguments, `decl_id(h)` for the enemy
+or shot line. Not for WebAssembly: `hurt_react`, `character_off`, `hod.vars`, `hod.hurt_rule`, `hod.overlay`, `hod.rooms`, `hod.room_at`, `hod.ai_view`, `hod.debug_feed`, `hod.last_stop`,
+`hod.clear_stop`, `hod.clear_stage`, `hod.mod_characters`, the hot-reload hooks.
+
+# Counts without a limit on OpenHoD (2026-12-22; built, tested offline only)
+
+Where a section above names one of these counts, it holds for the older proxy only. On OpenHoD (stamp feature `mod-lists-grow`):
+
+- **Shared by all mods, any number:** `hod.menu_text` rows (256), `hod.menu_draw` rows (64), characters with `menu_palettes` (256),
+  `motion` lines (64, 16 a mod), `hod.enemy_fill` (256, 64 a mod), `hod.hurtbox` (64, 8 a player), touch boxes (64, 16 a mod),
+  solid cells (256, 64 a mod).
+- **One mod, any number:** `row` and `item` lines and claims (64 each), `data` files (32; 4 MB in all stays), `spawn` lines (32),
+  `character` lines (4), items for `hod.modify_item` (256), `hod.preload_shot` asks a stage (16).
+- **`hod.solid_box`:** at most 6,249 cells a box (64), what one handler's script budget pays for.
+- **`hod.actors`:** `max` and the WASM `cap` go to 65,536 (96); without `max` every object is listed.
+- **`hod.spawn_enemy`:** no "too many spawns waiting" (64); the last 65,535 tickets keep their answer.
+- **One mod, with stamp feature `mod-counts-grow`**, any number: `hod.on` handlers (64, Lua and
+  WebAssembly together), timers (256), scripts (16), `pure` functions (8), `bin` files (8; 32 MB in all stays), damage rules, attack
+  rules and modifiers (64 each), body overrides (16). What a mod has more of timers, rules and body
+  overrides than those counts counts in its 16 MB: when it is full, `hod.after` and
+  `hod.every` raise and a rule call gives nil. A change to a table of more than 64 rules costs one more instruction per 16 rules.
+  Rules whose `seconds` are over are dropped as the table grows. `hod.debug.stats().limits` has no `max` for handlers and timers then.
+- **One mod's values**, bound by its 16 MB only: `hod.shared` keys (256), bytes (256 KB) and entries of
+  a table (256); `hod.vars` keys an object (64); entries of a table in `hod.store` (256; the store keeps its 1 MB and 16,384 keys). A
+  key of `hod.shared` counts about 350 bytes besides its name and value. `hod.shared.set` raises 256 KB before the 16 MB are full. An older build
+  can't read a store that holds a table of more than 256 entries: it sets the file aside (`*.bad-<time>`) and starts empty (`lost`).
+- **`hod.strike`**: any number live (768 a mod, 2,048 in all). What ends it is the script budget of the handler that
+  makes them (about 700 a handler), and the engine's handles (16.7 million, below).
+- **Playing sounds**: each cue that plays has a handle (32 a mod). 16 `hod.sound` calls a frame stay.
+- **One scripted character, with stamp feature `char-data-grow`**: what the game has room for.
+  16 `held` rules (4; any number with `held-rules-any`, below), any number of `hurt` rules (8), a borrowed move in each
+  free slot of the host (8; script states share those 13-16 slots), every mechanic group that fits together (8), each of the 64
+  commands (32), every motion of the host remapped and all its free ids named (128). A mod: any number of `assets.textures` (16; 16 go in
+  one sprite). The entries of one borrowed move and of `hod.motion_map`: below.
+- **`held` rules, with stamp feature `held-rules-any`**: any number, and several for one state. Two
+  rules of one state may not share a motion (as `swing` or `motion`): the motion that plays says which rule it is. The held record
+  (kind 11 / sub 1, r9 = 0, r10 = the mod tag) has room for every rule (online protocol 20): r4 = the rule's bits 0-15, f1 = the layout
+  tag | its bits 16-27 << 12, r7 = held | its bits 28-30 << 1, r8 = the sequence number. A record of another shape, or with a rule
+  this character doesn't have, is left out. The older proxy keeps its 4 rules and its record.
+- **Values for the other PCs, with stamp feature `net-values-any`** (online protocol 21; 23: a queue for each mod): `hod.net.send`,
+  a script state's two enter values, `hod.mirror` and `hod.stream` take nil (not `hod.stream`), booleans, numbers (64-bit whole ones,
+  doubles), texts, tables of those (32 deep; keys texts or whole numbers) and an `api` 2 mod's items and characters (by UUID).
+  - A message goes on the side channel's reliable lane with its whole name (kind 12, fork `src/online/game/modmsg.h`): no game event, no
+    fixed count a second (4 before), in order. `false` while an earlier one of the same mod waits for the link (64 KB on the way at most).
+    It goes to the members of the game's session. A large message takes its time to all; one member that still
+    waits for it when another has room again, and gets less than 8 KB a second (all mods together) until 6 seconds of it are owed, misses what the mod sends until it has room.
+    The second result (WASM `net_missed() -> i32`, right after the send) is how many players miss this message, 0 as a rule. `hod.mirror`
+    and `hod.stream` values go again by themselves when such a player is back.
+  - Each mod has its own queue to and from each member. They take turns by bytes, so a small message goes ahead of another mod's large one.
+    The order holds inside one mod, not between two. Members reached over the host share its link and one window, each an equal part at most.
+    Handlers run while the frame's script budget lasts, the mods in turn; the rest waits, and so does the mod that sent it. From online
+    protocol 24 on a message belongs to the stage it was sent in: a PC that still loads that stage keeps it until it plays, however long that
+    takes, and never gives it to another stage. Past 4 MB of a mod (16 MB of a sender) that wait, the sending mod waits too.
+  - A value that would cost its handler more than 60,000 of the 200,000 instructions (an item or character: 64) raises where it is sent and is nil
+    where it comes; making one doesn't count for the handler's 20 ms. One that costs more than half
+    of what a handler has left is nil there (said once in the log). `pairs` gives texts, whole numbers below 0 and from 4096 on
+    (and fractions) in another order on each PC: the engine salts them, so that keys from a changed client cannot be made to collide. 5.0 goes as 5 (a whole number 0-65535 held as a float), as before.
+  - A state record (8 a second before) goes while fewer than 24 events wait for the game's next packet (it takes 31). Two whole numbers
+    0-255 are in it as before. Other values go ahead on the side channel under a number, and the record names it: f1 + 65536, r7 and r8 the
+    number's low and high byte. A stream record likewise: r8 bit 6, the number in r4. A record whose values are late waits up to 1 s
+    (display runs without them after 6 updates, as for a lost record).
+  - A character's version is compared by a 64-bit hash of its states and motions (the mod table, version 2); the records keep their 12 and
+    9 bits as a second check. Two message names with one 16-bit hash are told apart.
+  - Damaged data is refused whole (`bh_netval.h` `nv_check`). The older proxy keeps its limits and its records.
+- **Draws of one frame**, any number: `hod.draw` and `hod.draw_quads` (512 draws and 2,048 corners a
+  player and mod), `hod.overlay` quads and texts (16,384 and 1,024 for all mods). The script budget is the bound: about 12,000 draws in one
+  handler. Each draw is also a call of the game's own sprite draw, so thousands of them cost frame time (not measured in a game yet).
+  Each picture takes 720 bytes of the game's memory: when that is nearly used up, the rest of the frame's
+  draws is left out, `hod.draw` / `hod.draw_quads` answer false past the number that fitted, and the mod's log says so once. A little more is
+  let through each frame, and any number again after a frame with fewer.
+- Still counted: a character's script states, by the host's free slots.
+
+## The last ones (2026-12-23; built, tested offline only)
+
+On OpenHoD, without a call or an argument of its own for it:
+
+- **Handles:** 16.7 million live ones of all mods (65,536 before); their memory follows what is used. A WebAssembly module sees a
+  handle past the 65,535th place as a number from 0x70000000 to 0x7FFFFFFF, given when a module first gets it and to no other handle
+  after it. A module keeps treating a handle as one opaque i32. Three quarters are for what scripts make, the rest for the game's objects.
+- **`hod.body_override`:** a `frame_map` with every frame there is (32 entries before), a `tint` of any number of colours (8).
+  WebAssembly: `body_override`, `body_override_palette` and `body_override_tint` take as many. Each entry costs an instruction.
+- **`after_hit_seconds`:** every target hit in the last 60 s is remembered (64 before, all mods together).
+- **Events that wait** for a player's or the stage's next turn: 65,536 for each mod and player (256; then the oldest were dropped).
+- **`hod.collision_boxes`, touch boxes:** every shape of the frame (1,024), and any number of sources in one touch box (64).
+- **`hod.enemy_boxes`:** every box in the area, nearest first (64). WebAssembly: `max` may be any number the buffer has room for.
+- **`hod.sound`:** no count a frame (16); the 4 ms a frame stay.
+- **`hod.input.hold_for`:** any number at once (16 of all mods; the same one asked for again gives the handle it has), `states` with every state of a character (8). Its handle may pass 65,535.
+- **`palette_of`:** any number of sprites with another one's palette in one stage (16; then two of them could swap colours).
+- **A sprite's frames:** `hod.frame_rect` knows every frame (256 of a mod's sprite, 1,024 of a body).
+- **Stamp feature `script-tables-any`** (the Mod Loader keeps a mod off without it): any number of field lines for an enemy (32), and of a
+  borrowed move every ctrl word in `fields` and every donor state in `remap` (8 each). `hod.motion_map` takes every motion of the template (16).
+- **What stays**, each with its reason: fork `src/hod/tests/limits_known.txt`; the suite names every new count that isn't there.
+
+## After-images show the overridden body (2026-12-25; tested offline only)
+
+On OpenHoD, without a call of its own: `hod.body_override`'s frame, row, tint, `hide` and `palette_of` are in the player's after-image too.
+
+- **Each step keeps what the body showed when it was made.** A rule that starts or ends later does not change the steps already there.
+- **How:** the after-image (82234738; its owner 82464C90) draws the player's own body sprite, with the game's frame, row and colour of an
+  earlier body draw in each step. `behaviour_frame_draw` notes what the last four body draws showed, and `behaviour_after_image` writes that
+  into the new step (`bh_afterimage.h`, `features.h`). Looks, custom palettes and mod characters' sheets were right before: same sprite.
+- **The game's other copies of the body** do the same (`behaviour_copy_draw`): the heal, poison and
+  curse flash (8222D398), the warp mirror (823AEBF8), the warp painting that takes the player in (823AC9F8), Alucard's mist (82468C80), a
+  skill's outlines round the body (8251DC10) and p_ub03 (82536130), which keeps one moment and so what the body showed then. The flash and the
+  outlines keep their own colour: no tint on them. While the painting or the mist is there the body is not drawn, so there the rule of now counts.
+- **Not copies, unchanged:** the pictures of the Alucard Sword's and Kaiser Knuckle's techniques (fixed poses, the skill's own), the cards and
+  menus, and the skeleton's form (another file).

@@ -2,6 +2,7 @@
 
   python tools/start.py editor [--port 8765] [--no-browser]
   python tools/start.py loader [--no-browser]
+  --ask-terms   ask for the Terms of Service first, once (hodlib/termsgate.py; the launchers a player clicks pass it)
 
 Finds the game (hodlib.gamepaths), builds the editor's asset library from the game's own files the first time
 (and again when the installed DLC changes), starts the tool and opens it in the browser.
@@ -126,15 +127,15 @@ def open_browser(url):
 
 def editor(port):
     paths = gamepaths.detect()
-    if not gamepaths.valid_game_data(paths["game_data"]):
-        fail("The game's files were not found.\n"
-             "  * Put the 'HoD Editor Files' folder and the launchers next to harmonyrecomp.exe, and\n"
-             "  * start the game once first (its setup imports your game files).\n"
-             "Or write the folders into %s as {\"game_data\": \"...\", \"content_root\": \"...\"}."
-             % os.path.join(ROOT, "paths.json"))
+    from hodlib import openhodplace
+    other = bool(paths["exe"]) and not openhodplace.is_openhod(paths["exe"])   # (another build beside the tools or in paths.json)
+    if other or not gamepaths.valid_game_data(paths["game_data"]):
+        fail("%s Open the Mod Loader tab: it asks for OpenHoD by itself (install it, or say where it is). Then open this tab "
+             "again.%s" % ("The game found (%s) is not OpenHoD." % os.path.dirname(paths["exe"]) if other else
+                           "OpenHoD is not set up yet.", gamepaths.override_problem()))
     print("Game files:     ", paths["game_data"])
     print("DLC and saves:  ", paths["content_root"])
-    print("Game:           ", paths["exe"] or "(harmonyrecomp.exe not found: Play is unavailable)")
+    print("Game:           ", paths["exe"] or "(OpenHoD.exe not found: Play is unavailable)")
     print()
     url = "http://localhost:%d/" % port
     if running(port, "/api/index"):   # already open (another launcher window)
@@ -166,6 +167,11 @@ def main():
     args = sys.argv[1:]
     what = args[0] if args else "editor"
     port = int(args[args.index("--port") + 1]) if "--port" in args else 8765
+    if "--ask-terms" in args and what in ("editor", "loader"):   # (before anything is read or written)
+        from hodlib import termsgate
+        if not termsgate.ask(ROOT, None if "--no-browser" in args else apprun.open_url):
+            print("Closed: nothing was changed.")
+            sys.exit(termsgate.CLOSED)
     if what == "editor":
         editor(port)
     elif what == "loader":

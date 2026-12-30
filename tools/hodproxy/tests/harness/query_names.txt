@@ -1,0 +1,7 @@
+# features.h definitions test_bh_query.cpp runs on a fake collision query (extract_features.py; build_query.cmd)
+kQueryLook
+kColliderTold
+behaviour_query_of_collider
+behaviour_query
+BehaviourRepeatMem
+behaviour_look_pass

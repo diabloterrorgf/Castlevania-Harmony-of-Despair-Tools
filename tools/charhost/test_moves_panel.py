@@ -117,7 +117,7 @@ def run_page(url, profile):
     import socket
     import time
     import urllib.request
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "docs", "start_here", "enemy_maker_scripts"))
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "tools"))
     from cdpshot import WS, tie_children_to_me
     tie_children_to_me()   # (Edge's child processes end with this test)
     sk = socket.socket()

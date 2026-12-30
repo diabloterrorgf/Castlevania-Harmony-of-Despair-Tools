@@ -41,7 +41,7 @@ static void test_anchor_lua() {
     lua_pop(L, 1);
     return v;
   };
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();   // (step 1)
   float x = 0, y = 0;
   CHECK(boolean("a_here") == 1, "anchor: this machine's player");
@@ -66,6 +66,17 @@ static void test_anchor_lua() {
   CHECK(boolean("a_again") == 1 && !anchor_take(g_p[0].guest, 1.0 / 60, &x, &y) && g_anchor_n.load() == 0,
         "anchor: its mod off: it goes");
   m->mod.off.store(false);
+  {   // (T-recomp-fork-nolimit-script-tables e: as many players as there are, not 16)
+    bool all = true;
+    for (int i = 0; i < 40; i++) all = anchor_set(0x700000u + 0x1000u * (uint32_t)i, &m->mod, (float)i, 2, 5) && all;
+    int held = 0;
+    for (int i = 0; i < 40; i++) held += anchor_take(0x700000u + 0x1000u * (uint32_t)i, 1.0 / 60, &x, &y) && x == (float)i;
+    CHECK(all && held == 40 && g_anchor_n.load() == 40, "anchor: 40 players held at once, each at its own place");
+    anchor_set(0x700000u, &m->mod, 0, 0, 0);
+    CHECK(g_anchor_n.load() == 39 && anchor_set(0x7F0000u, &m->mod, 7, 7, 5) && g_anchor_n.load() == 40,
+          "anchor: a released entry is used again");
+    anchor_clear();
+  }
   anchor_set(g_p[0].guest, &m->mod, 1, 2, 5);
   ev_stage_end();
   CHECK(g_anchor_n.load() == 0, "anchor: cleared at stage end");
@@ -83,7 +94,7 @@ static void test_anchor_wasm() {
   CHECK(run("ganchorw") == 1, "anchor wasm: the mod loads");
   LoadedMod* m = find("ganchorw");
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   float x = 0, y = 0;
   CHECK(has("anchor: 1 1") && anchor_take(g_p[0].guest, 1.0 / 60, &x, &y) && x == 40 && y == 50,

@@ -1,0 +1,4 @@
+{
+ "name": "the script loads and runs (offline there is no camera)",
+ "steps": [{"event": "update", "repeat": 60, "expect": {"no_log": ["warn", "error"]}}]
+}

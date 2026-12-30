@@ -119,6 +119,26 @@ try:
           ids_of(os.path.join(p65, "data", "stage", "stage65_def.dat"), titlepack.STAGE_REC,
                  titlepack.STAGE_ID_AT) == [tid(63, 0)] and
           ids_of(s70, titlepack.STAGE_REC, titlepack.STAGE_ID_AT) == [tid(63, 1)], "two packages share it")
+
+    # an OpenHoD build with "wide-text-banks": both name their own text, no titles package; and back on an older build
+    ww = titlepack.sync(mk, hd, [], None, wide=True)
+    s65 = os.path.join(p65, "data", "stage", "stage65_def.dat")
+    check(ww["package"] is None and ww["note"] == "" and not titlepack.installed(mk) and
+          not os.path.exists(os.path.join(hd, "HoDTitles_63.header")), "wide banks: no titles package, no note")
+    check(ids_of(s70, titlepack.STAGE_REC, titlepack.STAGE_ID_AT) == [0x190C0000] and
+          ids_of(s65, titlepack.STAGE_REC, titlepack.STAGE_ID_AT) == [0x050C0000] and
+          ids_of(b70, titlepack.BGM_REC, 0) == [0x190C0001, 0x12345678] and
+          ids_of(s06, titlepack.STAGE_REC, titlepack.STAGE_ID_AT) == [tid(6, 0)],
+          "wide banks: packages 70 and 65 name their own text, another bank's id and package 6 untouched")
+    check(titlepack.as_installed(p70, "data/stage/stage70_def.dat") == raw70 and modlist.game_hash(p70) == before,
+          "wide banks: the content hash and the installed bytes are the same as before")
+    check(titlepack.sync(mk, hd, [], None, wide=True)["changed"] == 0, "wide banks: a second sync changes nothing")
+    back = titlepack.sync(mk, hd, [63], tpl)
+    check(back["package"] == 63 and text_of(mk, 63, "en") == ["Editor sixty-five", "Seventy title", "Seventy track"] and
+          ids_of(s70, titlepack.STAGE_REC, titlepack.STAGE_ID_AT) == [tid(63, 1)], "an older build after it: as before")
+    check([chapterpack.wide_bank(n) for n in (0, 1, 63, 64, 77, 99)] ==
+          [0, 0x04000000, 0xFC000000, 0x01000000, 0x35000000, 0x8D000000], "wide_bank: the fork's textbank.h numbers")
+
     shutil.rmtree(p65)
 
     # package 70 gone: the titles package and its header go too
@@ -152,10 +172,12 @@ check("title_notes = titles_sync(cfg)" in src and "warnings.extend(titles_sync(c
       "Start and every install change sync it")
 check('if p["kind"] in ("official", "music", "hodmod", "titles") or _play_copy(p)' in src,
       "a mod list's plan never takes it out")
+check("titlepack.sync(mk, hd, [], None, wide=True, pins=pins)" in src and titlepack.WIDE_FEATURE == "wide-text-banks",
+      "titles_sync: a build that lists wide-text-banks gets the wide ids")
 check("free.remove(low[-1])" in src, "the last free number below 64 is kept for it")
 from hodlib import gamepaths  # noqa: E402
 check(gamepaths.OUR_PACKAGE_RE.match("HoDTitles_63") and not gamepaths.is_official("HoDTitles_63"),
-      "Wrexxial's dlc_packages.txt lists it; it is never an official package")
+      "the older PC build's dlc_packages.txt lists it; it is never an official package")
 
 print("%d failed" % len(fails) if fails else "all passed")
 sys.exit(1 if fails else 0)

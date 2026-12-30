@@ -9,7 +9,8 @@ For each example folder (refectio, bench):
   4. the committed <id>.hodmod parses with the same checks and holds the same entries as a fresh pack, entry by
      entry (the zip's own bytes may differ with the zlib version, so the entries are compared, not the file);
   5. the .hodmod holds no native code (.dll, .exe, .o, .aot) and no files outside hodmod.json and files/behaviour/;
-  6. the manifest is the shape the examples promise (author, version 1, needs "behaviour", a fresh-looking UUID).
+  6. the manifest is the shape the examples promise (author, a fresh-looking UUID; format 1: version 1, needs
+     "behaviour"; refectio is format 2: its glyph by name, the item UUID saves know it by, no slot numbers).
 And a bad module (a wrong import) is refused by the packer.
 """
 import io
@@ -110,15 +111,19 @@ class Examples(unittest.TestCase):
             with open(os.path.join(self.folder(n), "hodmod.json"), encoding="utf-8") as fh:
                 m = json.load(fh)
             self.assertEqual(m["author"], "HoD Map Editor")
-            self.assertEqual(m["version"], 1)
-            self.assertIn("behaviour", m["needs"])
+            if m["format_version"] == 1:
+                self.assertEqual(m["version"], 1)
+                self.assertIn("behaviour", m["needs"])
             self.assertEqual(str(uuid.UUID(m["uuid"])), m["uuid"])
             self.assertNotIn(m["uuid"], seen)
             seen.add(m["uuid"])
-            if n == "refectio":
-                self.assertIn("item-slots", m["needs"])
-                self.assertEqual(m["item_slots"][0]["kind"], "glyph")
-                self.assertEqual(m["behaviour"]["items"]["refectio"]["item"], m["item_slots"][0]["uuid"])
+            if n == "refectio":   # (format 2 since T-recomp-fork-mod2-own-mods; the UUIDs are format 1's)
+                self.assertEqual(m["format_version"], 2)
+                self.assertEqual(m["uuid"], "3d3e51a1-d4c0-40c9-9207-007acc4b32a0")
+                self.assertEqual([(i["id"], i["kind"], i["uuid"]) for i in m["items"]],
+                                 [("refectio", "glyph", "05bc1db2-b513-4296-b7c8-8472b8f7e7ab")])
+                for k in ("needs", "item_slots", "behaviour", "builds", "tested_index", "row", "from"):
+                    self.assertNotIn('"%s"' % k, json.dumps(m), k)
 
     def test_packer_refuses_a_bad_module(self):
         with tempfile.TemporaryDirectory() as t:

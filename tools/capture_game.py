@@ -27,7 +27,7 @@ def game_window():
         if n and user32.IsWindowVisible(hwnd):
             buf = ctypes.create_unicode_buffer(n + 1)
             user32.GetWindowTextW(hwnd, buf, n + 1)
-            if buf.value.startswith("harmonyrecomp"):
+            if buf.value.startswith(("OpenHoD", "harmonyrecomp")):   # (the second: builds before train-23)
                 found.append(hwnd)
         return True
     user32.EnumWindows(cb, 0)

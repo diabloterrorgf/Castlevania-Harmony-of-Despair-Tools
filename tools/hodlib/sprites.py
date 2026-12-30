@@ -197,7 +197,7 @@ class Opd:
         p, out = o + 16, []
         for _ in range(cnt):
             name = _str16(d, p)
-            nk = d[p + 16 + 18]
+            nk = struct.unpack_from(">H", d, p + 33)[0]   # (a u16: Nathan's whip has 971 steps)
             p += 16 + 19 + 4
             keys = []
             for _ in range(nk):

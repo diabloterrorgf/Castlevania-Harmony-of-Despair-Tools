@@ -87,7 +87,12 @@ static InputHist* ihist_slot(uint32_t guest, bool make) {   // (g_ihist_lk held 
 // lone ground Jump is never delayed (`when` is required). A released handle, or its mod off, delivers a held-back press
 // at the next read. Applied after the handlers and suppress, before inject. Buttons: "jump" (pressed bit 0x10) and
 // "down" (held bit 0x8), the bits CHARLOTTE_DIVE_KICK.md read in the code, or a mask.
-static const int kHoldMax = 16, kHoldStates = 8, kHoldWindowMax = 3;
+static const int kHoldMax = 16, kHoldWindowMax = 3;   // (kHoldMax: the older proxy; OpenHoD: any number)
+#ifdef HOD_FORK_HOST
+static const int kHoldStates = 54;   // (every state a character has)
+#else
+static const int kHoldStates = 8;
+#endif
 struct InputHold {
   uint32_t guest;   // (0 free)
   const Mod* mod;
@@ -98,7 +103,7 @@ struct InputHold {
   int nstates;
   int32_t states[kHoldStates];
 };
-static InputHold g_ihold[kHoldMax];
+static Grow<InputHold, kHoldMax> g_ihold;
 static SRWLOCK g_ihold_lk = SRWLOCK_INIT;
 static std::atomic<int> g_ihold_n{0};
 
@@ -143,31 +148,50 @@ static bool ihold_apply(uint32_t guest, uint32_t* held, uint32_t* pressed, uint3
   ReleaseSRWLockExclusive(&g_ihold_lk);
   return changed;
 }
-// A new hold: its handle (index + 1 + gen << 8), 0 when there is no room
+// A hold's handle: its place + 1 and, from bit kHoldGen on, its place's count of uses (1 up; positive as an i32)
+#ifdef HOD_FORK_HOST
+static const int kHoldGen = 24, kHoldGenMax = 0x7F;
+#else
+static const int kHoldGen = 8, kHoldGenMax = 0xFF;
+#endif
+// A new hold: its handle, 0 when there is no room
 static int32_t ihold_add(const InputHold& in) {
   int32_t id = 0;
   AcquireSRWLockExclusive(&g_ihold_lk);
-  for (int i = 0; i < kHoldMax && !id; i++) {
+#ifdef HOD_FORK_HOST   // (the same hold again, a script that asks at every update: the one it has)
+  for (uint32_t k = 0; k < g_ihold.n && !id; k++) {
+    const InputHold& h = g_ihold[k];
+    if (h.guest == in.guest && h.mod == in.mod && !h.flush && h.first == in.first && h.with == in.with && h.window == in.window &&
+        h.airborne == in.airborne && h.nstates == in.nstates && !memcmp(h.states, in.states, sizeof in.states[0] * (size_t)in.nstates))
+      id = (int32_t)(k + 1) | (int32_t)h.gen << kHoldGen;
+  }
+  if (id) return ReleaseSRWLockExclusive(&g_ihold_lk), id;
+#endif
+  uint32_t i = 0;
+  while (i < g_ihold.n && g_ihold[i].guest) i++;
+  if (i < g_ihold.n || (i < (1u << kHoldGen) - 2 && g_ihold.add())) {
     InputHold& h = g_ihold[i];
-    if (h.guest) continue;
-    uint8_t gen = (uint8_t)(h.gen + 1);
+    const uint8_t gen = (uint8_t)(h.gen >= kHoldGenMax ? 1 : h.gen + 1);
     h = in;
-    h.gen = gen ? gen : 1;
+    h.gen = gen;
     h.pending = 0, h.flush = h.rel_next = false;
     g_ihold_n.fetch_add(1);
-    id = i + 1 + ((int32_t)h.gen << 8);
+    id = (int32_t)(i + 1) | (int32_t)gen << kHoldGen;
   }
   ReleaseSRWLockExclusive(&g_ihold_lk);
   return id;
 }
 // Releases a hold of mod: true when it was live (a held-back press goes to the game at the next read)
 static bool ihold_release(const Mod* mod, int32_t id) {
-  int i = (id & 0xFF) - 1;
-  if (i < 0 || i >= kHoldMax) return false;
+  const uint32_t i = ((uint32_t)id & ((1u << kHoldGen) - 1)) - 1;
   bool ok = false;
   AcquireSRWLockExclusive(&g_ihold_lk);
+  if (i >= g_ihold.n) {
+    ReleaseSRWLockExclusive(&g_ihold_lk);
+    return false;
+  }
   InputHold& h = g_ihold[i];
-  if (h.guest && h.mod == mod && h.gen == (uint8_t)(id >> 8) && !h.flush) {
+  if (h.guest && h.mod == mod && h.gen == (uint8_t)(id >> kHoldGen) && !h.flush) {
     h.flush = true, ok = true;
     if (!h.pending && !h.rel_next) h.guest = 0, g_ihold_n.fetch_sub(1);
   }
@@ -467,7 +491,7 @@ static int api_input_hold_for(lua_State* L) {
   lua_getfield(L, -1, "states");
   if (lua_istable(L, -1)) {
     lua_Integer n = (lua_Integer)lua_rawlen(L, -1);
-    if (n < 1 || n > kHoldStates) return luaL_error(L, "hod.input.hold_for: states: 1-8 state numbers");
+    if (n < 1 || n > kHoldStates) return luaL_error(L, "hod.input.hold_for: states: 1-%d state numbers", kHoldStates);
     for (lua_Integer i = 1; i <= n; i++) {
       lua_rawgeti(L, -1, i);
       int ok = 0;
@@ -501,11 +525,11 @@ static int api_input_release(lua_State* L) {
   lua_Integer id = lua_tointegerx(L, 1, &isn);
   if (!isn) return luaL_error(L, "hod.input.release: the argument must be a hold_for handle");
   lm_charge(L, kGetCost);
-  lua_pushboolean(L, id > 0 && id <= 0xFFFF && ihold_release(lm->mod, (int32_t)id));
+  lua_pushboolean(L, id > 0 && id <= INT32_MAX && ihold_release(lm->mod, (int32_t)id));
   return 1;
 }
 // WASM: input_hold_for(p, first, with, window, airborne, states, nstates) -> the handle, 0 when refused (nstates 0
-// with airborne 1, or 1-8 i32 states with airborne 0); input_release(handle) -> 1 / 0
+// with airborne 1, or i32 states (OpenHoD 1-54, else 1-8) with airborne 0); input_release(handle) -> 1 / 0
 m3ApiRawFunction(wapi_input_hold_for) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, wh);
@@ -520,7 +544,7 @@ m3ApiRawFunction(wapi_input_hold_for) {
   if (!first || !with || (first & with)) m3ApiTrap("hod.input_hold_for: first and with: masks with no bit in common");
   if (window < 1 || window > kHoldWindowMax) m3ApiTrap("hod.input_hold_for: window must be 1-3");
   if (nstates < 0 || nstates > kHoldStates || (airborne != 0) == (nstates > 0))
-    m3ApiTrap("hod.input_hold_for: airborne 1 with no states, or airborne 0 with 1-8 states");
+    m3ApiTrap("hod.input_hold_for: airborne 1 with no states, or airborne 0 with a list of states");
   m3ApiCheckMem(states, (size_t)nstates * 4);
   if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
   InputHold in = {};
@@ -541,5 +565,5 @@ m3ApiRawFunction(wapi_input_release) {
   m3ApiGetArg(int32_t, id);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
-  m3ApiReturn(id > 0 && id <= 0xFFFF && ihold_release(wm->mod, id) ? 1 : 0);
+  m3ApiReturn(id > 0 && id <= INT32_MAX && ihold_release(wm->mod, id) ? 1 : 0);
 }

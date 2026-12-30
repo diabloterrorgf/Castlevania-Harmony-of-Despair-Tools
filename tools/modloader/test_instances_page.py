@@ -16,7 +16,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
-sys.path.insert(0, os.path.join(ROOT, "docs", "start_here", "enemy_maker_scripts"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, TOOLS)
 from cdpshot import WS, EDGE  # noqa: E402
 from modloader.test_charviewer_page import free_port, wait_for, PY  # noqa: E402
@@ -92,7 +92,8 @@ SUITE = r"""
     $('su-own-pads').dispatchEvent(new Event('change'));
     for (let i = 0; i < 50 && !/Saved/.test($('su-inst-msg').textContent); i++) await sleep(100);
     ok('a choice is saved at once', /Saved/.test($('su-inst-msg').textContent), $('su-inst-msg').textContent);
-    const r = await api('/api/instances', {});
+    let r = await api('/api/instances', {});   // (two choices, two saves: "Saved" can be the first one's)
+    for (let i = 0; i < 30 && !r.settings.own_pads; i++) { await sleep(100); r = await api('/api/instances', {}); }
     ok('read back: instance 2 on that device, own pads', r.settings.devices['2'] === opts[1].value && r.settings.own_pads === true, JSON.stringify(r.settings));
   }
   // Copy my saves and mod saves to an instance

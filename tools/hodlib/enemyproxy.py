@@ -5,7 +5,7 @@ for each recomp in <package>/hodmods/<profile>/ (harmonyrecomp_<name>.dll and <n
 hodlib/enemymodule.py). The game runs them only when the proxy (tools/bin/hodproxy/dxgi.dll, next to the exe)
 registers them at start, from <exe folder>/hodmods/modules.txt. sync() makes that folder and list match the installed
 packages, and adds or removes the proxy:
-  * only modules of the game's recomp (dojutsu: rexruntimerd.dll, wrexxial: rexruntime.dll), and only when the
+  * only modules of the game's recomp (dojutsu: rexruntimerd.dll, harmonyrecomp: rexruntime.dll), and only when the
     game's runtime exports everything they import;
   * a module's guest path, PE name and library name are made from its checked name (DLL_ + 5 letters/digits), never
     taken from the package's files, and its address must be one of the clone slots;
@@ -41,21 +41,408 @@ import shutil
 import struct
 import uuid
 
+from . import buildtarget
 from . import library
+from . import modulelib
 from . import safejson  # (JSON from outside: depth-checked)
 
 PROXY = os.path.join(library.ROOT, "tools", "bin", "hodproxy", "dxgi.dll")
 PROXY_MARK = b"dxgi.dll proxy for HarmonyRecomp enemy modules"   # (in every version of the proxy)
+FORK_STAMP = "openhod.json"   # (beside the exe of the OpenHoD fork: tools/recompfork/write_stamp.py)
+FORK_STAMP_OLD = "hodfork.json"   # (the stamp before the rename to OpenHoD: still accepted for one release, then dropped)
+
+
+def fork_stamp_path(folder):
+    """The OpenHoD stamp file in a folder (openhod.json, else the old hodfork.json), or None."""
+    for name in (FORK_STAMP, FORK_STAMP_OLD):
+        p = os.path.join(folder, name)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def is_fork(exe):
+    """Whether the game is an OpenHoD build (openhod.json, or the old hodfork.json, beside the exe; RECOMP_FORK_PLAN.md §4.3). A fork runs mods in
+    its own mod host and refuses to run beside the HoD proxy: sync never places the proxy there and takes ours away,
+    while hodmods/ and its lists are kept up to date as for the proxy (the fork's mod host reads the same inputs)."""
+    return bool(exe) and fork_stamp_path(os.path.dirname(exe)) is not None
+
+
+FORK_PROXY_KEEP = "proxy-on-fork.keep"   # (hodmods/: a test asks for the HoD proxy on a fork anyway)
+
+
+def fork_without_proxy(exe):
+    """A fork install where the proxy must not be (is_fork), unless hodmods/proxy-on-fork.keep asks for it: a test of
+    the proxy itself on a fork build (its fingerprints on another code layout). The fork's mod host then stays off
+    and logs why, so nothing is hooked twice; like any .keep file it also asks sync to place the proxy."""
+    return is_fork(exe) and not os.path.exists(os.path.join(os.path.dirname(exe), FOLDER, FORK_PROXY_KEEP))
+
+
+def fork_note(exe):
+    """For a message about the proxy: on a fork, why it isn't there (else "")."""
+    if not fork_without_proxy(exe):
+        return ""
+    return (" (this game is an OpenHoD build: it runs mods in its own mod host instead of the HoD proxy, and that "
+            "doesn't run this yet)")
+
+
+def _fork_stamp(exe):
+    """The stamp (openhod.json / hodfork.json) beside the exe as a dict ({} when it isn't a fork or can't be read)."""
+    if not is_fork(exe):
+        return {}
+    try:
+        with open(fork_stamp_path(os.path.dirname(exe)), encoding="utf-8-sig") as f:
+            j = safejson.load(f)
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return j if isinstance(j, dict) else {}
+
+
+def fork_start_refusal(exe):
+    """Why this PC can't start the OpenHoD copy `exe` is in (its stamp names another OS or CPU: buildtarget.py), or "".
+    "" for a game that isn't a fork, and for a stamp that names no platform (windows-x64) on Windows."""
+    return buildtarget.start_refusal(_fork_stamp(exe)) if is_fork(exe) else ""
+
+
+def fork_api(exe):
+    """The fork's mod host API (the stamp's "mod_host_api"): 0 when the game isn't a fork or the stamp can't be read."""
+    v = _fork_stamp(exe).get("mod_host_api")
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+
+
+def fork_marks(exe):
+    """The marks the fork's mod host serves (the stamp's "marks", text like "hodshotmodules 3"; the proxy's marks are
+    bytes in its dll): a set of str, empty when the game isn't a fork or the stamp can't be read."""
+    m = _fork_stamp(exe).get("marks")
+    return {x for x in m if isinstance(x, str)} if isinstance(m, list) else set()
+
+
+def fork_features(exe):
+    """What the fork's build says it serves beyond its API version (the stamp's "features", written by
+    tools/recompfork/write_stamp.py from the fork's src/hod/host.h kFeatures, e.g. "content-rows"): a set of str, empty
+    when the game isn't a fork, the stamp can't be read, or the build is older than the list."""
+    f = _fork_stamp(exe).get("features")
+    return {x for x in f if isinstance(x, str)} if isinstance(f, list) else set()
+
+
+def fork_game_api(exe):
+    """The newest game API the fork's build serves (the stamp's "game_api": [oldest, newest]): 0 when the game isn't a
+    fork host, the stamp can't be read, or the build has none."""
+    from . import directplay
+    return max(0, directplay.stamp_api(_fork_stamp(exe))) if fork_host(exe) else 0
+
+
+# From this game API on, a mod chapter played offline has no enemy limit: an enemy is made while the game has memory
+# for it, the bosses and the enemies the stage waits for first (T-recomp-fork-enemy-list-past-500)
+ENEMIES_BY_ROOM_API = 25
+# From this one on it has none online either: the PCs settle one number at the stage's start, the lowest any of them can hold
+ENEMIES_AGREED_API = 26
+# The memory all of a stage's objects can take at most: the game's own address space (fork src/hod/ports/guestroom.h
+# kRanges). Seen in the game 2026-12-24 (C-fork-ch1-200x): 1,375 MiB taken, nothing refused, 100 MiB more free outside
+# the game's own range. An OpenHoD from before 2026-12-22 gave 1,279.
+GUEST_ROOM_MIB = 1440
+
+
+def enemies_by_room(exe):
+    """Whether the game makes a mod chapter's enemies by free memory (an OpenHoD build of ENEMIES_BY_ROOM_API or newer)."""
+    return fork_game_api(exe) >= ENEMIES_BY_ROOM_API
+
+
+def enemies_agreed(exe):
+    """Whether the PCs of an online game settle a mod chapter's enemy count themselves (no fixed number online)."""
+    return fork_game_api(exe) >= ENEMIES_AGREED_API
+
+
+def fork_path_classes(exe):
+    """The enemies the fork's build moves along patrol paths (the stamp's "path_classes", written by write_stamp.py from
+    paths_core.h), or None: a build without the list, or no fork."""
+    got = _fork_stamp(exe).get("path_classes")
+    return [n for n in got if isinstance(n, str)] if isinstance(got, list) and fork_host(exe) else None
+
+
+def fork_has_feature(exe, name):
+    """Whether a fork host (fork_host) lists the feature `name` (e.g. "content-rows": DLC package redirect rows)."""
+    return fork_host(exe) and name in fork_features(exe)
+
+
+_EXE_TEXT = {}   # ({(exe, text): ((size, mtime), found)})
+
+
+def fork_exe_has(exe, text):
+    """Whether a fork host's (fork_host) program holds the bytes `text`: for what a build does that its stamp doesn't say.
+    Read once per file version; False when it can't be read."""
+    if not fork_host(exe):
+        return False
+    try:
+        st = os.stat(exe)
+        key, ver = (os.path.normcase(os.path.abspath(exe)), text), (st.st_size, st.st_mtime_ns)
+        got = _EXE_TEXT.get(key)
+        if got is None or got[0] != ver:
+            with open(exe, "rb") as f:
+                got = _EXE_TEXT[key] = (ver, text in f.read())
+        return got[1]
+    except OSError:
+        return False
+
+
+def fork_host(exe, need=2):
+    """A fork whose own mod host runs the mods (mod_host_api >= need, the HoD proxy not asked for by a .keep file): the
+    rules for heap sizes, built-in pad answering, code patches and marks (RECOMP_FORK_PLAN.md phase F3) apply to it."""
+    return fork_without_proxy(exe) and fork_api(exe) >= need
+
+
+def fork_has_mark(exe, text):
+    """Whether a fork host (fork_host) lists the mark `text` (e.g. "hodshotmodules 3")."""
+    return fork_host(exe) and text in fork_marks(exe)
+
+
+COPY_TXT = "copy.txt"   # (hodmods/: the copy's own settings the fork's mod host reads: "key value" lines, # comments)
+HEAP_CHOICE = "heap-choice.json"   # (hodmods/: the heap sizes the sound-heap game mod asked for at the last start)
+# (the fork's heap keys: name, stock MiB, lowest and highest MiB it takes; HOD_SOUND_HEAP_MIB / HOD_OBJECT_HEAP_MIB
+# in the environment override them; the stock size means no line)
+FORK_HEAPS = (("sound_heap_mib", 16, 16, 512), ("object_heap_mib", 24, 24, 512))
+
+
+def _mib(v):
+    """A size in MiB from a json value or text: an int, else 0 (not a size)."""
+    try:
+        return int(v) if not isinstance(v, bool) else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def pack_heap_needs(market):
+    """(sound MiB, object MiB) the installed chapters and music packs ask for (0 for none: the game's own is enough;
+    -1 "too large for any size" counts as none): their mod.json's needs_sound_heap_mib and needs_object_heap_mib, and
+    the level editor's Play copy's object_memory_mib from its built project (it has no mod.json)."""
+    from . import chapterpack, musicpack
+    sound = obj = 0
+    infos = []
+    for fn in (chapterpack.installed_mods, musicpack.installed):
+        try:
+            infos.extend(fn(market).values())
+        except OSError:
+            pass
+    for info in infos:
+        if not isinstance(info, dict):
+            continue
+        o = info.get("needs_object_heap_mib")
+        if o is None and not info.get("installed_package") and isinstance(info.get("folder"), str):
+            try:   # (Play's copy: editor_project.json)
+                with open(os.path.join(info["folder"], "editor_project.json"), encoding="utf-8") as f:
+                    pj = safejson.load(f)
+                o = pj.get("object_memory_mib") if isinstance(pj, dict) else None
+            except (OSError, ValueError, RecursionError):
+                o = None
+        sound, obj = max(sound, _mib(info.get("needs_sound_heap_mib"))), max(obj, _mib(o))
+    return sound, obj
+
+
+def _read_heap_choice(hm):
+    """(sound, object) MiB the sound-heap game mod asked for at the last start (0 for none)."""
+    try:
+        with open(os.path.join(hm, HEAP_CHOICE), encoding="utf-8") as f:
+            j = safejson.load(f)
+        return (_mib(j.get("sound")), _mib(j.get("objects"))) if isinstance(j, dict) else (0, 0)
+    except (OSError, ValueError, RecursionError):
+        return 0, 0
+
+
+def fork_heap_lines(exe, market, choice=None):
+    """{copy.txt key: MiB} a fork host's heaps get: the larger of the sound-heap game mod's size (choice: (sound, object)
+    MiB, else the last start's) and what the installed packs need, even when the mod is off; a stock size or less leaves
+    its key out; sizes over the fork's top are cut to it."""
+    if heap_grows(exe):
+        return {}   # (the heaps grow by themselves: no sizes; sync_fork_heap takes the tools' old lines out)
+    hm = os.path.join(os.path.dirname(exe), FOLDER)
+    chosen = _read_heap_choice(hm) if choice is None else choice
+    needs = pack_heap_needs(market) if market else (0, 0)
+    out = {}
+    for (key, stock, _low, high), a, b in zip(FORK_HEAPS, chosen, needs):
+        n = min(max(a, b, 0), high)
+        if n > stock:
+            out[key] = n
+    return out
+
+
+HEAP_TAG = " # hodtools (Mod Loader: sound-heap mod and packs)"   # (ends every line the tools write: only those are theirs)
+
+
+def heap_grows(exe):
+    """Whether the game is an OpenHoD build whose sound and object heaps grow by themselves ("heap-grow" in its
+    stamp): no sizes go in copy.txt, and the sound-heap game mod is built in (FORK_HEAP_AND_CHAPTERS_DESIGN.md 1.6)."""
+    return fork_has_feature(exe, "heap-grow")
+
+
+GROW_BANK_MAX = 256 << 20   # (a heap-grow build holds a bank up to this: a bank is one contiguous physical block, and
+# none bigger than 256 MiB is free once the game runs)
+
+
+def _largest_bank(info):
+    """Bytes of the largest music bank a pack's mod.json knows (chapters: largest_bank_bytes; music packs: their
+    tracks' bytes), or None when it does not say (a pack installed before that was written)."""
+    n = info.get("largest_bank_bytes")
+    if isinstance(n, int) and not isinstance(n, bool) and n >= 0:
+        return n
+    tracks = info.get("tracks")
+    if isinstance(tracks, list) and tracks:
+        return max([_mib(t.get("bytes")) for t in tracks if isinstance(t, dict)] or [0])
+    return None
+
+
+def pack_heap_too_big(market, exe=None):
+    """Whether an installed pack asks for a heap no size gives it: -1 (too large for any size) or over the fork's top.
+    With `exe` a heap-grow build (heap_grows) there are no sizes: only a pack whose largest music bank is over
+    GROW_BANK_MAX counts (a pack that doesn't say its bank size counts when its needs_sound_heap_mib is -1)."""
+    from . import chapterpack, musicpack
+    grow = bool(exe) and heap_grows(exe)
+    for fn in (chapterpack.installed_mods, musicpack.installed):
+        try:
+            infos = list(fn(market).values())
+        except OSError:
+            continue
+        for info in infos:
+            if grow:
+                if isinstance(info, dict):
+                    big = _largest_bank(info)
+                    if (big > GROW_BANK_MAX) if big is not None else (_mib(info.get("needs_sound_heap_mib")) < 0):
+                        return True
+                continue
+            if isinstance(info, dict) and (_mib(info.get("needs_sound_heap_mib")) < 0 or
+                                           _mib(info.get("needs_sound_heap_mib")) > FORK_HEAPS[0][3] or
+                                           _mib(info.get("needs_object_heap_mib")) > FORK_HEAPS[1][3]):
+                return True
+    return False
+
+
+def _is_key_line(ln, keys):
+    s = ln.strip()
+    return bool(s) and not s.startswith("#") and s.split()[0] in keys
+
+
+def _heap_text(old, want):
+    """copy.txt's text with the tools' own heap lines (the ones ending in HEAP_TAG) replaced by `want` ({key: MiB}).
+    Every other line stays as the user wrote it (line endings and a BOM too); a key the user has a line of (untagged)
+    is theirs: nothing of ours is written for it (the game takes the first line). Returns (the new text, or None when
+    it would be empty; the keys left to the user)."""
+    bom = old.startswith("\ufeff")
+    body = old[1:] if bom else old
+    lines = body.splitlines(keepends=True)
+    keys = {k for k, *_ in FORK_HEAPS}
+    mine = lambda ln: _is_key_line(ln, keys) and ln.rstrip("\r\n").endswith(HEAP_TAG)   # noqa: E731
+    users = {ln.split()[0] for ln in lines if _is_key_line(ln, keys) and not mine(ln)}
+    kept = [ln for ln in lines if not mine(ln)]
+    removed = len(kept) < len(lines)
+    nl = "\r\n" if body.count("\r\n") * 2 > body.count("\n") else "\n"
+    add = ["%s %d%s%s" % (k, want[k], HEAP_TAG, nl) for k, *_ in FORK_HEAPS if k in want and k not in users]
+    if kept and add and not kept[-1].endswith(("\n", "\r")):
+        kept[-1] += nl
+    kept.extend(add)
+    text = "".join(kept)
+    if removed and not text.strip():   # (only the file's own tagged lines were in it: it goes)
+        return None, users
+    return ("\ufeff" if bom else "") + text, users
+
+
+def _read_copy(path):
+    """(text or None when there is no file, decoded ok). A file that is not UTF-8 (a BOM is fine) is never rewritten."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None, True
+    try:
+        return raw.decode("utf-8"), True
+    except UnicodeDecodeError:
+        return None, False
+
+
+def sync_fork_heap(exe, market, choice=None, notes=None):
+    """On a fork host (fork_host) writes the heap sizes into hodmods/copy.txt (fork_heap_lines): only the tools' own
+    sound_heap_mib and object_heap_mib lines (ending in HEAP_TAG) change, a stock size removes its line, and the file
+    is made only when a line is needed (and taken away when nothing else is in it). A line of the user's own for a key
+    is left alone and none is written for that key; a copy.txt that is not UTF-8 is left alone. Both are said in
+    `notes` (a list that gets text). choice: (sound, object) MiB the sound-heap game mod asks for, kept in
+    hodmods/heap-choice.json for the syncs that follow; None keeps the last one. While the game runs nothing is
+    written (the lines are read at its start). Returns whether the file changed. HeapSyncError when it can't be written."""
+    if not fork_host(exe):
+        return False
+    hm = os.path.join(os.path.dirname(exe), FOLDER)
+    path, cpath = os.path.join(hm, COPY_TXT), os.path.join(hm, HEAP_CHOICE)
+    want = fork_heap_lines(exe, market, choice)
+    cur = _read_heap_choice(hm)
+    new_choice = cur if choice is None else (_mib(choice[0]), _mib(choice[1]))
+    keep_choice = any(new_choice)
+
+    def work():
+        old, decodes = _read_copy(path)
+        if not decodes:
+            return old, old, set(), False
+        new, users = _heap_text(old or "", want)
+        if old is None and new is not None and not new.strip():
+            new = None   # (no file, none needed: none made)
+        return old, new, users, True
+
+    def say(users, decodes):
+        if notes is None:
+            return
+        if not decodes:
+            notes.append("hodmods/copy.txt is not UTF-8 text, so the tools left it alone%s" % (
+                ": the heap sizes (%s) were not written there" % ", ".join("%s %d" % kv for kv in sorted(want.items()))
+                if want else ""))
+        for k in sorted(users & set(want)):
+            notes.append("hodmods/copy.txt has your own %s line, which the game keeps (the tools asked for %d MiB)" % (k, want[k]))
+
+    old, new, users, decodes = work()
+    say(users, decodes)
+    if new == old and cur == new_choice and os.path.exists(cpath) == keep_choice:
+        return False
+    if _game_running(exe):
+        if notes is not None:
+            notes.append("copy.txt heap lines not updated: the game is running")
+        return False
+    lock = None
+    try:
+        for attempt in range(3):
+            lock = _make_and_lock(hm, False, last=attempt == 2)
+            if lock is not _GONE:
+                break
+        try:
+            old, new, users, decodes = work()   # (read again with the lock held)
+            if decodes and new is None:
+                if old is not None:
+                    os.remove(path)
+            elif decodes and new != old:
+                _atomic_text(path, new)
+            if keep_choice and cur != new_choice:
+                _atomic_text(cpath, json.dumps({"sound": new_choice[0], "objects": new_choice[1]}) + "\n")
+            elif not keep_choice and os.path.exists(cpath):
+                os.remove(cpath)
+        finally:
+            tidy = _tidy_ready(hm, exe)
+            lock.__exit__(None, None, None)
+            if tidy:
+                _tidy_finish(hm)
+    except OSError as e:
+        raise HeapSyncError("the heap sizes next to the game (%s) could not be written (%s): close the game and try again"
+                            % (path, e))
+    return new != old
+
+
 CHAIN = "dxgi.chain.dll"
 FOLDER = "hodmods"
-RUNTIMES = {"rexruntimerd.dll": "dojutsu", "rexruntime.dll": "wrexxial"}
-IMPORT_PREFIX = {}   # (profile -> which imported dlls count as its runtime, when that is not the runtime dll alone)
+RUNTIMES = {"rexruntimerd.dll": "dojutsu", "rexruntime.dll": "harmonyrecomp", "rexkernel.dll": "hodfork",
+            "librexkernel.so": "hodfork"}   # (OpenHoD on Linux)
+# (OpenHoD on ReXGlue v0.14 has no rexruntime.dll: its modules import several of the SDK's libraries, rexkernel.dll
+# (which loads them, so its stamp is the list's runtime line), rexppc.dll, rexbase.dll, ...: every dll named rex*)
+IMPORT_PREFIX = {"hodfork": "rex"}
 
 
 def foreign_runtime(imports, prof):
     """Whether a module's runtime imports ({dll: [symbol]}, read with the profile's IMPORT_PREFIX) are not the
-    profile's: none at all, or one of them another recomp's runtime (rexruntime.dll, rexruntimerd.dll); without a
-    prefix, every import must be the runtime `rt`."""
+    profile's: none at all, or (OpenHoD's several rex* libraries) one of them another recomp's runtime
+    (rexruntime.dll, rexruntimerd.dll). A v0.14 module need not import rexkernel.dll itself (an enemy made from
+    scratch imports rexppc.dll and rexbase.dll only); without a prefix, every import must be the runtime `rt`."""
     if not imports:
         return True
     return any(RUNTIMES.get(k.lower(), prof) != prof for k in imports)
@@ -63,7 +450,7 @@ NAME_RE = re.compile(r"^DLL_[A-Za-z0-9]{5}\Z")
 OFFICIAL_SHORT = {"dll_fcaxe", "dll_fcbat", "dll_fcskl"}   # (official DLC enemy DLLs with 5-character names)
 # dll/shot/ modules (a built-in game mod's kit package: shots, souls and spells, hodlib/moduleclone.py KIT): dllshot and
 # 1-13 letters or digits (enemymodule.SHOT_NAME_RE), never an official shot module's name (the runtime would run the
-# official module for it). The official ones: every dll/shot/*.dll of the official DLC (Wrexxial v0.6.0, 2026-11-24).
+# official module for it). The official ones: every dll/shot/*.dll of the official DLC (HarmonyRecomp v0.6.0, 2026-11-24).
 SHOT_NAME_RE = re.compile(r"^dllshot[A-Za-z0-9]{1,13}\Z")
 OFFICIAL_SHOTS = frozenset(n.lower() for n in (
     "dllshotFCaxe", "dllshotFCbone", "dllshotFCcurseexpl", "dllshotFcDraFire", "dllshotFcDraMaku", "dllshotFCfireball",
@@ -116,10 +503,15 @@ POOL_SIZE_RE = re.compile(rb"hodshotpool (\d{1,3})\0")   # pool's size mark; bot
 _POOL = {"key": None, "val": 0}
 
 
-def pool_size(proxy=None):
+def pool_size(proxy=None, exe=None):
     """How many shot modules the tools' HoD proxy's pool holds: 0 without both marks (an older proxy: only the CotM
     kit's fixed seven), else the mark's size (at most the clone slot count, 64; a proxy whose mark says 32 knows only
-    slots 0-31: slot_field_ok)."""
+    slots 0-31: slot_field_ok). `exe`: a fork host (fork_host) has the pool by its stamp's marks instead."""
+    if exe and fork_host(exe):
+        from .enemyclone import SLOT_COUNT
+        marks = fork_marks(exe)
+        sizes = [int(m.group(1)) for m in (re.fullmatch(r"hodshotpool (\d{1,3})", x) for x in marks) if m]
+        return min(max(sizes), SLOT_COUNT) if sizes and "hodshotmodules 3" in marks else 0
     proxy = proxy or PROXY
     try:
         st = os.stat(proxy)
@@ -135,19 +527,36 @@ def pool_size(proxy=None):
         return 0
 
 
-def slot_field_ok(image_base, pool=None):
+def slot_field_ok(image_base, pool=None, exe=None):
     """Whether modules.txt may carry this clone's slot field: the proxy has the pool's marks, and a slot 32-63 also
     needs a proxy that knows the 64 slots (pool mark 64; a 32 one refuses such a field, and the line with it). Without
     the field the module still registers at its address: only the proxy's slot-clash check is skipped (the tools
     check clashes themselves)."""
     from .enemyclone import slot_index
-    pool = pool_size() if pool is None else pool
+    pool = pool_size(exe=exe) if pool is None else pool
     i = slot_index(image_base)
     return pool > 0 and (i is None or i < pool)
 
 
+def any_address_ok(exe):
+    """Whether the game `exe` (an OpenHoD build) takes a module that runs at any address: a modules.txt line whose slot
+    field is "any" (relocmodule.MARK)."""
+    from . import relocmodule
+    return fork_has_mark(exe, relocmodule.MARK)
+
+
+def any_player_ok(exe):
+    """As any_address_ok, for a player module image (charmodules.ANY_MARK)."""
+    from . import charmodules
+    return fork_has_mark(exe, charmodules.ANY_MARK)
+
+
 class SyncError(OSError):
     pass
+
+
+class HeapSyncError(SyncError):
+    """copy.txt's heap lines could not be written (not the enemy modules' problem: sync keeps its own message)."""
 
 
 _SHA, _EXPORTS = {}, {}
@@ -188,7 +597,8 @@ def _exports(path):
             if "access" in str(e).lower():
                 raise OSError("%s could not be read (%s)" % (path, e))
             v = set()   # (a damaged runtime: nothing it exports, every module "built for another")
-        _EXPORTS.clear()
+        if len(_EXPORTS) > 64:   # (OpenHoD has several rex* libraries, and a module asks each of them)
+            _EXPORTS.clear()
         _EXPORTS[key] = v
         return v
     v = _EXPORTS.get(key)
@@ -198,9 +608,20 @@ def _exports(path):
 _IMPORTS = {}
 
 
+def _folder_key(folder):
+    """What the answer of modulelib.game_imports depends on besides the module: the game's SDK library."""
+    try:
+        return os.stat(os.path.join(folder, "librexkernel.so")).st_mtime_ns
+    except OSError:
+        return 0
+
+
 def can_read_pe():
     """False in a Python without pefile (the packaged tools have it): then a library's import table can't be checked,
-    which says nothing about the library (it is never called damaged for that)."""
+    which says nothing about the library (it is never called damaged for that). Off Windows the libraries aren't PE
+    files, and hodlib/modulelib.py reads them itself."""
+    if modulelib.HOST != modulelib.DEFAULT:
+        return True
     try:
         import pefile  # noqa: F401
         return True
@@ -208,18 +629,21 @@ def can_read_pe():
         return False
 
 
-def _imports(path, prefix="rexruntime"):
+def _imports(path, prefix="rexruntime", folder=None):
     """{runtime dll: [symbol]} the module DLL itself imports (its import table, not what its JSON says), cached.
-    prefix: which dlls count (IMPORT_PREFIX). None: not a PE file (damaged). An error of the call itself is raised,
-    never taken for a damaged file: 0.10.0 called a one-argument runtime_imports with two, and every module of every
-    package read as damaged (B-loader-host-rebuild-loop)."""
-    key = (_stat_key(path), prefix)
+    prefix: which dlls count (IMPORT_PREFIX: on OpenHoD v0.14 every rex* library of the SDK). folder: the game's, for a
+    Linux library, which doesn't say which library has a function (modulelib.game_imports). None: not a library
+    (damaged). An error of the call itself is raised, never taken for a damaged file: release 0.10.0 called a
+    one-argument runtime_imports with two, and every module of every package read as damaged
+    (B-loader-host-rebuild-loop)."""
+    elf = folder is not None and modulelib.HOST != modulelib.DEFAULT
+    key = (_stat_key(path), prefix) + ((folder, _folder_key(folder)) if elf else ())
     if key not in _IMPORTS:
         from .enemymodule import runtime_imports
         with open(path, "rb") as f:   # (unreadable now: an OSError, not cached)
             f.read(1)
         try:
-            v = runtime_imports(path, prefix)
+            v = modulelib.game_imports(path, prefix, folder) if elf else runtime_imports(path, prefix)
         except OSError:
             raise
         except Exception as e:  # noqa: BLE001  (not a PE file: damaged)
@@ -232,22 +656,49 @@ def _imports(path, prefix="rexruntime"):
             _IMPORTS.clear()
         _IMPORTS[key] = v
         return v
-    return _IMPORTS[key] if key in _IMPORTS else _imports(path, prefix)
+    return _IMPORTS[key] if key in _IMPORTS else _imports(path, prefix, folder)
+
+
+_NAMED = {}   # (exe -> (its size and times, the RUNTIMES its first MiB names))
+
+
+def _named_runtimes(exe):
+    """The RUNTIMES the exe's first MiB names (the import names sit near the start of the file), read again only when the
+    file changes: one look at 100 mods asks a few hundred times."""
+    st = os.stat(exe)
+    key = (st.st_size, st.st_mtime_ns, st.st_ctime_ns, tuple(RUNTIMES))
+    hit = _NAMED.get(exe)
+    if not hit or hit[0] != key:
+        with open(exe, "rb") as f:
+            data = f.read(1 << 20)
+        if len(_NAMED) > 16:
+            _NAMED.clear()
+        hit = _NAMED[exe] = (key, {name for name in RUNTIMES if name.encode() in data})
+    return hit[1]
 
 
 def runtime_of(exe):
     """(runtime dll name, profile) of a HarmonyRecomp exe (the rexruntime it imports), or (None, None)."""
     if not exe or not os.path.isfile(exe):
         return None, None
-    with open(exe, "rb") as f:
-        data = f.read(1 << 20)   # (the import names sit near the start of the file)
+    named = _named_runtimes(exe)
     for name, prof in RUNTIMES.items():
-        if name.encode() in data and os.path.exists(os.path.join(os.path.dirname(exe), name)):
+        if name in named and os.path.exists(os.path.join(os.path.dirname(exe), name)):
             return name, prof
     for name, prof in RUNTIMES.items():   # (import table farther in: whichever runtime lies next to the exe)
         if os.path.exists(os.path.join(os.path.dirname(exe), name)):
             return name, prof
     return None, None
+
+
+def phone_runtime(exe):
+    """{"file", "stamp"} of the SDK library a phone's game runs, from its stamp (write_stamp.module_runtime), else {}: there the
+    libraries are inside the app, not beside what stands for the program, so runtime_of finds none."""
+    s = _fork_stamp(exe) if exe else {}
+    r = s.get("module_runtime")
+    ok = str(s.get("platform", "")).startswith("android") and isinstance(r, dict) and isinstance(r.get("file"), str) and \
+        r["file"] in RUNTIMES and re.fullmatch(r"id:[0-9A-Fa-f]{8,128}", str(r.get("stamp", "")))
+    return {"file": r["file"], "stamp": r["stamp"]} if ok else {}
 
 
 def stamp(path):
@@ -270,15 +721,16 @@ def module_paths(name):
     from the name."""
     low = name.lower()
     folder = "dll/shot" if SHOT_NAME_RE.match(name) else "dll/enemy"
-    return "%s/%s.dll" % (folder, low), low + ".dll", "harmonyrecomp_%s.dll" % name
+    return "%s/%s.dll" % (folder, low), low + ".dll", modulelib.module_file(name)
 
 
 def modules_line(info, slot=False):
     """The hodmods\\modules.txt line of a checked module: module <guest path>|<PE name>|modules\\<library> (for a
     dll/shot one the same as hodlib/moduleclone.modules_line: the P1 line the HoD proxy is asked to accept). slot: also
-    the clone slot field |0x8XX00000 (the pool's clash check; a proxy without the pool marks refuses a line that has it)."""
-    return "module %s|%s|modules\\%s" % (info["guest_path"], info["pe_name"], info["library"]) + (
-        "|0x%08X" % info["image_base"] if slot else "")
+    the clone slot field |0x8XX00000 (the pool's clash check; a proxy without the pool marks refuses a line that has it).
+    A library that runs at any address: always the word "any" there (any_address_ok)."""
+    return "module %s|%s|%s" % (info["guest_path"], info["pe_name"], modulelib.list_path(info["library"])) + (
+        "|any" if info.get("relocatable") else "|0x%08X" % info["image_base"] if slot else "")
 
 
 def _clean_info(info, name_hint, profile):
@@ -296,8 +748,9 @@ def _clean_info(info, name_hint, profile):
         return None
     if not is_slot(ib):
         return None
-    from .enemyclone import LAYOUT
-    if info.get("layout") != LAYOUT:   # (built for another clone layout: it would not fit the clone in the package)
+    from . import relocmodule
+    said = dict(info, profile=profile)
+    if not relocmodule.layout_ok(said):   # (built for another clone layout: it would not fit the clone in the package)
         return None
     imports = info.get("runtime_imports") or {}
     if not isinstance(imports, dict) or not all(isinstance(v, list) and all(isinstance(s, str) for s in v) for v in imports.values()):
@@ -312,15 +765,18 @@ def _clean_info(info, name_hint, profile):
             # (an enemy made from scratch: the SHA-256 of the XEX its host library was built from, hodlib/scratch/ownkind;
             # None for clones and for older builds)
             "xex_sha256": xs if isinstance(xs, str) and re.fullmatch(r"[0-9a-f]{64}", xs) else None,
-            "shot": shot}
+            "shot": shot,
+            # (only then: its image_base is where its file is stored, never where it runs)
+            **({"relocatable": True} if relocmodule.runs_anywhere(said) else {})}
 
 
 def _kit_package_shots(folder):
-    """{lower-case module name: clone slot} of the dll/shot modules a package may carry: the package `folder` is
+    """{lower-case module name: clone slot, None for one that runs at any address (then the name is its file's here, which
+    the package's mod.json gives)} of the dll/shot modules a package may carry: the package `folder` is
     HoDGameMod_NN of a game mod's enemy kit (its mod.json names the mod and the kit's package, and the mod's manifest
     lists the shots: hodlib/customenemies.kit_mods; the built-in CotM mod without a block: cotmkit's constants). Any
     mod may have them: they are generic module-clone clones, never compiled code of ours."""
-    from . import customenemies, modpackage
+    from . import customenemies, mod2check, modpackage
     if not modpackage.FOLDER_RE.match(os.path.basename(folder)):
         return {}
     try:
@@ -330,7 +786,12 @@ def _kit_package_shots(folder):
         return {}
     if not (isinstance(m, dict) and m.get("kind") == "hodmod" and isinstance(m.get("hodmod"), str)):
         return {}
+    if m["hodmod"] == mod2check.SHARED_ID:   # (the format 2 mods': their shots have no module, mod2enemies.shots_doc)
+        return {}
     k = customenemies.kit_mods().get(m["hodmod"])
+    if k and k["any_address"] and k.get("package") == m.get("package_id"):
+        local = m.get("modules") if isinstance(m.get("modules"), dict) else {}
+        return {local[n].lower(): None for n in k["shots"] if isinstance(local.get(n), str)}
     if k and k.get("package") == m.get("package_id"):
         return {n.lower(): s for n, s in (k.get("shots") or {}).items()}
     if m["hodmod"] in customenemies.builtin_mod_ids() and not k:
@@ -386,9 +847,10 @@ def package_modules(market, profile):
                     info = _clean_info(safejson.load(fh), m.group(1), profile)
             except (OSError, ValueError, RecursionError):
                 continue
-            if info and info["shot"] and not is_own_shot_name(info["name"]) and \
-                    kit_shots.get(info["name"].lower()) != info["image_base"]:
-                info = None   # (a kit's shot module is built for the slot its manifest names)
+            if info and info["shot"] and not is_own_shot_name(info["name"]):
+                slot = kit_shots.get(info["name"].lower())   # (a kit's shot module is built for the slot its manifest
+                if bool(info.get("relocatable")) != (slot is None) or slot not in (None, info["image_base"]):   # names, or
+                    info = None                                                                        # for any address)
             if info:
                 lib = os.path.join(mdir, info["library"])
                 if os.path.isfile(lib):
@@ -425,8 +887,15 @@ def _player_seat(info):
 def player_line(info):
     """The modules.txt line of a checked player module: exactly its seat's (playermodule.seat_constants(seat)
     ["modules_line"]; seat 12's is playermodule.MODULES_LINE). ValueError for anything that is not a seat's module
-    (another guest path, PE name, library or image base than its seat's)."""
-    from . import playermodule as pm
+    (another guest path, PE name, library or image base than its seat's). An OpenHoD "char-modules" image's
+    (info["image"]): its dllh / dllc line with the player slot field (charmodules.modules_line)."""
+    from . import charmodules, playermodule as pm
+    if isinstance(info, dict) and info.get("image"):
+        ic = pm.image_constants(info.get("guest_path"), charmodules.ANY if info.get("relocatable") else
+                                info.get("image_base"))
+        if (info.get("pe_name"), info.get("library")) != (ic["pe_name"], ic["library"]):
+            raise ValueError("not a player module image the fork accepts (%s)" % info.get("guest_path"))
+        return ic["modules_line"]
     seat = _player_seat(info)
     sc = pm.seat_constants(seat) if seat else None
     if not sc or (info.get("guest_path"), info.get("pe_name"), info.get("library"), info.get("image_base")) != \
@@ -487,6 +956,86 @@ def _clean_player_info(info, profile):
     return out
 
 
+IMAGE_INFO_RE = re.compile(r"^(dll[hc][0-9a-z]{1,16})\.([a-z0-9_]+)\.json\Z", re.I)
+
+
+def _clean_image_info(info, profile):
+    """An OpenHoD "char-modules" player module image's description from a package (playerhost.place_image: a template
+    image dllh<template> or an own module dllc<TAG> at a player slot), checked; None when it can't be used."""
+    from . import charmodules, playermodule as pm, relocmodule
+    if not isinstance(info, dict) or info.get("seat") is not None or not info.get("image"):
+        return None
+    anywhere = relocmodule.runs_anywhere(dict(info, profile=profile))
+    if info.get("relocatable") and not anywhere:   # (made by tools of another layout)
+        return None
+    try:
+        ib = int(str(info.get("image_base", "")), 16)
+        ic = pm.image_constants(info.get("guest_path"), charmodules.ANY if anywhere else ib)
+    except (ValueError, pm.PlayerModuleError):
+        return None
+    if ib != ic["image_base"]:
+        return None
+    if (info.get("name"), info.get("pe_name"), info.get("library")) != (ic["name"], ic["pe_name"], ic["library"]):
+        return None
+    ds = info.get("dll_sha256")
+    if not (isinstance(ds, str) and re.fullmatch(r"[0-9a-f]{64}", ds)):
+        return None
+    out = {"name": ic["name"], "profile": profile, "image_base": ib, "guest_path": ic["guest_path"],
+           "pe_name": ic["pe_name"], "library": ic["library"], "dll_sha256": ds, "player": True, "seat": None,
+           "image": True, **({"relocatable": True} if anywhere else {})}
+    h, ts, hk = info.get("host"), info.get("template_sha256"), info.get("host_key")
+    if h is not None:
+        if not (isinstance(h, str) and re.fullmatch(r"[a-z][a-z0-9]{0,15}", h)
+                and all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) for v in (ts, hk))):
+            return None
+        out.update(host=h, template_sha256=ts, host_key=hk)
+    return out
+
+
+def seatless_templates(folder):
+    """[(character name, template)] of the characters an installed package declares on a shared template image
+    (openhod_ids.json "module": {"template"}, forkchars / charmodules.decl_extra); [] when it has none."""
+    try:
+        with open(os.path.join(folder, "openhod_ids.json"), encoding="utf-8") as f:
+            rows = safejson.load(f)["characters"]
+        return [(str(c.get("name") or c.get("uuid")), c["module"]["template"]) for c in rows
+                if isinstance(c.get("module"), dict) and isinstance(c["module"].get("template"), str)]
+    except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def package_player_images(market, profile):
+    """[(package folder, checked info, library path)] of the installed packages' OpenHoD "char-modules" player module
+    images for `profile` (hodmods/<profile>/dllh<template>.<profile>.json or dllc<TAG>...: playerhost.place_image),
+    each with its library and its module file of the recorded SHA-256 in data/player, spelled as the game looks for it
+    (charmodules.placed_name; another spelling: left out, the game would not find it). Several packages carry one
+    template image (its characters' packages: OPENHOD_CHAR_MODULES.md E-7), the same bytes."""
+    from . import charmodules
+    out = []
+    for d in sorted(_listing(market)) if os.path.isdir(market) else []:
+        if d.endswith((".old", ".tmp")):
+            continue
+        folder = os.path.join(market, d)
+        pd = os.path.join(folder, FOLDER, profile)
+        for f in sorted(_listing(pd)) if os.path.isdir(pd) else []:
+            m = IMAGE_INFO_RE.match(f)
+            if not m or m.group(2).lower() != profile.lower():
+                continue
+            try:
+                with open(os.path.join(pd, f), encoding="utf-8") as fh:
+                    info = _clean_image_info(safejson.load(fh), profile)
+            except (OSError, ValueError, RecursionError):
+                continue
+            if not info or info["name"].lower() != m.group(1).lower():
+                continue
+            lib = os.path.join(pd, info["library"])
+            dll = os.path.join(folder, "data", "player", charmodules.placed_name(info["guest_path"]))
+            there = os.path.isdir(os.path.dirname(dll)) and os.path.basename(dll) in _listing(os.path.dirname(dll))
+            if os.path.isfile(lib) and there and os.path.isfile(dll) and _sha(dll) == info["dll_sha256"]:
+                out.append((folder, info, lib))
+    return out
+
+
 def package_player_modules(market, profile):
     """[(package folder, checked info, library path)] of the installed packages' player modules for `profile` (their
     host library there, its description naming the SHA-256 of the package's own module file of its seat; a package
@@ -528,7 +1077,7 @@ def _approved_path():
 
 def approved():
     """{sha256 of a module DLL: its name}: the modules the person let in, by installing a level that brings them in the
-    editor (their own builds and imports they agreed to) or through the Mod Loader (after its native-code question).
+    editor or the Mod Loader (libraries built on this PC; before 2026-12-22 also ones out of files, after a question).
     A module in a package folder that came any other way (a copied or dumped DLC folder) is never registered."""
     try:
         with open(_approved_path(), encoding="utf-8") as f:
@@ -552,14 +1101,109 @@ def _approved_damaged():
     return not (isinstance(d, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in d.items()))
 
 
+_LOADS = {}   # {(library, its size and time, the game's exe and its time): why it can't load}
+
+
+OTHER_SDK = ("built for an older or newer OpenHoD: with this version of the game, enemies with code of their own have to be built "
+             "again once")
+
+
+_VERSION_TEXT = re.compile(rb"(?<![\d.])(\d+)\.(\d+)\.\d+(?:\.\d+)?-dev\.g[0-9a-f]{7}")   # (relocmodule.game_sdk_image's)
+_VERSION_ROOM = 256   # (bytes before "-dev.g" that hold the longest number text)
+
+
+def _sdk_image_known(folder):
+    """relocmodule.game_sdk_image looks for a number at every byte of the game's SDK library, seconds on a phone. This finds the
+    same version texts by their fixed middle and leaves the answer where that function looks first. (Not changed there: that
+    file's contents are part of every built module's key, so an edit would have all of them built again.)"""
+    from . import relocmodule
+    for name in ("rexkernel.dll", "librexkernel.so"):
+        path = os.path.join(folder, name)
+        try:
+            st = os.stat(path)
+            key = (os.path.abspath(path), st.st_size, st.st_mtime_ns)
+            if key not in relocmodule._GAME:
+                with open(path, "rb") as f:
+                    b = f.read()
+                found, at = set(), b.find(b"-dev.g")
+                while at >= 0:
+                    lo = max(0, at - _VERSION_ROOM)
+                    found |= {tuple(map(int, m)) for m in _VERSION_TEXT.findall(b, lo, at + 13)}
+                    at = b.find(b"-dev.g", at + 1)
+                relocmodule._GAME[key] = next((v for since, v in relocmodule.SDK_VERSIONS if since <= max(found)), None) \
+                    if len(found) == 1 else None
+            return
+        except OSError:
+            continue
+
+
+def built_for_other_sdk(exe, prof, lib):   # (exe: or any file beside it, as its rexkernel.dll)
+    """Whether the library `lib` (its description lies beside it) was built for another SDK than the OpenHoD copy `exe` runs on.
+    False when nothing here can tell."""
+    from . import relocmodule
+    if prof != "hodfork":
+        return False
+    d, base = os.path.split(os.path.abspath(lib))
+    name = re.sub(r"^(lib)?harmonyrecomp_", "", os.path.splitext(base)[0])
+    names = ["%s.%s.json" % (name, prof)]
+    if not os.path.isfile(os.path.join(d, names[0])):   # (a player module's library has another name than its description)
+        names = [f for f in sorted(os.listdir(d)) if f.endswith(".%s.json" % prof)] if os.path.isdir(d) else []
+    for f in names:
+        try:
+            with open(os.path.join(d, f), encoding="utf-8") as h:
+                info = safejson.load(h)
+        except (OSError, ValueError, RecursionError):
+            continue   # (a missing or damaged description is said elsewhere)
+        if isinstance(info, dict) and (f == "%s.%s.json" % (name, prof) or info.get("library") == base):
+            _sdk_image_known(os.path.dirname(exe))
+            return relocmodule.other_sdk(info, os.path.dirname(exe))
+    return False
+
+
+def load_problem(exe, lib):
+    """Why the module library `lib` can't load in the game `exe` ("" when it can, or when nothing here can tell): not a
+    library, for another game, or for another version of its runtime (as plan says it of an installed one)."""
+    rt, prof = runtime_of(exe)
+    if not prof:
+        return ""
+    if os.path.isfile(lib) and built_for_other_sdk(exe, prof, lib):
+        return OTHER_SDK
+    if not can_read_pe():
+        return ""
+    try:
+        a, b = os.stat(lib), os.stat(exe)
+        r = os.path.join(os.path.dirname(exe), rt)   # (an update may change the runtime alone)
+        r = os.stat(r).st_mtime_ns if os.path.isfile(r) else 0
+    except OSError:
+        return "missing"
+    key = (os.path.abspath(lib), a.st_size, a.st_mtime_ns, os.path.abspath(exe), b.st_mtime_ns, r)
+    if key not in _LOADS:
+        prefix = IMPORT_PREFIX.get(prof)
+        imp = _imports(lib, prefix, os.path.dirname(exe)) if prefix else _imports(lib)
+        if not imp or (foreign_runtime(imp, prof) if prefix else any(k.lower() != rt.lower() for k in imp)):
+            why = "damaged, or built for another game"
+        else:
+            why = ""
+            for k, v in imp.items():
+                f = os.path.join(os.path.dirname(exe), k)
+                have = _exports(f) if os.path.isfile(f) else set()
+                if any(s not in have for s in v):
+                    why = "built for another version of the game"
+                    break
+        if len(_LOADS) > 500:
+            _LOADS.clear()
+        _LOADS[key] = why
+    return _LOADS[key]
+
+
 def approve_package(folder):
-    """Record the enemy modules of the installed package `folder` as let in (called by the installs that asked)."""
-    paths = []
-    mroot = os.path.join(folder, FOLDER)
+    """Record the enemy modules of the installed package `folder` as let in (called by the installs: they were built on
+    this PC)."""
+    paths, mroot = [], os.path.join(folder, FOLDER)
     for prof in sorted(os.listdir(mroot)) if os.path.isdir(mroot) else []:
         d = os.path.join(mroot, prof)
         for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-            if f.lower().endswith(".dll"):
+            if f.lower().endswith((".dll", ".so")):
                 paths.append(os.path.join(d, f))
     return approve_files(paths)
 
@@ -671,10 +1315,21 @@ def _xex_base(path):
 
 
 BASE_CLONE_NOTE = "enemies made from base-game enemies (%s) will not appear in the game without the HoD proxy"
+CLONE_UUID_FEATURE = "clone-uuids"   # (a fork stamp feature: its clone registry reads "uuid <game name> <uuid>" lines)
+FORK_COPIES_FEATURE = "base-copies-any"   # (a fork stamp feature: any number of base-game copies and "dlcopd" lines, a copy at
+# any of its package's records (<class>.<pp><k>, k of two digits past the 10th), a baseclones.txt of any size)
+FORK_RUNS_FEATURE = "enemy-runs"   # (a fork stamp feature: it reads "runs <record name> <module name>" lines, so a DLC-style
+# enemy's record may have any name: customenemies.any_names)
+WALL_TURN_FEATURE = "wall-turn"   # (a fork stamp feature: it reads "wallturn <game name>" lines)
+# The DLC bases whose AI takes a wall its probe finds only as "turn round", read in each one's code
+# (docs/research/ENEMY_AI.md 4.10.1). An enlarged copy's body is stopped before the probe reaches the wall, so the game
+# is told to answer the probe with the body's own wall hit (OpenHoD wallturn.h). A base comes in only after its code is
+# read: the Kyokotsu (DLL_FuKyokotsu) uses the answer as a distance when he measures his room, so never he.
+WALL_TURN_BASES = ("DLL_FCzombi", "DLL_FCpanther", "DLL_FCredskl", "DLL_FuHiguruma", "DLL_Ryukotsu")
 SETTINGS = "baseclones.txt"   # (in hodmods: base clones' AI and sprites, read by the proxy at each stage start)
 EXE_ENGINE = 3                # (tools/enemyai/hodai_exe.h kEngine: the proxy refuses a file for another engine)
 MODE_NUM = {"extend": 1, "replace": 2}
-MAX_BASE_CLONES = 64           # (hodproxy.cpp kMaxClones: the proxy takes the first 64 lines, refuses the rest)
+MAX_BASE_CLONES = 64           # (hodproxy.cpp kMaxClones: without FORK_COPIES_FEATURE: the first 64 lines, the rest refused)
 MAX_BASE_CLONES_BYTES = (8 << 20) - 4096   # (bcx_read_settings refuses a baseclones.txt of 8 MB or more, whole)
 MAX_DLC_SPRITES = 256          # (hodproxy/dlcspr.h kMax: "dlcopd" lines past it are refused)
 
@@ -724,10 +1379,51 @@ def _sound_line(gn, o, market, d, notes):
 ALWAYS_LINE_BASES = ("x1dr00", "fafni", "last", "brau")
 
 
-def base_clone_settings(market):
+RUNS_NAME_RE = re.compile(r"DLL_[A-Za-z0-9_]{1,11}\Z")   # (enemyruns.cpp Name: 15 characters at most)
+
+
+RUNS_KNOWN_RE = re.compile(r"[A-Za-z0-9_]{1,15}\Z")   # (enemyruns.cpp Known)
+
+
+def record_modules(market, notes=None):
+    """[(package folder name, record name, module name, known name)] of the installed enemies whose record has a name of its
+    own (customenemies.record_name_for's "runs"), for the "runs" lines. Known name: what the game makes the enemy's UUID from
+    where its package's openhod_ids.json (an author's own) doesn't say one: the case flip the record would have had, else the
+    enemy's id in the level (as forkids.derive); "" when the recipe has neither. One whose names no line can hold is left
+    out, and said in `notes`."""
+    from .customenemies import RECIPE
+    out, seen = [], set()
+    for d in sorted(os.listdir(market)) if os.path.isdir(market) else []:
+        if d.endswith((".old", ".tmp")):
+            continue
+        try:
+            with open(os.path.join(market, d, *RECIPE.split("/")), encoding="utf-8") as f:
+                inst = (safejson.load(f).get("installed") or {}).get("enemies") or []
+        except (OSError, ValueError, AttributeError, RecursionError):
+            continue
+        for o in inst if isinstance(inst, list) else []:
+            gn, to = (o.get("game_name"), o.get("runs")) if isinstance(o, dict) else (None, None)
+            if not to:
+                continue
+            if not (isinstance(gn, str) and isinstance(to, str) and RUNS_NAME_RE.match(gn) and RUNS_NAME_RE.match(to) and
+                    len(to) <= len(gn)) or gn in seen:
+                if notes is not None:
+                    notes.append("%s: the game can't be told which module its custom enemy %s runs (record %s, module %s), so the "
+                                 "enemy can't load: install the level again" % (d, o.get("name") or o.get("id"), gn, to))
+                continue
+            seen.add(gn)
+            known = o.get("flip") or o.get("id")
+            out.append((d, gn, to, known if isinstance(known, str) and RUNS_KNOWN_RE.match(known) else ""))
+    return out
+
+
+def base_clone_settings(market, uuids=False, wall_turns=False, any_number=False, runs=False, scripts=False, official=None):
     """(the text of hodmods/baseclones.txt, or None when no installed base clone has an AI or sprites of its own;
     [notes]). One line per such clone: "clone <game name> <mode 0|1|2> <sprites 0|1> <hex of its compiled AI | ->",
-    followed by "gravity <game name> <k>" when it has a gravity of its own (customenemies.clean_gravity: the proxy
+    followed by "uuid <game name> <uuid>" when `uuids` is on and the clone's level gave it one (the fork's clone registry keys
+    its settings by that UUID, OPENHOD_UUID_CONTENT.md §2.4; off for the HoD proxy, which refuses an unknown line alone; with
+    it on, a clone with a UUID and nothing else of its own gets these two lines too, last),
+    "gravity <game name> <k>" when it has a gravity of its own (customenemies.clean_gravity: the proxy
     writes the clone's gravity scale +232 = the class's own x k; a proxy from before it refuses that line alone, so the
     clone still runs, with the class's gravity), and "opd <game name> <file>" when its sprite folder has names of its
     own (customenemies.rename_copy_sprites: the game keys sprites by bare file name; a proxy from before it refuses that
@@ -740,13 +1436,19 @@ def base_clone_settings(market):
     their RoomScope (ALWAYS_LINE_BASES). The AI is compiled again from the package's recipe (as checked when it was installed); sprites only
     when the package holds the folder its install made (one installed before the renaming: the stock names, and a note
     to install it again). At most MAX_BASE_CLONES clones
-    (the proxy's limit): those past it are named in a note. After them, one "dlcopd <game name> <folder> <stock .opd>
+    (the proxy's limit; none with `any_number`: an OpenHoD build with FORK_COPIES_FEATURE): those past it are named in a note. After them, one "dlcopd <game name> <folder> <stock .opd>
     <own .opd>" line per recoloured DLC variant with sprite names of its own (dlc_sprite_variants; not a base clone:
-    the file may hold only these); a proxy from before them refuses those lines alone."""
-    from . import bossbyte, enemyai
-    from .customenemies import (BASE_GAME_BOSS_BYTE, BASE_GAME_FALL_DONE, BASE_GAME_NO_COLLISION, BASE_GAME_SPRITES, RECIPE, CustomEnemyError, basegame_folder, basegame_has_main_opd,
+    the file may hold only these); a proxy from before them refuses those lines alone. With `wall_turns` on (an OpenHoD
+    build with WALL_TURN_FEATURE) one "wallturn <game name>" line per enlarged copy of wall_turn_copies comes after them.
+    With `runs` on (an OpenHoD build with FORK_RUNS_FEATURE) one "runs <record name> <module name>" line per record_modules
+    comes last. With `scripts` on (an OpenHoD build with clonescript.FEATURE) an AI goes as Lua in its clone line, "lua:<hex>", in
+    place of its bytecode; one from before is converted here, and one that can't be stays bytecode. official: dlccopies.lines' lines, for
+    an OpenHoD build with that feature: they come last of all."""
+    from . import bossbyte, clonescript, enemyai, forkids
+    from .customenemies import (BASE_GAME_BOSS_BYTE, BASE_GAME_FALL_DONE, BASE_GAME_NO_COLLISION, BASE_GAME_SPRITES, MAX_ENEMIES, RECIPE, CustomEnemyError, basegame_folder, basegame_has_main_opd,
                                 basegame_main_opd, basegame_modes, basegame_parts, check_project, copy_main_opd, sprite_code)
-    lines, notes, seen = [], [], set()
+    told = set()   # (uuids with a line: an enemy two levels share has one, OpenHoD refuses a second; both keep their own settings)
+    lines, plain, notes, seen = [], [], [], set()   # (plain: the copies whose lines say their UUID and nothing else)
     for d in sorted(os.listdir(market)) if os.path.isdir(market) else []:
         if d.endswith((".old", ".tmp")):
             continue
@@ -756,8 +1458,16 @@ def base_clone_settings(market):
             inst = (recipe.get("installed") or {}).get("enemies") or []
         except (OSError, ValueError, AttributeError, RecursionError):
             continue
+        if not any_number and isinstance(inst, list):   # (installed for a build with FORK_COPIES_FEATURE: this one skips them)
+            late = [o for o in inst if isinstance(o, dict) and o.get("basegame")
+                    and (basegame_parts(o.get("game_name")) or ("", 0, 0))[2] >= MAX_ENEMIES]
+            if late:
+                notes.append("%s: %d of its custom enemies made from base-game enemies will not appear: this game runs only a "
+                             "level's first %d: %s (use the newest OpenHoD)" % (
+                                 d, len(late), MAX_ENEMIES, ", ".join(o["game_name"] for o in late)))
+                inst = [o for o in inst if not any(o is x for x in late)]
         wanted = [o for o in inst if isinstance(o, dict) and o.get("basegame")
-                  and (o.get("ai") or o.get("sprites") or o.get("gravity") or "boss" in o or "floor_break" in o
+                  and (uuids or o.get("ai") or o.get("sprites") or o.get("gravity") or "boss" in o or "floor_break" in o
                        or (basegame_parts(o.get("game_name")) or ("",))[0] in ALWAYS_LINE_BASES or o.get("sounds"))
                   and isinstance(o.get("game_name"), str) and basegame_parts(o["game_name"])] if isinstance(inst, list) else []
         if not wanted:
@@ -768,6 +1478,7 @@ def base_clone_settings(market):
             notes.append("%s: its custom enemies can't be read (%s): those made from base-game enemies run as their bases" % (d, e))
             continue
         by_id = {e["id"]: e for e in enemies}
+        ids = forkids.enemy_uuids(os.path.join(market, d)) if uuids else {}
         for o in wanted:
             gn = o["game_name"]
             base = basegame_parts(gn)[0]
@@ -775,13 +1486,23 @@ def base_clone_settings(market):
             if gn in seen or not e or e.get("base") != base:
                 continue
             seen.add(gn)
+            if ids.get(gn) in told:
+                ids.pop(gn, None)
+            told.add(ids.get(gn))
             mode, code = 0, "-"
             ai = e.get("ai")
             if o.get("ai") and ai and ai.get("mode") in MODE_NUM and ai["mode"] in basegame_modes(base):
+                sounds = [x["name"] for x in e.get("sounds") or []]
+                lua = clonescript.program(ai, base, sounds) if scripts else None
                 try:
-                    _, _, blob = enemyai.check(ai, base, [x["name"] for x in e.get("sounds") or []])
-                    if blob:
-                        mode, code = MODE_NUM[ai["mode"]], blob.hex()
+                    if lua:
+                        mode, code = MODE_NUM[ai["mode"]], lua
+                    else:
+                        _, _, blob = enemyai.check(ai, base, sounds)
+                        if blob:
+                            mode, code = MODE_NUM[ai["mode"]], blob.hex()
+                        elif blob is not None:
+                            notes.append("%s (%s): its AI is a script this OpenHoD can't run yet: it runs as its base. Use the newest OpenHoD" % (gn, d))
                 except enemyai.ScriptError as ex:
                     notes.append("%s (%s): its AI can't be compiled (%s): it runs as its base" % (gn, d, ex))
             folder = basegame_folder(gn)
@@ -811,21 +1532,38 @@ def base_clone_settings(market):
             if mode or spr or grav or pokes or snd or base in ALWAYS_LINE_BASES:   # (its gravity, opd and poke lines right after its
                 # clone line: they go or stay together; a Dracula copy always has one, for its forms' net ids; so has a Gergoth, Menace or Brauner copy, so the proxy runs its RoomScope)
                 lines.append(["clone %s %d %d %s" % (gn, mode, spr, code)] +
+                             (["uuid %s %s" % (gn, ids[gn])] if gn in ids else []) +
                              (["gravity %s %.2f" % (gn, grav)] if grav else []) +
                              (["opd %s %s" % (gn, opd)] if opd else []) + pokes + snd)
-    if len(lines) > MAX_BASE_CLONES:   # (the proxy would refuse the rest: said, and left out of the file)
+            elif gn in ids:
+                plain.append(["clone %s 0 0 -" % gn, "uuid %s %s" % (gn, ids[gn])])
+    if len(lines) > MAX_BASE_CLONES and not any_number:   # (the proxy would refuse the rest: said, and left out of the file)
         lost = [ln[0].split()[1] for ln in lines[MAX_BASE_CLONES:]]
         notes.append("%d installed custom enemies made from base-game enemies have an AI, colours or gravity of their own; the HoD "
                      "proxy runs at most %d: these run as their bases, in the stock colours: %s (uninstall some levels to "
                      "free places)" % (len(lines), MAX_BASE_CLONES, ", ".join(lost)))
         lines = lines[:MAX_BASE_CLONES]
+    room = len(plain) if any_number else MAX_BASE_CLONES - len(lines)   # (the plain ones only take places that are left, at the file's end)
+    if len(plain) > room:
+        notes.append("%d installed custom enemies made from base-game enemies run as they should, but the game gives them another "
+                     "UUID than their level does, so a script or tool that asks for that UUID does not find them: %s (OpenHoD "
+                     "reads the settings of %d at most)" % (len(plain) - room, ", ".join(x[0].split()[1] for x in plain[room:]),
+                                                            MAX_BASE_CLONES))
+        plain = plain[:room]
     dlc = ["dlcopd %s %s %s %s" % v[1:] for v in dlc_sprite_variants(market)]
-    if len(dlc) > MAX_DLC_SPRITES:   # (the proxy would refuse the rest)
+    if len(dlc) > MAX_DLC_SPRITES and not any_number:   # (the proxy would refuse the rest)
         notes.append("%d installed recoloured DLC variants have sprite names of their own; the HoD proxy takes at most %d: "
                      "these may draw in another enemy's colours: %s" % (len(dlc), MAX_DLC_SPRITES, ", ".join(
                          x.split()[1] for x in dlc[MAX_DLC_SPRITES:])))
         dlc = dlc[:MAX_DLC_SPRITES]
-    lines = _cap_bytes(lines, notes, MAX_BASE_CLONES_BYTES - sum(len(x) + 1 for x in dlc))
+    if wall_turns:
+        dlc += ["wallturn %s" % gn for _, gn in wall_turn_copies(market)]
+    if runs:
+        dlc += [("runs %s %s %s" % x[1:]).rstrip() for x in record_modules(market, notes)]
+    dlc += official or []
+    if not any_number:
+        lines = _cap_bytes(lines, notes, MAX_BASE_CLONES_BYTES - sum(len(x) + 1 for x in dlc + sum(plain, [])))
+    lines += plain
     if not lines and not dlc:
         return None, notes
     head = ["# Written by the HoD editor / mod loader: AI and sprites of custom enemies made from base-game enemies.",
@@ -858,7 +1596,7 @@ def dlc_plain_copies(market):
     """[(package folder name, game name, enemy name)] of the installed plain copies of official DLC enemies (a DLC
     base, not a clone, not a base-game copy: they run the official module itself). Each wants the HoD proxy next to the
     game, not as best effort: a stage may place the stock enemy beside its copy (customenemies._stock_beside_variant
-    lets that through for a proxy with dlc-module-reuse), and without the proxy Wrexxial v0.6.0 loads the module twice
+    lets that through for a proxy with dlc-module-reuse), and without the proxy HarmonyRecomp v0.6.0 loads the module twice
     and crashes (B-em-dlc-stock-beside-variant); a stock enemy may also spawn that official enemy itself."""
     from .customenemies import BASES, RECIPE
     out = []
@@ -917,6 +1655,74 @@ def dlc_sprite_variants(market):
     return out
 
 
+def wall_turn_copies(market):
+    """[(package folder name, game name)] of the installed own modules of DLC enemies (clones) that are larger than
+    their base (art.scale above 1) and whose base is in WALL_TURN_BASES. The size is the level's own (the recipe's
+    enemy with the installed one's id), so levels installed before this need no new install."""
+    from .customenemies import RECIPE
+    out, seen = [], set()
+    for d in sorted(os.listdir(market)) if os.path.isdir(market) else []:
+        if d.endswith((".old", ".tmp")):
+            continue
+        try:
+            with open(os.path.join(market, d, *RECIPE.split("/")), encoding="utf-8") as f:
+                recipe = safejson.load(f)
+            inst = (recipe.get("installed") or {}).get("enemies") or []
+            made = recipe.get("enemies") or []
+        except (OSError, ValueError, AttributeError, RecursionError):
+            continue
+        if not isinstance(inst, list) or not isinstance(made, list):
+            continue
+        scale = {}
+        for e in made:
+            art = e.get("art") if isinstance(e, dict) else None
+            v = art.get("scale") if isinstance(art, dict) else None
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and isinstance(e.get("id"), str):
+                scale[e["id"]] = v
+        for o in inst:
+            if not isinstance(o, dict) or not o.get("clone") or o.get("base") not in WALL_TURN_BASES:
+                continue
+            gn, eid = o.get("game_name"), o.get("id")
+            if not (isinstance(gn, str) and DLC_NAME_RE.match(gn) and isinstance(eid, str)) or gn in seen:
+                continue
+            if scale.get(eid, 1) > 1:
+                seen.add(gn)
+                out.append((d, gn))
+    return out
+
+
+FORK_CLONE_AI = "clone-ai"   # (openhod.json "features": base clones' own AI, sprites, gravity and sounds in source,
+# RECOMP_FORK_PLAN.md 9g; an OpenHoD build without it runs them as their base enemies)
+
+
+def clone_ai_names(st_text):
+    """The base clones in a baseclones.txt text (base_clone_settings) that have an AI, sprites, gravity or sounds of
+    their own: a clone line with a mode, sprites or compiled AI, or a gravity / sound line; sorted game names. A clone
+    line with only boss pokes or a Dracula / room-boss line counts only when it has one of those too."""
+    names = set()
+    for ln in (st_text or "").splitlines():
+        w = ln.split()
+        if len(w) >= 5 and w[0] == "clone" and (w[2] != "0" or w[3] != "0" or w[4] != "-"):
+            names.add(w[1])
+        elif len(w) >= 3 and w[0] in ("gravity", "sound"):
+            names.add(w[1])
+    return sorted(names)
+
+
+def fork_clone_ai_note(exe, st_text):
+    """On an OpenHoD build whose mod host runs mods (fork_host) and whose stamp lacks "clone-ai": a note naming the
+    base clones (clone_ai_names) that run as their base enemies there, and the missing feature; else ""."""
+    if not fork_host(exe) or fork_has_feature(exe, FORK_CLONE_AI):
+        return ""
+    names = clone_ai_names(st_text)
+    if not names:
+        return ""
+    shown = ", ".join(names[:8]) + (" and %d more" % (len(names) - 8) if len(names) > 8 else "")
+    return ("this OpenHoD build has no \"%s\" feature: enemies made from base-game enemies with their own AI, "
+            "sprites, gravity or sounds (%s) run as their base enemies; update OpenHoD to a build with it" % (
+                FORK_CLONE_AI, shown))
+
+
 def _bc_note(bc):
     names = sorted({d for d, _, _ in bc})
     return BASE_CLONE_NOTE % ", ".join(names[:3] + (["..."] if len(names) > 3 else []))
@@ -924,8 +1730,7 @@ def _bc_note(bc):
 
 # What plan() tells of a game mod's kit shot module that can't be used, in place of "its author must build it again":
 # its host library is built on this PC by the Mod Loader (hodlib/cotmkit.py), which builds it again at Start or Apply.
-KIT_BUILT_HERE = ("the Mod Loader builds it again on this PC when you press Start or Apply (a few minutes; clone "
-                  "building must be set up: the Enemy Maker's Set up clone building…)")
+KIT_BUILT_HERE = "where this PC can build it, the Mod Loader does so when you press Start or Apply (a few minutes)"
 
 
 # A cloned enemy's module built from other AI engine sources than these tools' (enemymodule.engine_version, recorded in
@@ -948,6 +1753,13 @@ def _own_xex_in(folder, name):
     except OSError:
         pass
     return None
+
+
+def _same_build(a, alib, b, blib):
+    """Whether two module descriptions (with their libraries) are the same build: one can stand in for the other."""
+    if a.get("xex_sha256") and b.get("xex_sha256"):   # (made from scratch: what it was built from)
+        return a["xex_sha256"] == b["xex_sha256"]
+    return _sha(alib) == _sha(blib)
 
 
 def own_build_mismatch(market, d, game_name, xex, used):
@@ -990,6 +1802,9 @@ def plan(exe, market):
     Modules go by package folder order, the level editor's Play copy last: where its modules clash with an installed
     chapter's, Play's copy is the one left out (Play refuses), never the chapter."""
     rt, prof = runtime_of(exe)
+    if not prof and phone_runtime(exe):   # (no enemy with code of its own gets onto a phone; the others need their lists there too)
+        rt = phone_runtime(exe)["file"]
+        prof = RUNTIMES[rt]
     res = {"profile": prof, "runtime": rt, "modules": [], "problems": [], "unusable": set(), "why": {}, "base_clones": [],
            "dlc_sprites": [], "dlc_copies": [], "player_modules": [], "player_unbuilt": []}
     if not prof:
@@ -1015,14 +1830,16 @@ def plan(exe, market):
                 why = "install its level again with one of them"
             return ("%s was not installed through the editor or the Mod Loader, so it is not used (it is native code) "
                     "and its stage would stop the game: %s" % (who, why))
+        if built_for_other_sdk(exe, prof, lib):
+            return "%s was %s: its author must build it again" % (who, OTHER_SDK)
         if not can_read_pe():
             return None
         prefix = IMPORT_PREFIX.get(prof)
-        imp = _imports(lib, prefix) if prefix else _imports(lib)
+        imp = _imports(lib, prefix, os.path.dirname(exe)) if prefix else _imports(lib)
         if not imp or (foreign_runtime(imp, prof) if prefix else any(k.lower() != rt.lower() for k in imp)):
             return "%s is damaged or built for another recomp, so its stage would stop the game: its author must build it again" % who
         lacking = []
-        for k, v in imp.items():   # (each library it imports from, beside the game)
+        for k, v in imp.items():   # (each library it imports from, beside the game: OpenHoD's several, else rt alone)
             if ("have", k.lower()) not in cache:
                 f = os.path.join(os.path.dirname(exe), k)
                 cache[("have", k.lower())] = _exports(f) if os.path.isfile(f) else set()
@@ -1032,17 +1849,67 @@ def plan(exe, market):
                     "stop the game: its author must build it again" % (who, len(lacking)))
         return None
 
-    told = {}   # (package folder name, guest path) -> (its address, the message): modules left out, said at the end
-    # unless the same clone at the same address from another package stands in for it (then its stage runs)
+    # copies of DLC enemies on the official modules: no module of theirs is registered or asked for (hodlib/dlccopies.py)
+    from . import dlccopies
+    res["official"], official = [], set()   # (their lines; (package folder name, record name))
+    copies = dlccopies.installed(market)
+    if fork_has_feature(exe, dlccopies.FEATURE):
+        res["official"], notes, lost = dlccopies.lines(market, exe)
+        for text in notes:
+            res["problems"].append(text)
+        for (d, _r), why in lost.items():
+            if why:
+                problem(d, why)
+        official = {(d, o["game_name"]) for d, o, _e, _x in copies if (d, o["game_name"]) not in lost}
+    else:
+        for d, o, _e, _x in copies:
+            if o.get("official"):
+                official.add((d, o["game_name"]))
+                res["unusable"].add(d)
+                problem(d, (dlccopies.NEEDS_GAME % ("%s (%s)" % (o.get("name") or o["game_name"], d))) + ": its stage would stop this game")
+    own_code = {module_paths(dlccopies.module_of(o))[0] for d, o, _e, _x in copies if (d, o["game_name"]) not in official}
+    no_code = {module_paths(dlccopies.module_of(o))[0] for d, o, _e, _x in copies if (d, o["game_name"]) in official} - own_code
+
+    told = {}   # (package folder name, guest path) -> (its address, the message, its description, its library): modules
+    # left out, said at the end unless the same clone at the same address from another package stands in for it (then its
+    # stage runs)
     seen = {}   # guest path -> (info, who, package folder name, library file)
-    slots = {}
-    mods = package_modules(market, prof)
+    slots = {}   # (fixed modules only: one that runs at any address takes none)
+    other = set()   # (package folder name, guest path): modules of another build than the one used, already said
+    anywhere_ok = any_address_ok(exe)
+    mods = [m for m in package_modules(market, prof) if m[1]["guest_path"] not in no_code]
     play = {f for f in {m[0] for m in mods} if is_play_copy(f)}
     mods.sort(key=lambda m: m[0] in play)   # (a stable sort: package folder order otherwise)
+    from .customenemies import NO_ADDRESS, RECIPE, same_enemy
+
+    def plays_own(folder, info, d, theirs):
+        """Whether `folder` is Play's copy of the very enemy package d brings under that name, stored at the same base: its
+        module `info`, which runs at any address, stands in for d's (`theirs`) though it is another build."""
+        name = info["name"]
+        if is_own_shot_name(name):   # (a shot module: its enemy's recipe entry)
+            name = "DLL_" + name[len("dllshot"):]
+        return folder in play and bool(info.get("relocatable")) and info["image_base"] == theirs["image_base"] and \
+            same_enemy(folder, os.path.join(market, d), name)
+
     for folder, info, lib in mods:
         d = os.path.basename(folder)
         who = "%s (%s)" % (info["name"], d)
-        gp, slot = info["guest_path"], info["image_base"]
+        gp, slot, anywhere = info["guest_path"], info["image_base"], info.get("relocatable")
+        if anywhere and not anywhere_ok:   # (an older build would refuse its line)
+            told[(d, gp)] = (slot, "%s needs a newer OpenHoD, one that gives enemy modules their address itself: update "
+                                   "the game" % who, info, lib)
+            continue
+        if gp in seen and (anywhere or seen[gp][0].get("relocatable")) and \
+                not _same_build(info, lib, seen[gp][0], seen[gp][3]) and \
+                not plays_own(folder, info, seen[gp][2], seen[gp][0]):
+            res["unusable"].add(d)   # (customenemies.local_name gives such a clone another name when its level is installed)
+            other.add((d, gp))
+            problem(d, "%s is another build than the one %s brings under that name, and the game runs one module per name, "
+                       "so %s's stage would stop the game: %s"
+                       % (who, seen[gp][2], d, "take one of the two levels out" if info.get("xex_sha256") else
+                          "%sinstall its level again (the enemy gets a name of its own then)"
+                          % ("" if anywhere else "build its modules again in the Enemy Maker, then ")))
+            continue
         if gp in seen:   # (the same clone in another level: one module; a package whose clone needs another address
             # is found below, by its own XEX)
             o = seen[gp]
@@ -1050,17 +1917,19 @@ def plan(exe, market):
                 why = unusable_why(who, lib)
                 if not why:   # (Play's own build of the very same clone, same name and address: the one tested is used)
                     res["modules"] = [m if m[1]["guest_path"] != gp else (folder, info, lib) for m in res["modules"]]
-                    seen[gp], slots[slot] = (info, who, d, lib), who
+                    seen[gp] = (info, who, d, lib)
+                    if not anywhere:
+                        slots[slot] = who
                 else:   # (safe, the same clone at the same address, but not the build the person made: a note
                     # for Play only, not one of the game's module problems)
                     res["why"].setdefault(d, []).append(
                         "%s's own build of %s can't be used here (not let in, damaged or built for another runtime "
                         "version): %s's build of the same enemy runs instead" % (d, info["name"], o[2]))
             continue
-        if slot in slots:
+        if slot in slots and not anywhere:
             told[(d, gp)] = (slot, "%s needs the guest address 0x%08X that %s uses, so %s's stage would stop the game: "
                                    "take one of them out, or ask its author to build it again for another address"
-                                   % (who, slot, slots[slot], d))
+                                   % (who, slot, slots[slot], d), info, lib)
             continue
         why = unusable_why(who, lib)
         if why and info.get("shot") and not is_own_shot_name(info["name"]):   # (a game mod's kit shot module: its
@@ -1069,15 +1938,29 @@ def plan(exe, market):
                                                                           "(it puts it in place again)") \
                 .replace("install its level again", "press Start or Apply in the Mod Loader") \
                 .replace("its author must build it again", KIT_BUILT_HERE)
+        elif why:
+            why = why.replace("its author must build it again", "build its enemies again (Build enemies in the Mod Loader, or "
+                              "Build modules in the Enemy Maker), then take the level out and put it in again")
         if why:
-            told[(d, gp)] = (slot, why)
+            told[(d, gp)] = (slot, why, info, lib)
             continue
-        seen[gp], slots[slot] = (info, who, d, lib), who
+        seen[gp] = (info, who, d, lib)
+        if not anywhere:
+            slots[slot] = who
         res["modules"].append((folder, info, lib))
+
+    def stands_in(d, gp):
+        """Whether the module used for gp runs for package d's own, which was left out (told): the same address, and the same
+        build where either runs at any address (there one address says nothing), or Play's own build of that enemy."""
+        slot, _, info, lib = told[(d, gp)]
+        used = seen.get(gp)
+        return bool(used) and used[0]["image_base"] == slot and (
+            not (info.get("relocatable") or used[0].get("relocatable")) or _same_build(info, lib, used[0], used[3])
+            or plays_own(os.path.join(market, used[2]), used[0], d, info))
+
     # every installed clone needs a usable module here, built for the address its own XEX sits at, and its XEX must
     # have the current layout: the game would stop at its stage without the module, a module for another address
     # jumps into nothing, and a module of another layout reads past the clone's image
-    from .customenemies import RECIPE
     from .enemyclone import layout_ok
     try:   # (a module built from other AI engine sources than these tools': said, never refused; it runs as it was built)
         from .enemymodule import engine_version
@@ -1085,16 +1968,40 @@ def plan(exe, market):
     except (OSError, ImportError):   # (no engine sources here: nothing to compare)
         engine_now = None
     old_told = set()
+    from . import scriptenemies
+    scripts = fork_has_feature(exe, scriptenemies.FEATURE)
+    if not fork_has_feature(exe, FORK_RUNS_FEATURE):   # (installed for a game that finds a record's module by a "runs" line)
+        for d in sorted({x[0] for x in record_modules(market)}):
+            res["unusable"].add(d)
+            problem(d, "%s was installed for a newer OpenHoD: this game would not find its custom enemies' modules, and its "
+                       "stage would stop the game: install the level again, or use the newest OpenHoD" % d)
     for d in sorted(os.listdir(market)) if os.path.isdir(market) else []:
         if d.endswith((".old", ".tmp")):
             continue
         try:
             with open(os.path.join(market, d, *RECIPE.split("/")), encoding="utf-8") as f:
-                inst = (safejson.load(f).get("installed") or {}).get("enemies") or []
+                rec = safejson.load(f)
+                inst = (rec.get("installed") or {}).get("enemies") or []
         except (OSError, ValueError, AttributeError, RecursionError):
             continue
+        unaddressed = {e.get("id") for e in (rec["enemies"] if isinstance(rec.get("enemies"), list) else [])
+                       if isinstance(e, dict) and isinstance(e.get("id"), str) and any(
+                           isinstance(e.get(k), dict) and e[k].get("image_base") is None for k in ("clone", "own"))}
         for o in inst if isinstance(inst, list) else []:
             gn = o.get("game_name") if isinstance(o, dict) else None
+            if (d, gn) in official:
+                continue
+            if gn is not None and isinstance(o.get("runs"), str):   # (its record's name is its own: the module it runs)
+                gn = o["runs"]
+            if scriptenemies.runs_script(o):   # (data and a script: it has no module, but the game must be one that runs it)
+                if not scripts:
+                    res["unusable"].add(d)
+                    problem(d, "%s (%s): %s, or its stage would stop the game" % (o.get("name") or gn, d, "it was made from scratch and runs on its "
+                               "script, which needs a newer OpenHoD"))
+                elif any(not fork_has_feature(exe, n) for n in o.get("needs") or () if isinstance(n, str)):   # (it would run, but not as made)
+                    res["unusable"].add(d)
+                    problem(d, "%s (%s): it can do something only a newer OpenHoD knows: use the newest OpenHoD" % (o.get("name") or gn, d))
+                continue
             own = o.get("own") is True   # (made from scratch, hodlib/scratch/ownkind.py: its module is needed as a clone's)
             if not (isinstance(gn, str) and (o.get("clone") or own) and re.fullmatch(r"DLL_[A-Za-z0-9]{5}", gn)):
                 continue
@@ -1102,11 +2009,19 @@ def plan(exe, market):
             nm = re.sub(r"[^\w .,'!?&-]", "", o.get("name") if isinstance(o.get("name"), str) else "")[:40].strip()
             label = "%s (%s)" % (nm or gn, d)
             xex = os.path.join(market, d, "dll", "enemy", gn + ".dll")
+            if (d, gp) in other:
+                continue
+            if (d, gp) in told and told[(d, gp)][2].get("relocatable") and not stands_in(d, gp):
+                res["unusable"].add(d)
+                continue
             if gp not in seen:
                 res["unusable"].add(d)
-                if (d, gp) not in told:
+                if (d, gp) not in told and prof != "hodfork" and isinstance(o.get("id"), str) and o["id"] in unaddressed:
+                    problem(d, "%s has no enemy module for %s, so its stage would stop the game: %s" % (label, prof, NO_ADDRESS))
+                elif (d, gp) not in told:
                     problem(d, "%s has no usable enemy module for %s (missing, from an older version or damaged): its "
-                               "stage would stop the game; install the level again, or ask its author for a new build"
+                               "stage would stop the game; build its enemies again (Build enemies in the Mod Loader, or Build "
+                               "modules in the Enemy Maker), then install the level again"
                                % (label, prof))
                 continue
             if own:   # (made from scratch: the module used for its name must be built from this very XEX, else one
@@ -1135,24 +2050,25 @@ def plan(exe, market):
                     problem(d, "%s needs its enemy module at %s, but the module used for that name is %s's, at 0x%08X, "
                                "so %s's stage would stop the game: take one of the two levels out"
                                % (label, "0x%08X" % mine if mine is not None else "its own address", used, at, d))
-    for (d, gp), (slot, text) in told.items():
-        if not (gp in seen and seen[gp][0]["image_base"] == slot):   # (else the same clone elsewhere stands in)
-            problem(d, text)
+    for d, gp in told:
+        if not stands_in(d, gp):   # (else the same clone elsewhere stands in)
+            problem(d, told[(d, gp)][1])
     pooled = [(f, i) for f, i, _ in res["modules"] if i.get("shot") and not is_own_shot_name(i["name"]) and not _cotm_shot(i)]
-    if pooled and pool_size() == 0:   # (an added mod's shot modules need the pool's marks: an older proxy registers
+    pool_n = pool_size(exe=exe)   # (a fork host: its stamp's marks; else the tools' proxy's)
+    if pooled and pool_n == 0:   # (an added mod's shot modules need the pool's marks: an older proxy registers
         # only the CotM kit's fixed seven and refuses any other line)
         res["modules"] = [m for m in res["modules"] if (m[0], m[1]) not in pooled]
         for f, i in pooled:
             problem(os.path.basename(f), "%s brings the shot module %s, which needs a HoD proxy with the shot-module pool "
                                          "(hodshotmodules 3): update the tools" % (os.path.basename(f), i["name"]))
-    elif pooled and len([1 for _f, i, _l in res["modules"] if i.get("shot")]) > pool_size():
+    elif pooled and not anywhere_ok and len([1 for _f, i, _l in res["modules"] if i.get("shot")]) > pool_n:
         keep, n = [], 0
         for m in res["modules"]:   # (the pool's order: the later shot modules are the ones left out)
             if m[1].get("shot"):
                 n += 1
-                if n > pool_size():
+                if n > pool_n:
                     problem(os.path.basename(m[0]), "%s is left out: the shot-module pool holds %d shot modules and is "
-                                                    "full" % (m[1]["name"], pool_size()))
+                                                    "full" % (m[1]["name"], pool_n))
                     continue
             keep.append(m)
         res["modules"] = keep
@@ -1178,6 +2094,48 @@ def plan(exe, market):
                                                                "(it builds it again)"))
             continue
         res["player_modules"].append((folder, info, lib))
+    # OpenHoD "char-modules" player module images (playerhost.place_image): one modules.txt line per image however
+    # many packages carry it (OPENHOD_CHAR_MODULES.md T-5); a package whose copy was built for another start (another
+    # base or library) is left out, and bases two images share are said (U-2 (b): the fork refuses a party that loads
+    # both)
+    from . import charmodules
+    images, imaged = {}, set()
+    for folder, info, lib in package_player_images(market, prof):
+        imaged.add((folder, info.get("host")))
+        d = os.path.basename(folder)
+        g = info["guest_path"]
+        if info.get("relocatable") and not any_player_ok(exe):
+            problem(d, "the player module image %s in %s runs at any address, which this OpenHoD build can't do: start the "
+                       "game from the Mod Loader, which builds it for this one, or update OpenHoD" % (info["pe_name"], d))
+            continue
+        first = images.get(g)
+        if first and (first[1]["image_base"], first[1]["dll_sha256"], _sha(first[2])) != \
+                (info["image_base"], info["dll_sha256"], _sha(lib)):
+            problem(d, "the player module image %s in %s was built for another start than the one in %s, so it is not "
+                       "used: start the game from the Mod Loader again" % (info["pe_name"], d,
+                                                                           os.path.basename(first[0])))
+            continue
+        if first:
+            continue
+        why = unusable_why("the player module image %s (%s)" % (info["name"], d), lib)
+        if why:
+            problem(d, why.replace("install its level again", "turn its game mod off and on again in the Mod Loader"))
+            continue
+        images[g] = (folder, info, lib)
+    for d in sorted(_listing(market)) if prof == "hodfork" and os.path.isdir(market) else []:
+        folder = os.path.join(market, d)
+        need = [] if d.endswith((".old", ".tmp")) else seatless_templates(folder)
+        for name, t in need:
+            if (folder, t) not in imaged:   # (no .dll its def's module name matches: the game makes no record)
+                problem(d, "the character %s in %s is left out of the game: its template module (%s) is not in place. "
+                           "Start the game from the Mod Loader, which puts it there (or says why it can't)"
+                        % (name, d, t))
+    for b, ks in charmodules.shared_bases({g: charmodules.ANY if v[1].get("relocatable") else v[1]["image_base"]
+                                           for g, v in images.items()}):
+        res["problems"].append("the player module images %s share the player slot 0x%08X (more than %d images are "
+                               "on): a party that would load two of them is refused in game"
+                               % (", ".join(k.rpartition("/")[2] for k in ks), b, len(charmodules.PLAYER_SLOTS)))
+    res["player_modules"].extend(images[g] for g in sorted(images))
     have = {f for f, _, _ in pms}
     for d in sorted(_listing(market)) if os.path.isdir(market) else []:
         folder = os.path.join(market, d)
@@ -1195,6 +2153,8 @@ def _atomic_copy(src, dst):
     tmp = "%s.%s.tmp" % (dst, uuid.uuid4().hex[:8])
     try:
         shutil.copyfile(src, tmp)
+        if os.name != "nt" and modulelib.HOST.startswith("android") and dst.endswith(".so"):
+            os.chmod(tmp, 0o500)   # (Android 17 loads only libraries nobody can write to)
         os.replace(tmp, dst)
     finally:
         if os.path.exists(tmp):
@@ -1280,7 +2240,12 @@ def prepare_fastplay(exe, market, proxy=None, keep_proxy=False):
         dxgi = os.path.join(os.path.dirname(exe), "dxgi.dll") if exe else None
         if dxgi and os.path.exists(dxgi) and is_ours(dxgi):
             proxy = dxgi   # (sync then finds it "current": nothing is copied over it)
-    if not runtime_of(exe)[1] or not os.path.exists(proxy or PROXY):
+    if not runtime_of(exe)[1]:
+        return None
+    if fork_without_proxy(exe):   # (no proxy on a fork, so no fast start yet: Play goes the slow way; sync takes a stale proxy away)
+        sync(exe, market)
+        return None
+    if not os.path.exists(proxy or PROXY):
         return None
     if proxy and os.path.abspath(proxy) != os.path.abspath(PROXY):
         saved = PROXY
@@ -1346,13 +2311,19 @@ def sync(exe, market):
     stands in its way, including a folder or lock it can't have, is skipped quietly; cleaning up modules is not.
     A SyncError while installed packages have enemies made from base-game enemies says that those will not appear."""
     try:
-        return _sync_outer(exe, market)
+        p = _sync_outer(exe, market)
+        if fork_host(exe):   # (the fork's mod host sizes its heaps from hodmods/copy.txt, API 2: sync_fork_heap)
+            sync_fork_heap(exe, market)
+        return p
+    except HeapSyncError:
+        raise   # (its own message: nothing to do with enemies made from base-game ones)
     except SyncError as e:
         try:
             bc = base_clones(market) if runtime_of(exe)[1] else []
         except OSError:
             bc = []
-        placed = proxy_current(exe)   # (this build in place already: they appear, whatever else failed)
+        # (this build in place already: they appear, whatever else failed; OpenHoD runs them itself)
+        placed = proxy_current(exe) or fork_without_proxy(exe)
         if bc and not placed and BASE_CLONE_NOTE.split("(")[0] not in str(e):
             raise SyncError("%s; %s" % (e, _bc_note(bc))) from None
         raise
@@ -1377,12 +2348,12 @@ def runtime_listed(exe):
     if not name:
         return False
     try:
-        ts, size = stamp(os.path.join(os.path.dirname(exe), name))
+        build = modulelib.stamp(os.path.join(os.path.dirname(exe), name)).lower().split()
         with open(os.path.join(os.path.dirname(exe), FOLDER, "modules.txt"), encoding="utf-8", errors="replace") as f:
             for line in f:
                 parts = line.split()
-                if len(parts) == 4 and parts[0] == "runtime":
-                    return int(parts[2], 16) == ts and int(parts[3], 16) == size
+                if len(parts) == 2 + len(build) and parts[0] == "runtime":
+                    return [x.lower() for x in parts[2:]] == build
     except (OSError, ValueError, struct.error):
         pass
     return False
@@ -1390,8 +2361,9 @@ def runtime_listed(exe):
 
 def base_clones_ready(exe):
     """Whether custom enemies made from base-game enemies will appear: this build of the proxy next to the game and
-    its list naming the running rexruntime build (the proxy adds their names only then)."""
-    return proxy_current(exe) and runtime_listed(exe)
+    its list naming the running rexruntime build (the proxy adds their names only then). On an OpenHoD build with its
+    own mod host (fork_host) no proxy is placed: its mod host reads the same list."""
+    return (fork_host(exe) or proxy_current(exe)) and runtime_listed(exe)
 
 
 def _sync_outer(exe, market):
@@ -1586,36 +2558,50 @@ def _sync(exe, market, dry=False):
     bc = bc or p.get("dlc_copies")
     keep_only = keep and not want and not bc
     st = os.path.join(hm, SETTINGS)
-    st_text, p["notes"] = base_clone_settings(market) if bc or p.get("dlc_sprites") else (None, [])
+    turns = fork_has_feature(exe, WALL_TURN_FEATURE)   # (an OpenHoD build that reads "wallturn" lines gets them)
+    from . import clonescript
+    st_text, p["notes"] = base_clone_settings(market, fork_has_feature(exe, CLONE_UUID_FEATURE), turns,
+                                                 fork_has_feature(exe, FORK_COPIES_FEATURE),
+                                                 fork_has_feature(exe, FORK_RUNS_FEATURE),
+                                                 fork_has_feature(exe, clonescript.FEATURE), p.get("official")) \
+        if bc or p.get("dlc_sprites") or turns or p.get("official") else (None, [])   # (an OpenHoD build that reads "uuid" lines gets them)
     # (an AI that no longer compiles, a damaged recipe: said where problems are said, by Install, Play and the loader)
     p["problems"].extend(n for n in p["notes"] if n not in p["problems"])
+    fork = fork_without_proxy(exe)   # (an OpenHoD build: the lists as always, never the proxy, and ours taken away)
+    ca = fork_clone_ai_note(exe, st_text)   # (an older OpenHoD: such clones run as their base, said like a note)
+    if ca and ca not in p["problems"]:
+        p["problems"].append(ca)
     # what has to change
     todo = []
-    if want or bc or keep:
+    if want or bc or keep or p.get("official"):
         place = True
-        if not os.path.exists(PROXY):
+        if fork:
+            pass
+        elif not os.path.exists(PROXY):
             if keep_only:
                 place = False
             else:
                 raise SyncError("tools/bin/hodproxy/dxgi.dll is missing (build it with tools/hodproxy/build.cmd)")
-        if place and os.path.exists(dxgi) and not is_ours(dxgi) and os.path.exists(chain):
+        if place and not fork and os.path.exists(dxgi) and not is_ours(dxgi) and os.path.exists(chain):
             if keep_only:
                 place = False
             else:
                 raise SyncError("%s and %s are both there and neither is the HoD proxy: move one of them away" % (dxgi, chain))
         if place:
-            ts, size = stamp(os.path.join(folder, p["runtime"]))
             lines = ["# Written by the HoD editor / mod loader: enemy modules of the installed packages.",
-                     "runtime %s %08X %08X" % (p["runtime"], ts, size)]
-            pool = pool_size()   # (the pool's slot field: only with its marks, an older proxy refuses it: slot_field_ok)
+                     modulelib.runtime_line(os.path.join(folder, p["runtime"])) if os.path.isfile(os.path.join(folder, p["runtime"])) else
+                     "runtime %(file)s %(stamp)s" % phone_runtime(exe)]
+            pool = pool_size(exe=exe)   # (the pool's slot field: only with its marks, an older proxy refuses it: slot_field_ok)
             for _, info, _ in p["modules"]:
                 lines.append(modules_line(info, slot_field_ok(info.get("image_base"), pool)))
             for _, info, _ in p.get("player_modules") or []:   # (exactly its seat's line the proxy accepts: player_line)
                 lines.append(player_line(info))
             text = "\n".join(lines) + "\n"
-            if os.path.exists(dxgi) and not is_ours(dxgi):
+            if fork:
+                pass
+            elif os.path.exists(dxgi) and not is_ours(dxgi):
                 todo.append("chain")
-            if not os.path.exists(dxgi) or not is_ours(dxgi) or _sha(dxgi) != _sha(PROXY):
+            if not fork and (not os.path.exists(dxgi) or not is_ours(dxgi) or _sha(dxgi) != _sha(PROXY)):
                 todo.append("proxy")
             for name, src in want.items():
                 dst = os.path.join(mdir, name)
@@ -1645,7 +2631,9 @@ def _sync(exe, market, dry=False):
             todo.append("unlist")
         if os.path.exists(st):
             todo.append("unsettings")
-    stale = [f for f in os.listdir(mdir) if f.lower().endswith(".dll") and f not in want] if os.path.isdir(mdir) else []
+    if fork and "unproxy" not in todo and os.path.exists(dxgi) and is_ours(dxgi):
+        todo.append("unproxy")   # (the fork's mod host refuses to run beside it)
+    stale = [f for f in os.listdir(mdir) if f.lower().endswith((".dll", ".so")) and f not in want] if os.path.isdir(mdir) else []
     if stale:
         todo.append("stale")
     if dry or not todo:

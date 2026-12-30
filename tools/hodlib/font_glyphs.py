@@ -1,6 +1,6 @@
 """Glyphs added to the game's fonts (data/arc/font.arc), for the recipe kind font-glyphs (hodlib/recipes.py).
 
-Ported from Dana's (Discord: danacrysalis) CVHDmods tool mods/familiars/tools/font_arrows.py, used with permission:
+Ported from Dana's (GitHub: DanaCrysalis) CVHDmods tool mods/familiars/tools/font_arrows.py, used with permission:
 the archive and glyph-table layout, the DXT1 cell writer and the arrow drawing are Dana's. Text in the European
 languages draws only from the three Latin fonts (garricob, arrab, mlscv), which have no arrows; the Japanese fonts
 have thin <- ^ -> v but no diagonals (and a different look), so the arrows are drawn here from geometry, bold and at

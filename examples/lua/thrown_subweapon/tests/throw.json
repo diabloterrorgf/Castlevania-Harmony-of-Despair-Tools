@@ -1,0 +1,11 @@
+{
+ "name": "a throw is the script's own: it hits, flies on and bursts at the end of its life",
+ "fields": {"is_local": true, "x": 100, "y": 200},
+ "steps": [
+  {"event": "cast", "item": "blade", "x": 120, "y": 180, "dir": 1, "expect": {"result": "handled"}},
+  {"event": "update", "repeat": 2, "expect": {"calls": ["strike power="], "no_log": ["warn", "error"]}},
+  {"event": "update", "repeat": 90, "expect": {"no_log": ["warn", "error"]}},
+  {"event": "update", "repeat": 30, "expect": {"no_calls": ["strike"], "no_log": ["warn", "error"]}},
+  {"event": "cast", "item": "game:subweapon/knife", "expect": {"result": "native"}}
+ ]
+}

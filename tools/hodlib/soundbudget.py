@@ -24,6 +24,8 @@ import os
 import re
 import zipfile
 
+from . import pkgnum, ziputil
+
 HEAP_STOCK = 0x1000000
 ENGINE = 0x36F80                # the XACT engine's block, the first thing the heap's setup allocates (sub_82590ED0;
                                 # 0x20-aligned, the next block's 0x800 alignment rounds it the same way)
@@ -51,7 +53,7 @@ OFFICIAL_ENEMY = 43008
 # chapter with clones of all three DLC bosses carries exact copies of Konami's banks, 18 KB over OFFICIAL_ENEMY).
 # Music has no margin, so that it agrees with the music tools' music_room().
 VOICE_MARGIN = 0x10000
-DEF_RE = re.compile(r"^bgm\d\d_def\.dat$", re.I)
+DEF_RE = re.compile(r"^bgm%s_def\.dat$" % pkgnum.NUM, re.I)
 # (any name: a bank a hand-made pack names oddly still takes memory, so it is counted, not skipped)
 BANK_RE = re.compile(r"(?:^|/)data/sound/([^/]{1,120})\.(xsb|xwb)$", re.I)
 VOICE_RE = re.compile(r"^(VXJ?)_(.+)$", re.I)
@@ -109,13 +111,13 @@ def _folder_files(folder):
 
 def _zip_files(path):
     out = {}
-    with zipfile.ZipFile(path) as z:
+    with ziputil.SafeZip(path) as z:
         for i in z.infolist():
             name = i.filename.replace("\\", "/")
             m = BANK_RE.search(name)
             if m and not i.is_dir():
                 out[(m.group(1), m.group(2).lower())] = i.file_size
-            elif re.search(r"(?:^|/)data/sound/bgm\d\d_def\.dat$", name, re.I):
+            elif re.search(r"(?:^|/)data/sound/bgm%s_def\.dat$" % pkgnum.NUM, name, re.I):
                 out[("", "def")] = 0   # (it lists music: see _classify)
     return out
 

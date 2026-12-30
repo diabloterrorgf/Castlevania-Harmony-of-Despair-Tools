@@ -52,6 +52,8 @@ static inline void budget_engine_add(uint32_t frame, int64_t cost) {
   } while (!g_engine_state.compare_exchange_weak(v, n, std::memory_order_relaxed));
 }
 static std::atomic<uint32_t> g_engine_refused{0};
+// The frame in which a mod last passed kBudgetWarnPct of its own global budget (budget_charge, budget_drain_stop)
+static std::atomic<uint32_t> g_mod_near_frame{0};
 
 static const int kBudgetWarnPct = 75;
 
@@ -110,6 +112,14 @@ static bool budget_engine_ok() {
   return false;
 }
 
+// Whether a queue drained in parts stops for this frame (no refusal counted): the engine-wide cost is spent, or one
+// mod's global budget nearly is. A mod's own budget (1,000,000) ends before the engine-wide one (2,000,000), so without
+// the second test a burst of events turned a mod off instead of being spread (B-bh-event-burst-mod-off)
+static bool budget_drain_stop() {
+  uint32_t f = g_budget_frame.load(std::memory_order_relaxed);
+  return budget_engine_used(f) >= (uint64_t)kEngineFrameCost || g_mod_near_frame.load(std::memory_order_relaxed) == f;
+}
+
 // After a handler entry (under the mod's lock): charges what it spent (what: the entry's label). BV_OVER when its
 // (mod, owner) went past this frame's budget (the caller logs it and fails the mod closed); BV_WARN the first time
 // this stage a frame passes 75% (the caller logs it).
@@ -134,6 +144,7 @@ static BudgetVerdict budget_charge(ModBudget& b, bool wasm, int64_t spent, const
     memcpy(pk.what, u.top_what, sizeof pk.what);
   }
   if (u.lua > kOwnerFrameLua * scale || u.wasm_ops > kOwnerFrameWasmOps * scale) return BV_OVER;
+  if (o == kBudgetOwners - 1 && pct >= kBudgetWarnPct) g_mod_near_frame.store(f, std::memory_order_relaxed);
   if (pct > kBudgetWarnPct && !b.warned) {
     b.warned = true;
     return BV_WARN;

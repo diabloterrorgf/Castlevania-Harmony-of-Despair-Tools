@@ -70,7 +70,7 @@ def main():
     for fid in sorted(gone):
         try:
             hodmod.parse_manifest({"format": "hodmod", "format_version": 1, "id": "x", "version": 1, "needs": [fid],
-                                   "features": [{"id": fid, "families": ["wrexxial"]}], "groups": []}, set())
+                                   "features": [{"id": fid, "families": ["harmonyrecomp"]}], "groups": []}, set())
             check(False, "a manifest naming %s is refused (it parsed)" % fid)
         except hodmod.PatchError as e:
             check("does not have" in str(e), "a manifest naming %s is refused (%s)" % (fid, str(e)[:60]))

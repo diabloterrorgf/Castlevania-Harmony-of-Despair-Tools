@@ -9,12 +9,12 @@ param(
 )
 $root = $PSScriptRoot
 # This script points the game at the checkout's own game\game-data and game\content. A build that keeps a
-# dlc_packages.txt next to its exe (Wrexxial's HarmonyRecomp) deletes every installed package that list doesn't name,
+# dlc_packages.txt next to its exe (the older PC build) deletes every installed package that list doesn't name,
 # so started this way it wipes game\content's DLC installs and misses its own user folder. Such a build is started by
 # the editor's Play (play_chapter --launch, gamepaths.launch_command) or the Mod Loader instead.
 if (Test-Path -LiteralPath (Join-Path (Split-Path $Exe) "dlc_packages.txt")) {
     Write-Error ("run-game.ps1 only starts builds that use this checkout's game\content. $Exe keeps a dlc_packages.txt " +
-                 "(Wrexxial's layout): start it with the editor's Play or the Mod Loader, which pass its own folders.")
+                 "(the older PC build's layout): start it with the editor's Play or the Mod Loader, which pass its own folders.")
     exit 2
 }
 New-Item -ItemType Directory -Force "$root\game\cache", "$root\game\online", "$root\game\logs" | Out-Null

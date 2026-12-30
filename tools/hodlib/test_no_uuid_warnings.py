@@ -66,7 +66,7 @@ ok("... and its needs by id only", warns(notes, "needs (collision-shapes)", "hav
 ok("a chapter with a uuid and needs by uuid: none", chapterpack.no_uuid_notes(
     {"title": "New", "uuid": identity.mint(), "needs_hodmods": ["collision-shapes"]}) == [])
 src = open(os.path.join(TOOLS, "hodlib", "chapterpack.py"), encoding="utf-8").read()
-ok("the legacy mark is never written into an installed chapter's mod.json", 'if k != "legacy_needs"' in src)
+ok("the legacy mark is never written into an installed chapter's mod.json", 'if k not in ("legacy_needs",' in src)
 
 # ---------------------------------------------------------------- levels (the editor's open)
 lvl = {"name": "zz_old", "custom_enemies": [{"id": "ce01", "base": "mod:cotm-enemies/DLL_SKELE"},

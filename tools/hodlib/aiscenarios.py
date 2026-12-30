@@ -14,10 +14,9 @@ Rooms: build(scenario, distance) -> a dict both the preview and the in-game room
   0x81, 0xA1 (down) / 0xA5, 0x85 (up) with full blocks under them. Outside the room counts as a full block (the game's
   cell query answers 3 there), so the room's sides are walls.
 
-Collision: a port of the exe's cell queries (sub_823C31D8 cell, sub_823C2D80 floor, sub_823C2720 / sub_823C2468 walls),
-sub_82243B90's points from a box, sub_82243EA8's grounded step (its wall loop and end adjustment, the feet loop, the
-slope walking; head points and freezes left out: these rooms are open), and the engines' wall_ahead / ledge_ahead
-(tools/enemyai/hodai_game.h), from the parity ports of review rounds 29-38 (ENEMY_AI.md section 4).
+Collision: what the game answers for a cell, a floor, a wall and a body's step on the ground, written from what those
+rules mean (head points and freezes left out: these rooms are open), and the engines' wall_ahead / ledge_ahead
+(tools/enemyai/hodai_game.h). The rules are described in ENEMY_AI.md section 4.
 
 Characters (CHARACTERS): each playable character's body box, from its player DLL's box function (the control
 object's vt+656, which the main module copies to player+2432..2444 in sub_82445D78 / sub_82447D40; the target point
@@ -71,36 +70,56 @@ def player_position(ch, floor):
 
 
 # ------------------------------------------------------------------------------------------------ the game's cells
-FLOOR_SLOPES = {65, 133, 165, 129, 161, 245, 229, 213, 197, 241, 225, 209, 193, 73, 77, 137, 169, 173, 141, 201, 217,
-                233, 249, 205, 221, 237, 253, 69}
-CEIL_SLOPES = {67, 135, 167, 131, 163, 247, 231, 215, 199, 243, 227, 211, 195, 71}
-WALL_SLOPES = {0x45, 0x47} | FLOOR_SLOPES | CEIL_SLOPES   # (hodai_game.h slope(): what the wall loop skips)
-# sub_82243EA8's slope walking: the codes it follows downhill and how far a px of walking takes it down
-HANDLED = {0x41: 1.0, 0x45: 1.0, 0x81: 0.5, 0xA1: 0.5, 0xA5: 0.5, 0x85: 0.5,
-           0xC1: 0.25, 0xD1: 0.25, 0xE1: 0.25, 0xF1: 0.25, 0xC5: 0.25, 0xD5: 0.25, 0xE5: 0.25, 0xF5: 0.25}
-UPHILL_RIGHT = {0x45, 0x85, 0xA5, 0xF5, 0xE5, 0xD5, 0xC5}   # (sub_82245890: going right these are uphill)
-UPHILL_LEFT = {0x41, 0x81, 0xA1, 0xF1, 0xE1, 0xD1, 0xC1}
+# A cell's code: 1 floor, 2 wall/ceiling, and its shape in the bits above. With SLOPE bits it is a slope over 1, 2 or 4
+# cells (0x40, 0x80, 0xC0), 0x30 says which part of it (in 4 px of height) and 4 that it goes up to the right. Without
+# them 0x20 is the upper and 0x30 the lower half of a block. 0xFF is a full block.
+FLOOR, WALL, SLOPE, UP_RIGHT = 1, 2, 0xC0, 4
+SLOPE_PARTS = [0x40, 0x80, 0xA0, 0xC0, 0xD0, 0xE0, 0xF0]
+# (8: a second set of floor slopes, which stop no wall point either but are not followed downhill)
+FLOOR_SLOPES = {part | way | FLOOR for part in SLOPE_PARTS for way in (0, UP_RIGHT, 8, 8 | UP_RIGHT)}
+CEIL_SLOPES = {part | way | FLOOR | WALL for part in SLOPE_PARTS for way in (0, UP_RIGHT)}
+WALL_SLOPES = FLOOR_SLOPES | CEIL_SLOPES   # (a body's wall points take no push at these)
+# The slopes a walker follows downhill, and how far a px of walking takes it down
+HANDLED = {code: {0x40: 1.0, 0x80: 0.5, 0xC0: 0.25}[code & SLOPE] for code in FLOOR_SLOPES if not code & 8}
+UPHILL_RIGHT = {code for code in HANDLED if code & UP_RIGHT}
+UPHILL_LEFT = set(HANDLED) - UPHILL_RIGHT
 
 
-def is_slope(a):
-    return a in WALL_SLOPES
+def is_slope(code):
+    return code in WALL_SLOPES
 
 
-def _half(a):
-    if a & 0xC4 or not a & 0x20:
-        return 0
-    return 2 if a & 0x10 else 1
+def cell_shape(code):
+    """"block", "upper" / "lower" (half a block) or "slope", whether it is a floor, a wall or both."""
+    if code & SLOPE and code != 0xFF:
+        return "slope"
+    if code & 0x20 and not code & (SLOPE | UP_RIGHT):
+        return "lower" if code & 0x10 else "upper"
+    return "block"
+
+
+def floor_row(code, col):
+    """The row of a cell (0 = its top) where its floor begins at px column col; None: no floor. (A slope's part can put
+    it below the cell: 16 or more.)"""
+    shape = cell_shape(code)
+    if not code & FLOOR or (shape == "slope" and code & WALL):
+        return None
+    if shape == "slope":
+        cells = {0x40: 1, 0x80: 2, 0xC0: 4}[code & SLOPE]
+        from_top = CELL - 1 - col if code & UP_RIGHT else col
+        return from_top // cells + 4 * (code >> 4 & 3)
+    return CELL // 2 if shape == "lower" else 0
 
 
 class Grid:
-    """A room's cells (rows of codes, top first) with the exe's queries. x, y in px (y down)."""
+    """A room's cells (rows of codes, top first) and the game's questions about them. x, y in px (y down)."""
 
     def __init__(self, cells):
         self.g = [list(map(int, row)) for row in cells]
         self.h = len(self.g)
         self.w = len(self.g[0]) if self.g else 0
 
-    def cell(self, x, y):   # sub_823C31D8: outside the room 3
+    def cell(self, x, y):   # (outside the room: a full block)
         cx, cy = math.floor(x / CELL), math.floor(y / CELL)
         if 0 <= cx < self.w and 0 <= cy < self.h:
             return self.g[cy][cx]
@@ -109,50 +128,30 @@ class Grid:
     def solid(self, x, y):
         return self.cell(x, y) & 3 != 0
 
-    def wall(self, x, y, right):   # sub_823C2720 (right) / sub_823C2468 (left), r6 = 0: the push out, 0 = free
+    def wall(self, x, y, right):
+        """How far a point going right (or left) has to go back out of a wall, 0 = free."""
         x, y = int(x), int(y)
-        a = self.cell(x, y)
-        if not a & 2:
+        code = self.cell(x, y)
+        empty_half = "upper" if y % CELL > CELL // 2 else "lower"   # (the half block that leaves this row free)
+        if not code & WALL or cell_shape(code) in ("slope", empty_half):
             return 0
-        r = (-1 - (x & 15)) if right else (16 - (x & 15))
-        if a == 0xFF:
-            return r
-        if a & 0xC0:
-            return 0
-        t = _half(a)
-        if (y & 15) > 8:
-            return 0 if t == 1 else r
-        return 0 if t == 2 else r
+        return -1 - x % CELL if right else CELL - x % CELL
 
-    def floor_q(self, x, y, flag=0):   # sub_823C2D80: negative = that far inside a floor
+    def floor_q(self, x, y, flag=0):
+        """How deep a point is inside a floor: 0 = not, else negative, the way up to the px above the surface. It looks for
+        the surface in the point's cell and the one above, no further. flag: only cells that are walls too count."""
         x, y = int(x), int(y)
-        r30 = 0
-        while True:
-            a = self.cell(x, y)
-            if not a & 1:
-                return r30
-            if flag and not a & 2:
-                return r30
-            if a == 0xFF:
-                r11 = -1 - (y & 15)
-            else:
-                r9 = a & 0xC0
-                if r9 and not a & 2:   # a floor slope (0x823C30F0)
-                    lx = (15 - (x & 15)) if a & 4 else (x & 15)
-                    v = (lx >> ((a >> 6) - 1)) + ((a >> 2) & 0xC) - (y & 15) + r30 - 1
-                    return v if v < 0 else 0
-                t = _half(a)
-                if r9 and a & 2:
-                    return r30
-                r11 = -1 - (y & 15)
-                if t == 2:
-                    return r30 if r11 > -8 else r11 + r30 + 8
-                if t == 1 and r11 < -8:
-                    return r30
-            r30 += r11
-            y += r11
-            if r30 < -16:
-                return r30
+        surface, look = y + 1, y
+        for _ in range(2):
+            code, row = self.cell(x, look), look % CELL
+            shape, first = cell_shape(code), floor_row(code, x % CELL)
+            if first is None or (flag and not code & WALL) or (shape == "upper" and row >= CELL // 2):
+                break
+            surface = look - row + first
+            if shape in ("slope", "lower"):   # (open above its surface; the others may go on in the cell above)
+                break
+            look -= row + 1
+        return min(surface - 1 - y, 0)
 
     def surface(self, x, y0=0):
         """The top row of the first floor at or below y0 under x (the room's bottom edge when there is none)."""
@@ -161,57 +160,48 @@ class Grid:
             y += 1
         return y
 
-    def game_wall_push(self, x0, y0, walls, d, r25):
-        """sub_82243EA8's moving wall loop: the first non-zero push going to side d (its slope skips), before the end's
-        1 px adjustment. walls: [(x, y)] as box_points makes them (x a magnitude)."""
-        f4 = 0
+    def game_wall_push(self, x0, y0, walls, d, lift):
+        """The push out of a wall for a body going to side d: that of the first wall point inside one, points at a slope
+        left out; before end_adjust. walls: [(x, y)] as box_points makes them (x a magnitude); lift: push_up's answer."""
         for wx, wy in walls:
-            xq = int(x0 + (wx + 1) * d)
-            yq = int(y0 + wy) + r25
-            if is_slope(self.cell(xq, yq)):
-                continue
-            back = self.cell(xq - 16 * d, yq)
-            if is_slope(back):
-                f4 = 0
-                continue
-            if back == 3 and (is_slope(self.cell(xq - 16 * d, yq - 16)) or is_slope(self.cell(xq - 32 * d, yq))):
-                f4 = 0
-                continue
-            f4 += self.wall(xq, yq, d > 0)
-            if f4:
-                return f4
-        return f4
-
-
-def _fdiv2(v):
-    return math.floor(v / 2)
+            x, y = int(x0 + (wx + 1) * d), int(y0 + wy) + lift
+            push = 0 if _skip(self, x, y, d) else self.wall(x, y, d > 0)
+            if push:
+                return push
+        return 0
 
 
 def box_points(l, t, r, b):
-    """sub_82243B90's points from a box (ints, px from the position, y down): head, wall points [(|x|, y)], feet."""
+    """The points the game tests for a body's box (ints, px from the position, y down): head, wall points [(|x|, y)],
+    feet (middle, left, right). The sides are at most 25 px out; a wall point every 16 px from 4 px above the bottom, or
+    only one at half the height when the box is too low for two."""
     l, t, r, b = int(l), int(t), int(r), int(b)
-    f1, f2 = max(_fdiv2(l - r), -25), min(_fdiv2(r - l), 25)
-    feet = [(_fdiv2(l + r), b - 1), (f1, b - 1), (f2, b - 1)]
-    n = min(max((abs(b - t) - 4) // 16, 0), 10)
-    hw = abs(f1)
-    walls = [(hw, _fdiv2(t + b))] if n == 0 else [(hw, b - 4 - 16 * i) for i in range(n + 1)]
-    return (_fdiv2(l + r), t + 1), walls, feet
+    width, middle = r - l, (l + r) // 2
+    left, right = -min((width + 1) // 2, 25), min(width // 2, 25)
+    more = min((abs(b - t) - 4) // 16, 10)
+    heights = [b - 4 - 16 * i for i in range(more + 1)] if more > 0 else [(t + b) // 2]
+    return (middle, t + 1), [(abs(left), y) for y in heights], [(x, b - 1) for x in (middle, left, right)]
 
 
-def end_adjust(f4):   # 0x822457D0: the push is one px short
-    return f4 + 1 if f4 < 0 else f4 - 1 if f4 > 0 else 0
+def end_adjust(push):
+    """A wall's push as the body moves: one px short, so it goes on touching the wall."""
+    return push + (push < 0) - (push > 0)
+
+
+def _foot_depth(g, x, y, foot, push=0):
+    """How deep the px under a feet point is inside a floor (floor_q); push: a wall's push, not in x yet."""
+    return g.floor_q(int(x + foot[0]) + push, int(y + foot[1]) + 1)
 
 
 def push_up(g, x, y, feet):
-    """r25: the first feet point's floor push at (x + fx, int(y + fy) + 1) when -16..-1, else 0."""
-    fx, fy = feet[0]
-    r = g.floor_q(int(x + fx), int(y + fy) + 1)
-    return r if -16 <= r < 0 else 0
+    """How far the ground under the first feet point lifts the body: -16..-1, 0 = not (or too deep inside)."""
+    depth = _foot_depth(g, x, y, feet[0])
+    return depth if depth >= -16 else 0
 
 
 def on_ground(g, x, y, feet):
     """The game's grounded answer: a feet point with a floor 1 px under it."""
-    return any(g.floor_q(int(x + fx), int(y + fy) + 1) < 0 for fx, fy in feet)
+    return any(_foot_depth(g, x, y, foot) < 0 for foot in feet)
 
 
 # The engines' probes (hodai_game.h): kWallBeyond, kFloorX, kFloorY, kBackMax, kLedgeMargin, kDrop, kNearGround
@@ -219,6 +209,7 @@ WALL_BEYOND, FLOOR_X, FLOOR_Y, BACK_MAX, LEDGE_MARGIN, DROP, NEAR_GROUND = 2, 12
 
 
 def _skip(g, qx, qy, d):
+    """Whether a wall point going to side d is at a slope: in one, just past one, or past the full block at its end."""
     if is_slope(g.cell(qx, qy)):
         return True
     b = g.cell(qx - 16 * d, qy)
@@ -228,7 +219,7 @@ def _skip(g, qx, qy, d):
 
 
 def wall_ahead(g, x, y, d, walls, feet):
-    """hodai_game.h wall_ahead with the cell query: 2 px past each wall point on side d, at its height plus r25."""
+    """hodai_game.h wall_ahead with the cell query: 2 px past each wall point on side d, at its height plus push_up."""
     up = push_up(g, x, y, feet)
     for wx, wy in walls:
         qx, sx, qy = int(x + d * (wx + WALL_BEYOND)), int(x + d * (wx + 1)), int(y + wy) + up
@@ -244,6 +235,9 @@ def ledge_ahead(g, x, y, d, feet, standing, rising=False):
     back, stand = 0, standing
     if stand:
         back = min(max([0] + [-d * fx for fx, _ in feet]), BACK_MAX)
+        under = next((r for r in (g.floor_q(int(x + fx), ref) for fx, _ in feet) if r < 0), 0)
+        if under == -2:   # (the game leaves it a px in the floor: from the floor's top all the same)
+            ref -= 1
     elif not rising:
         r = g.floor_q(nx, ref + NEAR_GROUND)
         if -16 <= r < 0:
@@ -266,71 +260,39 @@ def ledge_ahead(g, x, y, d, feet, standing, rising=False):
     return ledge
 
 
+def foot_side(g, x, y, feet):
+    """hodai_game.h foot_side: 0 when the foot nearest its position has the floor (or none has), else the side of the one that has."""
+    ref, mid = int(y + max(fy for _, fy in feet) + 1), min(range(len(feet)), key=lambda k: abs(feet[k][0]))
+    stands = [g.floor_q(int(x + fx), ref) < 0 for fx, _ in feet]
+    if stands[mid] or not any(stands):
+        return 0
+    return -1 if feet[stands.index(True)][0] < feet[mid][0] else 1
+
+
+def _plain_step(g, x, y, dx, vy, feet, walls):
+    """ground_step without gamestep.py: out of the wall, then the feet onto the surface, one px in it."""
+    push = g.game_wall_push(x, y, walls, 1 if dx > 0 else -1, push_up(g, x, y, feet)) if dx else 0
+    x += end_adjust(push)
+    if vy < 0:
+        return x, float(y), False, push != 0
+    reach = CELL if vy == 0 else 1   # (standing, it goes down with the ground; falling, it lands when it touches it)
+    for fx, fy in feet:
+        for way in range(-CELL + 1, reach):
+            if g.floor_q(int(x + fx), int(y + fy) + 1 + way) < 0:
+                return x, float(int(y) + way), True, push != 0
+    return x, float(y), False, push != 0
+
+
 def ground_step(g, x, y, dx, vy, feet, walls):
-    """sub_82243EA8's step for a body with a box, after the move put it at (x, y) (dx: the move's x this frame, vy its
-    vertical speed, >= 0 falling or standing): the wall loop's push, the feet loop, the selected foot's push and the
-    slope walking (gamestep.py of the parity review). -> (x, y, grounded, pushed)."""
-    d = 1 if dx > 0 else -1 if dx < 0 else 0
-    fx0, fy0 = feet[0]
-    r = g.floor_q(int(x + fx0), int(y + fy0) + 1)
-    r25 = r if -16 <= r < 0 else 0
-    f6, f4 = float(r25), 0.0
-    if d:
-        f4 = float(g.game_wall_push(x, y, walls, d, r25))
-    idx = -1
-    for i, (fx, fy) in enumerate(feet):
-        if g.floor_q(int(int(x + fx) + f4), int(y + fy) + 1) < 0:
-            idx = i
-            if i == 0:
-                f6 += 1.0
-            break
-    grounded = idx >= 0
-    if grounded and vy >= 0:
-        fx, fy = feet[idx]
-        xf = int(int(x + fx) + f4)
-        yf = int(int(y + fy) + f6)
-        r31 = g.floor_q(xf, yf)
-        code = g.cell(xf, yf)
-        if -16 < r31 < 0:
-            f6 += r31
-        if abs(dx) > 1e-5 and abs(f4) < 1e-5:
-            if not code & 0xC0:
-                c3 = g.cell(int(d * 16.0) + xf, int(yf + f6))
-                if c3 == 3:
-                    c4 = g.cell(xf, yf - 16)
-                    if c4 not in (0, 3):
-                        code = c4
-                elif c3 == 0:
-                    for k in range(1, 16):
-                        c5 = g.cell(xf, yf + k)
-                        if c5:
-                            code = c5
-                            break
-                else:
-                    code = c3
-            if code & 0xC0:
-                if code in HANDLED:
-                    uphill = (d > 0 and code in UPHILL_RIGHT) or (d < 0 and code in UPHILL_LEFT)
-                    if not uphill:
-                        f6 += abs(dx) * HANDLED[code]
-            else:
-                for k in range(idx, len(feet)):
-                    fxk, fyk = feet[k]
-                    xk, yk = int(int(x + fxk) + f4), int(int(y + fyk) + f6)
-                    if g.cell(xk, yk) & 0xC0:
-                        continue
-                    rk = g.floor_q(xk, yk)
-                    if rk < 0:
-                        if rk > -16:
-                            f6 += rk
-                        break
-    elif not grounded or vy < 0:
-        f6 = 0.0   # (in the air, or rising: no floor push)
-    pushed = f4 != 0
-    f4 = end_adjust(f4)
-    if f6 < 0:
-        f6 += 1
-    return x + f4, y + f6, grounded, pushed
+    """The game's step for a body with a box, after the move put it at (x, y) (dx: the move's x this frame, vy its
+    vertical speed, >= 0 falling or standing): out of the wall it walked into, then onto the ground, down along a slope
+    when it walks down one. -> (x, y, grounded, pushed). gamestep.py does it px for px as the game; in the public source
+    that file is locked until OpenHoD was built from it, and a plain step of our own stands in."""
+    try:
+        from .gamestep import ground_step as step
+    except ImportError:
+        step = _plain_step
+    return step(g, x, y, dx, vy, feet, walls)
 
 
 # ------------------------------------------------------------------------------------------------ the rooms

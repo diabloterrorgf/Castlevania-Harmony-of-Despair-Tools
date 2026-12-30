@@ -14,6 +14,7 @@ recipes they run (found by comparing each with the cartridge dump; the European 
 Formats (the engine Harmony of Dissonance and Aria of Sorrow share; DSVEdit's notes as hints, checked on the dumps):
   graphics page   4 bytes: u8 type (0 raw, 1 LZ77 at the u32 after the header), u8 bits per pixel (4; 8 refused),
                   u8 ?, u8 size in 512-byte blocks (raw); then the 4-bit tiles, 16 to a row (128 pixels wide)
+                  LZ77 data unpacks to the same: 4 bytes (0, bits, u16 size / 256 x 256), then the tiles
   graphics list   u8 ?, u8 count, u8 ?, u8 ?, then count u32 pointers to pages
   palette list    u8 0, u8 ?, u8 rows, u8 0, then rows x 16 BGR555 colours
   sprite          HoD: u16 frames, u16 ?, u32 frame list, u32 first animation (no animation list: the game's code
@@ -259,6 +260,8 @@ class Page:
                 tiles = cg.lz77(rom, pointer(rom, at + 4, what))
             except cg.CotmGfxError as e:
                 raise GbaArtError("%s: the page at 0x%X: %s" % (what, at, e)) from None
+            if len(tiles) % 32 == 4 and tiles[:2] == b"\0\4":         # (what comes out has a header of a raw page's kind itself)
+                tiles = tiles[4:]
             _need(0 < len(tiles) <= MAX_PAGE, "%s: the page at 0x%X unpacks to %d bytes" % (what, at, len(tiles)))
         n = len(tiles) // 32
         self.rows = (n + 15) // 16 * 8

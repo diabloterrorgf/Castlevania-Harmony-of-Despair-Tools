@@ -46,7 +46,7 @@ static void test_enemies_wasm() {
   uint64_t eh = 0;
   {
     GameScope scope(&g_ctx_tag, g_fake_base);
-    ev_stage_start();
+    ev_stage_enter(); ev_stage_start();
     CHECK(ev_enemy_think(g_e[0].guest, 0, 1.0 / 60), "think: the WASM handler ran");
     eh = obj_get(g_e[0].guest, K_ENEMY);
   }
@@ -131,7 +131,7 @@ static void test_wasm_enemy_proof() {
   g_shot_reqs.clear();
   {
     GameScope scope(&g_ctx_tag, g_fake_base);
-    ev_stage_start();
+    ev_stage_enter(); ev_stage_start();
     bool all = true;
     for (int i = 0; i < 200; i++) all = ev_enemy_think(g_e[0].guest, 0, 1.0 / 60) && all;
     CHECK(all, "wasm-enemy proof: 200 thinks ran");

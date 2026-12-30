@@ -1,6 +1,6 @@
 """Stages the proof-bench mods for a game run (never launches the game).
 
-Needs `python -I tools/hodproxy/tests/harness/bh_proof.py setup` done first (the game copy recomps/wrexxial/game_bhproof with the
+Needs `python -I tools/hodproxy/tests/harness/bh_proof.py setup` done first (the game copy work/game_bhproof with the
 dev proxy, and tools/hodproxy/tests/harness/out/proof_state.json naming its feature data root). Run it only with the test lock
 held (it writes into that feature data folder, which belongs to the game copy).
 
@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROOF_BENCH = os.path.normpath(os.path.join(HERE, ".."))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", "..", ".."))
 OUT = os.path.join(ROOT, "tools", "hodproxy", "tests", "harness", "out")
-COPY = os.path.join(ROOT, "recomps", "wrexxial", "game_bhproof")
+COPY = os.path.join(ROOT, "work", "game_bhproof")
 EXE = os.path.join(COPY, "harmonyrecomp.exe")
 VARIANTS = ("bench-lua", "bench-wasm", "bench-compiled")
 

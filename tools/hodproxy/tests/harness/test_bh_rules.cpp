@@ -111,14 +111,14 @@ static void test_pending() {
   rules_init(*r);
   Claim c = {};
   c.kind = 1, c.index = 1, c.result = CR_HANDLED;
-  r->claims.r[r->claims.n++] = c;
+  snap_room(r->claims, r->claims.n + 1), r->claims.r[r->claims.n++] = c;
   rules_publish(*r, RT_CLAIM);
   SnapRead<ClaimSnap> rd;
   const ClaimSnap* held = snap_read_begin(r->t_claims, rd);
   CHECK(held && held->n == 1, "pending: a reader holds the first snapshot");
-  r->claims.r[r->claims.n++] = c;
+  snap_room(r->claims, r->claims.n + 1), r->claims.r[r->claims.n++] = c;
   rules_publish(*r, RT_CLAIM);   // (the first is retired, still read)
-  r->claims.r[r->claims.n++] = c;
+  snap_room(r->claims, r->claims.n + 1), r->claims.r[r->claims.n++] = c;
   rules_publish(*r, RT_CLAIM);   // (can't go out: pending)
   CHECK(r->needs_flush.load() && r->t_claims.pending && r->t_claims.cur.load()->n == 2,
         "pending: a publish behind a held snapshot waits (needs_flush)");
@@ -539,19 +539,23 @@ static void test_rules() {
           "ability: slots as 8245E2B0 adds a worn row");
     float o = 0;
     CHECK(ability_apply(t, 1, 1, &o) && o == 2 && ability_apply(t, 2.7, 0, &o) && o == 2 && ability_apply(t, 9, 1, &o) &&
-              o == 6 && !ability_apply(t, 1, 6, &o) && !ability_apply(t, 0.5, 0, &o),
-          "ability: a count adds floor(n), held at 6");
-    CHECK(ability_apply(b, 50, 50, &o) && o == 100 && ability_apply(b, 500, 0, &o) && o == 127 && !ability_apply(b, -5, 0, &o) &&
+              o == 10 && ability_apply(t, 1, 6, &o) && o == 7 && ability_apply(t, 30000, 6, &o) && o == 30006 &&
+              !ability_apply(t, 0.5, 0, &o),
+          "ability: a count adds floor(n), any number of them");
+    CHECK(ability_apply(b, 50, 50, &o) && o == 100 && ability_apply(b, 500, 0, &o) && o == 500 &&
+              ability_apply(b, 1, 127, &o) && o == 128 && ability_apply(b, 1000, 0, &o) && o == 1000 && ability_apply(b, 30000, 127, &o) &&
+              o == 30127 && ability_apply(ability_slot(27), -30000, -20, &o) && o == -30020 && !ability_apply(b, -5, 0, &o) &&
               !ability_apply(b, NAN, 0, &o) && !ability_apply(b, 5, NAN, &o),
-          "ability: a value adds, held at 127; the wrong sign and NaN skip");
+          "ability: a value adds, whatever its size; the wrong sign and NaN skip");
     CHECK(ability_apply(w, 60, 50, &o) && o == 60 && !ability_apply(w, 20, 50, &o) && ability_apply(h, -30, -20, &o) &&
-              o == -30 && !ability_apply(h, 20, 0, &o),
+              o == -30 && !ability_apply(h, 20, 0, &o) && ability_apply(w, 1000, 50, &o) && o == 1000 && ability_apply(h, -1000, -20, &o) &&
+              o == -1000,
           "ability: run speed the highest, Heavy Armor's slowdown the lowest (negative only)");
     double dv = 0;
-    CHECK(ability_daynight_value(2, &dv) && dv == 2 && !ability_daynight_value(0, &dv) && !ability_apply(ability_slot(24), 2, 0, &o),
+    CHECK(ability_daynight_value(2, &dv) && dv == 2 && ability_daynight_value(1000, &dv) && dv == 1000 && !ability_daynight_value(0, &dv) && !ability_apply(ability_slot(24), 2, 0, &o),
           "ability: a stone's value goes to 8245ECE8");
     CHECK(ability_count_answer(1, 1, 2) == 2 && ability_count_answer(2, 1, 2) == 2 && ability_count_answer(0, 5, 2) == 2 &&
-              ability_count_answer(0, 0.5, 2) == 0 && ability_count_answer(1, 2, -1) == 3 && ability_count_answer(0, NAN, -1) == 0,
+              ability_count_answer(0, 0.5, 2) == 0 && ability_count_answer(1, 2, -1) == 3 && ability_count_answer(1, 1000, -1) == 1001 && ability_count_answer(1, 1e9, -1) == 1000000 && ability_count_answer(0, NAN, -1) == 0,
           "ability: the chest counters keep the game's cap of 2; the heart counters have none");
     CHECK(ability_parse("ability.thief_ring") == 14 && ability_parse("ability.43") == 43 && ability_parse("ability.44") == -1 &&
               ability_parse("ability.0") == -1 && ability_parse("ability.007") == -1 && ability_parse("str") == 0 &&
@@ -659,6 +663,16 @@ static void test_rules() {
     CHECK(regen_commit(t, 0x600, 0x1100, 1.0f, 1.0f, true, -5, live_all, &out) && out == 0 &&
               regen_commit(t, 0x600, 0x1100, 0.0f, 1.0f, true, 1e9, live_all, &out) && out == (float)kRegenMax,
           "regen: the result held at 0-10000");
+    // a new stage: its player comes at the same address, with the old held value as its own by chance
+    regen_stage(t, 1);
+    regen_commit(t, 0x500, 0x1000, 1.0f, 1.0f, true, 2.0, live_all, &out);
+    regen_stage(t, 1);
+    CHECK(t.n == 1 && regen_base(regen_find(t, 0x500), 2.0f) == 1.0f, "regen: the record stays within its stage");
+    regen_stage(t, 2);
+    out = -1;
+    CHECK(t.n == 0 && regen_base(regen_find(t, 0x500), 2.0f) == 2.0f &&
+              !regen_commit(t, 0x500, 0x1000, 2.0f, 2.0f, false, 2.0, live_all, &out) && out == -1,
+          "regen: another stage's record is dropped, nothing goes back");
     RegenTable f = {};
     for (uint32_t i = 0; i < (uint32_t)kRegenHolds; i++) regen_commit(f, 0x1000 + i * 16, 0x9000 + i, 1, 1, true, 2, live_all, &out);
     out = -1;
@@ -814,15 +828,16 @@ static void test_rules() {
   // tint (equipment effects 2026-12-03): one colour, or a loop the engine blends; 823D2648's r8 multiplied
   {
     BodyOverride t{};
-    CHECK(body_tint_at(t, 12345) == 0xFFFFFF, "tint: none is white");
-    t.ntint = 1, t.tint[0] = 0x80FF00;
-    CHECK(body_tint_at(t, 0) == 0x80FF00 && body_tint_at(t, 99999) == 0x80FF00, "tint: one colour at any time");
-    t.ntint = 2, t.tint[0] = 0xFF0000, t.tint[1] = 0x0000FF, t.tint_ms = 1000;
-    CHECK(body_tint_at(t, 0) == 0xFF0000 && body_tint_at(t, 500) == 0x0000FF && body_tint_at(t, 1000) == 0xFF0000,
+    uint32_t c[3] = {};
+    CHECK(body_tint_at(t, c, 12345) == 0xFFFFFF, "tint: none is white");
+    t.ntint = 1, c[0] = 0x80FF00;
+    CHECK(body_tint_at(t, c, 0) == 0x80FF00 && body_tint_at(t, c, 99999) == 0x80FF00, "tint: one colour at any time");
+    t.ntint = 2, c[0] = 0xFF0000, c[1] = 0x0000FF, t.tint_ms = 1000;
+    CHECK(body_tint_at(t, c, 0) == 0xFF0000 && body_tint_at(t, c, 500) == 0x0000FF && body_tint_at(t, c, 1000) == 0xFF0000,
           "tint: two colours, each at its own share of the loop, then back");
-    CHECK(body_tint_at(t, 250) == 0x7F007F && body_tint_at(t, 750) == 0x7F007F, "tint: blended halfway each way");
-    t.ntint = 3, t.tint[2] = 0x00FF00, t.tint_ms = 3000;
-    CHECK(body_tint_at(t, 1000) == 0x0000FF && body_tint_at(t, 2000) == 0x00FF00 && body_tint_at(t, 3500) == 0x7F007F,
+    CHECK(body_tint_at(t, c, 250) == 0x7F007F && body_tint_at(t, c, 750) == 0x7F007F, "tint: blended halfway each way");
+    t.ntint = 3, c[2] = 0x00FF00, t.tint_ms = 3000;
+    CHECK(body_tint_at(t, c, 1000) == 0x0000FF && body_tint_at(t, c, 2000) == 0x00FF00 && body_tint_at(t, c, 3500) == 0x7F007F,
           "tint: three colours in order, the last back to the first, the loop repeats");
     CHECK(body_tint_apply(0xFFFFFFFF, 0xFF0000) == 0xFF0000FF && body_tint_apply(0x80808040, 0x80FF00) == 0x40800040 &&
               body_tint_apply(0x12345678, 0xFFFFFF) == 0x12345678 && body_tint_apply(0xFFFFFF00, 0) == 0x00000000,
@@ -843,11 +858,12 @@ static void test_rules() {
         "tint: a loop with a frame map, a red-blue blend now");
   {   // (the record: the colours and the loop's length)
     const BodyOverride* got = nullptr;
+    const uint32_t* c = nullptr;
     rules_read(ma->mod.rules.t_body, [&](const BodySnap* s) {
       for (int k = 0; k < s->n; k++)
-        if (s->r[k].ntint) got = &s->r[k];   // (the mod has one override: player 0's)
+        if (s->r[k].ntint) got = &s->r[k], c = s->w + s->r[k].words + 2 * s->r[k].nmap;   // (the mod has one override: player 0's)
       if (got) {
-        CHECK(got->ntint == 2 && got->tint[0] == 0xFF0000 && got->tint[1] == 0x0000FF && got->tint_ms == 2000,
+        CHECK(got->ntint == 2 && c[0] == 0xFF0000 && c[1] == 0x0000FF && got->tint_ms == 2000,
               "tint: the record holds the colours and 2000 ms");
       }
     });

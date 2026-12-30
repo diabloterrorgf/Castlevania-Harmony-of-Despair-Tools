@@ -47,7 +47,7 @@ Parts 5-11 (modules hs_*.py beside this file; each module's docstring has the fa
                                             stage to its end by itself: explore, fight, heal, boss (15)
   hodsense.py record [--window T | --pid N] [--seconds S] [--out F.mp4]   video of one game window with only its
                                             own sound, encoded live (hs_record.py; kits: "record": true)
-Common: --pid N | --exe PATH (default: the running harmonyrecomp.exe), --snapshot FILE (offline, ctrlmem format),
+Common: --pid N | --exe PATH (default: the running OpenHoD.exe), --snapshot FILE (offline, ctrlmem format),
 --save FILE (keep what was read), --level JSON (grid from a level instead of memory), --player N (default 1),
 --pad HOST:PORT (paddaemon; default 127.0.0.1:47615).
 Moves: x, y, b, up-x (simon), rb (charlotte), axe (forward twice), or --seq "U+X:120,_:40,X:100" (buttons:ms).
@@ -72,6 +72,7 @@ if "__compiled__" in globals():   # (compiled into hodtools: the modules sit in 
     HERE = os.path.join(HERE, "hodsense")
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))   # (the checkout or "HoD Editor Files": tools/ inside)
 sys.path.insert(0, HERE)
+import hs_slots  # noqa: E402  (two runs at once: slots, locks, merged files)
 import ctrlmem as cm  # noqa: E402  (Live, Image, Recorder, players, entity_of)
 
 NOTES = os.path.join(HERE, "data")   # (learned menus.json / reach.json; the item-name cache)
@@ -90,6 +91,15 @@ def mirror_shot(path):
             shutil.copy2(path, os.path.join(DEFAULT_SHOTS, os.path.basename(path)))
     except OSError:
         pass
+
+
+def game_pid(exe=None):
+    """The process of the game: of this exe (a full path or a name), else of any that runs under one of the game's names."""
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    from hodlib import procs
+    return next((p for p in map(procs.find_pid, [exe] if exe else hs_slots.game_names()) if p), None)
+
+
 PAD_ADDR = ("127.0.0.1", 47615)
 PAD_BUTTONS = {"A", "B", "X", "Y", "RB", "LB", "R", "L", "D", "U", "START", "BACK", "LS", "RS", "LT", "RT", "LSU"}  # paddaemon
 GAME_STATE = 0x82933588   # GameData; +0xFC1 the local player's character id [proxy roster.h kGdCharId]
@@ -114,7 +124,7 @@ CLOSE_IN_PX, CLOSE_IN_TRIES = 12.0, 3   # (strike: after a swing whose attack bo
 #                                          at most CLOSE_IN_TRIES swings for it)
 JUMP_HOLD = 0.3           # (s A is held for a jump, by walk and calib-jump alike)
 
-# ---- addresses and offsets (Wrexxial v0.6.0). Tags: [code] read in the recompiled code; [proxy] used by the proxy's
+# ---- addresses and offsets (HarmonyRecomp v0.6.0). Tags: [code] read in the recompiled code; [proxy] used by the proxy's
 # game-tested helpers; [data] used in earlier game-test scripts and seen right; [docs] FIELD_CATALOGUE / ENEMY_AI
 # notes, not checked by these scripts; [guess] inferred, confirm in LIVE_CHECK.md.
 ENTITY_MANAGER = cm.ENTITY_MANAGER   # 0x8291D9F0: +0xAC table begin, +0xB0 end; 16-byte entries (handle, object)
@@ -130,7 +140,7 @@ OFFSETS = [
      "[code] 825B45E0 / 825B5568 (hs_limits)"),
     ("player list", "*(*(0x8291D968)+0x14) 6 handles; number object+0x938", "[code]+[proxy] ctrlmem"),
     ("player ctrl/body", "ctrl = object+0x924, body = ctrl+0x58", "[proxy] gc::player_of"),
-    ("player x/y (feet)", "object+0x8D4 / +0x8D8", "[code] 8244A450 box builder"),
+    ("player x/y (feet)", "object+0x8D4 / +0x8D8 + box bottom +0x98C + 1", "[code] 8244A450 box builder, 82455AD0 floor probe"),
     ("player x (alt)", "body+328", "[data] strike.py/drv15 xnow"),
     ("player default hurt box", "x + object+0x980/+0x988, y + +0x984/+0x98C", "[code]+[data] PLAYER_DEFAULT_HURTBOX"),
     ("player state", "ctrl+572 (prev +576, next +580)", "[proxy] charhost kStateAt"),
@@ -216,8 +226,26 @@ class Mem:
         return d.split(b"\0")[0].decode("latin-1") if d else ""
 
 
+def vector(mem, a, stride=4):
+    """The bytes of the game's vector whose begin / end pointers are at a / a + 4: b"" when it is empty, None when it
+    isn't sane (no pointers, a size that is no multiple of stride, memory that isn't there). No cap on the count: it
+    is read a page at a time, so a wrong end stops where the memory does."""
+    b, e = mem.u32(a), mem.u32(a + 4)
+    if not 0 < b <= e or (e - b) % stride:
+        return None
+    out = []
+    while b < e:
+        d = mem.raw(b, min(e - b, 4096 - b % 4096))
+        if not d:
+            return None
+        out.append(d)
+        b += len(d)
+    return b"".join(out)
+
+
 def fin(*v):
-    return all(isinstance(x, float) and math.isfinite(x) for x in v)
+    """Every value is a finite number. Whole numbers too: the game API writes 1172.0 as 1172, which JSON reads as an int."""
+    return all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in v)
 
 
 # ---------------------------------------------------------------------------------------------------------- sense
@@ -294,7 +322,8 @@ class Sense:
                 d = mem.raw(o + 0x980, 16)
                 dbox = struct.unpack(">4f", d) if d else None
                 ent = dict(tag="P%d" % slot if slot else "P?%X" % (h & 0xFFFF), kind="P", handle=h, obj=o,
-                           slot=slot, name="player%d" % slot, x=x, y=y,
+                           slot=slot, name="player%d" % slot, x=x, pos_y=y,
+                           y=cm.feet_y(y, dbox[3] if dbox else None),
                            face=-1 if (is_ptr(ctrl) and mem.s32(ctrl + 0x250) == 1) else 1,
                            hp=mem.f32(body + 4) if is_ptr(body) else float("nan"), hpmax=float("nan"),
                            state=mem.s32(ctrl + 572) if is_ptr(ctrl) else -1,
@@ -615,8 +644,8 @@ class Camera:
 
     @staticmethod
     def centred(x, y, bw=1280, bh=720, zoom=1.0):
-        """A stand-in view centred on (x, y) when the camera can't be read [guess]."""
-        return Camera(zoom, x * zoom - bw / 2, bh / 2 - y * zoom, bw, bh, "centred-guess")
+        """A made-up view centred on (x, y), for the offline checks only: never drawn on a game's picture."""
+        return Camera(zoom, x * zoom - bw / 2, bh / 2 - y * zoom, bw, bh, "made-up")
 
     def to_screen(self, x, y):
         return x * self.zoom - self.sx, y * self.zoom + self.sy
@@ -640,18 +669,22 @@ COLORS = {"attackP": (255, 128, 0), "attackE": (255, 32, 32), "hurt": (48, 255, 
 
 def overlay(fr, grid, cam, base=None, scale=0.5, title=""):
     """An RGB PIL image: base (a capture, any size) or black, at `scale` of the back buffer, with cells, boxes and
-    entity markers drawn in screen space."""
+    entity markers drawn in screen space. No camera (cam None): nothing is drawn but the words "camera unknown"."""
     from PIL import Image, ImageDraw
-    W, H = max(1, int(cam.bw * scale)), max(1, int(cam.bh * scale))
+    bw, bh = (cam.bw, cam.bh) if cam else (1280, 720)
+    W, H = max(1, int(bw * scale)), max(1, int(bh * scale))
     im = base.resize((W, H)).convert("RGBA") if base is not None else Image.new("RGBA", (W, H), (0, 0, 0, 255))
     lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     dr = ImageDraw.Draw(lay)
+    if not cam:
+        dr.text((3, 3), (title + " camera unknown").strip(), fill=(255, 255, 255, 255))
+        return Image.alpha_composite(im, lay).convert("RGB")
 
     def S(x, y):
         sx, sy = cam.to_screen(x, y)
         return sx * scale, sy * scale
 
-    if grid:
+    if grid and S(16, 0)[0] - S(0, 0)[0] >= 1:   # (a large level seen whole: cells under a pixel can't be drawn, and there are millions)
         x0, y0, x1, y1 = cam.view()
         for cy in range(max(0, cell(y0)), min(grid.h, cell(y1) + 1)):
             for cx in range(max(0, cell(x0)), min(grid.w, cell(x1) + 1)):
@@ -661,7 +694,7 @@ def overlay(fr, grid, cam, base=None, scale=0.5, title=""):
                 a, b = S(cx * 16, cy * 16 + (8 if k == "half_bottom" else 0))
                 c, d = S(cx * 16 + 16, cy * 16 + (8 if k == "half_top" else 16))
                 col = COLORS.get(k, COLORS["other"])
-                dr.rectangle([a, b, c - 1, d - 1], fill=col + (70,), outline=col + (160,))
+                dr.rectangle([a, b, max(a, c - 1), max(b, d - 1)], fill=col + (70,), outline=col + (160,))
     for r in fr["records"]:
         who = r.get("who", "-")
         key = ("attack" + ("P" if who.startswith("P") else "E")) if r["role"] == "attack" else r["role"]
@@ -718,7 +751,112 @@ def window_of_pid(pid):
     return best[0]
 
 
-MSGBOX_CLASS = "#32770"   # (the class of every native dialog / MessageBox)
+# The fork's test keys (HarmonyRecomp src/hod/test_keys.h, HOD_TEST_KEYS=1 in the game's env): a message posted to
+# the game window becomes the SDL key event a real press makes, so F6/F2/F7/F11 reach a covered window. SDL itself
+# drops key messages for a window without focus, and kits never bring the game to the front. Scripts' hod.key and the
+# debug panel's CTRL+INSERT see every key below (the names of hod.key); installs before the test-keys build (no
+# test_keystate.h) know F1-F12 and Escape only and log "dropped (not a test key)" for the others.
+TEST_KEY_MSG = 0x8000 + 0x0D6B
+TEST_KEYS = dict({"F%d" % i: 0x6F + i for i in range(1, 25)}, ESCAPE=0x1B, ESC=0x1B, SHIFT=0x10, CTRL=0x11, ALT=0x12,
+                 SPACE=0x20, TAB=0x09, ENTER=0x0D, BACKSPACE=0x08, INSERT=0x2D, DELETE=0x2E, HOME=0x24, END=0x23,
+                 PAGEUP=0x21, PAGEDOWN=0x22, UP=0x26, DOWN=0x28, LEFT=0x25, RIGHT=0x27)
+TEST_KEYS.update({c: ord(c) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"})
+TEST_KEYS.update({"NUM%d" % i: 0x60 + i for i in range(10)})
+
+
+def test_key_codes(press):
+    """The virtual-key codes of one press, in the order they go down: "F6", "PAGEUP", "CTRL+INSERT". ValueError when a
+    name is unknown or given twice."""
+    names = press.upper().split("+")
+    bad = [n or "(empty)" for n in names if n not in TEST_KEYS]
+    if bad:
+        raise ValueError("%s is no test key (F1-F24, A-Z, 0-9, NUM0-NUM9, %s)" % (
+            ", ".join(bad), ", ".join(sorted(n for n in TEST_KEYS if len(n) > 2 and n[-1] not in "0123456789"))))
+    codes = [TEST_KEYS[n] for n in names]
+    if len(set(codes)) != len(codes):
+        raise ValueError("%s names a key twice" % press)
+    return codes
+
+
+def cmd_api(args):
+    """One game API call -> one JSON line {"ok", "value", "text"}; rc 0 when ok (box_hs api, a kit's api step in the box).
+    With --ml-port the box's own Mod Loader (started with --test-api-access) writes the access file of its game first."""
+    import hs_api
+    import hs_run
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    from hodlib import openhodapi as oa
+    try:
+        a = json.loads(args.api_args or "{}")
+        if not isinstance(a, dict):
+            raise ValueError("--args is a JSON object")
+        if args.ml_port:
+            import urllib.error
+            import urllib.request
+            body = {"file": os.path.abspath(args.access), "levels": [x for x in args.levels.split(",") if x]}
+            rq = urllib.request.Request("http://127.0.0.1:%d/api/test/api_access" % args.ml_port,
+                                        data=json.dumps(body).encode("utf-8"),
+                                        headers={"Content-Type": "application/json", "X-HoD-Loader": "1"})
+            try:
+                urllib.request.urlopen(rq, timeout=30).read()
+            except urllib.error.HTTPError as e:
+                raise ValueError("the Mod Loader wrote no access file (%d): %s"
+                                 % (e.code, e.read().decode("utf-8", "replace")[:300])) from None
+        sense = hs_api.open_sense(args.access)
+        try:
+            val, ok, text = hs_run.api_step(sense, args.name, a, args.expect_error)
+        finally:
+            sense.close()
+    except (ValueError, OSError, oa.ApiError) as e:
+        val, ok, text = None, False, "api %s: %s" % (args.name, e)
+    print(json.dumps({"ok": ok, "value": val, "text": text}))
+    return 0 if ok else 1
+
+
+def cmd_key(args):
+    """key F6 [CTRL+INSERT ...]: each press down (a combination's keys in order), --hold ms, up (the other way round),
+    --gap ms before the next. Posts only, never focus."""
+    import ctypes
+    import ctypes.wintypes as wt
+    names = [k.upper() for k in args.keys]
+    try:
+        presses = [test_key_codes(k) for k in names]
+    except ValueError as e:
+        print("FAIL key: %s" % e)
+        return 1
+    if not args.pid:
+        sys.path.insert(0, os.path.join(REPO, "tools"))
+        from hodlib import procs
+        args.pid = game_pid(args.exe)
+    hwnd = window_of_pid(args.pid) if args.pid else None
+    if not hwnd:
+        print("FAIL key: no game window (pid %s)" % args.pid)
+        return 1
+    post = ctypes.windll.user32.PostMessageW
+    post.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+    post.restype = wt.BOOL
+    for i, (k, codes) in enumerate(zip(names, presses)):
+        if i:
+            time.sleep(args.gap / 1000.0)
+        down, why = [], ""
+        for c in codes:
+            if not post(hwnd, TEST_KEY_MSG, c, 1):
+                why = "down failed (error %d)" % ctypes.GetLastError()
+                break
+            down.append(c)
+        if not why:
+            time.sleep(args.hold / 1000.0)
+        for c in reversed(down):   # (whatever went down goes up again, also after a failure)
+            if not post(hwnd, TEST_KEY_MSG, c, 0) and not why:
+                why = "up failed (error %d)" % ctypes.GetLastError()
+        if why:
+            print("FAIL key %s: PostMessage %s" % (k, why))
+            return 1
+    print("PASS key %s (posted to pid %s; the game logs \"[hod] test key\" only with HOD_TEST_KEYS=1)" %
+          (" ".join(names), args.pid))
+    return 0
+
+
+MSGBOX_CLASS = "#32770"   # (the class of every native dialog / MessageBox: the fork's "Game data not found" box)
 
 
 def msgbox_windows(pid):
@@ -773,13 +911,14 @@ def msgbox_wait(pid, timeout, find=msgbox_windows, sleep=time.sleep, now=time.mo
 def cmd_msgbox(args):
     """msgbox [NAME] [--close]: waits (--timeout s) for a native message box (class #32770) of the game's
     process, prints its title and text, saves its picture (PrintWindow, no focus) to shots/NAME.png when NAME is given, and with
-    --close posts WM_CLOSE to it and waits until it is gone. For boxes no game memory read can see."""
+    --close posts WM_CLOSE to it and waits until it is gone. For a launch with no game data (setup data none): the
+    exe's own error box, which no game memory reads can see."""
     import ctypes
     import ctypes.wintypes as wt
     if not args.pid:
         sys.path.insert(0, os.path.join(REPO, "tools"))
         from hodlib import procs
-        args.pid = procs.find_pid(args.exe or "harmonyrecomp.exe")
+        args.pid = game_pid(args.exe)
     if not args.pid:
         print("FAIL msgbox: no game process")
         return 1
@@ -823,7 +962,7 @@ def cmd_close(args):
     if not args.pid:
         sys.path.insert(0, os.path.join(REPO, "tools"))
         from hodlib import procs
-        args.pid = procs.find_pid(args.exe or "harmonyrecomp.exe")
+        args.pid = game_pid(args.exe)
     hwnd = window_of_pid(args.pid) if args.pid else None
     if not hwnd:
         print("FAIL close: no game window (pid %s)" % args.pid)
@@ -892,13 +1031,13 @@ class Pad:
                 pass
 
 
-STAMP = os.path.join(NOTES, ".last_menu_press")
+STAMP = os.path.join(NOTES, ".last_menu_press")   # (+ hs_slots.suffix(): a run beside another paces its own game)
 
 
 def menu_press(pad, btn, hold_ms=100, gap=1.0, sleep=time.sleep, now=time.time):
     """One menu press, at least `gap` s after the last one (any process: the stamp file)."""
     try:
-        last = float(open(STAMP).read())
+        last = float(open(STAMP + hs_slots.suffix()).read())
     except (OSError, ValueError):
         last = 0.0
     wait = last + gap - now()
@@ -909,7 +1048,7 @@ def menu_press(pad, btn, hold_ms=100, gap=1.0, sleep=time.sleep, now=time.time):
     pad.hold([])
     try:
         os.makedirs(NOTES, exist_ok=True)
-        open(STAMP, "w").write("%.3f" % now())
+        open(STAMP + hs_slots.suffix(), "w").write("%.3f" % now())
     except OSError:
         pass
 
@@ -1001,11 +1140,11 @@ def learn_reach(rkey, widest):
     stored (not this move's swing); a stored front beyond it is clamped. True when stored."""
     if not widest or widest[0] > reach_front_cap(rkey):
         return False
-    try:
-        r = load_reach()
+    def join(r):
         r[rkey] = [round(v, 1) for v in widen(clamp_reach(rkey, r.get(rkey)), tuple(widest))]
+    try:
         os.makedirs(NOTES, exist_ok=True)
-        json.dump(r, open(REACH_FILE, "w"), indent=1)
+        hs_slots.merge_json(REACH_FILE, join)   # (another run may learn at the same moment)
         return True
     except OSError:
         return False
@@ -1114,6 +1253,11 @@ def clear_stand(hb, guards, y, d, reach, x0, lo=None, hi=None, need=CLEAR_NEED_P
     return (r[0] + r[1]) / 2.0
 
 
+def player_feet(mem, e):
+    """The feet y (cm.feet_y) of the player object at e."""
+    return cm.feet_y(mem.f32(e + 0x8D8), mem.f32(e + 0x98C))
+
+
 class Actor:
     """Walks, faces and strikes with pad commands, reading the game each tick. sleep/now are injectable (selftest)."""
 
@@ -1126,6 +1270,8 @@ class Actor:
         self.swing_shapes = {}   # (rkey -> the swing's own sub-boxes as reach tuples, this run: strike_once, add_shape)
 
     def char_id(self):
+        if hasattr(self.sn, "api"):   # (OpenHoD: save.characters)
+            return self.sn.char_id()
         return self.sn.mem.u8(GAME_STATE + 0xFC1)
 
     def me(self, fr=None):
@@ -1987,6 +2133,9 @@ def cmd_read(args, sn):
 
 
 def open_reader(args):
+    if getattr(args, "api_access", None):   # (OpenHoD: never the game's memory, not even as a fallback)
+        raise SystemExit("FAIL %s: this command reads the game's memory and has no game API route yet "
+                         "(T-sense-openhod-api)" % getattr(args, "cmd", "?"))
     if args.snapshot:
         return cm.Image.load(args.snapshot)
     if args.pid:
@@ -1994,16 +2143,62 @@ def open_reader(args):
     else:
         sys.path.insert(0, os.path.join(REPO, "tools"))
         from hodlib import procs
-        pid = procs.find_pid(args.exe or "harmonyrecomp.exe")
+        pid = game_pid(args.exe)
         if pid is None:
-            raise SystemExit("game not running (%s)" % (args.exe or "harmonyrecomp.exe"))
+            raise SystemExit("game not running (%s)" % (args.exe or "OpenHoD.exe"))
     args.pid = pid
-    m = cm.Live(pid, int(args.base, 16))
+    m = cm.Live(pid, int(args.base, 16) if args.base else None)
+    try:
+        m.find()   # (no base in a game that runs: said here, before any command)
+    except cm.BaseNotFound as e:
+        raise SystemExit("FAIL: %s" % e) from e
     return cm.Recorder(m) if args.save else m
 
 
+def open_game(args):
+    """The Sense of the running game: the game API with --api-access (OpenHoD, hs_api.ApiSense), else its memory."""
+    if not getattr(args, "api_access", None):
+        return Sense(open_reader(args))
+    import hs_api
+    try:
+        return hs_api.open_sense(args.api_access)
+    except OSError as e:   # (ConnectionError, TimeoutError)
+        raise SystemExit("FAIL %s: the game API is not there (%s)" % (getattr(args, "cmd", "?"), e))
+
+
+def close_game(sn):
+    """Gives an open_game sense back (the API's pipe; a memory sense has nothing to close)."""
+    if hasattr(sn, "api"):
+        sn.close()
+
+
+def live_camera(sn):
+    """The Camera: camera.get on OpenHoD, else the game's memory; None when there is none."""
+    if not hasattr(sn, "api"):
+        return Camera.from_memory(sn.mem)
+    c = sn._one("camera.get", None) or {}
+    v = [c.get(k) for k in ("zoom", "scroll_x", "scroll_y", "back_w", "back_h")]
+    if None in v or not fin(*v[:3]) or not 1e-3 < v[0] < 1e3 or not all(0 < b < 16384 for b in v[3:]):
+        return None
+    return Camera(*v, "game API")
+
+
 def get_grid(args, sn):
-    return Grid.from_level(args.level) if args.level else Grid.from_memory(sn.mem)
+    if args.level:
+        return Grid.from_level(args.level)
+    return live_grid(sn)
+
+
+def live_grid(sn):
+    """The running stage's Grid: the game API on OpenHoD (stage.cells, the start's collision shapes applied), else the
+    game's memory."""
+    if not hasattr(sn, "api"):
+        return Grid.from_memory(sn.mem)
+    g = sn.grid()
+    if g is not None:
+        import hs_shapes
+        hs_shapes.apply_api(g, sn)
+    return g
 
 
 def cmd_sense(args, sn):
@@ -2027,7 +2222,7 @@ def cmd_sense(args, sn):
 def cmd_census(args, sn):
     seen, end = {}, time.time() + args.seconds
     while True:
-        fr = sn.frame(True, tries=1)
+        fr = sn.frame(not hasattr(sn, "api"), tries=1)   # (OpenHoD: players and enemies; other owners show as "?")
         kinds = {e["handle"]: e["kind"] + ":" + e["name"] for e in fr["entities"]}
         for r in fr["records"]:
             k = (kinds.get(r["owner"], kinds.get(r["src"], "?")), hex(r["side"]), "%08X" % r["flags"], r["shape"])
@@ -2044,7 +2239,7 @@ def cmd_map(args, sn):
     g = get_grid(args, sn)
     if not g:
         raise SystemExit("no stage map (not in a stage?)")
-    cam = Camera.from_memory(sn.mem) if not args.level else None
+    cam = live_camera(sn) if not args.level else None
     rooms = sorted(set(g.rooms))
     print("grid %dx%d cells (%dx%d px) from %s; rooms %s" % (g.w, g.h, g.w * 16, g.h * 16, g.src, rooms))
     for r in rooms:
@@ -2060,7 +2255,7 @@ def cmd_map(args, sn):
 
 def cmd_conv(args, sn):
     g = get_grid(args, sn)
-    cam = Camera.from_memory(sn.mem)
+    cam = live_camera(sn)
     if args.world:
         x, y = args.world
     elif args.cell:
@@ -2078,13 +2273,24 @@ def cmd_conv(args, sn):
     print(s)
 
 
+def plain_shot(base, scale):
+    """The window capture alone (no debug layer) at `scale` of its own size, RGB; black 1280x720 * scale when there
+    is no capture."""
+    from PIL import Image
+    if base is None:
+        return Image.new("RGB", (max(1, int(1280 * scale)), max(1, int(720 * scale))), (0, 0, 0))
+    im = base.convert("RGB")
+    if scale != 1.0:
+        im = im.resize((max(1, int(im.width * scale)), max(1, int(im.height * scale))), Image.BILINEAR)
+    return im
+
+
 def cmd_overlay(args, sn):
     fr = sn.frame()
     g = get_grid(args, sn)
-    cam = Camera.from_memory(sn.mem)
-    me = next((e for e in fr["entities"] if e["kind"] == "P" and e["slot"] == args.player), None)
-    if not cam:
-        cam = Camera.centred(me["x"], me["y"]) if me else Camera.centred(640, 360)
+    cam = live_camera(sn)
+    if not cam:   # (never a guessed view: cells and boxes drawn with one look like a fault of the game)
+        print("camera unknown: no cells, boxes or entity marks drawn")
     base = None
     if not args.no_capture and args.pid:
         import winshot
@@ -2098,7 +2304,15 @@ def cmd_overlay(args, sn):
     im = overlay(fr, g, cam, base, args.scale, args.name)
     os.makedirs(SHOTS, exist_ok=True)
     p = os.path.join(SHOTS, args.name + ".png")
-    im.save(p)
+    if args.plain:   # (a LOOK shot: NAME.png is the game's own picture; the debug layer goes to NAME_dbg.png)
+        dbg = os.path.join(SHOTS, args.name + "_dbg.png")
+        im.save(dbg)
+        mirror_shot(dbg)
+        plain_shot(base, args.scale).save(p)
+        if base is None:
+            print("plain shot: no window capture (black picture)")
+    else:
+        im.save(p)
     mirror_shot(p)
     print(p)
     for e in fr["entities"]:
@@ -2262,6 +2476,9 @@ def cmd_burst(args, sn=None):
             return 1
         for f, _, _ in conds:
             cm.parse_field(f)     # (an unknown field is a SystemExit here, not a silent end of the --bg thread)
+        if hasattr(sn, "api"):
+            import hs_api
+            hs_api.ctrl_api_fields([f for f, _, _ in conds])   # (the same for a field the game API has no read for)
     if not 1 <= args.n <= BURST_MAX_N or args.every_ms < 1 or args.delay_ms < 0 or not 0.05 <= args.scale <= 1.0:
         print("FAIL burst: --n 1-%d, --every-ms >= 1, --delay-ms >= 0, --scale 0.05-1.0" % BURST_MAX_N)
         return 1
@@ -2274,7 +2491,7 @@ def cmd_burst(args, sn=None):
     if not args.pid:
         sys.path.insert(0, os.path.join(REPO, "tools"))
         from hodlib import procs
-        args.pid = procs.find_pid(args.exe or "harmonyrecomp.exe")
+        args.pid = game_pid(args.exe)
     hwnd = window_of_pid(args.pid) if args.pid else None
     if not hwnd:
         print("FAIL burst %s: no game window (pid %s)" % (args.name, args.pid))
@@ -2321,8 +2538,13 @@ def cmd_burst(args, sn=None):
                 BURST_STATE["busy"].discard(args.name)
         return line
     if args.bg:
+        args.bg_started = True   # (main leaves the sense open: the thread closes it)
+
         def bg():
-            line = job()
+            try:
+                line = job()
+            finally:
+                close_game(sn)
             with BURST_STATE["lock"]:
                 os.makedirs(shots_dir, exist_ok=True)
                 with open(os.path.join(shots_dir, "bursts.log"), "a", encoding="utf-8") as f:
@@ -2460,9 +2682,26 @@ def run_selftests(which):
     return 1 if any(r == "FAIL" for _, r, _ in rows) else 0
 
 
+# The commands that read nothing of the game's state (its window, pad, sound session or files only): they also run when
+# the game is gone. On an OpenHoD run every other command reads through the game API (--api-access), never its memory.
+NO_STATE_CMDS = ("key", "msgbox", "close", "stacks", "press", "offsets", "pixels", "record", "run", "api", "sound", "listen")
+
+
+def api_argv(argv):
+    """Whether hodsense argv (its --options before the command allowed) reads the game's state, so that an OpenHoD run
+    adds --api-access (hs_run's hs steps, play's --at hooks)."""
+    argv = list(argv or ())
+    while argv and argv[0].startswith("--"):   # (every option before the command takes one value)
+        argv = argv[1 if "=" in argv[0] else 2:]
+    if not argv or argv[0] in NO_STATE_CMDS or argv[:2] == ["lobby", "check"] \
+            or argv[:2] == ["pictures", "compare"]:
+        return False
+    return argv[0] != "burst" or any(a.split("=")[0] == "--when-ctrl" for a in argv)   # (else: pictures only)
+
+
 def menu_driver(args, sn, pad):
     import hs_menu
-    return hs_menu.Driver(sn.mem, lambda b: menu_press(pad, b, args.hold))
+    return hs_menu.Driver(sn.mem, lambda b: menu_press(pad, b, args.hold), sense=sn if hasattr(sn, "api") else None)
 
 
 def cmd_ui(args, sn):
@@ -2507,13 +2746,26 @@ def cmd_ui(args, sn):
         return 0 if ok else 1
     end, last = time.time() + args.watch, None
     while True:
-        line = hs_menu.fmt_screen(hs_menu.screen(sn.mem))
+        line = hs_menu.fmt_screen(hs_menu.api_screen(sn) if hasattr(sn, "api") else hs_menu.screen(sn.mem))
         if line != last:
             print(line, flush=True)
             last = line
         if time.time() >= end:
             return 0
         time.sleep(0.05)
+
+
+def cmd_replay(args, sn):
+    """OpenHoD replays (hs_replay.py; T-sense-replay-menu): save from the results page, open the Replay list, load a
+    slot and play it, by the game API's reads (API 17)."""
+    import hs_replay
+    if args.what == "state":
+        return hs_replay.run(args, sn, None)
+    pad = Pad(pad_addr(args))
+    try:
+        return hs_replay.run(args, sn, lambda b: menu_press(pad, b, args.hold))
+    finally:
+        pad.close()
 
 
 def cmd_goto(args, sn):
@@ -2546,7 +2798,52 @@ def cmd_compendium(args, sn):
     return 0 if ok else 1
 
 
+def select_options(s):
+    """The options of `select` on the parser s (a kit's check parses its select steps with them too: select_error)."""
+    s.add_argument("name", nargs="?")
+    s.add_argument("--row", type=int)
+    s.add_argument("--retry", action="store_true", help="press A again once if nothing changed in 4 s")
+    s.add_argument("--char-id", type=int, help="Character Select: the row of this character id (seat 12 = 12)")
+    s.add_argument("--uuid", default=None, help="Character Select on OpenHoD (--api-access): the row of this character "
+                   "UUID (menu.char_select's rows)")
+    s.add_argument("--colour", type=int, help="Character Select on OpenHoD: in this colour, 0-7")
+    s.add_argument("--look", help="Character Select on OpenHoD (API 29): with this look, by its UUID (looks.list)")
+    s.add_argument("--move", action="store_true", help="only move the cursor onto the row (no A); exit code 3 and "
+                   "SKIPPED when the cursor jumps over it, 1 for any failure (cursor unknown, presses dropped)")
+    s.add_argument("--hold", type=int, default=100)
+
+
+def select_error(args):
+    """What is wrong with a `select` whatever the menu shows ("" when nothing): asked before a press, and by `run --check`."""
+    row = args.row is not None or args.char_id is not None or bool(getattr(args, "uuid", None))
+    if args.name is None and not row:
+        return "select needs NAME, --row N or --char-id N"
+    if args.move and (getattr(args, "colour", None) is not None or getattr(args, "look", None)):
+        return "select takes --colour 0-7 or --look UUID, on an OpenHoD run (--api-access), without --move"
+    if args.move and not row:
+        return "select --move needs --row N or --char-id N"
+    return ""
+
+
 def cmd_select(args, sn):
+    if select_error(args):
+        raise SystemExit(select_error(args))
+    if hasattr(sn, "api") and (args.char_id is not None or args.uuid):   # (OpenHoD: menu.char_select's rows)
+        import hs_menu
+        sel = hs_menu.api_screen(sn).get("select")
+        if not sel:
+            print("FAIL select: not on Character Select (menu.char_select has no rows)")
+            return 1
+        want = (lambda r: str(r.get("uuid") or "").lower() == args.uuid.lower()) if args.uuid else \
+            (lambda r: r.get("run") == args.char_id)
+        hit = [i for i, r in enumerate(sel) if want(r)]
+        if not hit:
+            print("FAIL select: %s is not a Character Select row (%d rows)" % (args.uuid or "id %s" % args.char_id,
+                                                                              len(sel)))
+            return 1
+        args.row, args.char_id = hit[0], None
+    elif args.uuid:
+        raise SystemExit("select --uuid needs --api-access (an OpenHoD run)")
     if args.char_id is not None:   # (Character Select: the row of that character id, as `lobby chars --id` finds it)
         import hs_menu
         ids = [c for _, c in hs_menu.char_rows(sn.mem)]
@@ -2554,19 +2851,21 @@ def cmd_select(args, sn):
             print("FAIL select: character id %s is not in the game's table %s" % (args.char_id, ids))
             return 1
         args.row = ids.index(args.char_id)
-    if args.name is None and args.row is None:
-        raise SystemExit("select needs NAME, --row N or --char-id N")
-    if args.move and args.row is None:
-        raise SystemExit("select --move needs --row N or --char-id N")
+    colour, look = getattr(args, "colour", None), getattr(args, "look", None)
+    if (colour is not None or look) and (args.move or not hasattr(sn, "api") or
+                                         (colour is not None and (look or not 0 <= colour <= 7))):
+        raise SystemExit("select takes --colour 0-7 or --look UUID, on an OpenHoD run (--api-access), without --move")
     pad = Pad(pad_addr(args))
     try:
         d = menu_driver(args, sn, pad)
         if args.move:   # (the cursor only, no A: e.g. onto a roster seat before its swap button RB)
             ok, why = d.move_to(args.row)
             ok = ok and d.read().get("cursor") == args.row
-            why = "cursor on row %d: %s" % (args.row, why)
+            if not ok and why.startswith("skipped"):   # (the game's doing, not a failed read or press: a code of its own)
+                print("SKIPPED select %s: %s" % (args.row, why))
+                return 3
         else:
-            ok, why = d.select(args.name, args.row, args.retry)
+            ok, why = d.select(args.name, args.row, args.retry, colour=colour, look=look)
     finally:
         pad.close()
     print(("PASS" if ok else "FAIL") + " select %s: %s" % (args.name if args.row is None else args.row, why))
@@ -2598,6 +2897,10 @@ def cmd_lobby_char(args, sn):
         print("FAIL lobby char: character id %s is not in the game's table %s" % (args.id, ids))
         return 1
     pos = ids.index(args.id)
+    if pos > 255 or args.id > 255:   # (the lobby's bytes hold no more: a mod character's id on OpenHoD is 0x120 and up)
+        print("FAIL lobby char: id %d at list position %d does not fit the lobby's bytes: pick it on Character Select "
+              "(select --uuid) or start its stage with the game API's stage.play" % (args.id, pos))
+        return 1
     ok = sn.m.write(GAME_STATE + 0xFC0, bytes([pos, args.id])) and sn.m.write(GAME_STATE + 0x42E0, bytes([args.id]))
     got = (sn.mem.u8(GAME_STATE + 0xFC0), sn.mem.u8(GAME_STATE + 0xFC1), sn.mem.u8(GAME_STATE + 0x42E0))
     good = ok and got == (pos, args.id, args.id)
@@ -2618,10 +2921,10 @@ def _hard_note(pid, made):
     """Keep (made=True) or drop the note that this game's Hard unlock byte was 0 before `lobby create` set it."""
     try:
         if made:
-            with open(HARD_NOTE, "w") as f:
+            with open(HARD_NOTE + hs_slots.suffix(), "w") as f:
                 json.dump({"pid": pid}, f)
-        elif os.path.exists(HARD_NOTE):
-            os.remove(HARD_NOTE)
+        elif os.path.exists(HARD_NOTE + hs_slots.suffix()):
+            os.remove(HARD_NOTE + hs_slots.suffix())
     except OSError:
         pass
 
@@ -2629,8 +2932,10 @@ def _hard_note(pid, made):
 def _hard_relock(d, pid_now):
     """`lobby start --difficulty hard` reached the stage: put the Hard unlock byte back to 0 only when `lobby create`
     noted it set the byte in this same game (a player's earned unlock is never touched). Returns a report suffix."""
+    if d.sense is not None:   # (OpenHoD: lobby create never sets it there)
+        return " | Hard unlock byte not touched (game API)"
     try:
-        with open(HARD_NOTE) as f:
+        with open(HARD_NOTE + hs_slots.suffix()) as f:
             pid = json.load(f).get("pid")
     except (OSError, ValueError, AttributeError):
         return " | Hard unlock byte left as it was (not set by lobby create)"
@@ -2652,8 +2957,10 @@ def cmd_lobby(args, sn):
             ok, why = d.lobby_start(args.presses, args.timeout)
             if ok and args.difficulty == "hard":     # (the stage is up: lock Hard again only if `lobby create` set it)
                 why += _hard_relock(d, _game_pid(args, sn))
+        elif args.what == "ready":
+            ok, why = d.lobby_ready(args.timeout)
         elif args.what == "chars":
-            ok, why = d.lobby_chars(args.id, args.pick, args.timeout)
+            ok, why = d.lobby_chars(args.id, args.pick, args.timeout, uuid=args.uuid, colour=args.colour, look=args.look)
         else:
             ok, why = d.online_start("create" if args.what == "create" else "quick", args.mode, args.timeout,
                                      chapter=args.chapter if args.what == "create" else None,
@@ -2733,20 +3040,38 @@ def pad_python_check(exe=None):
 
 
 def main(argv):
+    """The command line; a read the OpenHoD game API has no answer for (hs_api.ApiGap), and a game whose
+    memory base can't be found (ctrlmem.BaseNotFound), is a FAIL line."""
+    try:
+        return run_command(argv)
+    except RuntimeError as e:
+        import hs_api
+        if not isinstance(e, (hs_api.ApiGap, cm.BaseNotFound)):
+            raise
+        raise SystemExit("FAIL: %s" % e) from e
+
+
+def run_command(argv):
     if "--selftest" in argv:
         rest = [a for a in argv if not a.startswith("-")]
         return run_selftests(rest[0] if rest else "all")
-    global SHOTS
+    return run_parsed(command_parser().parse_args(argv))
+
+
+def command_parser():
+    """Every command's options (also what `run --check` reads a kit's commands with: hs_lint)."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--shots-dir", default=None, help="folder for this command's pictures (default: tools/hodsense/shots; a copy always goes there too)")
     ap.add_argument("--pid", type=int)
     ap.add_argument("--exe")
-    ap.add_argument("--base", default="100000000")
+    ap.add_argument("--base", help="the game memory's base, hex (default: found in the process)")
     ap.add_argument("--snapshot")
+    ap.add_argument("--api-access", default=None, help="OpenHoD: the game API access file (setup.api_access); every "
+                    "command then reads through the game API, never game memory")
     ap.add_argument("--save")
     ap.add_argument("--level")
     ap.add_argument("--player", type=int, default=1)
-    ap.add_argument("--pad", default="127.0.0.1:47615", help="paddaemon HOST:PORT")
+    ap.add_argument("--pad", default=os.environ.get("HODSENSE_PAD") or "127.0.0.1:47615", help="paddaemon HOST:PORT")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sense")
     s.add_argument("--hz", type=float, default=30)
@@ -2767,6 +3092,8 @@ def main(argv):
     s.add_argument("--win", type=int)
     s.add_argument("--scale", type=float, default=0.5)
     s.add_argument("--no-capture", action="store_true")
+    s.add_argument("--plain", action="store_true", help="NAME.png = the window capture alone (a LOOK shot); the debug "
+                   "layer (cells, boxes, labels) goes to NAME_dbg.png")
     s = sub.add_parser("burst", help="a frame sequence of the game window (PrintWindow) -> shots/NAME_KK_II.png")
     s.add_argument("name")
     s.add_argument("--n", type=int, default=12, help="frames (1-99)")
@@ -2792,11 +3119,20 @@ def main(argv):
             s.add_argument("--move", default="x", choices=sorted(MOVES))
             s.add_argument("--seq")
             s.add_argument("--tries", type=int, default=1, help="swings at most, re-approaching after a miss")
+    s = sub.add_parser("key", help="fork test keys (HOD_TEST_KEYS=1): F6, HOME, CTRL+INSERT ... (hod.key's names) posted to the game window, no focus")
+    s.add_argument("keys", nargs="+")
+    s.add_argument("--hold", type=int, default=120, help="ms between down and up")
+    s.add_argument("--gap", type=int, default=600, help="ms between keys")
     s = sub.add_parser("msgbox", help="the game process's native message box (#32770): title, text, [NAME] = its picture, --close (WM_CLOSE)")
     s.add_argument("--timeout", type=float, default=15.0)
     s.add_argument("name", nargs="?", default=None, help="save the box's picture as shots/NAME.png")
     s.add_argument("--scale", type=float, default=1.0)
     s.add_argument("--close", action="store_true")
+    s = sub.add_parser("stacks", help="where each game thread is (a hang): sampled pointers and stacks named from the build's .map (hs_stacks.py)")
+    s.add_argument("--samples", type=int, default=5)
+    s.add_argument("--gap", type=float, default=0.3, help="s between samples")
+    s.add_argument("--frames", type=int, default=24, help="named return addresses kept per thread")
+    s.add_argument("--out", default=None, help="the samples as JSON")
     s = sub.add_parser("close", help="WM_CLOSE to the game window (a normal exit that saves settings), wait for the end")
     s.add_argument("--timeout", type=float, default=30.0)
     s = sub.add_parser("press")
@@ -2812,6 +3148,8 @@ def main(argv):
     s.add_argument("--shrink", type=int, default=4)
     s.add_argument("--min", action="append", metavar="NAME=N")
     s.add_argument("--max", action="append", metavar="NAME=N")
+    import hs_pictures
+    hs_pictures.add_args(sub)
     s = sub.add_parser("windows", help="every live object of a known window class (heap scan) and its first words")
     s.add_argument("--words", type=int, default=8)
     s = sub.add_parser("ui")
@@ -2829,26 +3167,23 @@ def main(argv):
     s.add_argument("--index", type=int, help="the entry with this record index")
     s.add_argument("--pos", type=int, help="the entry at this list position")
     s.add_argument("--hold", type=int, default=100)
-    s = sub.add_parser("select")
-    s.add_argument("name", nargs="?")
-    s.add_argument("--row", type=int)
-    s.add_argument("--retry", action="store_true", help="press A again once if nothing changed in 4 s")
-    s.add_argument("--char-id", type=int, help="Character Select: the row of this character id (seat 12 = 12)")
-    s.add_argument("--move", action="store_true", help="only move the cursor onto the row (no A)")
-    s.add_argument("--hold", type=int, default=100)
+    select_options(sub.add_parser("select"))
     s = sub.add_parser("back", help="B up one menu level (or --times N, or --to PAGE), each press checked")
     s.add_argument("--times", type=int, default=1)
     s.add_argument("--to", help="go back until this page (type number or name such as gear, main)")
     s.add_argument("--hold", type=int, default=100)
     s = sub.add_parser("lobby")
-    s.add_argument("what", choices=["start", "create", "quick", "check", "chars", "char"])
+    s.add_argument("what", choices=["start", "create", "quick", "check", "ready", "chars", "char"])
     s.add_argument("--id", type=int, help="chars: lobby -> Character Select, cursor on this character id; char: set the lobby character to this id (memory)")
+    s.add_argument("--uuid", help="chars (OpenHoD run): the cursor on the row of the character with this UUID (menu.char_select)")
     s.add_argument("--pick", action="store_true", help="chars: and take it")
+    s.add_argument("--colour", type=int, help="chars --pick (OpenHoD run): in this colour, 0-7 (two players on one character need two)")
+    s.add_argument("--look", help="chars --pick (OpenHoD run, API 29): with this look, by its UUID (looks.list), instead of a colour")
     s.add_argument("--mode", choices=["coop", "survival"], default="coop", help="create / quick: Multiplayer row 0 or 1")
-    s.add_argument("--chapter", type=int, help="create: pick this chapter on the Create Team form first (read back; FAIL if not reached)")
+    s.add_argument("--chapter", type=int, help="create: pick this chapter on the Create Team form first (read back; FAIL if not reached); in Survival a level with a Survival layout, OpenHoD with survival-chapters")
     s.add_argument("--difficulty", choices=["normal", "hard"], help="create: Hard on the form's Difficulty row; quick: set the guest up for a Hard search; start: lock Hard again once the stage is up")
     s.add_argument("--presses", type=int, default=6, help="start: at most this many presses of row 1 (default 6)")
-    s.add_argument("--timeout", type=float, default=30.0, help="start: seconds to wait for the stage after the last press; quick: seconds for a team")
+    s.add_argument("--timeout", type=float, default=30.0, help="start: seconds to wait for the stage after the last press, without the time it loads; quick: seconds for a team")
     s.add_argument("--hold", type=int, default=100)
     s = sub.add_parser("scene")
     s.add_argument("what", nargs="?", choices=["tree"])
@@ -2882,8 +3217,16 @@ def main(argv):
         s.add_argument("--save", dest="multi_save")
     s = sub.add_parser("read", help="one kit read step's value as one JSON line (what a box-side read uses)")
     s.add_argument("kind", choices=["status", "save", "ctrl", "scene", "ui", "drops", "frame", "mem", "banks", "music",
-                                      "text", "handles", "files", "dlc", "shots", "enemies"])
+                                      "text", "handles", "files", "dlc", "shots", "enemies", "spawners", "start"])
     s.add_argument("--step", default="{}", help='the rest of the read step as JSON: {"fields": [..], "addr": ..}')
+    s = sub.add_parser("api", help="one OpenHoD game API call as one JSON line (what a box-side api step uses)")
+    s.add_argument("name", help="the game API function (player.equip, players, save.owned, ...)")
+    s.add_argument("--args", dest="api_args", default="{}", help="its arguments as JSON (\"@local_player\" works)")
+    s.add_argument("--access", required=True, help="the access file; with --ml-port the Mod Loader writes it first")
+    s.add_argument("--ml-port", type=int, help="the local Mod Loader started with --test-api-access: it writes "
+                   "--access for the game it started (T-sense-fork-api-items-lobby)")
+    s.add_argument("--levels", default="read,control", help="the token levels the file gets (with --ml-port)")
+    s.add_argument("--expect-error", help="the error name the call must answer")
     s = sub.add_parser("sound")
     s.add_argument("--seconds", type=float, default=5)
     s.add_argument("--hz", type=float, default=20)
@@ -2901,13 +3244,27 @@ def main(argv):
     hs_play.add_parser(sub)
     import hs_record
     hs_record.add_args(sub.add_parser("record", help="an MP4 of one game window with its own sound (WGC + process loopback)"))
-    args = ap.parse_args(argv)
+    import hs_replay
+    hs_replay.add_parser(sub)
+    return ap
+
+
+def run_parsed(args):
+    global SHOTS
+    import hs_act
+    import hs_audio
+    import hs_nav
+    import hs_play
+    import hs_record
+    import hs_run
     SHOTS = os.path.abspath(args.shots_dir) if args.shots_dir else DEFAULT_SHOTS
     if args.cmd == "record":
         return hs_record.run(args)
+    if args.cmd == "slots":
+        return hs_run.slots_cmd(args)
+    if args.pid is None and not args.exe and args.cmd != "run":   # (a kit's script beside another run: its own game)
+        args.exe = hs_slots.today(os.environ.get("HODSENSE_EXE")) or None
     if args.cmd == "run":
-        if not (getattr(args, "plan", False) or getattr(args, "check", False) or getattr(args, "coverage", False)):
-            pad_python_check()   # (before any copy, launch or result write)
         return hs_run.cmd(args)
     if args.cmd == "nav":
         return hs_nav.cmd(args)
@@ -2918,6 +3275,8 @@ def main(argv):
     if args.cmd == "listen":
         return hs_audio.cmd(args)
     if args.cmd in ("instances", "multi"):
+        if args.api_access:
+            raise SystemExit("FAIL %s: reads every instance's memory; no game API route yet (T-sense-openhod-api)" % args.cmd)
         import hs_multi
         args.save = args.multi_save
         if args.pids is None and args.pid:
@@ -2928,7 +3287,7 @@ def main(argv):
         if not args.pid and not args.list and not args.all:
             sys.path.insert(0, os.path.join(REPO, "tools"))
             from hodlib import procs
-            args.pid = procs.find_pid(args.exe or "harmonyrecomp.exe")
+            args.pid = game_pid(args.exe)
             if args.pid is None:
                 raise SystemExit("game not running: pass --pid, --all or --list")
         return hs_sound.cmd(args)
@@ -2936,10 +3295,28 @@ def main(argv):
         for n, where, tag in OFFSETS:
             print("%-26s %-70s %s" % (n, where, tag))
         return 0
+    if args.cmd == "select" and select_error(args):   # (its own words first, whether a game runs or not)
+        raise SystemExit(select_error(args))
+    if args.cmd == "api":
+        return cmd_api(args)
+    if args.cmd == "pictures":   # (files, and the game API of its own: no memory)
+        import hs_api
+        import hs_pictures
+        sys.path.insert(0, os.path.join(REPO, "tools"))
+        return hs_pictures.run(args, SHOTS, hs_api.open_sense)
+    if args.cmd == "key":
+        return cmd_key(args)
     if args.cmd == "msgbox":
         return cmd_msgbox(args)
     if args.cmd == "close":
         return cmd_close(args)
+    if args.cmd == "stacks":
+        import hs_stacks
+        if not args.pid:
+            sys.path.insert(0, os.path.join(REPO, "tools"))
+            from hodlib import procs
+            args.pid = game_pid(args.exe)
+        return hs_stacks.run(args.pid, args.samples, args.gap, args.frames, args.out)
     if args.cmd == "press":
         pad = Pad(pad_addr(args))
         try:
@@ -2958,12 +3335,17 @@ def main(argv):
         raise SystemExit("walk needs --to X or --enemy SEL")
     if args.cmd == "burst" and not args.when_ctrl:     # (frames only: no memory reads)
         return cmd_burst(args)
-    m = open_reader(args)
-    if args.cmd == "hits" and args.sound:
-        pass   # (args.pid is set by open_reader: the game's own audio session)
-    sn = Sense(m)
+    if args.cmd == "replay" and not args.api_access:   # (OpenHoD only: replay.state / menu.replays: no memory route)
+        raise SystemExit("replay needs --api-access (an OpenHoD start with game API 17)")
+    if args.cmd == "pixels" and args.pid:   # (the window's picture only)
+        return cmd_pixels(args, None) or 0
+    sn = open_game(args)   # (a memory sense sets args.pid: the game's own audio session for `hits --sound`)
     if args.cmd == "burst":
-        return cmd_burst(args, sn)
+        try:
+            return cmd_burst(args, sn)
+        finally:
+            if not getattr(args, "bg_started", False):
+                close_game(sn)
     try:
         rc = {"sense": cmd_sense, "census": cmd_census, "map": cmd_map, "conv": cmd_conv, "overlay": cmd_overlay,
               "walk": cmd_walk, "calib-jump": cmd_calib_jump,
@@ -2972,11 +3354,12 @@ def main(argv):
                                                                  close_in=True)),
               "ui": cmd_ui, "compendium": cmd_compendium, "goto": cmd_goto, "select": cmd_select, "back": cmd_back, "lobby": cmd_lobby, "scene": cmd_scene, "wait": cmd_scene,
               "save": cmd_save, "status": cmd_status, "drops": cmd_drops, "pickup": cmd_pickup, "hits": cmd_hits,
-              "read": cmd_read, "windows": cmd_windows, "pixels": cmd_pixels}[args.cmd](args, sn)
+              "read": cmd_read, "windows": cmd_windows, "pixels": cmd_pixels, "replay": cmd_replay}[args.cmd](args, sn)
     finally:
-        if args.save and isinstance(m, cm.Recorder):
-            m.save(args.save)
-            print("saved %d blocks to %s" % (len(m.blocks), args.save))
+        close_game(sn)
+        if args.save and isinstance(sn.m, cm.Recorder):
+            sn.m.save(args.save)
+            print("saved %d blocks to %s" % (len(sn.m.blocks), args.save))
     return rc or 0
 
 

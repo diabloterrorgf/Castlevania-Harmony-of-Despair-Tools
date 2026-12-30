@@ -10,6 +10,7 @@ writes that limit over the game's own 1800.0. Nothing else is changed.
 """
 import json
 import os
+import re
 import struct
 
 MOD_ID = "collision-shapes"          # the built-in game mod that runs it: Enhanced Level Editor Features
@@ -22,7 +23,7 @@ MIN_MINUTES, MAX_MINUTES = 3, 99     # (the HUD shows at most 99:59.99; under 3 
 DEFAULT_MINUTES = 30
 SHORT_MINUTES = 10                   # (the level check says a limit under this is very short)
 
-# Guest addresses (TU2: the same in every Wrexxial build)
+# Guest addresses (TU2: the same in every older build)
 STAGE_MANAGER = 0x8291D9C8           # -> the stage manager (dev_unlock_lib.STAGE_MANAGER)
 GAME_MODE = 0x82933588 + 0xFB8       # game state +0xFB8: 2 = Survival (its own 180 s, never changed)
 SURVIVAL = 2
@@ -112,6 +113,27 @@ def limits_from_content(content_dir):
             if stage:
                 out[stage] = secs
     return out
+
+
+FORK_FILE = "stage_time.txt"   # (OpenHoD: HOD_FEATURE_DATA\kinds\stage_time.txt, the fork's src/hod/stagetime.h)
+FORK_HEADER = "stagetime 1"
+
+
+def fork_text(limits):
+    """The file an OpenHoD build with "stage-time" reads (its stage start in source sets each listed stage's limit; no
+    watcher): "stagetime 1", then "<stage> <seconds>" per stage of limits ({stage name: seconds}), sorted. "" when no
+    stage asks for its own limit (then no file: every stage keeps 30:00). Raises ValueError on a stage name or a limit
+    the fork would refuse (it would then ignore the whole file)."""
+    rows = []
+    for stage, secs in sorted((limits or {}).items()):
+        if not isinstance(stage, str) or not re.match(r"^[A-Za-z0-9_.-]{1,31}\Z", stage):
+            raise ValueError("a stage name the game's time limit table can't hold: %r" % (stage,))
+        if not seconds_ok(secs):
+            raise ValueError("stage %s: a time limit of %r seconds (whole minutes from %d to %d)" % (
+                stage, secs, MIN_MINUTES, MAX_MINUTES))
+        if secs != DEFAULT_SECONDS:
+            rows.append("%s %d" % (stage, secs))
+    return "\n".join([FORK_HEADER] + rows) + "\n" if rows else ""
 
 
 class GameMismatch(Exception):

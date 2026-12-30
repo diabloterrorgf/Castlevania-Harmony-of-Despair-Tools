@@ -1,4 +1,4 @@
-r"""Read a recompiled module's host DLL (recomps/wrexxial/game/harmonyrecomp_DLL_<name>.dll) without loading it: the PE
+r"""Read a recompiled module's host DLL (recomps/gamefiles/harmonyrecomp_DLL_<name>.dll) without loading it: the PE
 sections, the unwind table (function sizes), the code, and the guest -> host function map that ReXModule_Register builds
 (mov edx, guest; lea r8, [rip+host]; call SetFunction). Used by test_modsites.py and work/proxy_dev/test_hub.py. Read only."""
 import struct

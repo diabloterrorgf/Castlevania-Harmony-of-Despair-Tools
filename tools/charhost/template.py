@@ -27,6 +27,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES = os.path.join(HERE, "templates")
 SCHEMA = "hod-charhost-template/1"
 SEATS = (12, 13, 14, 15)          # (charseats.SEATS; a host can sit in any character seat, design §2)
+SEATLESS_ID = 32                   # (OpenHoD "char-modules": a template image's id function answers this placeholder,
+#                                    the def's id placeholder (modpackage.SEATLESS_DEF_ID, E-5); the fork answers vt
+#                                    143/144 per player with the run id: OPENHOD_CHAR_MODULES.md T-3)
+SEATLESS_SKIP = ("string", "string_prefix")   # (a template image's per-character names: the fork answers vt 152 / 274
+#                                    / 276 per player from the character's tag, so the image keeps the stock strings)
 K_MIN = 8                          # (CH-3: at least 8 script-state slots per template)
 NAME_RE = re.compile(r"^[a-z][a-z0-9]{0,15}\Z")
 FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}\Z")
@@ -42,8 +47,10 @@ SPEC_READ = ("state", "next_state", "motion", "frame", "grounded", "crouching", 
 SPEC_MOVE = ("walk_speed", "jump_velocity", "gravity_scale", "air_jumps_max")
 TOP = ("schema", "template", "base", "title", "sources", "module", "def", "objects", "fields", "absent", "move",
        "states", "native_off", "patches", "hooks", "events", "checks")
-OPTIONAL = ("equipment", "base_id_sites")   # (top-level keys a template may give: its equipment rows, design 12g;
-#                                         the exe call sites where a host answers the module's character id)
+OPTIONAL = ("equipment", "base_id_sites", "groups", "commands")   # (top-level keys a template may give: its equipment rows, design
+#                                         12g; the exe call sites where a host answers the module's character id; the
+#                                         mechanic groups another host can take, CHARACTER_MIX_MECHANICS_DESIGN.md 4.1;
+#                                         the typed commands its own init sets up, CAST_ROUTER_PLAN.md 8.2)
 EXE_CODE = (0x82000000, 0x82800000)   # (the game exe's code addresses: base_id_sites' return addresses lie in it)
 MAX_ID_SITES = 16                     # (charhost_tmpl.h Template::id_sites)
 WEAPON_ITEM_BASE = 0x33            # (a weapon's item id = 0x33 + its global weapon index: itemslots' weapon kind)
@@ -57,6 +64,21 @@ EQUIP_TABLE_RE = re.compile(r"^(data/player/(guardset|subweaponset|soulset|weapo
 #                            glyphset: Shanoa's glyphs; spiritset: Yoko's spells, base rows only; each a mask field
 #                            like the others, itemslots)
 MAX_EQUIP_BITS = 16
+# Mechanic groups ("groups", docs/research/charhost/CHARACTER_MIX_MECHANICS_DESIGN.md 4.1)
+CAP_BITS = (0x1, 0x2, 0x4, 0x10, 0x20, 0x40, 0x80, 0x100, 0x200)   # (the ctrl+528 bits the exe asks for: its section 1)
+OWN_STATES = range(37, 53)         # (state ids that mean something else in each module; 1-36 and 53 are shared)
+TRIGGERS = ("press", "magnet", "guardian", "command", "none")
+PLACES = ("ground", "crouch", "air", "any")   # (a press trigger's targets by the state it starts from; any: all of them)
+MAX_GROUPS = 16
+COMMAND_KINDS = {"weapon_skill": 9, "martial_art": 10}   # (ctrl entry 268's kinds)
+NO_ART_HITS = ("axearmor",)        # (frames an art never hits on: the exe's attack code 8244A450 asks entry 144 for id 16, which
+#                                    this module's own call sites answer, and takes its powers from 8244EE18: 0 but for motion 73)
+MAX_INPUT = 7                      # (a typed command's tokens: tools/hodproxy/behaviour/bh_charcommand.h kMaxInput with its 0)
+MAX_SKILLS = 32                    # (weapon skills: a bit each in charhost_groups.h Group::skills)
+MAX_REMAPS = 4                     # (tools/hodproxy/charhost_groups.h GroupState::remap)
+MAX_GROUP_BORROWS = 8              # (the design's 4.2.1: kMaxCharBorrows goes from 4 to 8 with the engine part)
+EQUIP_WORDS = 14                   # (a character's equipment words 0-13)
+AT_RE = re.compile(r"^@(\d{1,2})\Z")   # ("@37": the host slot that got the donor's state 37)
 ART_FOLDER_RE = re.compile(r"^(dlc:\d\d/)?data/opd/weapon/(wp|ar)/\Z")   # (a weapon's art: wp/ for every non-Alucard
 #                                                                         weapon, ar/ Alucard's own: exe 8246CA28)
 ART_NAME_RE = re.compile(r"^[pfc]_wp[0-9a-f]{2}\.(opd|csr|col)\Z")
@@ -169,6 +191,279 @@ def _check_id_sites(v, sites):
         seen.add(lr)
         if not isinstance(s["what"], str) or not s["what"]:
             v.err(w + " what", "what the exe does there for the template's own id")
+
+
+def _at(s):
+    """The donor state "@37" names, or None."""
+    m = AT_RE.match(s) if isinstance(s, str) else None
+    return int(m.group(1)) if m else None
+
+
+def _check_commands(v, t):
+    """"commands": the typed commands the module's own init sets up (ctrl+332 inputs, +336 states, +344 kind, +348 arts):
+    [{"state", "kind", "art" (a martial art's index), "input": [tokens, the last press first]}]. A token: 1 / 2 / 4 / 8 the
+    directions, 0x20 X, 0x40 Y. A command group takes its input from here."""
+    rows, seen = t["commands"], set()
+    if not isinstance(rows, list) or not rows:
+        v.err("commands", "a list of {state, kind, art, input}")
+        return
+    for i, c in enumerate(rows):
+        w = "commands %d" % i
+        if not v.keys(w, c, ("state", "kind", "input"), ("art",)):
+            continue
+        n = v.int_in(w + " state", c["state"], OWN_STATES[0], OWN_STATES[-1])
+        if n in seen:
+            v.err(w + " state", "already in the list")
+        seen.add(n)
+        if c["kind"] not in COMMAND_KINDS:
+            v.err(w + " kind", "one of %s" % ", ".join(COMMAND_KINDS))
+        elif (c["kind"] == "martial_art") != ("art" in c):
+            v.err(w + " art", "a martial art's index, and nobody else's")
+        if "art" in c:
+            v.int_in(w + " art", c["art"], 0, 254)
+        ts = [num(x) for x in c["input"]] if isinstance(c["input"], list) else []
+        if not 1 <= len(ts) <= MAX_INPUT or any(x is None or not 0 < x < 0x80 for x in ts) or not ts[0] & 0x60 or any(
+                x & 0x70 for x in ts[1:]):
+            v.err(w + " input", "at most %d tokens, the attack button first" % MAX_INPUT)
+
+
+def _check_command_trigger(v, w, tr):
+    """A command group's own part: a weapon-skill group's "skills", {"<skill>": [the motions it plays, in order]}, and
+    "shot_at" (seconds) when the shot leaves from the state's update; an art's needs nothing more."""
+    if "skills" in tr:
+        sk = tr["skills"]
+        if not isinstance(sk, dict) or not sk or any(
+                not re.match(r"^(0|[1-9]\d?)\Z", str(k)) or int(k) >= MAX_SKILLS or not isinstance(x, list) or not x or
+                any(type(m) is not int or not 0 <= m < 512 for m in x) for k, x in sk.items()):
+            v.err(w + " skills", "{\"<skill 0-%d>\": [motions]}" % (MAX_SKILLS - 1))
+    if "shot_at" in tr and not ("skills" in tr and type(tr["shot_at"]) is float and 0 < tr["shot_at"] < 10):
+        v.err(w + " shot_at", "seconds, such as 0.25, of a weapon-skill group")
+
+
+def _check_trigger(v, w, tr, own):
+    """A group's "trigger": how the donor's own code starts it (the design's 4.1, "Trigger kinds"). `own`: the group's
+    donor states, the only targets."""
+    def target(where, x):
+        if _at(x) not in own:
+            v.err(where, "\"@<state>\", one of the group's own states")
+
+    kind = tr.get("kind") if isinstance(tr, dict) else None
+    if kind not in TRIGGERS:
+        v.err(w, "kind: one of %s" % ", ".join(TRIGGERS))
+        return
+    def states(where, x):
+        if not (isinstance(x, list) and x and all(type(n) is int and 1 <= n <= 53 for n in x) and x == sorted(set(x))):
+            v.err(where, "native states 1-53, rising, each once")
+        elif any(n in OWN_STATES and n not in own for n in x):
+            v.err(where, "a state %d-%d that isn't the group's own" % (OWN_STATES[0], OWN_STATES[-1]))
+
+    need = {"press": ("kind", "button", "from"), "magnet": ("kind", "button", "to", "from", "radius", "component"),
+            "guardian": ("kind", "button", "from", "souls"), "command": ("kind",), "none": ("kind",)}[kind]
+    may = {"press": PLACES + ("cost_item", "ready_unchecked", "entry_yes"), "command": ("skills", "shot_at"),
+           "none": ("button",)}.get(kind, ())
+    if not v.keys(w, tr, need, may):
+        return
+    if "button" in tr:
+        b = num(tr["button"])
+        if b is None or not 0 < b < 0x10000 or b & (b - 1):
+            v.err(w + " button", "one input bit")
+    if kind == "command":
+        _check_command_trigger(v, w, tr)
+    elif kind == "press":
+        to = [p for p in PLACES if p in tr]
+        if not to or ("any" in to and len(to) > 1):
+            v.err(w, "targets by place: ground, crouch, air (or any alone)")
+        for p in to:
+            target("%s %s" % (w, p), tr[p])
+        fr = tr["from"]
+        if not isinstance(fr, dict) or sorted(fr) != sorted(to):
+            v.err(w + " from", "the states it starts from, for each of %s" % ", ".join(to))
+        else:
+            for p in to:
+                states("%s from %s" % (w, p), fr[p])
+            flat = [n for x in fr.values() if isinstance(x, list) for n in x if type(n) is int]
+            if len(flat) != len(set(flat)):
+                v.err(w + " from", "a state in two places")
+        ci = tr.get("cost_item")
+        if ci is not None and not (isinstance(ci, list) and len(ci) == 2 and
+                                   all(type(x) is int and 0 <= x < 128 for x in ci)):
+            v.err(w + " cost_item", "[item type, index]")
+        ru = tr.get("ready_unchecked", [])
+        if not isinstance(ru, list) or any(p not in to for p in ru):
+            v.err(w + " ready_unchecked", "places of this trigger (no ctrl+596 check there)")
+        if "entry_yes" in tr:
+            v.int_in(w + " entry_yes", tr["entry_yes"], 0, 287)
+    elif kind == "magnet":
+        target(w + " to", tr["to"])
+        states(w + " from", tr["from"])
+        v.int_in(w + " radius", tr["radius"], 1, 255)
+        v.int_in(w + " component", tr["component"], 1, 14)
+    elif kind == "guardian":
+        states(w + " from", tr["from"])
+        souls = tr["souls"] if isinstance(tr["souls"], list) else []
+        if not souls:
+            v.err(w + " souls", "a list of souls with a pose")
+        for i, s in enumerate(souls):
+            ws = "%s souls %d" % (w, i)
+            if v.keys(ws, s, ("soul", "place", "to", "reset")):
+                v.int_in(ws + " soul", s["soul"], 0, 255)
+                target(ws + " to", s["to"])
+                if s["place"] not in ("ground", "air"):
+                    v.err(ws + " place", "ground or air")
+                if not isinstance(s["reset"], bool) and s["reset"] != "attack":
+                    v.err(ws + " reset", "true or false (the running state's reset is called first), or \"attack\" (only when "
+                                         "an attack is asked for but not begun)")
+
+
+def play_indexes(p):
+    """The item indexes one row of "plays" is for, of 0-255."""
+    return {i for i in range(256) if (i in p["only"] if "only" in p else i not in p.get("not", []))}
+
+
+def _check_plays(v, w, plays, states):
+    """A cast group's "plays": which motion each item index plays in its two states, [{"state", "motion", "only" or "not":
+    [indexes], "shot_at": seconds}]. shot_at: the shot leaves that long after the start, from the state's update, so an
+    animation that ends before it costs the shot; without it the shot leaves at the start."""
+    if not isinstance(plays, list) or not plays:
+        v.err(w, "a list of {state, motion, only / not, shot_at}")
+        return
+    said = {}
+    for p in plays:
+        if not v.keys(w, p, ("state", "motion"), ("only", "not", "shot_at")):
+            return
+        if type(p["state"]) is not int or type(p["motion"]) is not int:
+            v.err(w, "state and motion: numbers")
+            return
+        lists = [p[k] for k in ("only", "not") if k in p]
+        if len(lists) > 1 or any(not isinstance(x, list) or not x or any(type(n) is not int or not 0 <= n < 256 for n in x) or
+                                 x != sorted(set(x)) for x in lists) or not play_indexes(p):
+            v.err(w, "only or not: item indexes 0-255, rising, each once")
+            return
+        if "shot_at" in p and not (type(p["shot_at"]) is float and 0 < p["shot_at"] < 10):
+            v.err(w + " shot_at", "seconds, such as 0.25")
+        said.setdefault(p["state"], []).append(p)
+    for s in states:
+        rows = said.pop(s["state"], [])
+        if sorted(p["motion"] for p in rows) != sorted(s["motions"]):
+            v.err("%s state %d" % (w, s["state"]), "one row for each of its motions %s" % s["motions"])
+        seen = set()
+        for p in rows:
+            if seen & play_indexes(p):
+                v.err("%s state %d" % (w, s["state"]), "an index with two motions")
+            seen |= play_indexes(p)
+    if said:
+        v.err(w, "state %s is not the group's" % sorted(said, key=str)[0])
+
+
+def _check_groups(v, t):
+    """"groups": the mechanic groups a host of another template can take (CHARACTER_MIX_MECHANICS_DESIGN.md 4.1). What
+    needs other files (the borrow data, the module's code, other templates' groups): test_groups.py."""
+    gs = t["groups"]
+    if not isinstance(gs, list) or not 1 <= len(gs) <= MAX_GROUPS:
+        v.err("groups", "a list of 1-%d groups" % MAX_GROUPS)
+        return
+    good, owner = {}, {}
+    cmd = {c["state"]: c for c in t.get("commands") or () if isinstance(c, dict) and type(c.get("state")) is int}
+    slots = t["states"].get("slots") if isinstance(t["states"], dict) else None
+    for i, g in enumerate(gs):
+        if not isinstance(g, dict) or not GROUP_RE.match(str(g.get("group", ""))):
+            v.err("groups %d" % i, "an object with a group name")
+            continue
+        w = "group " + g["group"]
+        if g["group"] in good:
+            v.err(w, "listed twice")
+            continue
+        good[g["group"]] = g
+        if not v.keys(w, g, ("group", "title", "states", "tag"),
+                      ("caps", "trigger", "casts", "rows", "with", "conflicts", "check", "note")):
+            g["states"] = g.get("states") if isinstance(g.get("states"), list) else []
+        if not isinstance(g.get("title"), str) or not g.get("title"):
+            v.err(w + " title", "the name shown for it")
+        if g.get("tag") not in TAGS:
+            v.err(w + " tag", "one of %s" % ", ".join(TAGS))
+        for s in g["states"] if isinstance(g["states"], list) else [None]:
+            if not isinstance(s, dict) or not v.keys(w + " states", s, ("state", "motions"), ("remap",)):
+                v.err(w + " states", "a list of {state, motions, remap}")
+                continue
+            n = v.int_in(w + " state", s["state"], 1, 53)
+            if n in owner:
+                v.err("%s state %s" % (w, n), "already in group %s" % owner[n])
+            typed = isinstance(g.get("trigger"), dict) and g["trigger"].get("kind") == "command"
+            if typed and (n not in cmd or len(g["states"]) != 1):
+                v.err(w + " trigger", "a command group has one state, one of the template's \"commands\"")
+            elif typed and ("skills" in g["trigger"]) != (cmd[n].get("kind") == "weapon_skill"):
+                v.err(w + " trigger", "skills: a weapon-skill command's, and no other's")
+            elif typed and "skills" in g["trigger"] and isinstance(g["trigger"]["skills"], dict) and isinstance(
+                    s["motions"], list) and {str(x) for x in s["motions"]} != {
+                        str(x) for k in g["trigger"]["skills"].values() for x in (k if isinstance(k, list) else [k])}:
+                v.err(w + " motions", "the motions of its skills together")
+            if n in (slots if isinstance(slots, list) else ()) and not typed:   # (Simon's and Maria's own command state is
+                #                                                                    a script slot of theirs: built all the same)
+                v.err("%s state %s" % (w, n), "a script slot of its own template")
+            owner.setdefault(n, g["group"])
+            m = s["motions"]
+            if not isinstance(m, list) or any(type(x) is not int or not 0 <= x < 512 for x in m) or len(set(m)) != len(m):
+                v.err("%s state %s motions" % (w, n), "motion ids, each once")
+        if "caps" in g:
+            c = v.int_in(w + " caps", g["caps"], 1, 0xFFFF)
+            if c and c & ~sum(CAP_BITS):
+                v.err(w + " caps", "0x%X is not a known ctrl+528 bit" % (c & ~sum(CAP_BITS)))
+        if ("trigger" in g) == ("casts" in g):
+            v.err(w, "either trigger or casts")
+        for k, what in (("with", "groups of this template its remaps lead into"), ("conflicts", "group names")):
+            x = g.get(k, [])
+            if not isinstance(x, list) or any(not isinstance(y, str) or not GROUP_RE.match(y) or y == g["group"] for y in x):
+                v.err("%s %s" % (w, k), what)
+        r = g.get("rows", [])
+        if not isinstance(r, list) or any(type(x) is not int or not 0 <= x < EQUIP_WORDS for x in r):
+            v.err(w + " rows", "equipment words 0-%d" % (EQUIP_WORDS - 1))
+    if v.errors:
+        return
+    for name, g in good.items():   # (what one group's data says about others' states)
+        w = "group " + name
+        own = {s["state"] for s in g["states"]}
+        for x in g.get("with", []):
+            if x not in good:
+                v.err(w + " with", "%r is not a group of this template" % x)
+        reach = own | {s["state"] for x in g.get("with", []) if x in good for s in good[x]["states"]}
+        used = set()
+        for s in g["states"]:
+            rm = s.get("remap", {})
+            ws = "%s state %d remap" % (w, s["state"])
+            if not isinstance(rm, dict) or len(rm) > MAX_REMAPS:
+                v.err(ws, "{\"<donor state>\": \"@<donor state>\"}, at most %d" % MAX_REMAPS)
+                continue
+            for a, b in rm.items():
+                if num(a) not in OWN_STATES or str(num(a)) != a:
+                    v.err(ws, "%r: a donor state %d-%d (the others are the same in every module)" % (
+                        a, OWN_STATES[0], OWN_STATES[-1]))
+                if _at(b) not in reach:
+                    v.err(ws, "%r is not a state of this group or one in \"with\"" % (b,))
+                used.add(_at(b))
+        for x in g.get("with", []):
+            if x in good and not used & {s["state"] for s in good[x]["states"]}:
+                v.err(w + " with", "no remap leads into %s" % x)
+        if "trigger" in g:
+            _check_trigger(v, w + " trigger", g["trigger"], own)
+            if not g["states"] and not (isinstance(g["trigger"], dict) and g["trigger"].get("kind") == "none" and
+                                        g.get("caps")):
+                v.err(w, "a group without states only sets caps (trigger none)")
+        else:
+            c = g["casts"]
+            if v.keys(w + " casts", c, ("class", "ground", "air", "plays"), ("air_rule", "not_on")):
+                v.int_in(w + " casts class", c["class"], 2, 8)
+                if {c["ground"], c["air"]} != own or c["ground"] == c["air"]:
+                    v.err(w + " casts", "ground and air: the group's two states")
+                ar = c.get("air_rule")
+                if ar is not None and not (isinstance(ar, dict) and len(ar) == 1 and set(ar) <= {"only", "not"} and
+                                           all(isinstance(x, list) and x and all(type(n) is int and 0 <= n < 256 for n in x)
+                                               for x in ar.values())):
+                    v.err(w + " casts air_rule", "{\"only\": [indexes]} or {\"not\": [indexes]}")
+                no = c.get("not_on", ["x"])
+                if not (isinstance(no, list) and no and all(isinstance(x, str) and NAME_RE.match(x) for x in no) and
+                        no == sorted(set(no)) and t["template"] not in no):
+                    v.err(w + " casts not_on", "other templates' names, rising, each once")
+                _check_plays(v, w + " casts plays", c["plays"], g["states"])
 
 
 def _func(v, where, d, code):
@@ -294,6 +589,10 @@ def validate(t):
         _check_equipment(v, t)
     if "base_id_sites" in t:
         _check_id_sites(v, t["base_id_sites"])
+    if "commands" in t:
+        _check_commands(v, t)
+    if "groups" in t:
+        _check_groups(v, t)
 
     # objects
     objs = t["objects"]
@@ -511,7 +810,7 @@ def validate(t):
                 if not (isinstance(r, dict) and num(r.get("from")) in native_ids and num(r.get("to")) in native_ids):
                     v.err(w + " redirect_state", "{from, to}: native states")
         elif "clear_bits" in g:   # (the engine clears bits of a field once, e.g. Soma's guardian capability after init)
-            if v.keys(w, g, ("group", "clear_bits", "tag"), ("note", "check", "required")):
+            if v.keys(w, g, ("group", "clear_bits", "tag"), ("note", "check", "required", "free_in_openhod")):
                 cb = g["clear_bits"]
                 if v.keys(w + " clear_bits", cb, ("object", "offset", "type", "bits", "when")):
                     if cb["object"] not in (objs if isinstance(objs, dict) else {}):
@@ -527,6 +826,8 @@ def validate(t):
             v.err(w, "suppress_pressed, redirect_state or clear_bits")
         if "required" in g and (not isinstance(g["required"], str) or not g["required"]):
             v.err(w + " required", "the reason the group is always off (a mod can't turn it back on)")
+        if "free_in_openhod" in g and (g["free_in_openhod"] is not True or "required" not in g):   # (OpenHoD: a group like any other)
+            v.err(w + " free_in_openhod", "true, on a required group")
         if g.get("tag") not in TAGS:
             v.err(w + " tag", "one of %s" % ", ".join(TAGS))
 
@@ -926,7 +1227,7 @@ def validate(t):
         elif isinstance(o, list):
             for x in o:
                 walk(x)
-    walk({k: t[k] for k in TOP if k != "checks"})
+    walk({k: t[k] for k in TOP + ("groups",) if k != "checks" and k in t})
     for c in sorted(named - set(checks)):
         v.err("checks", "%s is named but not described" % c)
     for c, desc in checks.items():
@@ -1003,17 +1304,26 @@ def _imm16(p, v):
     return (stock & 0xFFFF0000) | (v & 0xFFFF)
 
 
-def seat_patches(t, seat, image_base=None, values=None):
+def seat_patches(t, seat, image_base=None, values=None, seatless=False):
     """The fixed-length byte patches the host build makes in seat `seat`'s clone (design §2): a list of
     {"name", "rva", "stock" (bytes), "new" (bytes)}, the same length each; strings fill their whole room (NUL-padded).
     `image_base`: where the image the patches go into lies (default: the seat's base, seat_base), for an id_stub's
     vtable words (their stock word points at the shared id function, the new one at the stub, both absolute).
     `values`: {name: int} for imm16 patches whose value isn't the seat (host_values); one not given keeps its stock
-    immediate."""
-    if seat not in SEATS:
+    immediate.
+    `seatless`: a template image's patches on OpenHoD "char-modules" (OPENHOD_CHAR_MODULES.md T-3): `seat` is ignored,
+    the id answers SEATLESS_ID, the per-character strings (SEATLESS_SKIP) keep their stock bytes, and image_base is
+    required; the character-free patches (package_files, word, imm16 / weapon_art values) are as a seat's."""
+    if seatless:
+        if image_base is None:
+            raise TemplateError("a template image's patches need its image base")
+        seat = SEATLESS_ID
+    elif seat not in SEATS:
         raise TemplateError("seat %r is not a character seat (12-15)" % (seat,))
     out = []
     for p in t["patches"]:
+        if seatless and p["kind"] in SEATLESS_SKIP:
+            continue
         rva = num(p.get("rva"))
         if p["kind"] == "imm16":
             v = seat if p["value"] == "seat" else (values or {}).get(p["value"])
@@ -1108,6 +1418,105 @@ def catalogue(t):
             "native_off": _resolve(t, t["native_off"]), "events": t["events"]}
 
 
+def commands(t):
+    """The template's own typed commands, numbers as ints ([] when it has none)."""
+    return _resolve(t, t.get("commands", []))
+
+
+def live_commands(t):
+    """Those a host character of this template still has: not the ones whose state is a script slot (charhost.h
+    command_slot)."""
+    return [c for c in commands(t) if c["state"] not in slot_ids(t)]
+
+
+def groups(t):
+    """The template's mechanic groups, {name: group}, numbers as ints and "@37" as 37 ({} when it has none). A command
+    group's trigger gets its state's row of "commands" ("command": "weapon_skill" or "martial_art", "input", "art") and its
+    "skills" with int keys."""
+    out, cmd = {}, {c["state"]: c for c in commands(t)}
+    for g in t.get("groups", []):
+        g = _resolve(t, g)
+        for s in g["states"]:
+            s["remap"] = {int(a): _at(b) for a, b in s.get("remap", {}).items()}
+        tr = g.get("trigger", {})
+        for d in [tr] + tr.get("souls", []):
+            d.update({k: _at(d[k]) for k in PLACES + ("to",) if k in d})
+        if tr.get("kind") == "command":
+            c = cmd[g["states"][0]["state"]]
+            tr.update(command=c["kind"], input=c["input"], **({"art": c["art"]} if "art" in c else {}))
+            if "skills" in tr:
+                tr["skills"] = {int(k): x for k, x in tr["skills"].items()}
+        out[g["group"]] = g
+    return out
+
+
+def same_input(a, b):
+    """Two groups' martial arts are typed the same (a weapon skill with an art's input is no clash: the art comes first)."""
+    a, b = a.get("trigger", {}), b.get("trigger", {})
+    return a.get("command") == b.get("command") == "martial_art" and a["input"] == b["input"]
+
+
+def _picked(host, picks):
+    """[(donor name, group name, group)] of `picks`, or TemplateError with the reason they can't be on one character."""
+    got = []
+    for d, name in picks:
+        g = groups(d).get(name)
+        if g is None:
+            raise TemplateError("%s has no group %r" % (d["template"], name))
+        if d["template"] == host["template"]:
+            raise TemplateError("%s is %s's own" % (name, d["template"]))
+        if host["template"] in g.get("casts", {}).get("not_on", []):
+            raise TemplateError("%s casts %s without another character's" % (host["template"], name))
+        if g.get("trigger", {}).get("command") == "martial_art" and host["template"] in NO_ART_HITS:
+            raise TemplateError("%s hits nothing on %s" % (name, host["template"]))
+        for c in live_commands(host):
+            if g.get("trigger", {}).get("command") == c["kind"] == "martial_art" and c["input"] == g["trigger"]["input"]:
+                raise TemplateError("%s is typed like a martial art of %s's own" % (name, host["template"]))
+        if (d["template"], name) in [(a, b) for a, b, _ in got]:
+            raise TemplateError("%s of %s is picked twice" % (name, d["template"]))
+        for d2, n2, g2 in got:
+            if n2 in g.get("conflicts", []) or name in g2.get("conflicts", []):
+                raise TemplateError("%s and %s can't be on the same character" % (n2, name))
+            if same_input(g, g2):
+                raise TemplateError("%s and %s are typed the same" % (n2, name))
+            b = g.get("trigger", {}).get("button")
+            if b and b == g2.get("trigger", {}).get("button"):
+                raise TemplateError("%s and %s share button 0x%X" % (n2, name, b))
+        got.append((d["template"], name, g))
+    return got
+
+
+def _remap(s, d, at):
+    return {a: at[d, b] for a, b in s["remap"].items() if (d, b) in at}
+
+
+def place_groups(host, picks, scripts=0):
+    """The borrowed states a host character needs for `picks` [(donor template, group name)] behind its `scripts` script
+    states: [{"from", "state", "slot" (the host's script slot), "remap": {donor state: host slot}}]. Raises TemplateError
+    with the reason the picks can't be on one character of this host. A remap into a group that isn't picked is left
+    out. A cast group needs no slot and is not in the list: its states run on the cast router's own objects
+    (docs/research/charhost/CAST_ROUTER_PLAN.md 3.2), see place_casts. The host's own mechanics (its buttons, its native
+    guardians) are not looked at: that is the Builder's part (the design's 4.3)."""
+    need = [(d, s) for d, _, g in _picked(host, picks) if "casts" not in g for s in g["states"]]
+    free = slot_ids(host)[scripts:]
+    if len(need) > MAX_GROUP_BORROWS:
+        raise TemplateError("%d borrowed states, at most %d" % (len(need), MAX_GROUP_BORROWS))
+    if len(need) > len(free):
+        raise TemplateError("%d borrowed states, %s has %d free script slots" % (len(need), host["template"], len(free)))
+    at = {(d, s["state"]): free[i] for i, (d, s) in enumerate(need)}
+    return [{"from": d, "state": s["state"], "slot": at[d, s["state"]], "remap": _remap(s, d, at)} for d, s in need]
+
+
+def place_casts(host, picks, scripts=0):
+    """The cast groups of `picks` (as place_groups, which it calls first): [{"from", "group", "class", "remap": {donor
+    state: host slot}}]. The remap is what the donor's two cast states ask for outside their own group (Shanoa's glyphs:
+    her Magnes), into the slots place_groups gives; a group that isn't picked is left out."""
+    at = {(p["from"], p["state"]): p["slot"] for p in place_groups(host, picks, scripts)}
+    return [{"from": d, "group": n, "class": g["casts"]["class"],
+             "remap": {a: x for s in g["states"] for a, x in _remap(s, d, at).items()}}
+            for d, n, g in _picked(host, picks) if "casts" in g]
+
+
 # ---------------------------------------------------------------- checks against a module image
 
 def _funcs(t):
@@ -1128,10 +1537,11 @@ def _funcs(t):
     return out
 
 
-def check_image(t, image, image_base=None, seat=None, values=None):
+def check_image(t, image, image_base=None, seat=None, values=None, seatless=False):
     """Problems of `image` (a flat image: the template module's own, or a seat clone's at `image_base`) against the
     template: vtable words, stock bytes (or seat `seat`'s patched bytes, with `values` as seat_patches), def-independent
-    data, fingerprints (taken with every imm16 word at its stock value). Returns a list of strings (empty: all hold)."""
+    data, fingerprints (taken with every imm16 word at its stock value). `seatless`: a template image's patched bytes
+    (seat_patches(seatless=True); its per-character strings stock). Returns a list of strings (empty: all hold)."""
     m = t["module"]
     base = num(m["image_base"]) if image_base is None else image_base
     errs = []
@@ -1175,15 +1585,22 @@ def check_image(t, image, image_base=None, seat=None, values=None):
             for i in h.get("free") or []:   # (a free motion id: no animation in the stock table, word 0 = 0xFF)
                 if word(num(h["rva"]) + 8 * i) != 0xFF:
                     errs.append("%s: free motion %d has an animation (word 0 0x%08X)" % (w, i, word(num(h["rva"]) + 8 * i)))
-    for p in seat_patches(t, seat, base, values) if seat else []:
+    for p in seat_patches(t, seat, base, values, seatless) if seat or seatless else []:
         if image[p["rva"]:p["rva"] + len(p["new"])] != p["new"]:
-            errs.append("patch %s: not seat %d's bytes" % (p["name"], seat))
-    if not seat:
+            errs.append("patch %s: not %s bytes" % (p["name"], "the template image's" if seatless else
+                                                    "seat %d's" % seat))
+    if seatless:   # (its per-character strings: stock)
+        for p in seat_patches(t, SEATS[0], base):
+            if p["name"] in {q["name"] for q in t["patches"] if q["kind"] == "string"} or any(
+                    q["kind"] == "string_prefix" and p["name"].startswith(q["name"] + "_0x") for q in t["patches"]):
+                if image[p["rva"]:p["rva"] + len(p["stock"])] != p["stock"]:
+                    errs.append("patch %s: the stock bytes differ" % p["name"])
+    if not seat and not seatless:
         for p in seat_patches(t, SEATS[0], base):
             if image[p["rva"]:p["rva"] + len(p["stock"])] != p["stock"]:
                 errs.append("patch %s: the stock bytes differ" % p["name"])
     for p in t["patches"]:   # (a weapon_art patch without its value keeps the stock path and drive byte, seat or not)
-        if p["kind"] == "weapon_art" and (not seat or (values or {}).get(WEAPON_ART_VALUE) is None):
+        if p["kind"] == "weapon_art" and ((not seat and not seatless) or (values or {}).get(WEAPON_ART_VALUE) is None):
             st = p["stock"].encode("ascii").ljust(num(p["room"]), b"\0")
             r, d = num(p["rva"]), num(p["drive"]["rva"])
             if image[r:r + len(st)] != st or image[d:d + 4] != bytes.fromhex(p["drive"]["stock"]):
@@ -1483,7 +1900,10 @@ def check_module(t, module_bytes):
 def default_module(t):
     """The development checkout's copy of the template's module, or None."""
     m = re.match(r"^dlc:(\d+)/(.*)\Z", t["module"]["path"])
-    root = os.path.join(os.path.dirname(os.path.dirname(HERE)), "recomps", "wrexxial", "HarmonyRecomp", "assets")
+    if os.path.dirname(HERE) not in sys.path:   # (called with this folder alone on the path: the harness's make_images.py)
+        sys.path.append(os.path.dirname(HERE))
+    from hodlib import gamefiles
+    root = gamefiles.ASSETS
     if not os.path.isdir(root):
         return None
     if not m:   # (a base-game module, data/player_dll/...: the assets folder itself is the game's data)
@@ -1493,7 +1913,7 @@ def default_module(t):
                 if hashlib.sha256(f.read()).hexdigest() == t["module"]["sha256"]:
                     return p
         return None
-    dlc = os.path.join(root, "dlc")
+    dlc = gamefiles.PACKAGES
     for d in sorted(os.listdir(dlc)) if os.path.isdir(dlc) else []:
         p = os.path.join(dlc, d, *m.group(2).split("/"))
         if os.path.isfile(p):

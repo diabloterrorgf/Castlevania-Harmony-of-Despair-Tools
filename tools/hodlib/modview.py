@@ -32,6 +32,8 @@ import wave
 import zipfile
 import zlib
 
+from . import ziputil  # (zips from other people: bounded reads)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 STATIC = os.path.join(TOOLS, "editor", "static")
@@ -115,7 +117,7 @@ def _open(src):
         with open(p, "rb") as f:
             data = f.read()
     try:
-        z = zipfile.ZipFile(io.BytesIO(data))
+        z = ziputil.SafeZip(io.BytesIO(data), max_entries=MAX_ENTRIES)
     except zipfile.BadZipFile:
         raise ViewError("that is not a .hodmod (not a zip file)")
     if len(z.infolist()) > MAX_ENTRIES:
@@ -180,7 +182,7 @@ def listing():
         row = {"src": src, "name": src[2:], "where": "built in" if src[0] == "b" else "added", "bytes": os.path.getsize(p),
                "title": "", "id": "", "version": "", "uuid": ""}
         try:
-            with zipfile.ZipFile(p) as z:
+            with ziputil.SafeZip(p) as z:
                 mm = meta_of(_manifest(z))
             row.update(title=mm.get("title", ""), id=mm.get("id", ""), version=mm.get("version", ""),
                        uuid=mm.get("uuid", ""))   # (the mod's identity: links name it by this, ?mod=<uuid>)
@@ -217,7 +219,7 @@ def _mod_identity(modkey):
     key = modkey.strip("{}").lower()
     for src in _listing():
         try:
-            with zipfile.ZipFile(_path_of(src)) as z:
+            with ziputil.SafeZip(_path_of(src)) as z:
                 m = _manifest(z)
         except (OSError, zipfile.BadZipFile, ViewError):
             continue
@@ -624,7 +626,7 @@ def audio_wav(src, name, track=0):
             f.write(blob)
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            r = subprocess.run([exe, "-v", "error", "-y", "-protocol_whitelist", "file", "-i", inp, "-t", "600", "-f", "wav", out],
+            r = subprocess.run([exe, "-v", "error", "-y", *ffmpegtools.input_args(inp), "-t", "600", "-f", "wav", out],
                                capture_output=True, timeout=60, creationflags=flags)
         except (OSError, subprocess.TimeoutExpired):
             raise ViewError("ffmpeg could not convert that sound")
@@ -823,6 +825,9 @@ def handle_get(h, url, q):
         return True
     if not p.startswith("/api/modview/"):
         return False
+    if g("src").startswith("p:"):   # (a file anywhere on the PC or a share: never opened for a bare address)
+        _json(h, {"error": "unknown mod source"}, 404)
+        return True
     from hodlib import modedit
     if modedit.handle_get(h, url, q):
         return True

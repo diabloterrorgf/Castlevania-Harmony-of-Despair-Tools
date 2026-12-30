@@ -1210,6 +1210,40 @@
       "note": "keeps the buttons, drops state 53 (as Simon's): its enter asks for the idle state (setState 1)"
     }
   ],
+  "commands": [
+    {"state": 37, "kind": "martial_art", "art": 7, "input": ["0x40", 2, 8, 1, 2]},
+    {"state": 38, "kind": "martial_art", "art": 0, "input": ["0x40", 4, 8]}
+  ],
+  "groups": [
+    {
+      "group": "whip_alt",
+      "title": "Second whip button",
+      "caps": "0x200",
+      "states": [],
+      "trigger": {
+        "kind": "none",
+        "button": "0x100"
+      },
+      "tag": "code",
+      "note": "the exe's 82450860 also starts the kind-0 attack from pressed 0x100"
+    },
+    {
+      "group": "julius_uppercut",
+      "title": "Uppercut",
+      "caps": "0x1",
+      "states": [{"state": 38, "motions": [33]}],
+      "trigger": {"kind": "command"},
+      "tag": "code"
+    },
+    {
+      "group": "omnia_vanitas",
+      "title": "Omnia Vanitas",
+      "caps": "0x1",
+      "states": [{"state": 37, "motions": [40]}],
+      "trigger": {"kind": "command"},
+      "tag": "code"
+    }
+  ],
   "patches": [
     {
       "name": "id",

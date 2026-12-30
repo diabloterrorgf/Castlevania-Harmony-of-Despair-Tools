@@ -1,0 +1,48 @@
+/* The Lua editor (luaedit.js), on the Enemy Maker's page and in the Level Editor's level script. */
+.le { border: 1px solid var(--border); border-radius: 4px; background: var(--bg); }
+.le:focus-within { border-color: var(--accent); }
+.le-view { position: relative; display: flex; }
+.le-nums { flex: none; width: 46px; contain: size; overflow: hidden; border-right: 1px solid var(--border); color: var(--muted); text-align: right; user-select: none; border-radius: 4px 0 0 0; }
+.le-nums > div { padding: 6px 0; will-change: transform; }
+.le-nums span, .le-nums b { display: block; font: 13px/20px var(--mono); padding: 0 6px 0 8px; height: 20px; cursor: pointer; opacity: .75; }
+.le-nums b { opacity: 1; color: #fff; font-weight: 600; }
+.le-nums b.error { background: #b3364a; }
+.le-nums b.game { background: #a06a1f; }
+.le-nums b.warning { background: #6b5a24; }
+.le-text { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+.le-paint { position: absolute; inset: 0 auto auto 0; min-width: 100%; margin: 0; padding: 6px 8px; font: 13px/20px var(--mono); white-space: pre; tab-size: 2; pointer-events: none; color: var(--text); will-change: transform; background: none; border: 0; }
+.le-paint code { position: relative; font: inherit; background: none; padding: 0; }
+.le textarea.le-area { position: relative; display: block; width: 100%; min-width: 0; height: 420px; min-height: 120px; resize: vertical; margin: 0; padding: 6px 8px; border: 0; outline: 0; border-radius: 0;
+  font: 13px/20px var(--mono); white-space: pre; tab-size: 2; overflow: auto; background: transparent; color: transparent; caret-color: var(--text); }
+.le textarea.le-area::selection { background: var(--accent-12, rgba(120,160,255,.3)); color: transparent; }
+.le-paint i { font-style: normal; }
+.le-paint .c { color: #7f8b9c; font-style: italic; }
+.le-paint .s { color: #9ccf8f; }
+.le-paint .n { color: #e3b169; }
+.le-paint .k { color: #c792ea; }
+.le-paint .f { color: #7fb8ff; }
+.le-paint .m { color: #7fdbca; }
+.le-paint .u { color: #ff8f8f; }
+.le-mark { position: absolute; left: 0; right: 0; min-width: 4000px; }
+.le-mark.error { background: rgba(224, 80, 104, .18); }
+.le-mark.game { background: rgba(224, 160, 70, .14); }
+.le-mark.warning { background: rgba(224, 200, 90, .09); }
+.le-help { border-top: 1px solid var(--border); padding: 4px 8px; font-size: 12px; line-height: 1.45; min-height: 26px; }
+.le-help code { color: #7fb8ff; font: 12px var(--mono); margin-right: 6px; }
+.le-help b.error { color: #ff8f9f; } .le-help b.game { color: #e8b84a; } .le-help b.warning { color: #d8c46a; }
+.le-pick { position: absolute; z-index: 30; list-style: none; margin: 0; padding: 3px; width: min(560px, 92%); max-height: 216px; overflow: auto; background: var(--surface); border: 1px solid var(--accent); border-radius: 4px; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+.le-pick li { display: flex; gap: 10px; padding: 3px 6px; border-radius: 3px; cursor: pointer; align-items: baseline; }
+.le-pick li.on, .le-pick li:hover { background: var(--surface-hi); }
+.le-pick code { font: 13px var(--mono); color: #7fb8ff; flex: none; }
+.le-pick span { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.le.ro textarea.le-area { caret-color: transparent; }
+/* problems under an editor */
+.le-list { list-style: none; margin: 6px 0; padding: 0; }
+.le-list li { padding: 3px 8px; border-left: 3px solid var(--border); margin: 2px 0; font-size: 12.5px; }
+.le-list li[data-line] { cursor: pointer; }
+.le-list li[data-line]:hover { background: var(--surface); }
+.le-list li b { margin-right: 6px; }
+.le-list li.error { border-color: #e05068; } .le-list li.error b { color: #ff8f9f; }
+.le-list li.warning { border-color: #c9b04a; } .le-list li.warning b { color: #d8c46a; }
+.le-list li.game { border-color: #d9944a; } .le-list li.game b { color: #e8b84a; }
+.le-list li.good { border-color: #6fbf73; } .le-list li.good b { color: #6fbf73; }

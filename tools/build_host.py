@@ -5,7 +5,7 @@
 Needs Visual Studio's C++ compiler (Build Tools 2022 or later) and the WebView2 SDK in toolchain/webview2/<version>/
 (Microsoft's NuGet package Microsoft.Web.WebView2; only its headers and static loader are used). The exe links the C
 runtime and the WebView2 loader statically: players need nothing but Windows 10/11, which carries the WebView2 runtime.
-make_package.py puts it at the package's top, next to "HoD Editor Files".
+Its icon is OpenHoD's (tools/recompfork/icon). make_package.py puts it at the package's top, next to "HoD Editor Files".
 """
 import argparse
 import glob
@@ -54,7 +54,8 @@ def main():
     nums = NUMERIC.replace(".", ",")
     rc = os.path.join(a.out, "hodtools_host.rc")
     with open(rc, "w", encoding="utf-8") as f:   # (version information shown in the file's properties)
-        f.write('#include <winver.h>\n1 VERSIONINFO\nFILEVERSION %s\nPRODUCTVERSION %s\nFILEOS VOS_NT_WINDOWS32\n'
+        f.write('#include <winver.h>\n1 ICON "%s"\n' % os.path.join(TOOLS, "recompfork", "icon", "openhod.ico").replace("\\", "\\\\"))
+        f.write('1 VERSIONINFO\nFILEVERSION %s\nPRODUCTVERSION %s\nFILEOS VOS_NT_WINDOWS32\n'
                 'FILETYPE VFT_APP\nBEGIN\n BLOCK "StringFileInfo"\n BEGIN\n  BLOCK "040904B0"\n  BEGIN\n'
                 '   VALUE "CompanyName", "HoD Map Editor"\n   VALUE "FileDescription", "%s"\n'
                 '   VALUE "FileVersion", "%s"\n   VALUE "ProductName", "%s"\n   VALUE "ProductVersion", "%s"\n'
@@ -66,8 +67,8 @@ def main():
             "ws2_32.lib advapi32.lib version.lib")
     script = (
         'call "%s" >nul\r\n'
-        'rc /nologo /fo "%s" "%s" || exit /b 1\r\n'
-        'cl /nologo /EHsc /std:c++17 /O2 /MT /W3 /DUNICODE /D_UNICODE /DHOD_VERSION=L\\"%s\\" /I "%s" /Fo"%s\\\\" '
+        'rc /nologo /c65001 /fo "%s" "%s" || exit /b 1\r\n'
+        'cl /nologo /utf-8 /EHsc /std:c++17 /O2 /MT /W3 /DUNICODE /D_UNICODE /DHOD_VERSION=L\\"%s\\" /I "%s" /Fo"%s\\\\" '
         '"%s" "%s" /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /MANIFESTINPUT:"%s" /LIBPATH:"%s" %s /OUT:"%s" || exit /b 1\r\n'
         % (vcvars(), res, rc, VERSION, os.path.join(sdk, "include"), a.out, os.path.join(HOST, "hodtools_host.cpp"), res,
            os.path.join(HOST, "hodtools_host.manifest"), os.path.join(sdk, "x64"), libs, exe))

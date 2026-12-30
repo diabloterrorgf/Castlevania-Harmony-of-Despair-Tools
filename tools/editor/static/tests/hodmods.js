@@ -127,6 +127,61 @@
     S.sel = 'files/docs'; S.selDir = true;
     await removePath('files/docs');
     ok('a folder removed', !document.querySelector('#hv-tree .row[data-name="files/docs/readme.txt"]'));
+    // text typed but not kept ("Keep changes" not pressed) stays, whatever is done next
+    const MAIN = 'files/behaviour/main.lua', NOTE = 'files/behaviour/note.txt', realConfirm = window.confirm;
+    let asked = [], answer = true;
+    window.confirm = (m) => { asked.push(m); return answer; };
+    try {
+      const box = () => document.querySelector('#hv-body textarea'), shown = () => ($('hv-bar').querySelector('b') || {}).textContent;
+      const inDraft = async (name) => (await api('/api/modview/file?' + q({ src: S.src, name }))).text;
+      const typeIn = async (name, text) => {
+        await openFile(name); await wait(() => shown() === name && box());
+        box().value = text; box().dispatchEvent(new Event('input')); asked = [];
+      };
+      const add = (name, text) => $('t-add').onchange({ target: { files: [new File([text], name)], value: '' } });
+      await putFile(NOTE, 'a note'); await putFile('files/other/x.txt', 'x');
+      await typeIn(MAIN, '-- typed 1\n');
+      await openFile(NOTE); await wait(() => shown() === NOTE && box());
+      ok('typed text, another file opened: it is in the draft, nothing asked', await inDraft(MAIN) === '-- typed 1\n' && !asked.length, [await inDraft(MAIN), asked]);
+      await openFile(MAIN); await wait(() => shown() === MAIN && box());
+      ok('… and there when the file is opened again', box().value === '-- typed 1\n', box().value);
+      await typeIn(MAIN, '-- typed 2\n');
+      await add('added.txt', 'added');
+      ok('typed text, a file added: both are in the draft', await inDraft(MAIN) === '-- typed 2\n' && await inDraft('files/behaviour/added.txt') === 'added', await inDraft(MAIN));
+      await typeIn(NOTE, 'typed before');
+      await add('note.txt', 'the newer file');
+      await wait(() => shown() === NOTE && box() && box().value === 'the newer file');
+      ok('typed text, a newer version of that very file added: the newer one is in the draft and shown', await inDraft(NOTE) === 'the newer file' && box().value === 'the newer file', [await inDraft(NOTE), box() && box().value]);
+      await typeIn(MAIN, '-- typed 3\n');
+      document.querySelector('#hv-tree .row.dir[data-dir="files/other"]').click();
+      await $('t-del').onclick();
+      ok('typed text, another folder removed: the file stays open with the text', shown() === MAIN && box() && box().value === '-- typed 3\n' && !S.files.some((f) => f.name.startsWith('files/other/')), [shown(), box() && box().value]);
+      await openFile(NOTE); await wait(() => shown() === NOTE && box());
+      ok('… which goes in the draft as any', await inDraft(MAIN) === '-- typed 3\n', await inDraft(MAIN));
+      await openFile(MAIN); await wait(() => shown() === MAIN && box());
+      const AI = MAIN.replace('files/behaviour/', 'files/ai/');
+      document.querySelector('#hv-tree .row.dir[data-dir="files/behaviour"]').click();
+      await renamePath('files/behaviour', 'files/ai');
+      ok('the open file\'s folder renamed: the file is open under its new name', await wait(() => shown() === AI && box() && box().value === '-- typed 3\n'), shown());
+      box().value = '-- typed 3b\n'; box().dispatchEvent(new Event('input')); await flushText();
+      ok('… and typed text goes there, not to the old name', await inDraft(AI) === '-- typed 3b\n' && !S.files.some((f) => f.name.startsWith('files/behaviour/')), S.files.map((f) => f.name));
+      await renamePath('files/ai', 'files/behaviour'); await wait(() => shown() === MAIN && box());
+      await openFile('hodmod.json'); await wait(() => shown() === 'hodmod.json' && box());
+      document.querySelector('#hv-tree .row.dir[data-dir="files/behaviour"]').click();
+      fillDetails(); $('d-version').value = '7'; $('hv-details').requestSubmit();
+      ok('the details form with a folder picked: the open hodmod.json shows the new header', await wait(() => box() && /"version": 7/.test(box().value)), box() && box().value.slice(0, 200));
+      await typeIn('files/behaviour/added.txt', 'gone with it');
+      await removePath('files/behaviour/added.txt');
+      ok('the open file itself removed: its text goes too', !box() && !S.files.some((f) => f.name === 'files/behaviour/added.txt'), $('hv-bar').textContent);
+      const good = await inDraft('hodmod.json'), wrong = good.slice(0, -3);
+      await typeIn('hodmod.json', wrong); answer = false;
+      await openFile(MAIN);
+      ok('a hodmod.json with a mistake, another file opened: asked; No: it stays, with the text', asked.length === 1 && /could not be kept/.test(asked[0]) && shown() === 'hodmod.json' && box().value === wrong, [asked, shown()]);
+      asked = []; answer = true;
+      await openFile(MAIN); await wait(() => shown() === MAIN && box());
+      ok('… Yes: the other file opens, the draft has the whole one', asked.length === 1 && shown() === MAIN && await inDraft('hodmod.json') === good, [asked, shown()]);
+      await typeIn(MAIN, '-- typed 4\n');
+    } finally { window.confirm = realConfirm; }
     $('d-title').value = 'Page Test Mod'; $('d-id').value = 'page-test-mod'; $('d-version').value = '3'; fillDetails();
     $('d-title').value = 'Page Test Mod'; $('d-id').value = 'page-test-mod'; $('d-version').value = '3';
     $('hv-details').requestSubmit();
@@ -136,6 +191,16 @@
     const saved = await doSave('hv-page-test.hodmod');
     ok('Save as writes a new .hodmod and clears the mark', /hv-page-test\.hodmod$/.test(saved.path) && !S.dirty, saved);
     window.__hvSaved = saved.path;
+    {   // (typed text is in the file Save as writes: what was sent before the save)
+      await openFile(MAIN); await wait(() => ($('hv-bar').querySelector('b') || {}).textContent === MAIN && document.querySelector('#hv-body textarea'));
+      const box = document.querySelector('#hv-body textarea'), real = window.fetch, sent = [];
+      ok('typed text was kept by the details form and the check', box.value === '-- typed 4\n', box.value);
+      box.value = '-- typed 5\n'; box.dispatchEvent(new Event('input'));
+      window.fetch = (u, o) => { const m = /\/edit\/(put|save)/.exec(String(u)); if (m) sent.push(m[1]); return real(u, o); };
+      try { await doSave('hv-page-test.hodmod'); } finally { window.fetch = real; }
+      const text = (await api('/api/modview/file?' + q({ src: S.src, name: MAIN }))).text;
+      ok('Save as takes typed text along', sent.join() === 'put,save' && text === '-- typed 5\n' && !S.dirty, [sent, text, S.dirty]);
+    }
     let refusedSave = '';
     try { await doSave('\u0000x.hodmod'); } catch (e) { refusedSave = e.message; }
     ok('a bad save path is refused with a message', refusedSave !== '', refusedSave);

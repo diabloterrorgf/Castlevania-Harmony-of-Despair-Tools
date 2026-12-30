@@ -1,5 +1,4 @@
--- Example: the input and trace tools for mod makers (Behaviour API follow-up B). Needs a HoD proxy and tools newer
--- than 0.7.3-SUPERALPHA. Open the Mod Loader's "Mod log..." to see the lines below live.
+-- Example: the input and trace tools for mod makers. Open the Mod Loader's "Mod log..." to see the lines below live.
 --
 -- What it shows:
 --   hod.input.hold_for: the jump-kick input-order fix. Pads can send Down a read after Jump; in the air the game then
@@ -10,8 +9,8 @@
 --   hod.input.inject(p, buttons, reads): buttons added to the game's reads (here: nothing, see the comment below);
 --   hod.trace{...}: a player's fields logged after each of its updates, for a few seconds after a press.
 
-local JUMP = 0x10                                -- (the pressed bit of Jump, the held bit of Down:
-local DOWN = 0x8                                 --  CHARLOTTE_DIVE_KICK.md)
+local JUMP = 0x10                                -- (the pressed bit of Jump, the held bit of Down)
+local DOWN = 0x8
 local holds = {}                                 -- the hold_for handle per player, made once per stage (a hold
 -- also ends when the player's object is made anew mid-stage; this example then has none until the next stage)
 

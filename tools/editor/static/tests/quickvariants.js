@@ -27,8 +27,11 @@
     const base = await V({ base: 'DLL_FCskl' }, { name: 'x' }, true);
     ok('dry run of a DLC base: the base\'s values, a variant, nothing saved', base.kind === 'variant' && base.base === 'DLL_FCskl' && base.hp >= 1 &&
        (await api('/api/enemylib')).enemies.length === n0, base);
-    ok('a variant of a DLC base with colours: refused (it draws with the official sprites)',
-       await fails('/api/enemylib/variant', { source: { base: 'DLL_FCskl' }, spec: { name: 'x', kind: 'variant', art: { tint: '#ff0000' } } }, /own module/));
+    const own = !(await api('/api/enemylib')).variant_colours_refused.DLL_FCskl;   // (an OpenHoD build with dlc-variant-names)
+    const tintReq = { source: { base: 'DLL_FCskl' }, spec: { name: 'x', kind: 'variant', art: { tint: '#ff0000' } } };
+    if (own) ok('a variant of a DLC base with colours: taken by this OpenHoD build', ((await post('/api/enemylib/variant', { ...tintReq, dry: true })).enemy.art || {}).tint === '#ff0000');
+    else ok('a variant of a DLC base with colours: refused (it draws with the official sprites)', await fails('/api/enemylib/variant', tintReq, /own module/));
+    ok('a variant of Beelzebub with colours: refused in every game', await fails('/api/enemylib/variant', { source: { base: 'DLL_PsBeel' }, spec: { name: 'x', kind: 'variant', art: { tint: '#ff0000' } } }, /names no sprite file|is not installed/));
     const strong = await V({ base: 'DLL_FCskl' }, { name: 'T QV Strong Skeleton', stats: { hp: { mul: 2 } } });
     made.push(strong.id);
     ok('a variant of a DLC base: saved with its name and stats', strong.version === 1 && strong.kind === 'variant' && strong.hp === Math.min(999999, base.hp * 2) && !strong.art, strong);
@@ -50,11 +53,12 @@
     }
     const bat = await V({ base: 'DLL_FCbat' }, { name: 'T QV Bat', kind: 'clone', stats: { defense: { mul: 3 } } });
     made.push(bat.id);
-    ok('a DLC base as an own module: a clone with its game name and a guest address', bat.kind === 'clone' && bat.clone.name === 'DLL_' + bat.id.toUpperCase() && /^0x[0-9A-F]{8}$/.test(bat.clone.image_base), bat);
+    const anywhere = !(await api('/api/enemylib')).free_slot;   // (OpenHoD: a module runs at any address, so it gets none)
+    ok('a DLC base as an own module: a clone with its game name and a guest address (OpenHoD: none)', bat.kind === 'clone' && bat.clone.name === 'DLL_' + bat.id.toUpperCase() && (anywhere ? !bat.clone.image_base : /^0x[0-9A-F]{8}$/.test(bat.clone.image_base)), bat);
     const bat2 = await V({ id: bat.id }, { name: 'T QV Bat 2' });
     made.push(bat2.id);
     ok('a variant of a clone: a clone with its own name and address', bat2.kind === 'clone' && bat2.clone.name === 'DLL_' + bat2.id.toUpperCase() &&
-       bat2.clone.image_base !== bat.clone.image_base && bat2.defense === bat.defense, [bat.clone, bat2.clone]);
+       (anywhere || bat2.clone.image_base !== bat.clone.image_base) && bat2.defense === bat.defense, [bat.clone, bat2.clone]);
     ok('no name: refused', await fails('/api/enemylib/variant', { source: { id: red.id }, spec: { name: ' ' } }, /name/));
     ok('from scratch: refused', await fails('/api/enemylib/variant', { source: { base: 'own' }, spec: { name: 'x' } }, /no quick variants/));
     ok('an item multiplied: refused', await fails('/api/enemylib/variant', { source: { id: red.id }, spec: { name: 'x', stats: { common: { mul: 2 } } } }, /item/));
@@ -67,6 +71,16 @@
     const swapped = await post('/api/enemylib/sprite', { base: 'DLL_FCskl', art: { swap: { 0: 1 } }, anim: 0 });
     ok('the preview draws the tint', plain.image_data !== tinted.image_data && plain.frames === tinted.frames);
     ok('the preview takes a row swap (same frames)', swapped.frames === plain.frames, swapped.frames);
+    // (Size, art.scale: T-em-variant-scale; the dry run says whether it can have one and the page count)
+    const big = await post('/api/enemylib/variant', { source: { base: 'DLL_FCzombi' }, spec: { name: 'x', kind: 'clone', art: { scale: 2 } }, dry: true });
+    ok('size: an own module of a zombie at 200 %: allowed, with its page count', big.enemy.art && big.enemy.art.scale === 2 && big.size && !big.size.why &&
+       Array.isArray(big.size.pages) && big.size.pages[1] >= big.size.pages[0], big.size);
+    ok('size: a variant (no module) gets the clone message', await fails('/api/enemylib/variant', { source: { base: 'DLL_FCzombi' }, spec: { name: 'x', kind: 'variant', art: { scale: 2 } } }, /own module/));
+    ok('size: Slogra refused', await fails('/api/enemylib/variant', { source: { base: 'DLL_PSberrigan' }, spec: { name: 'x', kind: 'clone', art: { scale: 2 } }, dry: true }, /Slogra/));
+    ok('size: a value not offered refused', await fails('/api/enemylib/variant', { source: { base: 'DLL_FCzombi' }, spec: { name: 'x', kind: 'clone', art: { scale: 1.7 } }, dry: true }, /size/));
+    const skl = await post('/api/enemylib/variant', { source: { base: 'DLL_FCskl' }, spec: { name: 'x', kind: 'clone' }, dry: true });
+    ok('size: the dry run says why a skeleton can\'t have one', skl.size && /not read/.test(skl.size.why || ''), skl.size);
+    ok('size: the library lists the sizes and the refused bases', (await api('/api/enemylib')).scales.includes(3) && !!(await api('/api/enemylib')).scale_refused.DLL_PSberrigan);
 
     // ---- the dialog
     frame = document.createElement('iframe');
@@ -88,13 +102,27 @@
        $('var-name').value === 'T QV Red Skeleton variant' && $('var-kind-l').classList.contains('hidden') && $('var-tint-on').checked, [$('var-src').value, $('var-name').value]);
     await until(() => PV.sprite);
     ok('the live preview is drawn in its colours', !!PV.sprite && PV.key.includes('#ff0000'));
+    ok('Size: off for a skeleton\'s own module (its box code is not read yet), the reason as its tooltip', $('var-size').disabled && /not read/.test($('var-size').title), $('var-size').title);
+    if ([...$('var-src').options].some((o) => o.value === 'base:DLL_FCzombi' && !o.disabled) && !w.cloneBlocked()) {
+      $('var-src').value = 'base:DLL_FCzombi'; $('var-src').dispatchEvent(new w.Event('change', { bubbles: true }));
+      await until(() => PV.from && PV.src === 'base:DLL_FCzombi' && PV.size && !$('var-size').disabled);
+      ok('Size: on for an own module of a zombie', $('var-kind').value === 'clone' && !$('var-size').disabled, [$('var-kind').value, $('var-size').title]);
+      $('var-size').value = '2'; $('var-size').dispatchEvent(new w.Event('change', { bubbles: true }));
+      await until(() => PV.size && PV.size.pages && PV.last && PV.last.art && PV.last.art.scale === 2);
+      ok('Size: sent as art.scale, the page count shown, the preview drawn at 200 %', PV.last && PV.last.art && PV.last.art.scale === 2 &&
+         /pages: \d+ → \d+/.test($('var-size-note').textContent) && w.varSizeNow() === 2, [$('var-size-note').textContent, PV.size]);
+      $('var-kind').value = 'variant'; $('var-kind').dispatchEvent(new w.Event('change', { bubbles: true }));
+      ok('Size: off for a variant (no module), the clone reason as its tooltip', $('var-size').disabled && /own module/.test($('var-size').title), $('var-size').title);
+    }
     $('var-src').value = 'base:DLL_FCskl'; $('var-src').dispatchEvent(new w.Event('change', { bubbles: true }));
     await until(() => PV.from && PV.src === 'base:DLL_FCskl');
     const blocked = !!w.cloneBlocked();   // (no recomp to build modules here: a variant, without colours)
     ok('a DLC base: the kind choice shows, an own module by default (when modules can be built)', !$('var-kind-l').classList.contains('hidden') &&
        $('var-kind').value === (blocked ? 'variant' : 'clone') && $('var-name').value === 'Skeleton variant' && !$('var-tint-on').checked, [$('var-kind').value, $('var-name').value]);
     $('var-kind').value = 'variant'; $('var-kind').dispatchEvent(new w.Event('change', { bubbles: true }));
-    ok('as a variant: the note says it has no colours of its own, the colours are off', /official DLC/.test($('var-kind-note').textContent) &&
+    if (own) ok('as a variant: the note says its colours are shared, the colours are on', /share their colours/.test($('var-kind-note').textContent) &&
+       !$('var-tint-on').disabled && !$('var-hue').disabled, $('var-kind-note').textContent);
+    else ok('as a variant: the note says it has no colours of its own, the colours are off', /official DLC/.test($('var-kind-note').textContent) &&
        $('var-tint-on').disabled && $('var-hue').disabled, $('var-kind-note').textContent);
     $('var-kind').value = 'clone'; $('var-kind').dispatchEvent(new w.Event('change', { bubbles: true }));
     ok('as an own module: the note says to build it, the colours are on', /Build modules/.test($('var-kind-note').textContent) && !$('var-tint-on').disabled);
@@ -123,7 +151,7 @@
     const mk = PS.cur;
     if (mk && mk.name === 'T QV Dialog Skeleton') made.push(mk.id);
     ok('Make it: saved, listed and shown', !$('var-dlg').open && mk && mk.name === 'T QV Dialog Skeleton' && PS.lib.enemies.length === before + 1 &&
-       mk.hp === PV.last.hp && mk.points === 1234 && mk.resist[3] === 50 && (blocked ? mk.kind === 'variant' && !mk.art : mk.kind === 'clone' && mk.art.tint === '#0000ff'), mk);
+       mk.hp === PV.last.hp && mk.points === 1234 && mk.resist[3] === 50 && (blocked ? mk.kind === 'variant' && (own ? mk.art.tint === '#0000ff' : !mk.art) : mk.kind === 'clone' && mk.art.tint === '#0000ff'), mk);
     ok('its look: the Colours tab shows its own hue/tint data', d.querySelector('#em-list li.active') && /T QV Dialog Skeleton/.test(d.querySelector('#em-list li.active').textContent));
     frame.remove(); frame = null;
 

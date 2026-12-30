@@ -1,6 +1,0 @@
-api 1
-lua main
-data settings
-data motions
-data commands
-character nathan 13 simon

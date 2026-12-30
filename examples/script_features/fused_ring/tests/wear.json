@@ -1,0 +1,8 @@
+{
+ "name": "the ring put on and taken off",
+ "steps": [
+  {"event": "update", "fields": {"equip.6": "ring"}, "expect": {"no_log": ["warn", "error"]}},
+  {"event": "update", "repeat": 5, "expect": {"no_log": ["warn", "error"]}},
+  {"event": "update", "fields": {"equip.6": 0}, "expect": {"no_log": ["warn", "error"]}}
+ ]
+}

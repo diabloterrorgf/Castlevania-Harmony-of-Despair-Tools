@@ -5,7 +5,7 @@ rows on the exe) against their sources:
   2. the two trigger rows (826565F0 / 826565A8) are in kSpecs with part "dlc-modules" and hodproxy.cpp passes kModSpecs to
      hub::boot;
   3. gsig / gwords of each row against the user's DLC images (enemyclone.unpack; skipped when a DLC is not installed);
-  4. the host functions in recomps/wrexxial/game/harmonyrecomp_DLL_<name>.dll (skipped when a DLL is not there): the entry of
+  4. the host functions in recomps/gamefiles/stock_v060/game/harmonyrecomp_DLL_<name>.dll (skipped when a DLL is not there): the entry of
      each guest function is found by parsing ReXModule_Register (mov edx, guest; lea r8, [rip+host]; call), is unique
      among the module's entries, has a size of its own in the unwind table (>= 14), is called only by direct E8 calls (and
      the one lea in ReXModule_Register), and starts with a prologue hub.h's decoder accepts (work/proxy_dev/out/
@@ -24,8 +24,9 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, HERE)
 from modhost import Dll, entries  # noqa: E402,F401
 from hodlib import customenemies, enemyclone, library  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
-GAME = os.path.join(ROOT, "recomps", "wrexxial", "game")
+GAME = gamefiles.STOCK   # (the sites are the stock v0.6.0 build's)
 HUB_EXE = os.path.join(ROOT, "work", "proxy_dev", "out", "test_hub.exe")
 fails = 0
 skips = []
@@ -168,7 +169,7 @@ if have:
     else:
         print("skip: the decoder check (build work/proxy_dev/build_dev.cmd for out/test_hub.exe)")
 else:
-    print("skip: host function checks (recomps/wrexxial/game/harmonyrecomp_DLL_*.dll not present)")
+    print("skip: host function checks (recomps/gamefiles/stock_v060/game/harmonyrecomp_DLL_*.dll not present)")
 
 print("test_modsites: %s" % ("FAILED %d" % fails if fails else "all passed"))
 sys.exit(1 if fails else 0)

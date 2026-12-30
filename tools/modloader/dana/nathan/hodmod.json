@@ -1,0 +1,2486 @@
+{
+ "format": "hodmod",
+ "format_version": 2,
+ "uuid": "bdfa65ec-5776-56e0-aff3-5faf57048e5b",
+ "id": "nathan",
+ "version": 15,
+ "title": "Nathan Graves (Circle of the Moon)",
+ "summary": "By Dana (GitHub: DanaCrysalis), CVHDmods, ported with permission. Nathan Graves as a new character on the Simon character host: the Hunter Whip, Circle of the Moon's Dual Set-up System (10 Action and 10 Attribute cards, all 100 pairs) and the Tackle, run as Lua scripts. Cards drop from enemies and Hard boss chests. His sprites and sounds are made on your machine from your own CotM USA ROM and Simon Belmont DLC. Needs the Simon Belmont DLC.",
+ "author": "Dana (danacrysalis), ported by HoD Map Editor",
+ "made_with": {
+  "tool": "pack_dana_mods.py",
+  "version": "1.0.0"
+ },
+ "items": [
+  {
+   "id": "mercury",
+   "uuid": "bb886799-f44e-46c8-926d-65bae11f91a3",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Mercury",
+    "de": "Merkur",
+    "es": "Mercurio",
+    "fr": "Mercure",
+    "it": "Mercurio",
+    "ja": "マーキュリー"
+   },
+   "description": {
+    "en": "Action Card. Pair with an\nAttribute Card. RB toggles DSS.\nMP is consumed per whip swing.",
+    "de": "Aktionskarte. Mit einer Attribut-\nkarte kombinieren; RB schaltet DSS.\nMP-Verbrauch pro Peitschenhieb.",
+    "es": "Carta de acción. Combínala con\nuna carta de atributo. RB: DSS.\nGasta PM con cada latigazo.",
+    "fr": "Carte d'action. À combiner avec\nune carte d'attribut. RB : DSS.\nCoûte des PM à chaque coup.",
+    "it": "Carta azione. Da abbinare a una\ncarta attributo. RB: DSS.\nConsuma PM a ogni frustata.",
+    "ja": "アクションカード。属性カードと\n組み合わせ、RBでDSSを切替。\nムチ攻撃ごとにMPを消費。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     14
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "salamander",
+   "uuid": "d893bbb7-479c-41da-ae26-a05a228ed18d",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Salamander",
+    "es": "Salamandra",
+    "fr": "Salamandre",
+    "it": "Salamandra",
+    "ja": "サラマンダー"
+   },
+   "description": {
+    "en": "Attribute Card. Pair with an\nAction Card to use DSS.\nMore copies make the pair stronger.",
+    "de": "Attributkarte. Mit einer Aktions-\nkarte für DSS kombinieren. Mehr\nKopien stärken die Kombination.",
+    "es": "Carta de atributo. Combínala con\nuna carta de acción para el DSS.\nMás copias, combinación más fuerte.",
+    "fr": "Carte d'attribut. À combiner avec\nune carte d'action pour le DSS.\nPlus d'exemplaires = plus fort.",
+    "it": "Carta attributo. Da abbinare a una\ncarta azione per il DSS. Più\ncopie rendono la coppia più forte.",
+    "ja": "属性カード。アクションカードと\n組み合わせてDSSを使う。\n枚数が多いほど効果が強まる。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     3
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "serpent",
+   "uuid": "b86930da-3329-4720-9002-92133f456e0e",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Serpent",
+    "ja": "サーペント"
+   },
+   "description": {
+    "en": "Attribute Card. Pair with an\nAction Card to use DSS.\nMore copies make the pair stronger.",
+    "de": "Attributkarte. Mit einer Aktions-\nkarte für DSS kombinieren. Mehr\nKopien stärken die Kombination.",
+    "es": "Carta de atributo. Combínala con\nuna carta de acción para el DSS.\nMás copias, combinación más fuerte.",
+    "fr": "Carte d'attribut. À combiner avec\nune carte d'action pour le DSS.\nPlus d'exemplaires = plus fort.",
+    "it": "Carta attributo. Da abbinare a una\ncarta azione per il DSS. Più\ncopie rendono la coppia più forte.",
+    "ja": "属性カード。アクションカードと\n組み合わせてDSSを使う。\n枚数が多いほど効果が強まる。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     3
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "mandragora",
+   "uuid": "f9fdf6fb-0a20-43f9-a23c-7b08fd35187c",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Mandragora",
+    "ja": "マンドラゴラ"
+   },
+   "description": {
+    "en": "Attribute Card. Pair with an\nAction Card to use DSS.\nMore copies make the pair stronger.",
+    "de": "Attributkarte. Mit einer Aktions-\nkarte für DSS kombinieren. Mehr\nKopien stärken die Kombination.",
+    "es": "Carta de atributo. Combínala con\nuna carta de acción para el DSS.\nMás copias, combinación más fuerte.",
+    "fr": "Carte d'attribut. À combiner avec\nune carte d'action pour le DSS.\nPlus d'exemplaires = plus fort.",
+    "it": "Carta attributo. Da abbinare a una\ncarta azione per il DSS. Più\ncopie rendono la coppia più forte.",
+    "ja": "属性カード。アクションカードと\n組み合わせてDSSを使う。\n枚数が多いほど効果が強まる。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     3
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "golem",
+   "uuid": "52c47b79-54dc-4280-8412-be8af35e57bb",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Golem",
+    "ja": "ゴーレム"
+   },
+   "description": {
+    "en": "Attribute Card. Pair with an\nAction Card to use DSS.\nMore copies make the pair stronger.",
+    "de": "Attributkarte. Mit einer Aktions-\nkarte für DSS kombinieren. Mehr\nKopien stärken die Kombination.",
+    "es": "Carta de atributo. Combínala con\nuna carta de acción para el DSS.\nMás copias, combinación más fuerte.",
+    "fr": "Carte d'attribut. À combiner avec\nune carte d'action pour le DSS.\nPlus d'exemplaires = plus fort.",
+    "it": "Carta attributo. Da abbinare a una\ncarta azione per il DSS. Più\ncopie rendono la coppia più forte.",
+    "ja": "属性カード。アクションカードと\n組み合わせてDSSを使う。\n枚数が多いほど効果が強まる。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     3
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "cockatrice",
+   "uuid": "38eb1f79-27bf-409c-8805-7c097fb6c4ef",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Cockatrice",
+    "ja": "コカトリス"
+   },
+   "description": {
+    "en": "Attribute Card. Pair with an\nAction Card to use DSS.\nMore copies make the pair stronger.",
+    "de": "Attributkarte. Mit einer Aktions-\nkarte für DSS kombinieren. Mehr\nKopien stärken die Kombination.",
+    "es": "Carta de atributo. Combínala con\nuna carta de acción para el DSS.\nMás copias, combinación más fuerte.",
+    "fr": "Carte d'attribut. À combiner avec\nune carte d'action pour le DSS.\nPlus d'exemplaires = plus fort.",
+    "it": "Carta attributo. Da abbinare a una\ncarta azione per il DSS. Più\ncopie rendono la coppia più forte.",
+    "ja": "属性カード。アクションカードと\n組み合わせてDSSを使う。\n枚数が多いほど効果が強まる。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     3
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "manticore",
+   "uuid": "0241524f-1c3a-4b0d-a6e5-0610e803d6e1",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Manticore",
+    "ja": "マンティコア"
+   },
+   "description": {
+    "en": "Attribute Card. Pair with an\nAction Card to use DSS.\nMore copies make the pair stronger.",
+    "de": "Attributkarte. Mit einer Aktions-\nkarte für DSS kombinieren. Mehr\nKopien stärken die Kombination.",
+    "es": "Carta de atributo. Combínala con\nuna carta de acción para el DSS.\nMás copias, combinación más fuerte.",
+    "fr": "Carte d'attribut. À combiner avec\nune carte d'action pour le DSS.\nPlus d'exemplaires = plus fort.",
+    "it": "Carta attributo. Da abbinare a una\ncarta azione per il DSS. Più\ncopie rendono la coppia più forte.",
+    "ja": "属性カード。アクションカードと\n組み合わせてDSSを使う。\n枚数が多いほど効果が強まる。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     3
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "griffin",
+   "uuid": "eccd9649-d391-4d25-a08a-c4493473e091",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Griffin",
+    "ja": "グリフォン"
+   },
+   "description": {
+    "en": "Attribute Card. Pair with an\nAction Card to use DSS.\nMore copies make the pair stronger.",
+    "de": "Attributkarte. Mit einer Aktions-\nkarte für DSS kombinieren. Mehr\nKopien stärken die Kombination.",
+    "es": "Carta de atributo. Combínala con\nuna carta de acción para el DSS.\nMás copias, combinación más fuerte.",
+    "fr": "Carte d'attribut. À combiner avec\nune carte d'action pour le DSS.\nPlus d'exemplaires = plus fort.",
+    "it": "Carta attributo. Da abbinare a una\ncarta azione per il DSS. Più\ncopie rendono la coppia più forte.",
+    "ja": "属性カード。アクションカードと\n組み合わせてDSSを使う。\n枚数が多いほど効果が強まる。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     3
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "thunderbird",
+   "uuid": "73a35617-62f7-4a8b-94f0-0c04a5784b92",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Thunderbird",
+    "ja": "サンダーバード"
+   },
+   "description": {
+    "en": "Attribute Card. Pair with an\nAction Card to use DSS.\nMore copies make the pair stronger.",
+    "de": "Attributkarte. Mit einer Aktions-\nkarte für DSS kombinieren. Mehr\nKopien stärken die Kombination.",
+    "es": "Carta de atributo. Combínala con\nuna carta de acción para el DSS.\nMás copias, combinación más fuerte.",
+    "fr": "Carte d'attribut. À combiner avec\nune carte d'action pour le DSS.\nPlus d'exemplaires = plus fort.",
+    "it": "Carta attributo. Da abbinare a una\ncarta azione per il DSS. Più\ncopie rendono la coppia più forte.",
+    "ja": "属性カード。アクションカードと\n組み合わせてDSSを使う。\n枚数が多いほど効果が強まる。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     3
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "unicorn",
+   "uuid": "167694d1-a35a-4219-b650-6e4975f9ad04",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Unicorn",
+    "ja": "ユニコーン"
+   },
+   "description": {
+    "en": "Attribute Card. Pair with an\nAction Card to use DSS.\nMore copies make the pair stronger.",
+    "de": "Attributkarte. Mit einer Aktions-\nkarte für DSS kombinieren. Mehr\nKopien stärken die Kombination.",
+    "es": "Carta de atributo. Combínala con\nuna carta de acción para el DSS.\nMás copias, combinación más fuerte.",
+    "fr": "Carte d'attribut. À combiner avec\nune carte d'action pour le DSS.\nPlus d'exemplaires = plus fort.",
+    "it": "Carta attributo. Da abbinare a una\ncarta azione per il DSS. Più\ncopie rendono la coppia più forte.",
+    "ja": "属性カード。アクションカードと\n組み合わせてDSSを使う。\n枚数が多いほど効果が強まる。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     3
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "black-dog",
+   "uuid": "e21afade-dad6-41d8-a779-bb34b59c784b",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Black Dog",
+    "ja": "ブラックドッグ"
+   },
+   "description": {
+    "en": "Attribute Card. Pair with an\nAction Card to use DSS.\nMore copies make the pair stronger.",
+    "de": "Attributkarte. Mit einer Aktions-\nkarte für DSS kombinieren. Mehr\nKopien stärken die Kombination.",
+    "es": "Carta de atributo. Combínala con\nuna carta de acción para el DSS.\nMás copias, combinación más fuerte.",
+    "fr": "Carte d'attribut. À combiner avec\nune carte d'action pour le DSS.\nPlus d'exemplaires = plus fort.",
+    "it": "Carta attributo. Da abbinare a una\ncarta azione per il DSS. Più\ncopie rendono la coppia più forte.",
+    "ja": "属性カード。アクションカードと\n組み合わせてDSSを使う。\n枚数が多いほど効果が強まる。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     3
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "venus",
+   "uuid": "29c109bb-9c06-4ee0-86f9-093a62cac220",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Venus",
+    "ja": "ヴィーナス"
+   },
+   "description": {
+    "en": "Enhancement Action Card.\nRB toggles stat boosts.\nConsumes MP while active.",
+    "de": "Verstärkungs-Aktionskarte.\nRB schaltet Statusboni um.\nVerbraucht MP, solange aktiv.",
+    "es": "Carta de acción de mejora.\nRB activa mejoras de atributos.\nGasta PM mientras está activa.",
+    "fr": "Carte d'action d'amélioration.\nRB active les bonus de stats.\nConsomme des PM tant qu'active.",
+    "it": "Carta azione di potenziamento.\nRB attiva i bonus alle statistiche.\nConsuma PM finché è attiva.",
+    "ja": "強化のアクションカード。\nRBで能力強化を切替。\n発動中はMPを消費し続ける。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     14
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "jupiter",
+   "uuid": "50de85f7-af2b-4ca3-9057-a58a5bf857c1",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Jupiter",
+    "ja": "ジュピター"
+   },
+   "description": {
+    "en": "Shield Action Card.\nRB toggles the equipped shield.\nConsumes MP while active.",
+    "de": "Schild-Aktionskarte.\nRB schaltet den Schild um.\nVerbraucht MP, solange aktiv.",
+    "es": "Carta de acción de escudo.\nRB activa el escudo equipado.\nGasta PM mientras está activa.",
+    "fr": "Carte d'action de bouclier.\nRB active le bouclier équipé.\nConsomme des PM tant qu'active.",
+    "it": "Carta azione scudo.\nRB attiva lo scudo equipaggiato.\nConsuma PM finché è attiva.",
+    "ja": "盾のアクションカード。\nRBで装備中の盾を切替。\n発動中はMPを消費し続ける。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     14
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "mars",
+   "uuid": "af82013d-626c-4fea-9269-0b8469362d20",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Mars",
+    "ja": "マーズ"
+   },
+   "description": {
+    "en": "Weapon Action Card.\nRB toggles the equipped weapon.\nConsumes MP per attack.",
+    "de": "Waffen-Aktionskarte.\nRB schaltet die Waffe um.\nVerbraucht MP pro Angriff.",
+    "es": "Carta de acción de arma.\nRB activa el arma equipada.\nGasta PM con cada ataque.",
+    "fr": "Carte d'action d'arme.\nRB active l'arme équipée.\nCoûte des PM à chaque attaque.",
+    "it": "Carta azione arma.\nRB attiva l'arma equipaggiata.\nConsuma PM a ogni attacco.",
+    "ja": "武器のアクションカード。\nRBで装備中の武器を切替。\n攻撃ごとにMPを消費。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     14
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "diana",
+   "uuid": "67128cae-ae60-486d-9e38-8c48e8036547",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Diana",
+    "ja": "ダイアナ"
+   },
+   "description": {
+    "en": "Projectile Action Card.\nRB toggles whip projectiles.\nConsumes MP per whip swing.",
+    "de": "Geschoss-Aktionskarte.\nRB schaltet Peitschengeschosse um.\nVerbraucht MP pro Peitschenhieb.",
+    "es": "Carta de acción de proyectil.\nRB activa los disparos del látigo.\nGasta PM con cada latigazo.",
+    "fr": "Carte d'action de projectile.\nRB active les tirs du fouet.\nCoûte des PM à chaque coup.",
+    "it": "Carta azione proiettile.\nRB attiva i colpi della frusta.\nConsuma PM a ogni frustata.",
+    "ja": "飛び道具のアクションカード。\nRBでムチの飛び道具を切替。\nムチ攻撃ごとにMPを消費。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     14
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "apollo",
+   "uuid": "0b52b63a-0656-4e4c-8de0-24af641bd487",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Apollo",
+    "ja": "アポロ"
+   },
+   "description": {
+    "en": "Explosive Action Card.\nRB casts the equipped spell directly.\nMP is consumed once per cast.",
+    "de": "Explosions-Aktionskarte.\nRB wirkt den Zauber direkt.\nMP-Verbrauch pro Zauber.",
+    "es": "Carta de acción explosiva.\nRB lanza el hechizo directamente.\nGasta PM con cada hechizo.",
+    "fr": "Carte d'action explosive.\nRB lance le sort directement.\nCoûte des PM à chaque sort.",
+    "it": "Carta azione esplosiva.\nRB lancia l'incantesimo subito.\nConsuma PM a ogni lancio.",
+    "ja": "爆発のアクションカード。\nRBで魔法を直接発動。\n発動ごとにMPを消費。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     14
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "neptune",
+   "uuid": "31ddf0d6-b9e2-4f39-8f69-c254884c5dfc",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Neptune",
+    "ja": "ネプチューン"
+   },
+   "description": {
+    "en": "Resistance Action Card.\nRB toggles a damage resistance.\nConsumes MP while active.",
+    "de": "Resistenz-Aktionskarte.\nRB schaltet eine Resistenz um.\nVerbraucht MP, solange aktiv.",
+    "es": "Carta de acción de resistencia.\nRB activa una resistencia.\nGasta PM mientras está activa.",
+    "fr": "Carte d'action de résistance.\nRB active une résistance.\nConsomme des PM tant qu'active.",
+    "it": "Carta azione resistenza.\nRB attiva una resistenza.\nConsuma PM finché è attiva.",
+    "ja": "耐性のアクションカード。\nRBでダメージ耐性を切替。\n発動中はMPを消費し続ける。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     14
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "saturn",
+   "uuid": "1f8c5b31-c683-443c-be4b-0233c7254779",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Saturn",
+    "ja": "サターン"
+   },
+   "description": {
+    "en": "Familiar Action Card.\nRB toggles the equipped familiar.\nConsumes MP per familiar attack.",
+    "de": "Vertrauten-Aktionskarte.\nRB schaltet den Vertrauten um.\nMP-Verbrauch pro Angriff.",
+    "es": "Carta de acción de familiar.\nRB activa el familiar equipado.\nGasta PM con cada ataque.",
+    "fr": "Carte d'action de familier.\nRB active le familier équipé.\nCoûte des PM à chaque attaque.",
+    "it": "Carta azione famiglio.\nRB attiva il famiglio equipaggiato.\nConsuma PM a ogni attacco.",
+    "ja": "使い魔のアクションカード。\nRBで使い魔を切替。\n使い魔の攻撃ごとにMPを消費。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     14
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "uranus",
+   "uuid": "a1253e4e-2097-446b-88d1-828042036f87",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Uranus",
+    "ja": "ウラヌス"
+   },
+   "description": {
+    "en": "Summoning Action Card.\nRB casts the equipped summon.\nConsumes MP once per cast.",
+    "de": "Beschwörungs-Aktionskarte.\nRB wirkt die Beschwörung.\nMP-Verbrauch pro Beschwörung.",
+    "es": "Carta de acción de invocación.\nRB lanza la invocación equipada.\nGasta PM con cada invocación.",
+    "fr": "Carte d'action d'invocation.\nRB lance l'invocation équipée.\nCoûte des PM par invocation.",
+    "it": "Carta azione evocazione.\nRB lancia l'evocazione.\nConsuma PM a ogni evocazione.",
+    "ja": "召喚のアクションカード。\nRBで召喚を発動。\n発動ごとにMPを消費。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "rarity": 1,
+    "+0x10": [
+     "u16",
+     14
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "pluto",
+   "uuid": "54bb973f-4298-4abe-af05-5c2acf3e636a",
+   "kind": "soul",
+   "blank": true,
+   "name": {
+    "en": "Pluto",
+    "ja": "プルート"
+   },
+   "description": {
+    "en": "Special Action Card.\nSalamander: RB casts Item Crash.\nOther pairs: RB toggles the effect.",
+    "de": "Spezial-Aktionskarte.\nSalamander: RB wirkt Item Crash.\nSonst: RB schaltet den Effekt.",
+    "es": "Carta de acción especial.\nSalamandra: RB lanza Item Crash.\nOtras: RB activa el efecto.",
+    "fr": "Carte d'action spéciale.\nSalamandre : RB lance Item Crash.\nSinon : RB active l'effet.",
+    "it": "Carta azione speciale.\nSalamandra: RB lancia Item Crash.\nAltre: RB attiva l'effetto.",
+    "ja": "特殊のアクションカード。\nサラマンダー：RBでアイテムクラッシュ。\n他の組み合わせ：RBで効果を切替。"
+   },
+   "icon": {
+    "art": "card-icon"
+   },
+   "set": {
+    "+0x10": [
+     "u16",
+     14
+    ],
+    "+0x30": [
+     "u16",
+     1
+    ],
+    "+0x38": [
+     "u16",
+     1
+    ]
+   }
+  },
+  {
+   "id": "tackle",
+   "uuid": "97e45bcc-f397-5db1-9d72-6985192cd07e",
+   "kind": "martial",
+   "copy_of": "game:martial/tackle",
+   "name": {
+    "en": "Tackle",
+    "de": "Rempler",
+    "es": "Placaje",
+    "fr": "Charge",
+    "it": "Carica",
+    "ja": "タックル"
+   },
+   "description": {
+    "en": "Dash forward with a shoulder\ncharge that strikes foes in your\npath.",
+    "de": "Schulterangriff nach vorn, der\nGegner auf dem Weg trifft.",
+    "es": "Embiste hacia delante con el\nhombro y golpea a los enemigos.",
+    "fr": "Foncez en avant d'un coup\nd'épaule qui frappe les ennemis.",
+    "it": "Scatta in avanti con una spallata\nche colpisce i nemici sul cammino.",
+    "ja": "肩から前方へ突進し、\n進路上の敵を攻撃する。"
+   },
+   "chests_like": "game:martial/tackle"
+  },
+  {
+   "id": "hunter-whip",
+   "uuid": "7d47b930-42c2-5981-aafe-91fef5f2b8f6",
+   "kind": "weapon",
+   "copy_of": "game:weapon/vampire-killer-2",
+   "name": "Hunter Whip",
+   "description": "The whip of the Hunter.\nHeld on the character host.",
+   "art": {
+    "art": "nathan-whip"
+   },
+   "set": {
+    "+0x98": [
+     "u16",
+     0
+    ]
+   },
+   "hit_boxes": "files/nathan/whip_boxes.json"
+  },
+  {
+   "id": "card-swap",
+   "uuid": "92462241-4868-5fb0-ad2e-bd2053477ea6",
+   "kind": "weapon",
+   "copy_of": "game:weapon/vampire-killer-2",
+   "name": "Card Swap",
+   "description": "Hold Y to show equipped cards.\nLeft/Right: Action Card.\nUp/Down: Attribute Card.",
+   "art": "game:weapon/blue-knuckles",
+   "set": {
+    "attack": 0,
+    "attack_max": 0,
+    "element": [],
+    "+0x98": [
+     "u16",
+     0
+    ]
+   }
+  }
+ ],
+ "characters": [
+  {
+   "id": "nathan",
+   "uuid": "a7d99a26-f2e1-4c2b-b4da-0ab2b0cb0676",
+   "name": {
+    "en": "Nathan",
+    "ja": "ネイサン"
+   },
+   "title": {
+    "en": "Nathan Graves",
+    "ja": "ネイサン・グレーブス"
+   },
+   "bio": {
+    "en": "Morris Baldwin's student,\na vampire hunter armed\nwith the Hunter Whip.",
+    "de": "Schüler von Morris Baldwin,\nein Vampirjäger mit\nder Jägerpeitsche.",
+    "es": "Discípulo de Morris Baldwin,\ncazavampiros armado con\nel Látigo del cazador.",
+    "fr": "Élève de Morris Baldwin,\nchasseur de vampires armé\ndu Fouet du chasseur.",
+    "it": "Allievo di Morris Baldwin,\ncacciatore di vampiri\ncon la Frusta del cacciatore.",
+    "ja": "モーリス・ボールドウィンの弟子。\nハンターウィップを操る\nヴァンパイアハンター。"
+   },
+   "host": "simon",
+   "start": {
+    "main_hand": "hunter-whip",
+    "off_hand": "card-swap",
+    "special": "mercury",
+    "enchanted": "salamander"
+   },
+   "equips": {
+    "items": [
+     "mercury",
+     "salamander",
+     "serpent",
+     "mandragora",
+     "golem",
+     "cockatrice",
+     "manticore",
+     "griffin",
+     "thunderbird",
+     "unicorn",
+     "black-dog",
+     "venus",
+     "jupiter",
+     "mars",
+     "diana",
+     "apollo",
+     "neptune",
+     "saturn",
+     "uranus",
+     "pluto",
+     "tackle",
+     "game:armor/winged-boots",
+     "game:armor/moonwalkers",
+     "game:armor/platinum-leggings",
+     "game:armor/samurai-leggings",
+     "game:armor/gold-leggings",
+     "game:armor/mercury-boots",
+     "game:armor/slick-boots",
+     "game:armor/spiked-boots",
+     "game:armor/oxfords",
+     "game:armor/royal-sandals",
+     "game:armor/silver-leggings",
+     "game:armor/combat-boots",
+     "game:armor/engineer-boots",
+     "game:armor/hiking-boots",
+     "game:armor/steel-greaves",
+     "game:armor/inuit-boots",
+     "game:armor/sandals",
+     "game:armor/wingtips",
+     "game:armor/simons-sandals",
+     "game:armor/combo-boots",
+     "game:armor/iron-leggings",
+     "game:armor/gambler-glasses",
+     "game:armor/royal-crown",
+     "game:armor/attica-helmet",
+     "game:armor/samurai-helmet",
+     "game:armor/shogun-helmet",
+     "game:armor/silk-hat",
+     "game:armor/skull-mask",
+     "game:armor/travelers-hat",
+     "game:armor/uraeus",
+     "game:armor/viking-helmet",
+     "game:armor/ballroom-masque",
+     "game:armor/combat-beret",
+     "game:armor/iron-helmet",
+     "game:armor/monocle",
+     "game:armor/porkpie-hat",
+     "game:armor/stone-mask",
+     "game:armor/fedora",
+     "game:armor/goggles",
+     "game:armor/head-guard",
+     "game:armor/sunglasses",
+     "game:armor/thick-glasses",
+     "game:armor/bandana",
+     "game:armor/glasses",
+     "game:armor/simons-bandanna",
+     "game:armor/velvet-hat",
+     "game:armor/leather-hat",
+     "game:armor/circlet",
+     "game:armor/steel-helm",
+     "game:armor/chaos-ring",
+     "game:armor/megingiord",
+     "game:armor/black-belt",
+     "game:armor/flame-necklace",
+     "game:armor/gold-stud",
+     "game:armor/rosary",
+     "game:armor/platinum-stud",
+     "game:armor/power-belt",
+     "game:armor/red-scarf",
+     "game:armor/bloody-stud",
+     "game:armor/scarf",
+     "game:armor/silver-stud",
+     "game:armor/neck-warmer",
+     "game:armor/skull-necklace",
+     "game:armor/hoop-earring",
+     "game:armor/lucky-charm",
+     "game:armor/pendant",
+     "game:armor/turquoise-stud",
+     "game:armor/gold-ring",
+     "game:armor/master-ring",
+     "game:armor/miser-ring",
+     "game:armor/thief-ring",
+     "game:armor/astral-ring",
+     "game:armor/blessed-ankh",
+     "game:armor/sage-ring",
+     "game:armor/astral-brooch",
+     "game:armor/charm-necklace",
+     "game:armor/crystal-necklet",
+     "game:armor/heart-brooch",
+     "game:armor/hercules-ring",
+     "game:armor/skull-ring",
+     "game:armor/tough-ring",
+     "game:armor/blessed-ring",
+     "game:armor/immunity-ring",
+     "game:armor/platinum-chain",
+     "game:armor/studded-choker",
+     "game:armor/pearl-ring",
+     "game:armor/sunstone",
+     "game:armor/moonstone",
+     "game:armor/staurolite",
+     "game:armor/deaths-robe",
+     "game:armor/three-7s",
+     "game:armor/chain-mail",
+     "game:armor/cuirass",
+     "game:armor/hauberk",
+     "game:armor/silver-plate",
+     "game:armor/army-jacket",
+     "game:armor/breastplate",
+     "game:armor/kung-fu-suit",
+     "game:armor/ring-mail",
+     "game:armor/steel-plate",
+     "game:armor/copper-plate",
+     "game:armor/iron-plate",
+     "game:armor/ninja-suit",
+     "game:armor/scale-mail",
+     "game:armor/war-fatigues",
+     "game:armor/cloth-tunic",
+     "game:armor/gym-clothes",
+     "game:armor/leather-plate",
+     "game:armor/berserker-mail",
+     "game:armor/feather-gear",
+     "game:armor/healing-mail",
+     "game:armor/impervious-mail",
+     "game:armor/ancient-armor",
+     "game:armor/heavy-armor",
+     "game:armor/lorica",
+     "game:armor/samurai-plate",
+     "game:armor/kalasiris",
+     "game:armor/mirror-cuirass",
+     "game:armor/spiked-mail",
+     "game:armor/tuxedo-coat",
+     "game:armor/bikers-jacket",
+     "game:armor/justaucorps",
+     "game:armor/poncho",
+     "game:armor/surcoat",
+     "game:armor/casual-clothes",
+     "game:armor/hobos-clothes",
+     "game:armor/houppelande",
+     "game:armor/kirtle",
+     "game:armor/simons-plate",
+     "game:armor/gods-garb",
+     "game:armor/diamond-plate",
+     "game:armor/platinum-mail",
+     "game:armor/mojo-mail",
+     "game:armor/brilliant-mail",
+     "game:armor/lightning-mail",
+     "game:armor/fire-mail",
+     "game:armor/holy-mail",
+     "game:armor/ice-mail",
+     "game:armor/fury-plate",
+     "game:armor/traveler-cape",
+     "game:armor/assassins-cape",
+     "game:armor/elven-cape",
+     "game:armor/paludamentum",
+     "game:armor/cape-of-invisibility",
+     "game:armor/holy-mantle",
+     "game:armor/blue-cape",
+     "game:armor/heros-cape",
+     "game:armor/cape",
+     "game:armor/cloth-cape",
+     "game:armor/blood-cloak",
+     "game:armor/simons-cloak",
+     "game:armor/impervious-helm",
+     "game:armor/slide-boots",
+     "game:armor/artemisian-ring",
+     "game:armor/apollonian-ring",
+     "game:armor/fools-tablet",
+     "game:armor/sonic-boots",
+     "game:armor/daikoku-raiment",
+     "game:armor/benten-raiment",
+     "game:armor/retro-armor",
+     "game:armor/retro-helm",
+     "game:armor/retro-boots",
+     "game:armor/retro-cloak",
+     "game:armor/feather-boots",
+     "game:armor/fumas-armor",
+     "game:armor/fumas-helm",
+     "game:armor/fumas-greaves",
+     "game:armor/ebisu-raiment",
+     "game:armor/bishamon-raiment",
+     "game:subweapon/knife",
+     "game:subweapon/axe",
+     "game:subweapon/holy-water",
+     "game:subweapon/cross",
+     "game:subweapon/bible",
+     "game:subweapon/javelin",
+     "game:subweapon/r-boomerang",
+     "game:subweapon/r-fire-bomb",
+     "game:subweapon/r-axe",
+     "game:subweapon/r-dagger",
+     "hunter-whip",
+     "card-swap"
+    ],
+    "rows": [
+     "special",
+     "enchanted"
+    ]
+   },
+   "body": {
+    "art": "nathan-body"
+   },
+   "voice": false,
+   "menu_art": "files/nathan/menu/",
+   "hud_icon": {
+    "portrait": [
+     0.17,
+     0.205,
+     0.362,
+     0.376
+    ]
+   },
+   "menu_boxes": {
+    "select": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "panel": [
+     0.064,
+     0.124,
+     0.489,
+     0.409
+    ]
+   },
+   "slot_icons": {
+    "enchanted": "files/card/card_slot_icon_source.png"
+   },
+   "slot_names": {
+    "special": "Action Card",
+    "enchanted": "Attribute Card"
+   },
+   "scripts": [
+    "nathan",
+    "dss"
+   ],
+   "motions": "files/behaviour/nathan_host/motions.json",
+   "commands": {
+    "weapon-skill": "tackle"
+   },
+   "native_off": [
+    "weapon_y"
+   ],
+   "states": [
+    "tackle"
+   ],
+   "held": [
+    {
+     "state": 23,
+     "release": 1,
+     "swing": 187,
+     "motion": "whip_spin",
+     "button": "whip",
+     "phase": {
+      "field": "attack_phase",
+      "held": 2,
+      "release": 3
+     }
+    },
+    {
+     "state": 24,
+     "release": 8,
+     "swing": 188,
+     "motion": "whip_spin_crouch",
+     "button": "whip",
+     "phase": {
+      "field": "attack_phase",
+      "held": 2,
+      "release": 3
+     }
+    }
+   ]
+  }
+ ],
+ "loot": {
+  "chests": [
+   {
+    "stage": "game:stage/00-01",
+    "difficulty": "hard",
+    "chest": "boss",
+    "item": "saturn",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-02",
+    "difficulty": "hard",
+    "chest": "boss",
+    "item": "unicorn",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-05",
+    "difficulty": "hard",
+    "chest": "boss",
+    "item": "uranus",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-07",
+    "difficulty": "hard",
+    "chest": "boss",
+    "item": "black-dog",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-08",
+    "difficulty": "hard",
+    "chest": "boss",
+    "item": "pluto",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-04",
+    "difficulty": "hard",
+    "chest": "boss",
+    "item": "unicorn",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-03",
+    "difficulty": "hard",
+    "chest": "boss",
+    "item": "uranus",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-09",
+    "difficulty": "hard",
+    "chest": "boss",
+    "item": "saturn",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-10",
+    "difficulty": "hard",
+    "chest": "boss",
+    "item": "pluto",
+    "chance": 3
+   },
+   {
+    "stage": "game:stage/00-11",
+    "difficulty": "hard",
+    "chest": "boss",
+    "item": "black-dog",
+    "chance": 3
+   }
+  ],
+  "drops": [
+   {
+    "enemy": "game:enemy/skeleton",
+    "item": "mercury",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/une",
+    "item": "venus",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/disc-armor",
+    "item": "jupiter",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/gurkha-master",
+    "item": "mars",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/skeleton-gunman",
+    "item": "diana",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/fire-demon",
+    "item": "apollo",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/sea-demon",
+    "item": "neptune",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/bone-pillar",
+    "item": "salamander",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/frozen-shade",
+    "item": "serpent",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/man-eating-plant",
+    "item": "mandragora",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/treant",
+    "item": "golem",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/medusa-head",
+    "item": "cockatrice",
+    "chance": 0.5
+   },
+   {
+    "enemy": "game:enemy/glasya-labolas",
+    "item": "manticore",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/harpy",
+    "item": "griffin",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/thunder-demon",
+    "item": "thunderbird",
+    "chance": 2.5
+   },
+   {
+    "enemy": "game:enemy/hellmont",
+    "item": "mercury",
+    "chance": 2.5
+   }
+  ]
+ },
+ "text_keys": {
+  "pair.mercury.salamander": {
+   "en": "Mercury + Salamander\nFire Whip; STR 105%.",
+   "de": "Mercury + Salamander\nFire Whip; STR 105%.",
+   "es": "Mercury + Salamander\nFire Whip; STR 105%.",
+   "fr": "Mercury + Salamander\nFire Whip; STR 105%.",
+   "it": "Mercury + Salamander\nFire Whip; STR 105%.",
+   "ja": "Mercury + Salamander\nFire Whip; STR 105%."
+  },
+  "pair.mercury.serpent": {
+   "en": "Mercury + Serpent\nIce Whip; STR 71%.",
+   "de": "Mercury + Serpent\nIce Whip; STR 71%.",
+   "es": "Mercury + Serpent\nIce Whip; STR 71%.",
+   "fr": "Mercury + Serpent\nIce Whip; STR 71%.",
+   "it": "Mercury + Serpent\nIce Whip; STR 71%.",
+   "ja": "Mercury + Serpent\nIce Whip; STR 71%."
+  },
+  "pair.mercury.mandragora": {
+   "en": "Mercury + Mandragora\nPlant Whip; STR 110%.",
+   "de": "Mercury + Mandragora\nPlant Whip; STR 110%.",
+   "es": "Mercury + Mandragora\nPlant Whip; STR 110%.",
+   "fr": "Mercury + Mandragora\nPlant Whip; STR 110%.",
+   "it": "Mercury + Mandragora\nPlant Whip; STR 110%.",
+   "ja": "Mercury + Mandragora\nPlant Whip; STR 110%."
+  },
+  "pair.mercury.golem": {
+   "en": "Mercury + Golem\nEarth Whip; STR 100%.",
+   "de": "Mercury + Golem\nEarth Whip; STR 100%.",
+   "es": "Mercury + Golem\nEarth Whip; STR 100%.",
+   "fr": "Mercury + Golem\nEarth Whip; STR 100%.",
+   "it": "Mercury + Golem\nEarth Whip; STR 100%.",
+   "ja": "Mercury + Golem\nEarth Whip; STR 100%."
+  },
+  "pair.mercury.cockatrice": {
+   "en": "Mercury + Cockatrice\nStone Whip; STR 110%.",
+   "de": "Mercury + Cockatrice\nStone Whip; STR 110%.",
+   "es": "Mercury + Cockatrice\nStone Whip; STR 110%.",
+   "fr": "Mercury + Cockatrice\nStone Whip; STR 110%.",
+   "it": "Mercury + Cockatrice\nStone Whip; STR 110%.",
+   "ja": "Mercury + Cockatrice\nStone Whip; STR 110%."
+  },
+  "pair.mercury.manticore": {
+   "en": "Mercury + Manticore\nPoison Whip; STR 89%.",
+   "de": "Mercury + Manticore\nPoison Whip; STR 89%.",
+   "es": "Mercury + Manticore\nPoison Whip; STR 89%.",
+   "fr": "Mercury + Manticore\nPoison Whip; STR 89%.",
+   "it": "Mercury + Manticore\nPoison Whip; STR 89%.",
+   "ja": "Mercury + Manticore\nPoison Whip; STR 89%."
+  },
+  "pair.mercury.griffin": {
+   "en": "Mercury + Griffin\nWind Whip; STR 87%.",
+   "de": "Mercury + Griffin\nWind Whip; STR 87%.",
+   "es": "Mercury + Griffin\nWind Whip; STR 87%.",
+   "fr": "Mercury + Griffin\nWind Whip; STR 87%.",
+   "it": "Mercury + Griffin\nWind Whip; STR 87%.",
+   "ja": "Mercury + Griffin\nWind Whip; STR 87%."
+  },
+  "pair.mercury.thunderbird": {
+   "en": "Mercury + Thunderbird\nLightning Whip; STR 100%.",
+   "de": "Mercury + Thunderbird\nLightning Whip; STR 100%.",
+   "es": "Mercury + Thunderbird\nLightning Whip; STR 100%.",
+   "fr": "Mercury + Thunderbird\nLightning Whip; STR 100%.",
+   "it": "Mercury + Thunderbird\nLightning Whip; STR 100%.",
+   "ja": "Mercury + Thunderbird\nLightning Whip; STR 100%."
+  },
+  "pair.mercury.unicorn": {
+   "en": "Mercury + Unicorn\nHoly Whip; STR 122%. Heals 1% HP.",
+   "de": "Mercury + Unicorn\nHoly Whip; STR 122%. Heals 1% HP.",
+   "es": "Mercury + Unicorn\nHoly Whip; STR 122%. Heals 1% HP.",
+   "fr": "Mercury + Unicorn\nHoly Whip; STR 122%. Heals 1% HP.",
+   "it": "Mercury + Unicorn\nHoly Whip; STR 122%. Heals 1% HP.",
+   "ja": "Mercury + Unicorn\nHoly Whip; STR 122%. Heals 1% HP."
+  },
+  "pair.mercury.black-dog": {
+   "en": "Mercury + Black Dog\nDark Whip; STR 141%.",
+   "de": "Mercury + Black Dog\nDark Whip; STR 141%.",
+   "es": "Mercury + Black Dog\nDark Whip; STR 141%.",
+   "fr": "Mercury + Black Dog\nDark Whip; STR 141%.",
+   "it": "Mercury + Black Dog\nDark Whip; STR 141%.",
+   "ja": "Mercury + Black Dog\nDark Whip; STR 141%."
+  },
+  "pair.venus.salamander": {
+   "en": "Venus + Salamander\nSTR 112%.",
+   "de": "Venus + Salamander\nSTR 112%.",
+   "es": "Venus + Salamander\nSTR 112%.",
+   "fr": "Venus + Salamander\nSTR 112%.",
+   "it": "Venus + Salamander\nSTR 112%.",
+   "ja": "Venus + Salamander\nSTR 112%."
+  },
+  "pair.venus.serpent": {
+   "en": "Venus + Serpent\nDEF +25%.",
+   "de": "Venus + Serpent\nDEF +25%.",
+   "es": "Venus + Serpent\nDEF +25%.",
+   "fr": "Venus + Serpent\nDEF +25%.",
+   "it": "Venus + Serpent\nDEF +25%.",
+   "ja": "Venus + Serpent\nDEF +25%."
+  },
+  "pair.venus.mandragora": {
+   "en": "Venus + Mandragora\nLCK +25%.",
+   "de": "Venus + Mandragora\nLCK +25%.",
+   "es": "Venus + Mandragora\nLCK +25%.",
+   "fr": "Venus + Mandragora\nLCK +25%.",
+   "it": "Venus + Mandragora\nLCK +25%.",
+   "ja": "Venus + Mandragora\nLCK +25%."
+  },
+  "pair.venus.golem": {
+   "en": "Venus + Golem\nDEF +2% per owned card (max 40%).",
+   "de": "Venus + Golem\nDEF +2% per owned card (max 40%).",
+   "es": "Venus + Golem\nDEF +2% per owned card (max 40%).",
+   "fr": "Venus + Golem\nDEF +2% per owned card (max 40%).",
+   "it": "Venus + Golem\nDEF +2% per owned card (max 40%).",
+   "ja": "Venus + Golem\nDEF +2% per owned card (max 40%)."
+  },
+  "pair.venus.cockatrice": {
+   "en": "Venus + Cockatrice\nWalking: +1 XP/min per equipped skill.",
+   "de": "Venus + Cockatrice\nWalking: +1 XP/min per equipped skill.",
+   "es": "Venus + Cockatrice\nWalking: +1 XP/min per equipped skill.",
+   "fr": "Venus + Cockatrice\nWalking: +1 XP/min per equipped skill.",
+   "it": "Venus + Cockatrice\nWalking: +1 XP/min per equipped skill.",
+   "ja": "Venus + Cockatrice\nWalking: +1 XP/min per equipped skill."
+  },
+  "pair.venus.manticore": {
+   "en": "Venus + Manticore\nHeart MP x2.",
+   "de": "Venus + Manticore\nHeart MP x2.",
+   "es": "Venus + Manticore\nHeart MP x2.",
+   "fr": "Venus + Manticore\nHeart MP x2.",
+   "it": "Venus + Manticore\nHeart MP x2.",
+   "ja": "Venus + Manticore\nHeart MP x2."
+  },
+  "pair.venus.griffin": {
+   "en": "Venus + Griffin\nINT +25%.",
+   "de": "Venus + Griffin\nINT +25%.",
+   "es": "Venus + Griffin\nINT +25%.",
+   "fr": "Venus + Griffin\nINT +25%.",
+   "it": "Venus + Griffin\nINT +25%.",
+   "ja": "Venus + Griffin\nINT +25%."
+  },
+  "pair.venus.thunderbird": {
+   "en": "Venus + Thunderbird\nATK +2% per owned card (max 40%).",
+   "de": "Venus + Thunderbird\nATK +2% per owned card (max 40%).",
+   "es": "Venus + Thunderbird\nATK +2% per owned card (max 40%).",
+   "fr": "Venus + Thunderbird\nATK +2% per owned card (max 40%).",
+   "it": "Venus + Thunderbird\nATK +2% per owned card (max 40%).",
+   "ja": "Venus + Thunderbird\nATK +2% per owned card (max 40%)."
+  },
+  "pair.venus.unicorn": {
+   "en": "Venus + Unicorn\nDEF x2, STR 71%.",
+   "de": "Venus + Unicorn\nDEF x2, STR 71%.",
+   "es": "Venus + Unicorn\nDEF x2, STR 71%.",
+   "fr": "Venus + Unicorn\nDEF x2, STR 71%.",
+   "it": "Venus + Unicorn\nDEF x2, STR 71%.",
+   "ja": "Venus + Unicorn\nDEF x2, STR 71%."
+  },
+  "pair.venus.black-dog": {
+   "en": "Venus + Black Dog\nSTR 141%, DEF half.",
+   "de": "Venus + Black Dog\nSTR 141%, DEF half.",
+   "es": "Venus + Black Dog\nSTR 141%, DEF half.",
+   "fr": "Venus + Black Dog\nSTR 141%, DEF half.",
+   "it": "Venus + Black Dog\nSTR 141%, DEF half.",
+   "ja": "Venus + Black Dog\nSTR 141%, DEF half."
+  },
+  "pair.jupiter.salamander": {
+   "en": "Jupiter + Salamander\nTwo orbiting flame shields.",
+   "de": "Jupiter + Salamander\nTwo orbiting flame shields.",
+   "es": "Jupiter + Salamander\nTwo orbiting flame shields.",
+   "fr": "Jupiter + Salamander\nTwo orbiting flame shields.",
+   "it": "Jupiter + Salamander\nTwo orbiting flame shields.",
+   "ja": "Jupiter + Salamander\nTwo orbiting flame shields."
+  },
+  "pair.jupiter.serpent": {
+   "en": "Jupiter + Serpent\nFour fast orbiting ice shields.",
+   "de": "Jupiter + Serpent\nFour fast orbiting ice shields.",
+   "es": "Jupiter + Serpent\nFour fast orbiting ice shields.",
+   "fr": "Jupiter + Serpent\nFour fast orbiting ice shields.",
+   "it": "Jupiter + Serpent\nFour fast orbiting ice shields.",
+   "ja": "Jupiter + Serpent\nFour fast orbiting ice shields."
+  },
+  "pair.jupiter.mandragora": {
+   "en": "Jupiter + Mandragora\nRecover HP while standing still.",
+   "de": "Jupiter + Mandragora\nRecover HP while standing still.",
+   "es": "Jupiter + Mandragora\nRecover HP while standing still.",
+   "fr": "Jupiter + Mandragora\nRecover HP while standing still.",
+   "it": "Jupiter + Mandragora\nRecover HP while standing still.",
+   "ja": "Jupiter + Mandragora\nRecover HP while standing still."
+  },
+  "pair.jupiter.golem": {
+   "en": "Jupiter + Golem\nExtended post-hit invulnerability.",
+   "de": "Jupiter + Golem\nExtended post-hit invulnerability.",
+   "es": "Jupiter + Golem\nExtended post-hit invulnerability.",
+   "fr": "Jupiter + Golem\nExtended post-hit invulnerability.",
+   "it": "Jupiter + Golem\nExtended post-hit invulnerability.",
+   "ja": "Jupiter + Golem\nExtended post-hit invulnerability."
+  },
+  "pair.jupiter.cockatrice": {
+   "en": "Jupiter + Cockatrice\nStone immunity; movement slowed.",
+   "de": "Jupiter + Cockatrice\nStone immunity; movement slowed.",
+   "es": "Jupiter + Cockatrice\nStone immunity; movement slowed.",
+   "fr": "Jupiter + Cockatrice\nStone immunity; movement slowed.",
+   "it": "Jupiter + Cockatrice\nStone immunity; movement slowed.",
+   "ja": "Jupiter + Cockatrice\nStone immunity; movement slowed."
+  },
+  "pair.jupiter.manticore": {
+   "en": "Jupiter + Manticore\nDamaging poison mist.",
+   "de": "Jupiter + Manticore\nDamaging poison mist.",
+   "es": "Jupiter + Manticore\nDamaging poison mist.",
+   "fr": "Jupiter + Manticore\nDamaging poison mist.",
+   "it": "Jupiter + Manticore\nDamaging poison mist.",
+   "ja": "Jupiter + Manticore\nDamaging poison mist."
+  },
+  "pair.jupiter.griffin": {
+   "en": "Jupiter + Griffin\nShields Nathan while moving.",
+   "de": "Jupiter + Griffin\nShields Nathan while moving.",
+   "es": "Jupiter + Griffin\nShields Nathan while moving.",
+   "fr": "Jupiter + Griffin\nShields Nathan while moving.",
+   "it": "Jupiter + Griffin\nShields Nathan while moving.",
+   "ja": "Jupiter + Griffin\nShields Nathan while moving."
+  },
+  "pair.jupiter.thunderbird": {
+   "en": "Jupiter + Thunderbird\nIncoming damage is halved.",
+   "de": "Jupiter + Thunderbird\nIncoming damage is halved.",
+   "es": "Jupiter + Thunderbird\nIncoming damage is halved.",
+   "fr": "Jupiter + Thunderbird\nIncoming damage is halved.",
+   "it": "Jupiter + Thunderbird\nIncoming damage is halved.",
+   "ja": "Jupiter + Thunderbird\nIncoming damage is halved."
+  },
+  "pair.jupiter.unicorn": {
+   "en": "Jupiter + Unicorn\nHoly barrier blocks enemy shots.",
+   "de": "Jupiter + Unicorn\nHoly barrier blocks enemy shots.",
+   "es": "Jupiter + Unicorn\nHoly barrier blocks enemy shots.",
+   "fr": "Jupiter + Unicorn\nHoly barrier blocks enemy shots.",
+   "it": "Jupiter + Unicorn\nHoly barrier blocks enemy shots.",
+   "ja": "Jupiter + Unicorn\nHoly barrier blocks enemy shots."
+  },
+  "pair.jupiter.black-dog": {
+   "en": "Jupiter + Black Dog\nDark cloud; poisons Nathan.",
+   "de": "Jupiter + Black Dog\nDark cloud; poisons Nathan.",
+   "es": "Jupiter + Black Dog\nDark cloud; poisons Nathan.",
+   "fr": "Jupiter + Black Dog\nDark cloud; poisons Nathan.",
+   "it": "Jupiter + Black Dog\nDark cloud; poisons Nathan.",
+   "ja": "Jupiter + Black Dog\nDark cloud; poisons Nathan."
+  },
+  "pair.mars.salamander": {
+   "en": "Mars + Salamander\nFire sword; 110% attack power.",
+   "de": "Mars + Salamander\nFire sword; 110% attack power.",
+   "es": "Mars + Salamander\nFire sword; 110% attack power.",
+   "fr": "Mars + Salamander\nFire sword; 110% attack power.",
+   "it": "Mars + Salamander\nFire sword; 110% attack power.",
+   "ja": "Mars + Salamander\nFire sword; 110% attack power."
+  },
+  "pair.mars.serpent": {
+   "en": "Mars + Serpent\nFast ice sword.",
+   "de": "Mars + Serpent\nFast ice sword.",
+   "es": "Mars + Serpent\nFast ice sword.",
+   "fr": "Mars + Serpent\nFast ice sword.",
+   "it": "Mars + Serpent\nFast ice sword.",
+   "ja": "Mars + Serpent\nFast ice sword."
+  },
+  "pair.mars.mandragora": {
+   "en": "Mars + Mandragora\nLarge plant sword.",
+   "de": "Mars + Mandragora\nLarge plant sword.",
+   "es": "Mars + Mandragora\nLarge plant sword.",
+   "fr": "Mars + Mandragora\nLarge plant sword.",
+   "it": "Mars + Mandragora\nLarge plant sword.",
+   "ja": "Mars + Mandragora\nLarge plant sword."
+  },
+  "pair.mars.golem": {
+   "en": "Mars + Golem\nHammer plus a ground quake.",
+   "de": "Mars + Golem\nHammer plus a ground quake.",
+   "es": "Mars + Golem\nHammer plus a ground quake.",
+   "fr": "Mars + Golem\nHammer plus a ground quake.",
+   "it": "Mars + Golem\nHammer plus a ground quake.",
+   "ja": "Mars + Golem\nHammer plus a ground quake."
+  },
+  "pair.mars.cockatrice": {
+   "en": "Mars + Cockatrice\nStone blades.",
+   "de": "Mars + Cockatrice\nStone blades.",
+   "es": "Mars + Cockatrice\nStone blades.",
+   "fr": "Mars + Cockatrice\nStone blades.",
+   "it": "Mars + Cockatrice\nStone blades.",
+   "ja": "Mars + Cockatrice\nStone blades."
+  },
+  "pair.mars.manticore": {
+   "en": "Mars + Manticore\nPoison claws strike twice.",
+   "de": "Mars + Manticore\nPoison claws strike twice.",
+   "es": "Mars + Manticore\nPoison claws strike twice.",
+   "fr": "Mars + Manticore\nPoison claws strike twice.",
+   "it": "Mars + Manticore\nPoison claws strike twice.",
+   "ja": "Mars + Manticore\nPoison claws strike twice."
+  },
+  "pair.mars.griffin": {
+   "en": "Mars + Griffin\nHold X to charge a long slash.",
+   "de": "Mars + Griffin\nHold X to charge a long slash.",
+   "es": "Mars + Griffin\nHold X to charge a long slash.",
+   "fr": "Mars + Griffin\nHold X to charge a long slash.",
+   "it": "Mars + Griffin\nHold X to charge a long slash.",
+   "ja": "Mars + Griffin\nHold X to charge a long slash."
+  },
+  "pair.mars.thunderbird": {
+   "en": "Mars + Thunderbird\nTap X repeatedly for a combo.",
+   "de": "Mars + Thunderbird\nTap X repeatedly for a combo.",
+   "es": "Mars + Thunderbird\nTap X repeatedly for a combo.",
+   "fr": "Mars + Thunderbird\nTap X repeatedly for a combo.",
+   "it": "Mars + Thunderbird\nTap X repeatedly for a combo.",
+   "ja": "Mars + Thunderbird\nTap X repeatedly for a combo."
+  },
+  "pair.mars.unicorn": {
+   "en": "Mars + Unicorn\nLong holy sword.",
+   "de": "Mars + Unicorn\nLong holy sword.",
+   "es": "Mars + Unicorn\nLong holy sword.",
+   "fr": "Mars + Unicorn\nLong holy sword.",
+   "it": "Mars + Unicorn\nLong holy sword.",
+   "ja": "Mars + Unicorn\nLong holy sword."
+  },
+  "pair.mars.black-dog": {
+   "en": "Mars + Black Dog\nSlow, powerful dark gun.",
+   "de": "Mars + Black Dog\nSlow, powerful dark gun.",
+   "es": "Mars + Black Dog\nSlow, powerful dark gun.",
+   "fr": "Mars + Black Dog\nSlow, powerful dark gun.",
+   "it": "Mars + Black Dog\nSlow, powerful dark gun.",
+   "ja": "Mars + Black Dog\nSlow, powerful dark gun."
+  },
+  "pair.diana.salamander": {
+   "en": "Diana + Salamander\nWhip launches a fireball.",
+   "de": "Diana + Salamander\nWhip launches a fireball.",
+   "es": "Diana + Salamander\nWhip launches a fireball.",
+   "fr": "Diana + Salamander\nWhip launches a fireball.",
+   "it": "Diana + Salamander\nWhip launches a fireball.",
+   "ja": "Diana + Salamander\nWhip launches a fireball."
+  },
+  "pair.diana.serpent": {
+   "en": "Diana + Serpent\nShort-range ice shards pierce enemies.",
+   "de": "Diana + Serpent\nShort-range ice shards pierce enemies.",
+   "es": "Diana + Serpent\nShort-range ice shards pierce enemies.",
+   "fr": "Diana + Serpent\nShort-range ice shards pierce enemies.",
+   "it": "Diana + Serpent\nShort-range ice shards pierce enemies.",
+   "ja": "Diana + Serpent\nShort-range ice shards pierce enemies."
+  },
+  "pair.diana.mandragora": {
+   "en": "Diana + Mandragora\nThree drifting petal plumes.",
+   "de": "Diana + Mandragora\nThree drifting petal plumes.",
+   "es": "Diana + Mandragora\nThree drifting petal plumes.",
+   "fr": "Diana + Mandragora\nThree drifting petal plumes.",
+   "it": "Diana + Mandragora\nThree drifting petal plumes.",
+   "ja": "Diana + Mandragora\nThree drifting petal plumes."
+  },
+  "pair.diana.golem": {
+   "en": "Diana + Golem\nPiercing earth wave follows the ground.",
+   "de": "Diana + Golem\nPiercing earth wave follows the ground.",
+   "es": "Diana + Golem\nPiercing earth wave follows the ground.",
+   "fr": "Diana + Golem\nPiercing earth wave follows the ground.",
+   "it": "Diana + Golem\nPiercing earth wave follows the ground.",
+   "ja": "Diana + Golem\nPiercing earth wave follows the ground."
+  },
+  "pair.diana.cockatrice": {
+   "en": "Diana + Cockatrice\nThree arcing petrifying stones.",
+   "de": "Diana + Cockatrice\nThree arcing petrifying stones.",
+   "es": "Diana + Cockatrice\nThree arcing petrifying stones.",
+   "fr": "Diana + Cockatrice\nThree arcing petrifying stones.",
+   "it": "Diana + Cockatrice\nThree arcing petrifying stones.",
+   "ja": "Diana + Cockatrice\nThree arcing petrifying stones."
+  },
+  "pair.diana.manticore": {
+   "en": "Diana + Manticore\nSticky poison blob hits repeatedly.",
+   "de": "Diana + Manticore\nSticky poison blob hits repeatedly.",
+   "es": "Diana + Manticore\nSticky poison blob hits repeatedly.",
+   "fr": "Diana + Manticore\nSticky poison blob hits repeatedly.",
+   "it": "Diana + Manticore\nSticky poison blob hits repeatedly.",
+   "ja": "Diana + Manticore\nSticky poison blob hits repeatedly."
+  },
+  "pair.diana.griffin": {
+   "en": "Diana + Griffin\nFast piercing wind shot.",
+   "de": "Diana + Griffin\nFast piercing wind shot.",
+   "es": "Diana + Griffin\nFast piercing wind shot.",
+   "fr": "Diana + Griffin\nFast piercing wind shot.",
+   "it": "Diana + Griffin\nFast piercing wind shot.",
+   "ja": "Diana + Griffin\nFast piercing wind shot."
+  },
+  "pair.diana.thunderbird": {
+   "en": "Diana + Thunderbird\nLightning while spinning the whip.",
+   "de": "Diana + Thunderbird\nLightning while spinning the whip.",
+   "es": "Diana + Thunderbird\nLightning while spinning the whip.",
+   "fr": "Diana + Thunderbird\nLightning while spinning the whip.",
+   "it": "Diana + Thunderbird\nLightning while spinning the whip.",
+   "ja": "Diana + Thunderbird\nLightning while spinning the whip."
+  },
+  "pair.diana.unicorn": {
+   "en": "Diana + Unicorn\nHoming holy orb; repeated hits.",
+   "de": "Diana + Unicorn\nHoming holy orb; repeated hits.",
+   "es": "Diana + Unicorn\nHoming holy orb; repeated hits.",
+   "fr": "Diana + Unicorn\nHoming holy orb; repeated hits.",
+   "it": "Diana + Unicorn\nHoming holy orb; repeated hits.",
+   "ja": "Diana + Unicorn\nHoming holy orb; repeated hits."
+  },
+  "pair.diana.black-dog": {
+   "en": "Diana + Black Dog\nEight piercing dark shots burst outward.",
+   "de": "Diana + Black Dog\nEight piercing dark shots burst outward.",
+   "es": "Diana + Black Dog\nEight piercing dark shots burst outward.",
+   "fr": "Diana + Black Dog\nEight piercing dark shots burst outward.",
+   "it": "Diana + Black Dog\nEight piercing dark shots burst outward.",
+   "ja": "Diana + Black Dog\nEight piercing dark shots burst outward."
+  },
+  "pair.apollo.salamander": {
+   "en": "Apollo + Salamander\nThrow a fire bomb.",
+   "de": "Apollo + Salamander\nThrow a fire bomb.",
+   "es": "Apollo + Salamander\nThrow a fire bomb.",
+   "fr": "Apollo + Salamander\nThrow a fire bomb.",
+   "it": "Apollo + Salamander\nThrow a fire bomb.",
+   "ja": "Apollo + Salamander\nThrow a fire bomb."
+  },
+  "pair.apollo.serpent": {
+   "en": "Apollo + Serpent\nIce orb bursts into eight shards.",
+   "de": "Apollo + Serpent\nIce orb bursts into eight shards.",
+   "es": "Apollo + Serpent\nIce orb bursts into eight shards.",
+   "fr": "Apollo + Serpent\nIce orb bursts into eight shards.",
+   "it": "Apollo + Serpent\nIce orb bursts into eight shards.",
+   "ja": "Apollo + Serpent\nIce orb bursts into eight shards."
+  },
+  "pair.apollo.mandragora": {
+   "en": "Apollo + Mandragora\nFlower leaves a damaging leaf trail.",
+   "de": "Apollo + Mandragora\nFlower leaves a damaging leaf trail.",
+   "es": "Apollo + Mandragora\nFlower leaves a damaging leaf trail.",
+   "fr": "Apollo + Mandragora\nFlower leaves a damaging leaf trail.",
+   "it": "Apollo + Mandragora\nFlower leaves a damaging leaf trail.",
+   "ja": "Apollo + Mandragora\nFlower leaves a damaging leaf trail."
+  },
+  "pair.apollo.golem": {
+   "en": "Apollo + Golem\nFive spears rise from the ground.",
+   "de": "Apollo + Golem\nFive spears rise from the ground.",
+   "es": "Apollo + Golem\nFive spears rise from the ground.",
+   "fr": "Apollo + Golem\nFive spears rise from the ground.",
+   "it": "Apollo + Golem\nFive spears rise from the ground.",
+   "ja": "Apollo + Golem\nFive spears rise from the ground."
+  },
+  "pair.apollo.cockatrice": {
+   "en": "Apollo + Cockatrice\nSix falling stone meteors.",
+   "de": "Apollo + Cockatrice\nSix falling stone meteors.",
+   "es": "Apollo + Cockatrice\nSix falling stone meteors.",
+   "fr": "Apollo + Cockatrice\nSix falling stone meteors.",
+   "it": "Apollo + Cockatrice\nSix falling stone meteors.",
+   "ja": "Apollo + Cockatrice\nSix falling stone meteors."
+  },
+  "pair.apollo.manticore": {
+   "en": "Apollo + Manticore\nLingering poison cloud.",
+   "de": "Apollo + Manticore\nLingering poison cloud.",
+   "es": "Apollo + Manticore\nLingering poison cloud.",
+   "fr": "Apollo + Manticore\nLingering poison cloud.",
+   "it": "Apollo + Manticore\nLingering poison cloud.",
+   "ja": "Apollo + Manticore\nLingering poison cloud."
+  },
+  "pair.apollo.griffin": {
+   "en": "Apollo + Griffin\nTornado fires wind projectiles.",
+   "de": "Apollo + Griffin\nTornado fires wind projectiles.",
+   "es": "Apollo + Griffin\nTornado fires wind projectiles.",
+   "fr": "Apollo + Griffin\nTornado fires wind projectiles.",
+   "it": "Apollo + Griffin\nTornado fires wind projectiles.",
+   "ja": "Apollo + Griffin\nTornado fires wind projectiles."
+  },
+  "pair.apollo.thunderbird": {
+   "en": "Apollo + Thunderbird\nLightning orb sticks to its target.",
+   "de": "Apollo + Thunderbird\nLightning orb sticks to its target.",
+   "es": "Apollo + Thunderbird\nLightning orb sticks to its target.",
+   "fr": "Apollo + Thunderbird\nLightning orb sticks to its target.",
+   "it": "Apollo + Thunderbird\nLightning orb sticks to its target.",
+   "ja": "Apollo + Thunderbird\nLightning orb sticks to its target."
+  },
+  "pair.apollo.unicorn": {
+   "en": "Apollo + Unicorn\nRain of holy lances.",
+   "de": "Apollo + Unicorn\nRain of holy lances.",
+   "es": "Apollo + Unicorn\nRain of holy lances.",
+   "fr": "Apollo + Unicorn\nRain of holy lances.",
+   "it": "Apollo + Unicorn\nRain of holy lances.",
+   "ja": "Apollo + Unicorn\nRain of holy lances."
+  },
+  "pair.apollo.black-dog": {
+   "en": "Apollo + Black Dog\nLarge homing dark orb.",
+   "de": "Apollo + Black Dog\nLarge homing dark orb.",
+   "es": "Apollo + Black Dog\nLarge homing dark orb.",
+   "fr": "Apollo + Black Dog\nLarge homing dark orb.",
+   "it": "Apollo + Black Dog\nLarge homing dark orb.",
+   "ja": "Apollo + Black Dog\nLarge homing dark orb."
+  },
+  "pair.neptune.salamander": {
+   "en": "Neptune + Salamander\nFire damage reduced by 50%.",
+   "de": "Neptune + Salamander\nFire damage reduced by 50%.",
+   "es": "Neptune + Salamander\nFire damage reduced by 50%.",
+   "fr": "Neptune + Salamander\nFire damage reduced by 50%.",
+   "it": "Neptune + Salamander\nFire damage reduced by 50%.",
+   "ja": "Neptune + Salamander\nFire damage reduced by 50%."
+  },
+  "pair.neptune.serpent": {
+   "en": "Neptune + Serpent\nIce damage reduced by 50%.",
+   "de": "Neptune + Serpent\nIce damage reduced by 50%.",
+   "es": "Neptune + Serpent\nIce damage reduced by 50%.",
+   "fr": "Neptune + Serpent\nIce damage reduced by 50%.",
+   "it": "Neptune + Serpent\nIce damage reduced by 50%.",
+   "ja": "Neptune + Serpent\nIce damage reduced by 50%."
+  },
+  "pair.neptune.mandragora": {
+   "en": "Neptune + Mandragora\nSlash damage reduced by 50%.",
+   "de": "Neptune + Mandragora\nSlash damage reduced by 50%.",
+   "es": "Neptune + Mandragora\nSlash damage reduced by 50%.",
+   "fr": "Neptune + Mandragora\nSlash damage reduced by 50%.",
+   "it": "Neptune + Mandragora\nSlash damage reduced by 50%.",
+   "ja": "Neptune + Mandragora\nSlash damage reduced by 50%."
+  },
+  "pair.neptune.golem": {
+   "en": "Neptune + Golem\nStrike damage reduced by 50%.",
+   "de": "Neptune + Golem\nStrike damage reduced by 50%.",
+   "es": "Neptune + Golem\nStrike damage reduced by 50%.",
+   "fr": "Neptune + Golem\nStrike damage reduced by 50%.",
+   "it": "Neptune + Golem\nStrike damage reduced by 50%.",
+   "ja": "Neptune + Golem\nStrike damage reduced by 50%."
+  },
+  "pair.neptune.cockatrice": {
+   "en": "Neptune + Cockatrice\nStone damage reduced by 50%.",
+   "de": "Neptune + Cockatrice\nStone damage reduced by 50%.",
+   "es": "Neptune + Cockatrice\nStone damage reduced by 50%.",
+   "fr": "Neptune + Cockatrice\nStone damage reduced by 50%.",
+   "it": "Neptune + Cockatrice\nStone damage reduced by 50%.",
+   "ja": "Neptune + Cockatrice\nStone damage reduced by 50%."
+  },
+  "pair.neptune.manticore": {
+   "en": "Neptune + Manticore\nPoison damage reduced by 50%.",
+   "de": "Neptune + Manticore\nPoison damage reduced by 50%.",
+   "es": "Neptune + Manticore\nPoison damage reduced by 50%.",
+   "fr": "Neptune + Manticore\nPoison damage reduced by 50%.",
+   "it": "Neptune + Manticore\nPoison damage reduced by 50%.",
+   "ja": "Neptune + Manticore\nPoison damage reduced by 50%."
+  },
+  "pair.neptune.griffin": {
+   "en": "Neptune + Griffin\nPierce damage reduced by 50%.",
+   "de": "Neptune + Griffin\nPierce damage reduced by 50%.",
+   "es": "Neptune + Griffin\nPierce damage reduced by 50%.",
+   "fr": "Neptune + Griffin\nPierce damage reduced by 50%.",
+   "it": "Neptune + Griffin\nPierce damage reduced by 50%.",
+   "ja": "Neptune + Griffin\nPierce damage reduced by 50%."
+  },
+  "pair.neptune.thunderbird": {
+   "en": "Neptune + Thunderbird\nLightning damage reduced by 50%.",
+   "de": "Neptune + Thunderbird\nLightning damage reduced by 50%.",
+   "es": "Neptune + Thunderbird\nLightning damage reduced by 50%.",
+   "fr": "Neptune + Thunderbird\nLightning damage reduced by 50%.",
+   "it": "Neptune + Thunderbird\nLightning damage reduced by 50%.",
+   "ja": "Neptune + Thunderbird\nLightning damage reduced by 50%."
+  },
+  "pair.neptune.unicorn": {
+   "en": "Neptune + Unicorn\nHoly damage reduced by 50%.",
+   "de": "Neptune + Unicorn\nHoly damage reduced by 50%.",
+   "es": "Neptune + Unicorn\nHoly damage reduced by 50%.",
+   "fr": "Neptune + Unicorn\nHoly damage reduced by 50%.",
+   "it": "Neptune + Unicorn\nHoly damage reduced by 50%.",
+   "ja": "Neptune + Unicorn\nHoly damage reduced by 50%."
+  },
+  "pair.neptune.black-dog": {
+   "en": "Neptune + Black Dog\nDark damage reduced by 50%.",
+   "de": "Neptune + Black Dog\nDark damage reduced by 50%.",
+   "es": "Neptune + Black Dog\nDark damage reduced by 50%.",
+   "fr": "Neptune + Black Dog\nDark damage reduced by 50%.",
+   "it": "Neptune + Black Dog\nDark damage reduced by 50%.",
+   "ja": "Neptune + Black Dog\nDark damage reduced by 50%."
+  },
+  "pair.saturn.salamander": {
+   "en": "Saturn + Salamander\nBat familiar shoots when you attack.",
+   "de": "Saturn + Salamander\nBat familiar shoots when you attack.",
+   "es": "Saturn + Salamander\nBat familiar shoots when you attack.",
+   "fr": "Saturn + Salamander\nBat familiar shoots when you attack.",
+   "it": "Saturn + Salamander\nBat familiar shoots when you attack.",
+   "ja": "Saturn + Salamander\nBat familiar shoots when you attack."
+  },
+  "pair.saturn.serpent": {
+   "en": "Saturn + Serpent\nGhost attacks nearby enemies.",
+   "de": "Saturn + Serpent\nGhost attacks nearby enemies.",
+   "es": "Saturn + Serpent\nGhost attacks nearby enemies.",
+   "fr": "Saturn + Serpent\nGhost attacks nearby enemies.",
+   "it": "Saturn + Serpent\nGhost attacks nearby enemies.",
+   "ja": "Saturn + Serpent\nGhost attacks nearby enemies."
+  },
+  "pair.saturn.mandragora": {
+   "en": "Saturn + Mandragora\nOwl shoots when Nathan attacks.",
+   "de": "Saturn + Mandragora\nOwl shoots when Nathan attacks.",
+   "es": "Saturn + Mandragora\nOwl shoots when Nathan attacks.",
+   "fr": "Saturn + Mandragora\nOwl shoots when Nathan attacks.",
+   "it": "Saturn + Mandragora\nOwl shoots when Nathan attacks.",
+   "ja": "Saturn + Mandragora\nOwl shoots when Nathan attacks."
+  },
+  "pair.saturn.golem": {
+   "en": "Saturn + Golem\nHawk dives into enemies.",
+   "de": "Saturn + Golem\nHawk dives into enemies.",
+   "es": "Saturn + Golem\nHawk dives into enemies.",
+   "fr": "Saturn + Golem\nHawk dives into enemies.",
+   "it": "Saturn + Golem\nHawk dives into enemies.",
+   "ja": "Saturn + Golem\nHawk dives into enemies."
+  },
+  "pair.saturn.cockatrice": {
+   "en": "Saturn + Cockatrice\nMedusa fires petrifying shots.",
+   "de": "Saturn + Cockatrice\nMedusa fires petrifying shots.",
+   "es": "Saturn + Cockatrice\nMedusa fires petrifying shots.",
+   "fr": "Saturn + Cockatrice\nMedusa fires petrifying shots.",
+   "it": "Saturn + Cockatrice\nMedusa fires petrifying shots.",
+   "ja": "Saturn + Cockatrice\nMedusa fires petrifying shots."
+  },
+  "pair.saturn.manticore": {
+   "en": "Saturn + Manticore\nMist attacks enemies behind Nathan.",
+   "de": "Saturn + Manticore\nMist attacks enemies behind Nathan.",
+   "es": "Saturn + Manticore\nMist attacks enemies behind Nathan.",
+   "fr": "Saturn + Manticore\nMist attacks enemies behind Nathan.",
+   "it": "Saturn + Manticore\nMist attacks enemies behind Nathan.",
+   "ja": "Saturn + Manticore\nMist attacks enemies behind Nathan."
+  },
+  "pair.saturn.griffin": {
+   "en": "Saturn + Griffin\nFairy shoots while the whip spins.",
+   "de": "Saturn + Griffin\nFairy shoots while the whip spins.",
+   "es": "Saturn + Griffin\nFairy shoots while the whip spins.",
+   "fr": "Saturn + Griffin\nFairy shoots while the whip spins.",
+   "it": "Saturn + Griffin\nFairy shoots while the whip spins.",
+   "ja": "Saturn + Griffin\nFairy shoots while the whip spins."
+  },
+  "pair.saturn.thunderbird": {
+   "en": "Saturn + Thunderbird\nElectric hawk dives into enemies.",
+   "de": "Saturn + Thunderbird\nElectric hawk dives into enemies.",
+   "es": "Saturn + Thunderbird\nElectric hawk dives into enemies.",
+   "fr": "Saturn + Thunderbird\nElectric hawk dives into enemies.",
+   "it": "Saturn + Thunderbird\nElectric hawk dives into enemies.",
+   "ja": "Saturn + Thunderbird\nElectric hawk dives into enemies."
+  },
+  "pair.saturn.unicorn": {
+   "en": "Saturn + Unicorn\nAngel throws knives during spins.",
+   "de": "Saturn + Unicorn\nAngel throws knives during spins.",
+   "es": "Saturn + Unicorn\nAngel throws knives during spins.",
+   "fr": "Saturn + Unicorn\nAngel throws knives during spins.",
+   "it": "Saturn + Unicorn\nAngel throws knives during spins.",
+   "ja": "Saturn + Unicorn\nAngel throws knives during spins."
+  },
+  "pair.saturn.black-dog": {
+   "en": "Saturn + Black Dog\nDevil: spin longer for stronger shots.",
+   "de": "Saturn + Black Dog\nDevil: spin longer for stronger shots.",
+   "es": "Saturn + Black Dog\nDevil: spin longer for stronger shots.",
+   "fr": "Saturn + Black Dog\nDevil: spin longer for stronger shots.",
+   "it": "Saturn + Black Dog\nDevil: spin longer for stronger shots.",
+   "ja": "Saturn + Black Dog\nDevil: spin longer for stronger shots."
+  },
+  "pair.uranus.salamander": {
+   "en": "Uranus + Salamander\nSummon fire across nearby enemies.",
+   "de": "Uranus + Salamander\nSummon fire across nearby enemies.",
+   "es": "Uranus + Salamander\nSummon fire across nearby enemies.",
+   "fr": "Uranus + Salamander\nSummon fire across nearby enemies.",
+   "it": "Uranus + Salamander\nSummon fire across nearby enemies.",
+   "ja": "Uranus + Salamander\nSummon fire across nearby enemies."
+  },
+  "pair.uranus.serpent": {
+   "en": "Uranus + Serpent\nSummon ice; freezes nearby enemies.",
+   "de": "Uranus + Serpent\nSummon ice; freezes nearby enemies.",
+   "es": "Uranus + Serpent\nSummon ice; freezes nearby enemies.",
+   "fr": "Uranus + Serpent\nSummon ice; freezes nearby enemies.",
+   "it": "Uranus + Serpent\nSummon ice; freezes nearby enemies.",
+   "ja": "Uranus + Serpent\nSummon ice; freezes nearby enemies."
+  },
+  "pair.uranus.mandragora": {
+   "en": "Uranus + Mandragora\nSummon a burst of plant energy.",
+   "de": "Uranus + Mandragora\nSummon a burst of plant energy.",
+   "es": "Uranus + Mandragora\nSummon a burst of plant energy.",
+   "fr": "Uranus + Mandragora\nSummon a burst of plant energy.",
+   "it": "Uranus + Mandragora\nSummon a burst of plant energy.",
+   "ja": "Uranus + Mandragora\nSummon a burst of plant energy."
+  },
+  "pair.uranus.golem": {
+   "en": "Uranus + Golem\nSummon falling rocks.",
+   "de": "Uranus + Golem\nSummon falling rocks.",
+   "es": "Uranus + Golem\nSummon falling rocks.",
+   "fr": "Uranus + Golem\nSummon falling rocks.",
+   "it": "Uranus + Golem\nSummon falling rocks.",
+   "ja": "Uranus + Golem\nSummon falling rocks."
+  },
+  "pair.uranus.cockatrice": {
+   "en": "Uranus + Cockatrice\nSummon petrifying stone attacks.",
+   "de": "Uranus + Cockatrice\nSummon petrifying stone attacks.",
+   "es": "Uranus + Cockatrice\nSummon petrifying stone attacks.",
+   "fr": "Uranus + Cockatrice\nSummon petrifying stone attacks.",
+   "it": "Uranus + Cockatrice\nSummon petrifying stone attacks.",
+   "ja": "Uranus + Cockatrice\nSummon petrifying stone attacks."
+  },
+  "pair.uranus.manticore": {
+   "en": "Uranus + Manticore\nSummon a cloud of poison.",
+   "de": "Uranus + Manticore\nSummon a cloud of poison.",
+   "es": "Uranus + Manticore\nSummon a cloud of poison.",
+   "fr": "Uranus + Manticore\nSummon a cloud of poison.",
+   "it": "Uranus + Manticore\nSummon a cloud of poison.",
+   "ja": "Uranus + Manticore\nSummon a cloud of poison."
+  },
+  "pair.uranus.griffin": {
+   "en": "Uranus + Griffin\nSummon a sweeping wind attack.",
+   "de": "Uranus + Griffin\nSummon a sweeping wind attack.",
+   "es": "Uranus + Griffin\nSummon a sweeping wind attack.",
+   "fr": "Uranus + Griffin\nSummon a sweeping wind attack.",
+   "it": "Uranus + Griffin\nSummon a sweeping wind attack.",
+   "ja": "Uranus + Griffin\nSummon a sweeping wind attack."
+  },
+  "pair.uranus.thunderbird": {
+   "en": "Uranus + Thunderbird\nSummon nearby lightning strikes.",
+   "de": "Uranus + Thunderbird\nSummon nearby lightning strikes.",
+   "es": "Uranus + Thunderbird\nSummon nearby lightning strikes.",
+   "fr": "Uranus + Thunderbird\nSummon nearby lightning strikes.",
+   "it": "Uranus + Thunderbird\nSummon nearby lightning strikes.",
+   "ja": "Uranus + Thunderbird\nSummon nearby lightning strikes."
+  },
+  "pair.uranus.unicorn": {
+   "en": "Uranus + Unicorn\nHeals you and nearby allies for 16% HP.",
+   "de": "Uranus + Unicorn\nHeals you and nearby allies for 16% HP.",
+   "es": "Uranus + Unicorn\nHeals you and nearby allies for 16% HP.",
+   "fr": "Uranus + Unicorn\nHeals you and nearby allies for 16% HP.",
+   "it": "Uranus + Unicorn\nHeals you and nearby allies for 16% HP.",
+   "ja": "Uranus + Unicorn\nHeals you and nearby allies for 16% HP."
+  },
+  "pair.uranus.black-dog": {
+   "en": "Uranus + Black Dog\nSummon darkness; hits heal 1% HP.",
+   "de": "Uranus + Black Dog\nSummon darkness; hits heal 1% HP.",
+   "es": "Uranus + Black Dog\nSummon darkness; hits heal 1% HP.",
+   "fr": "Uranus + Black Dog\nSummon darkness; hits heal 1% HP.",
+   "it": "Uranus + Black Dog\nSummon darkness; hits heal 1% HP.",
+   "ja": "Uranus + Black Dog\nSummon darkness; hits heal 1% HP."
+  },
+  "pair.pluto.salamander": {
+   "en": "Pluto + Salamander\nItem Crash from your B subweapon.",
+   "de": "Pluto + Salamander\nItem Crash from your B subweapon.",
+   "es": "Pluto + Salamander\nItem Crash from your B subweapon.",
+   "fr": "Pluto + Salamander\nItem Crash from your B subweapon.",
+   "it": "Pluto + Salamander\nItem Crash from your B subweapon.",
+   "ja": "Pluto + Salamander\nItem Crash from your B subweapon."
+  },
+  "pair.pluto.serpent": {
+   "en": "Pluto + Serpent\nThrows a second copy of any subweapon.",
+   "de": "Pluto + Serpent\nThrows a second copy of any subweapon.",
+   "es": "Pluto + Serpent\nThrows a second copy of any subweapon.",
+   "fr": "Pluto + Serpent\nThrows a second copy of any subweapon.",
+   "it": "Pluto + Serpent\nThrows a second copy of any subweapon.",
+   "ja": "Pluto + Serpent\nThrows a second copy of any subweapon."
+  },
+  "pair.pluto.mandragora": {
+   "en": "Pluto + Mandragora\nSubweapon mastery XP +20%.",
+   "de": "Pluto + Mandragora\nSubweapon mastery XP +20%.",
+   "es": "Pluto + Mandragora\nSubweapon mastery XP +20%.",
+   "fr": "Pluto + Mandragora\nSubweapon mastery XP +20%.",
+   "it": "Pluto + Mandragora\nSubweapon mastery XP +20%.",
+   "ja": "Pluto + Mandragora\nSubweapon mastery XP +20%."
+  },
+  "pair.pluto.golem": {
+   "en": "Pluto + Golem\nA shadow mirrors attacks.",
+   "de": "Pluto + Golem\nA shadow mirrors attacks.",
+   "es": "Pluto + Golem\nA shadow mirrors attacks.",
+   "fr": "Pluto + Golem\nA shadow mirrors attacks.",
+   "it": "Pluto + Golem\nA shadow mirrors attacks.",
+   "ja": "Pluto + Golem\nA shadow mirrors attacks."
+  },
+  "pair.pluto.cockatrice": {
+   "en": "Pluto + Cockatrice\nDEF +1%/6 min as Nathan (max 20%).",
+   "de": "Pluto + Cockatrice\nDEF +1%/6 min as Nathan (max 20%).",
+   "es": "Pluto + Cockatrice\nDEF +1%/6 min as Nathan (max 20%).",
+   "fr": "Pluto + Cockatrice\nDEF +1%/6 min as Nathan (max 20%).",
+   "it": "Pluto + Cockatrice\nDEF +1%/6 min as Nathan (max 20%).",
+   "ja": "Pluto + Cockatrice\nDEF +1%/6 min as Nathan (max 20%)."
+  },
+  "pair.pluto.manticore": {
+   "en": "Pluto + Manticore\nSubweapon MP costs reduced by 50%.",
+   "de": "Pluto + Manticore\nSubweapon MP costs reduced by 50%.",
+   "es": "Pluto + Manticore\nSubweapon MP costs reduced by 50%.",
+   "fr": "Pluto + Manticore\nSubweapon MP costs reduced by 50%.",
+   "it": "Pluto + Manticore\nSubweapon MP costs reduced by 50%.",
+   "ja": "Pluto + Manticore\nSubweapon MP costs reduced by 50%."
+  },
+  "pair.pluto.griffin": {
+   "en": "Pluto + Griffin\nDouble movement speed.",
+   "de": "Pluto + Griffin\nDouble movement speed.",
+   "es": "Pluto + Griffin\nDouble movement speed.",
+   "fr": "Pluto + Griffin\nDouble movement speed.",
+   "it": "Pluto + Griffin\nDouble movement speed.",
+   "ja": "Pluto + Griffin\nDouble movement speed."
+  },
+  "pair.pluto.thunderbird": {
+   "en": "Pluto + Thunderbird\nATK +1%/6 min as Nathan (max 20%).",
+   "de": "Pluto + Thunderbird\nATK +1%/6 min as Nathan (max 20%).",
+   "es": "Pluto + Thunderbird\nATK +1%/6 min as Nathan (max 20%).",
+   "fr": "Pluto + Thunderbird\nATK +1%/6 min as Nathan (max 20%).",
+   "it": "Pluto + Thunderbird\nATK +1%/6 min as Nathan (max 20%).",
+   "ja": "Pluto + Thunderbird\nATK +1%/6 min as Nathan (max 20%)."
+  },
+  "pair.pluto.unicorn": {
+   "en": "Pluto + Unicorn\nInvincible; attacks deal no damage.",
+   "de": "Pluto + Unicorn\nInvincible; attacks deal no damage.",
+   "es": "Pluto + Unicorn\nInvincible; attacks deal no damage.",
+   "fr": "Pluto + Unicorn\nInvincible; attacks deal no damage.",
+   "it": "Pluto + Unicorn\nInvincible; attacks deal no damage.",
+   "ja": "Pluto + Unicorn\nInvincible; attacks deal no damage."
+  },
+  "pair.pluto.black-dog": {
+   "en": "Pluto + Black Dog\nSkeleton: any hit kills; rare big bone.",
+   "de": "Pluto + Black Dog\nSkeleton: any hit kills; rare big bone.",
+   "es": "Pluto + Black Dog\nSkeleton: any hit kills; rare big bone.",
+   "fr": "Pluto + Black Dog\nSkeleton: any hit kills; rare big bone.",
+   "it": "Pluto + Black Dog\nSkeleton: any hit kills; rare big bone.",
+   "ja": "Pluto + Black Dog\nSkeleton: any hit kills; rare big bone."
+  }
+ },
+ "scripts": [
+  {
+   "id": "nathan",
+   "lua": "files/behaviour/nathan_host/main.lua"
+  },
+  {
+   "id": "dss",
+   "lua": "files/behaviour/nathan_host/dss.lua"
+  }
+ ],
+ "data": {
+  "dss": "files/behaviour/nathan_host/dss.json",
+  "settings": "files/behaviour/nathan_host/settings.json",
+  "motions": "files/behaviour/nathan_host/motions.json",
+  "dss-art": {
+   "build": {
+    "kind": "cotm-nathan-art",
+    "params": {
+     "kicks": "rom"
+    },
+    "output": "dss_art.json"
+   },
+   "sha256": "f1c428e132ed551f51b4853d83f5597563cebd6da5d05c1f9eecda0b4bb8a3b8"
+  }
+ },
+ "sounds": [
+  {
+   "id": "voice",
+   "art": "voice"
+  }
+ ],
+ "art": [
+  {
+   "id": "nathan-body",
+   "kind": "cotm-nathan-art",
+   "params": {
+    "kicks": "rom"
+   },
+   "output": "p_nathan.opd"
+  },
+  {
+   "id": "nathan-whip",
+   "kind": "cotm-nathan-art",
+   "params": {
+    "kicks": "rom"
+   },
+   "output": [
+    "p_wpf0.opd",
+    "p_wpf1.opd",
+    "p_wpf2.opd"
+   ]
+  },
+  {
+   "id": "voice",
+   "kind": "rom-sound",
+   "params": {
+    "rom": "AAME",
+    "rate": 22050,
+    "channels": 1,
+    "trim": true,
+    "fade": true,
+    "sounds": {
+     "s101": {
+      "format": "m4a-song",
+      "song": 101,
+      "seconds": 10.0
+     },
+     "s102": {
+      "format": "m4a-song",
+      "song": 102,
+      "seconds": 10.0
+     },
+     "s103": {
+      "format": "m4a-song",
+      "song": 103,
+      "seconds": 10.0
+     },
+     "s104": {
+      "format": "m4a-song",
+      "song": 104,
+      "seconds": 10.0
+     },
+     "s105": {
+      "format": "m4a-song",
+      "song": 105,
+      "seconds": 10.0
+     },
+     "s106": {
+      "format": "m4a-song",
+      "song": 106,
+      "seconds": 10.0
+     },
+     "s107": {
+      "format": "m4a-song",
+      "song": 107,
+      "seconds": 10.0
+     },
+     "s108": {
+      "format": "m4a-song",
+      "song": 108,
+      "seconds": 10.0
+     },
+     "s120": {
+      "format": "m4a-song",
+      "song": 120,
+      "seconds": 10.0
+     },
+     "s300": {
+      "format": "m4a-song",
+      "song": 300,
+      "seconds": 10.0
+     },
+     "s322": {
+      "format": "m4a-song",
+      "song": 322,
+      "seconds": 10.0
+     },
+     "s349": {
+      "format": "m4a-song",
+      "song": 349,
+      "seconds": 10.0
+     },
+     "s350": {
+      "format": "m4a-song",
+      "song": 350,
+      "seconds": 10.0
+     },
+     "s351": {
+      "format": "m4a-song",
+      "song": 351,
+      "seconds": 10.0
+     },
+     "s352": {
+      "format": "m4a-song",
+      "song": 352,
+      "seconds": 10.0
+     },
+     "s353": {
+      "format": "m4a-song",
+      "song": 353,
+      "seconds": 10.0
+     },
+     "s354": {
+      "format": "m4a-song",
+      "song": 354,
+      "seconds": 10.0
+     },
+     "s418": {
+      "format": "m4a-song",
+      "song": 418,
+      "seconds": 10.0
+     },
+     "s419": {
+      "format": "m4a-song",
+      "song": 419,
+      "seconds": 10.0
+     },
+     "s420": {
+      "format": "m4a-song",
+      "song": 420,
+      "seconds": 10.0
+     },
+     "s421": {
+      "format": "m4a-song",
+      "song": 421,
+      "seconds": 10.0
+     },
+     "s422": {
+      "format": "m4a-song",
+      "song": 422,
+      "seconds": 10.0
+     },
+     "s109": {
+      "format": "m4a-song",
+      "song": 109,
+      "seconds": 10.0
+     },
+     "s207": {
+      "format": "m4a-song",
+      "song": 207,
+      "seconds": 10.0
+     },
+     "s208": {
+      "format": "m4a-song",
+      "song": 208,
+      "seconds": 10.0
+     },
+     "s224": {
+      "format": "m4a-song",
+      "song": 224,
+      "seconds": 10.0
+     },
+     "s324": {
+      "format": "m4a-song",
+      "song": 324,
+      "seconds": 10.0
+     },
+     "s326": {
+      "format": "m4a-song",
+      "song": 326,
+      "seconds": 10.0
+     },
+     "s329": {
+      "format": "m4a-song",
+      "song": 329,
+      "seconds": 10.0
+     },
+     "s331": {
+      "format": "m4a-song",
+      "song": 331,
+      "seconds": 10.0
+     },
+     "s332": {
+      "format": "m4a-song",
+      "song": 332,
+      "seconds": 10.0
+     }
+    },
+    "banks": [
+     {
+      "name": "VX_NATHN",
+      "to": "package:data/sound/",
+      "category": 9,
+      "volume": 90,
+      "cues": [
+       {
+        "name": "VX_NAT_S101",
+        "sound": "s101"
+       },
+       {
+        "name": "VX_NAT_S102",
+        "sound": "s102"
+       },
+       {
+        "name": "VX_NAT_S103",
+        "sound": "s103"
+       },
+       {
+        "name": "VX_NAT_S104",
+        "sound": "s104",
+        "category": 23
+       },
+       {
+        "name": "VX_NAT_S105",
+        "sound": "s105"
+       },
+       {
+        "name": "VX_NAT_S106",
+        "sound": "s106",
+        "category": 23
+       },
+       {
+        "name": "VX_NAT_S107",
+        "sound": "s107"
+       },
+       {
+        "name": "VX_NAT_S108",
+        "sound": "s108"
+       },
+       {
+        "name": "VX_NAT_S120",
+        "sound": "s120"
+       },
+       {
+        "name": "VX_NAT_S300",
+        "sound": "s300"
+       },
+       {
+        "name": "VX_NAT_S322",
+        "sound": "s322"
+       },
+       {
+        "name": "VX_NAT_S349",
+        "sound": "s349"
+       },
+       {
+        "name": "VX_NAT_S350",
+        "sound": "s350"
+       },
+       {
+        "name": "VX_NAT_S351",
+        "sound": "s351"
+       },
+       {
+        "name": "VX_NAT_S352",
+        "sound": "s352"
+       },
+       {
+        "name": "VX_NAT_S353",
+        "sound": "s353"
+       },
+       {
+        "name": "VX_NAT_S354",
+        "sound": "s354"
+       },
+       {
+        "name": "VX_NAT_S418",
+        "sound": "s418",
+        "category": 23
+       },
+       {
+        "name": "VX_NAT_S419",
+        "sound": "s419",
+        "category": 23
+       },
+       {
+        "name": "VX_NAT_S420",
+        "sound": "s420",
+        "category": 23
+       },
+       {
+        "name": "VX_NAT_S421",
+        "sound": "s421",
+        "category": 23
+       },
+       {
+        "name": "VX_NAT_S422",
+        "sound": "s422",
+        "category": 23
+       },
+       {
+        "name": "VX_NAT_S109",
+        "sound": "s109"
+       },
+       {
+        "name": "VX_NAT_S207",
+        "sound": "s207"
+       },
+       {
+        "name": "VX_NAT_S208",
+        "sound": "s208"
+       },
+       {
+        "name": "VX_NAT_S224",
+        "sound": "s224"
+       },
+       {
+        "name": "VX_NAT_S324",
+        "sound": "s324"
+       },
+       {
+        "name": "VX_NAT_S326",
+        "sound": "s326"
+       },
+       {
+        "name": "VX_NAT_S329",
+        "sound": "s329"
+       },
+       {
+        "name": "VX_NAT_S331",
+        "sound": "s331"
+       },
+       {
+        "name": "VX_NAT_S332",
+        "sound": "s332"
+       }
+      ],
+      "twin": {
+       "name": "VXJ_NATHN",
+       "cues": "vxj"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "card-icon",
+   "kind": "rom-icon",
+   "params": {
+    "rom": "AAME",
+    "icons": [
+     {
+      "parts": 4538688,
+      "tiles": 4540580,
+      "palette": 4538048,
+      "tiles_size": 7104,
+      "tile_base": 768,
+      "lz77": false
+     }
+    ]
+   }
+  }
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "cotm",
+    "label": "Castlevania: Circle of the Moon (USA) ROM",
+    "kind": "gba-rom",
+    "required": true,
+    "hint": "Your own USA ROM (.gba, or a .zip holding it). Other regions are not supported.",
+    "accept": [
+     {
+      "id": "usa",
+      "label": "USA (AAME)",
+      "game_code": "AAME",
+      "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/cotm/rom.gba",
+    "from": "cotm",
+    "get": {
+     "offset": 0,
+     "size": 8388608
+    },
+    "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0",
+    "size": 8388608
+   }
+  ]
+ }
+}

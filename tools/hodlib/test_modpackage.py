@@ -39,6 +39,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="hodpkg_")
     try:
         run(tmp)
+        test_shared_sprites()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print()
@@ -107,8 +108,10 @@ def run(tmp):
                                            "name": "HoDGameMod_42"}}, "installed() finds it with its content hash")
     modpackage.install(out, content, headers, 42, tpl, "shield-rod", specs[0])
     check(len(os.listdir(content)) == 1, "a reinstall replaces it in place")
-    raises(lambda: modpackage.install(out, content, headers, 70, tpl, "shield-rod", specs[0]),
-           modpackage.ModPackageError, "a number above max_package is refused", "number")
+    raises(lambda: modpackage.install(out, content, headers, 21, tpl, "shield-rod", dict(specs[0], max_package=20)),
+           modpackage.ModPackageError, "a number above max_package is refused", "1 to 20")
+    raises(lambda: modpackage.install(out, content, headers, 100, tpl, "shield-rod", specs[0]),
+           modpackage.ModPackageError, "a number above 99 is refused (max_package 63: no limit of its own)", "1 to 99")
     check(modpackage.uninstall(content, headers, 42) and not os.path.exists(folder)
           and not os.path.exists(os.path.join(headers, "HoDGameMod_42.header")), "taken out with its header")
     check(not modpackage.uninstall(content, headers, 42), "taking out twice does nothing")
@@ -151,6 +154,46 @@ def run(tmp):
            modpackage.ModPackageError, "two packages of one mod with the same file are refused", "both carry")
     raises(lambda: modpackage.parse([dict(block[0], add={})], dict(files, **{"files/packages/rod/data/enemy/custom_enemies.json": b"{}"})),
            modpackage.ModPackageError, "custom enemies (run by the proxy) can't be in a package", "proxy")
+
+
+def test_shared_sprites():
+    print("-- sprites of one name in two installed packages (B-tools-format1-sprite-names)")
+    import shutil
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix="modpk_sprites_")
+
+    def put(folder, rel, data):
+        p = os.path.join(tmp, folder, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
+        return os.path.join(tmp, folder)
+    try:
+        a = put("HoDGameMod_21", "data/opd/one/p_wolf.opd", b"one")
+        b = put("HoDGameMod_22", "data/opd/two/P_Wolf.opd", b"two")
+        put("HoDGameMod_22", "data/opd/two/c_same.col", b"same")
+        put("HoDGameMod_21", "data/opd/one/c_same.col", b"same")
+        put("HoDGameMod_21", "data/text/wolf.txt", b"1")
+        put("HoDGameMod_22", "data/text2/wolf.txt", b"2")
+        c = put("HoDMod_40", "data/enemy/DLL_Aaaaa/p_level.opd", b"x")
+        d = put("HoDMod_41", "data/enemy/DLL_Bbbbb/p_level.opd", b"y")
+        got = modpackage.shared_sprites([a, b])
+        check([(n.lower(), x, y) for n, x, y in got] == [("p_wolf.opd", a, b)], "two mods' packages: the sprite of one name with other bytes, whatever its letters; not the equal one, no other files (%s)" % got)
+        check(modpackage.shared_sprites([], [c, d]) == [], "two levels: nothing (their sprites go with their stage)")
+        put("HoDMod_41", "data/enemy/DLL_Bbbbb/f_wolf.csr", b"z")
+        put("HoDGameMod_21", "data/opd/one/f_wolf.csr", b"q")
+        got = modpackage.shared_sprites([a], [c, d])
+        check(got == [("f_wolf.csr", a, d)], "a mod's package and a level: told (%s)" % got)
+        # the Mod Loader's note names the mods
+        from modloader import modloader as ml
+        for f, m in ((a, "wolves"), (b, "dogs")):
+            with open(os.path.join(f, "mod.json"), "w", encoding="utf-8") as h:
+                json.dump({"hodmod": m, "package_id": "p"}, h)
+            put(os.path.basename(f), "000info/package%s.dat" % f[-2:], b"PackageInfo\r\n")
+        notes = ml._same_sprite_notes({}, tmp, [({"id": "wolves", "title": "Wolves"}, {"id": "p"}), ({"id": "dogs", "title": "Dogs"}, {"id": "p"})])
+        check(len(notes) == 1 and notes[0].startswith("Wolves and Dogs have different sprite files of one name (p_wolf.opd)"), "the Mod Loader says it with the mods' names (%s)" % notes)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

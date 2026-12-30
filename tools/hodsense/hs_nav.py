@@ -63,6 +63,7 @@ import os
 import time
 
 import hodsense as hs
+import hs_stage
 
 NAV_FILE = os.path.join(hs.NOTES, "nav.json")
 CELL = 16
@@ -123,14 +124,16 @@ OVERRIDES = {
         "guard_states": ([38, 39], "[code] SOMA_TEMPLATE_RE")},
     2: {"guard": ("X", "[code] hold X (or Y) with a shield in that hand (82450658); the guard box has flags "
                        "0x80000010: needs a shield equipped"),
-        "height": (40.0, "[guess] his default box (-19..24) is not feet-relative; 40 assumed")},
+        "height": (44.0, "[code] box -19..24, the feet 25 under his position")},
     3: {"height": (43.0, "[code] -43..-1")},
     6: {"height": (43.0, "[code] -43..-1")},
     7: {"dive": (None, "[code] off natively (the mod charlotte-jump-kick turns it on)")},
     8: {"dive": (None, "[code] off natively (the mod yoko-dive-kick turns it on)")},
-    9: {"height": (40.0, "[guess] her default box (-10..21) is not feet-relative; 40 assumed")},
+    5: {"height": (44.0, "[code] box -20..23, the feet 24 under his position")},
+    9: {"height": (32.0, "[code] box -10..21, the feet 22 under her position")},
     10: {"height": (30.0, "[code] -30..-1")},
     11: {"height": (30.0, "[code] -30..-1")},
+    16: {"height": (33.0, "[code] box -8..24, the feet 25 under his position")},
 }
 
 
@@ -291,17 +294,22 @@ def trap_box(mem, o, t):
         if t.get("kind_off") is not None and mem.u32(o + t["kind_off"]) not in t["kind_ok"]:
             return None
         x, y = mem.f32(o + t["x_off"]), mem.f32(o + t["y_off"])
-        if not (abs(x) < 1e5 and abs(y) < 1e5):
-            return None
         bx = tuple(mem.f32(o + t["box_off"][0] + 4 * i) for i in range(4))   # (x0, y0) at +0xF8, (x1, y1) at +0x100)
-        d = t["default"]
-        if all(abs(v) < 1e5 for v in bx) and bx[0] < bx[2] and bx[1] < bx[3] and abs(bx[0] - x) < 64 and abs(bx[2] - x) < 64 and abs(bx[1] - y) < 96 and abs(bx[3] - y) < 96:
-            box = bx
-        else:
-            box = (x + d[0], y + d[1], x + d[2], y + d[3])
-        return box, (mem.u32(o + t["state_off"]) if t.get("state_off") is not None else None)
+        box = trap_area(x, y, bx, t["default"])
+        return box and (box, (mem.u32(o + t["state_off"]) if t.get("state_off") is not None else None))
     except Exception:
         return None
+
+
+def trap_area(x, y, bx, d):
+    """A trap's own box bx when it sits within 64 px of its x / y, else the type's default d around them; None when the
+    spot itself makes no sense."""
+    if not (abs(x) < 1e5 and abs(y) < 1e5):
+        return None
+    if bx and all(abs(v) < 1e5 for v in bx) and bx[0] < bx[2] and bx[1] < bx[3] and abs(bx[0] - x) < 64 and \
+            abs(bx[2] - x) < 64 and abs(bx[1] - y) < 96 and abs(bx[3] - y) < 96:
+        return tuple(bx)
+    return (x + d[0], y + d[1], x + d[2], y + d[3])
 
 
 def traps_hurt(boxes, grow=TRAP_GROW):
@@ -359,7 +367,7 @@ def walls_from_level(path):
         if name not in ("attackBreakWall", "eraseWall"):
             continue
         try:
-            x, y = int(gm["x"]), int(gm["y"])
+            x, y = hs_stage.gimmick_px(gm)
         except (KeyError, ValueError, TypeError):
             continue
         w = _words(gm.get("params"))
@@ -385,6 +393,8 @@ def live_objects(sn, vt):
 
 
 def live_warps(sn):
+    if hasattr(sn, "api"):   # (OpenHoD: stage.gimmicks)
+        return sn.warps()
     mem, out = sn.mem, []
     for h, o in live_objects(sn, MIRROR_VT):
         a, b = (mem.s32(o + 244), mem.s32(o + 248)), (mem.s32(o + 292), mem.s32(o + 296))
@@ -442,6 +452,8 @@ def solids_of(mem, max_objs=4000):
 
 
 def live_solids(sn):
+    if hasattr(sn, "api"):   # (OpenHoD: stage.solids)
+        return sn.solids()
     return solids_of(sn.mem)
 
 
@@ -456,6 +468,8 @@ def still_solids(sn, wait=0.5, sleep=time.sleep):
 
 
 def live_walls(sn):
+    if hasattr(sn, "api"):   # (OpenHoD: stage.gimmicks)
+        return sn.walls()
     mem, out = sn.mem, []
     for vt, kind in ((BWALL_VT, "break"), (EWALL_VT, "hidden")):
         for h, o in live_objects(sn, vt):
@@ -689,9 +703,10 @@ class NavMap:
         vs = [(x0 - self.SLIP, rel), (x0 + self.SLIP, rel)]
         if d and rel:
             vs += [(x0, rel + self.OVERSHOOT), (x0, max(0.0, rel - self.OVERSHOOT))]
+        lim = self.fall_t(y0) if start != "jump" else 4.0   # (a fall or drop flies as long as edges() let it)
         for xs, r_ in vs:   # (stops at the first variant that touches a hurt cell)
             if self.fly(xs, y0, d, release=r_, jumps=mv.get("jumps", 1), start=start, H=H, strokes=mv.get("strokes", 0),
-                        dive=mv.get("dive"), full=mv.get("full", False), late=mv.get("late", 0.0)) is None:
+                        dive=mv.get("dive"), full=mv.get("full", False), late=mv.get("late", 0.0), max_t=lim) is None:
                 return False
         return True
 
@@ -788,6 +803,20 @@ class NavMap:
 
     _start_in = {}   # (learned area -> the feet's distance from its centre in x, for areas holding the feet of the move being
     # simulated: they do not seal their own start, but the move may not get closer to the centre than it began)
+
+    def fall_t(self, y0):
+        """Time limit (s) of a walk-off or drop-through flight from feet y0: the fall to the map's bottom edge (gravity
+        up to the slower of the dry and water fall caps) plus 1 s, never under the 4 s every flight has. A flight ends
+        when it lands or leaves the map, so the limit only lets a deep fall land: with 4 s a fall stopped ~1700 px
+        down, and a 6496 px shaft (work/netpos --tall, ledge to floor y 6623) had no route down [GTC 17 2026-12-15].
+        (A cap under 30 px/s counts as 30 and the limit stays under 90 s: a bad calibration costs no endless flight.)"""
+        m = self.m
+        d = max(0.0, self.g.h * CELL + 64.0 - y0)
+        cap = max(30.0, min(m.fall_max, m.water_fall))
+        t_cap = cap / m.gravity
+        d_cap = 0.5 * m.gravity * t_cap * t_cap
+        t = math.sqrt(2.0 * d / m.gravity) if d <= d_cap else t_cap + (d - d_cap) / cap
+        return max(4.0, min(90.0, t + 1.0))
 
     def fly(self, x0, y0, d, release=None, jumps=1, start="jump", H=None, max_t=4.0, dt=1 / 30.0, strokes=0,
             dive=None, avoid=None, full=False, late=0.0):
@@ -953,7 +982,7 @@ class NavMap:
                 add(a.key, abs(a.x - x0) / self.walk_speed(x0, y0, d), dict(kind="walk", d=d), a)
             if not a or a.air or not a.key:   # (a ledge or a wall: walking further may fall somewhere)
                 for rel in (CELL, 2 * CELL, 3 * CELL, 5 * CELL, None):
-                    a2 = self.fly(x0, y0, d, release=rel, start="walk", H=H)
+                    a2 = self.fly(x0, y0, d, release=rel, start="walk", H=H, max_t=self.fall_t(y0))
                     if a2 and a2.key and a2.air:
                         add(a2.key, a2.t + 0.05, dict(kind="fall", d=d, release=rel), a2)
         if not n["low"] and n["water"]:   # (in water: strokes, then the air jump once out)
@@ -1004,7 +1033,7 @@ class NavMap:
                             if a and a.key:
                                 add(a.key, a.t + 1.2, dict(kind="dive", d=d, release=rel, jumps=2, dive=dv), a)
         if n["oneway"]:
-            a = self.fly(x0, y0, 0, start="drop")
+            a = self.fly(x0, y0, 0, start="drop", max_t=self.fall_t(y0))
             if a and a.key:
                 add(a.key, a.t + 0.1, dict(kind="drop"), a)
         for dest, w in self.warp_edges.get(key, ()):
@@ -1150,7 +1179,8 @@ def warps_from_level(path):
         try:
             w = [int(gm["params"][i:i + 8], 16) for i in range(0, 24, 8)]
             tag = TAGS.get(int(gm["params"][24:32], 16), "") if len(gm["params"]) >= 32 else ""
-            out.append(dict(i=len(out), a=(float(gm["x"]), float(gm["y"])), b=(float(w[0]), float(w[1])),
+            x, y = hs_stage.gimmick_px(gm)
+            out.append(dict(i=len(out), a=(float(x), float(y)), b=(float(w[0]), float(w[1])),
                             mode=w[2] if w[2] < 3 else 0, tag=tag, src="level"))
         except (KeyError, ValueError, TypeError):
             continue
@@ -1393,7 +1423,9 @@ class Nav:
                         sh.pop(0)
         th = self.threats.update(fr, now)
         self.last_threats = th
-        if (self.react if react is None else react) and th:
+        # (react=True only turns a wait's dodging back on where dodging is on at all: with --no-react the settle() before
+        # a move and between routes still dodged [game: combined_solo_3 A-taken 2026-12-22, "1 dodges"])
+        if self.react and react is not False and th:
             hb, _ = hs.hurt_box(me)
             d = (1 if "R" in btns else -1 if "L" in btns else 0)
             pick = choose(hb, me["x"], me["y"], me["face"], d, th, self.m, self.nm, skip=self.dodge_off())
@@ -1990,7 +2022,8 @@ class Nav:
             elif kind == "fall":
                 dirb = ["R"] if mv["d"] > 0 else ["L"]
                 t0 = self.a.now()
-                while self.a.now() - t0 < 5.0:
+                lim = 5.0 + max(0.0, dn["y"] - me["y"]) / self.m.fall_max   # (a deep fall: NavMap.fall_t)
+                while self.a.now() - t0 < lim:
                     moving = mv["release"] is None or abs(me["x"] - x0) < mv["release"] - 0.5
                     last_y = me["y"]
                     me = self.tick(dirb if moving else [], react=False)
@@ -2001,7 +2034,7 @@ class Nav:
             elif kind == "drop":
                 self.tap(["D"], 0.05)
                 self.tap(["D", "A"], 0.12)
-                me = self.land([], 3.0)
+                me = self.land([], 3.0 + max(0.0, dn["y"] - me["y"]) / self.m.fall_max)
             elif kind == "warp":
                 w = mv["warp"]
                 if not mv.get("auto"):
@@ -2319,6 +2352,8 @@ class Nav:
         """The player's TryJumpKick answer, ctrl vtable entry 150 (vt+0x258) [code: YOKO_DIVE_KICK.md,
         CHARLOTTE_DIVE_KICK.md]: which function it points at and, when that is 'li r3,N; blr', N. Tells a dive mod
         whose write did not land (Yoko stock 8340CC28 -> the mod's 8340B0F8) from an input problem."""
+        if hasattr(self.a.sn, "api"):   # (a check of a mod's code write: no such thing on OpenHoD)
+            return "can-kick entry: not read on OpenHoD (no game API read)"
         mem, ctrl = self.a.sn.mem, me.get("ctrl")
         vt = mem.u32(ctrl) if ctrl and hs.is_ptr(ctrl) else None
         if not vt or not hs.is_ptr(vt):
@@ -2668,13 +2703,14 @@ def calibrate_water(act, nm):
 def save_cal(char, vals, path=None):
     """Merge vals into the character's entry (a water calibration keeps the dry values and the other way round)."""
     path = path or NAV_FILE
-    d = load_cal(path)
-    v = dict(d.get("char%d" % char, {}))
-    v.update(vals)
-    v["measured"] = time.strftime("%Y-%m-%d")
-    d["char%d" % char] = v
+
+    def join(d):
+        v = dict(d.get("char%d" % char, {}))
+        v.update(vals)
+        v["measured"] = time.strftime("%Y-%m-%d")
+        d["char%d" % char] = v
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    json.dump(d, open(path, "w", encoding="utf-8"), indent=1)
+    hs.hs_slots.merge_json(path, join)
 
 
 # ----------------------------------------------------------------------------------------------------- cli
@@ -2799,18 +2835,26 @@ def cmd(args):
     sn = None
     if not offline:
         try:
-            sn = hs.Sense(hs.open_reader(args))
+            sn = hs.open_game(args)
         except SystemExit:
             if args.what != "model":
                 raise   # (model with no game running: the default model, char 0)
-    char = args.char if args.char is not None else (sn.mem.u8(hs.GAME_STATE + 0xFC1) if sn else 0)
+    try:
+        return run_cmd(args, sn)
+    finally:
+        hs.close_game(sn)
+
+
+def run_cmd(args, sn):
+    char = args.char if args.char is not None else (sn.char_id() if hasattr(sn, "api") else sn.mem.u8(
+        hs.GAME_STATE + 0xFC1) if sn else 0)
     m = Model(char, extra={"dive": "D+A"} if args.dive_mod else None)
     if args.what == "model":
         print("movement model: %s (char %d)" % (m.name, char))
         for ln in m.lines():
             print("  " + ln)
         return 0
-    grid = hs.Grid.from_level(args.level) if args.level else hs.Grid.from_memory(sn.mem)
+    grid = hs.get_grid(args, sn)
     if grid is None:
         print("FAIL nav %s: no collision grid (not in a stage?)" % args.what)
         return 1
@@ -3356,6 +3400,21 @@ def selftest():
     rect(c, 20, 13, 38, 15, "#")
     nm, p = plan_xy(rows_of(c), plain, 30, 4)
     assert p and "fall" in kinds(p) and "jump" not in kinds(p), kinds(p)
+    # 3e. a deep shaft (work/netpos --tall, GTC 17 2026-12-15): off a ledge 406 cells (6496 px) down to the floor, ~14 s
+    # of fall at the 480 px/s cap. The 4 s flight limit found no fall edge (no route down) and run_move's 5 s landing
+    # wait gave up in mid-air; NavMap.fall_t and the wait sized to the drop plan and drive it (SimGame)
+    c = course(30, h=420, floor=414)
+    rect(c, 1, 8, 12, 8, "#")
+    g = ascii_grid(rows_of(c))
+    nm = NavMap(g, soma)
+    assert nm.fly(12 * 16 + 8, 128, 1, release=16, start="walk") is None   # (the usual 4 s: still falling)
+    a = nm.fly(12 * 16 + 8, 128, 1, release=16, start="walk", max_t=nm.fall_t(128))
+    assert a and a.key == (13, 414) and 13.0 < a.t < 15.0, a and (a.key, a.t)
+    nm, p = plan_xy(rows_of(c), soma, 4, 20)
+    assert p and "fall" in kinds(p), p and [fmt_move(x[3]) for x in p]
+    game, nav, logs = sim_nav(g, soma, 4 * 16 + 8, 128.0, char=1)
+    ok, why = nav.goto(lambda n: n["key"] == (20, 414), "the shaft's floor", (20 * 16 + 8, 414 * 16), timeout=40)
+    assert ok and game.y == 414 * 16, (why, game.y, logs[-6:])
     # 4. a low tunnel (16 px): slides; without a slide no route
     c = course(40)
     rect(c, 15, 0, 25, 14, "#")
@@ -3564,6 +3623,11 @@ def selftest():
     game, nav, logs = sim_nav(flat, plain, 200.0, 256.0, char=3, projectiles=lane_low, react=False)
     ok, why = nav.dodge_for(6.0)
     assert not ok and game.hp < 320, why   # (the same lane hits a player that does not react)
+    near_lane = [dict(x=280.0, y0=244.0, y1=255.0, vx=-160.0, every=0.7, start=0.0)]
+    for react in (True, False):   # (goto's waits before and between moves dodge only where dodging is on)
+        game, nav, logs = sim_nav(flat, plain, 200.0, 256.0, char=3, projectiles=near_lane, react=react)
+        nav.goto(lambda n: abs(n["x"] - 280.0) <= 8, "x=280", (280.0, 256.0), timeout=12.0)
+        assert bool(nav.dodges) == react, (react, nav.dodges, logs[-10:])
     lane_high = [dict(x=600.0, y0=212.0, y1=228.0, vx=-160.0, every=1.4, start=0.3)]
     game, nav, logs = sim_nav(flat, plain, 200.0, 256.0, char=3, projectiles=lane_high)
     ok, why = nav.dodge_for(6.0)

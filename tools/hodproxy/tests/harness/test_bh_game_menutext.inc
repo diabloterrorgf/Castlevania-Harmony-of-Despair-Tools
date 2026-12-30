@@ -78,7 +78,7 @@ static void test_menutext_lua() {
   mb->mod.off.store(true);
   CHECK(martial_text(11, 0x42) == "345B", "menu_text: a mod off: the next mod's row");
   mb->mod.off.store(false);
-  ev_stage_start();   // (b withdraws its row)
+  ev_stage_enter(); ev_stage_start();   // (b withdraws its row)
   CHECK(boolean(mb->lua->L, "b11_off") == 1 && martial_text(11, 0x42) == "345B", "menu_text: nil withdraws");
   // the "martial" screen: the menu event with its filter; a row set in it is shown by the same hook call
   ev_menu(MS_EQUIP, -1);
@@ -112,7 +112,11 @@ static void test_menutext_full() {
     lua_pop(L, 1);
     return ok;
   };
+#ifdef HOD_FORK_HOST
+  CHECK(mt_int(m0, "n") == 64 && mt_int(m3, "n") == 64 && try_set() && g_mtext.n == 257, "menu_text: a 257th row (OpenHoD)");
+#else
   CHECK(mt_int(m0, "n") == 64 && mt_int(m3, "n") == 64 && !try_set(), "menu_text full: 256 rows, then false");
+#endif
   m0->mod.off.store(true);
   CHECK(try_set() && martial_text(5) == "late", "menu_text full: a mod off gives its rows up");
   run("");

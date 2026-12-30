@@ -28,8 +28,9 @@ sys.path.insert(0, TOOLS)
 import template as T  # noqa: E402
 import build as B  # noqa: E402
 from hodlib import playermodule as pm  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.EXE
 FAILS = []
 VT = 0x2DA0
 ID = 0x11220          # (li r3,2; blr: private, entries 143/144 only)
@@ -171,7 +172,7 @@ def real(t):
     path = T.default_module(t)
     from hodlib import enemyclone, recipes, xexclone
     if not path or not os.path.isfile(enemyclone.HODXEX):
-        print("skip  Alucard's module file (no recomps/wrexxial dllAlucard.dll or no hodxex.exe)")
+        print("skip  Alucard's module file (no recomps/gamefiles dllAlucard.dll or no hodxex.exe)")
         return
     with open(path, "rb") as f:
         src = f.read()
@@ -282,8 +283,9 @@ def test_character():
         table = out["data/item/weaponset_dlc40.dat"]
         row = table[16:16 + 150]
         check(u32(row, 0x38) == T.seat_bit(seat) and u32(row, T.sprite_offset(seat)) == 0xFFFFFF0C and
-              u32(row, T.sprite_offset(2)) == 0xFFFFFF00 and u32(table, 12) == 0x9C and u32(row, 8) == 4,
-              "seat %d: the weapon row at 0x9C, mask 0x%X, sprite id 0x0C in slot %d (his own 0x00 kept in his slot 2), "
+              u32(row, T.sprite_offset(2)) == 0xFFFFFF0C and u32(table, 12) == 0x9C and u32(row, 8) == 4,
+              "seat %d: the weapon row at 0x9C, mask 0x%X, sprite id 0x0C in slot %d and in his own slot 2 (OpenHoD "
+              "weapon_sprites.like = Alucard reads it), "
               "sword class 4 kept" % (
                   seat, T.seat_bit(seat), seat))
         d = out["data/player/player_test%d.def" % seat]

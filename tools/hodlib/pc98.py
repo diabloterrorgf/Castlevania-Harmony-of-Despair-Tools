@@ -16,6 +16,8 @@ Standard library only; every size and offset read from a file is checked (the fi
   opaque_rows(w, h, px)   the rows of a frame that draw anything
   voice_table(ppt, n)     VOICES.PPT: u16 paragraph, u16 byte length per voice -> [(offset, length)] inside VOICES.PPL
   pps_table(pps)          a .PPS (unpacked): 14 x (u16 offset, u16 length, u8 tone, u8 volume), then the data
+  mag(b)                  a .MAG picture (MAKIchan Graphics 2, 16 colours) -> (w, h, colour numbers row after row,
+                          [(r, g, b)] of 0-255); w is a multiple of 8, as the format stores it
   pcm4(data)              4-bit linear samples, the high nibble first (PDR, the game's SSG PCM driver, plays them at
                           16 kHz) -> array('h') of PCM16 (level 0 -> -32760, 15 -> +32760)
   unexepack(exe)          JO.EXE's program image with Microsoft EXEPACK undone
@@ -36,6 +38,7 @@ RATE = 16000           # (PDR's "high-speed mode", which the game's BOOT.COM loa
 MAX_UNPACKED = 4 << 20  # (the largest file the game has is VOICES.PPL, about 1 MB unpacked)
 MAX_SIDE = 640          # (a frame wider or taller than the PC-98 screen is not one)
 PPS_ENTRIES = 14
+MAX_MAG_SIDE = 1024    # (the largest picture of the game is 640x800)
 
 
 class Pc98Error(ValueError):
@@ -485,6 +488,53 @@ def stage_animations(com, what="ENEMYn.COM"):
         _need(acts, "%s: type %d (at %#x) is neither a script nor a list of them" % (what, t, tp))
         out[t] = {"actions": acts}
     return out
+
+
+# (MAKIchan Graphics 2: a flag of 1 to 15 copies the two bytes this many bytes to the left and lines above)
+MAG_LEFT = (0, 2, 4, 8, 0, 2, 0, 2, 4, 0, 2, 4, 0, 2, 4, 0)
+MAG_UP = (0, 0, 0, 0, 1, 1, 2, 2, 2, 4, 4, 4, 8, 8, 8, 16)
+
+
+def mag(b, what="the picture"):
+    """A .MAG picture: (w, h, bytes of colour numbers 0-15, 16 x (r, g, b)). The header (after "MAKI02  " and a comment that
+    0x1A ends): 0, machine, machine's flag, screen mode (bit 7: 256 colours), u16 left, top, right, bottom, u32 offsets of
+    flag A, flag B, u32 flag B's size, u32 the pixels' offset and size; then 16 x (G, R, B). Flag A has a bit for every
+    byte of flags (two flags, of 4 pixels each): 1 = the byte changes, by flag B's next one (xor with the line above's)."""
+    b = unpack(b, what)
+    end = b.find(b"\x1a")
+    _need(b[:8] == b"MAKI02  " and end > 0 and len(b) >= end + 1 + 32 + 48, "%s: not a MAKI02 picture" % what)
+    h0 = end + 1
+    _need(not b[h0 + 3] & 0x80, "%s: a picture with 256 colours" % what)
+    left, top, right, bottom, at_a, at_b, size_b, at_px, size_px = struct.unpack_from("<4H5I", b, h0 + 4)
+    left &= ~7
+    w, h = (right | 7) + 1 - left, bottom + 1 - top
+    _need(0 < w <= MAX_MAG_SIDE and 0 < h <= MAX_MAG_SIDE, "%s: a damaged picture (%dx%d)" % (what, w, h))
+    row, flags = w // 2, w // 8   # (bytes of pixels, and of flags, in a line)
+    a = b[h0 + at_a:h0 + at_a + (flags * h + 7) // 8]
+    changes, pixels = b[h0 + at_b:h0 + at_b + size_b], b[h0 + at_px:h0 + at_px + size_px]
+    _need(len(a) == (flags * h + 7) // 8, "%s: a damaged picture (it ends too early)" % what)
+    out, line = bytearray(row * h), bytearray(flags)
+    n = i = k = 0
+    for y in range(h):
+        for x in range(flags):
+            if a[n >> 3] & 0x80 >> (n & 7):
+                _need(i < len(changes), "%s: a damaged picture (it ends too early)" % what)
+                line[x] ^= changes[i]
+                i += 1
+            n += 1
+        for x in range(2 * flags):
+            f = line[x >> 1] >> 4 if not x & 1 else line[x >> 1] & 15
+            o = y * row + 2 * x
+            if f:
+                _need(2 * x >= MAG_LEFT[f] and y >= MAG_UP[f], "%s: a damaged picture (a copy from outside it)" % what)
+                s = o - MAG_LEFT[f] - MAG_UP[f] * row
+                out[o:o + 2] = out[s:s + 2]
+            else:
+                _need(k + 2 <= len(pixels), "%s: a damaged picture (it ends too early)" % what)
+                out[o:o + 2] = pixels[k:k + 2]
+                k += 2
+    pal = b[h0 + 32:h0 + 32 + 48]
+    return w, h, bytes(c for v in out for c in (v >> 4, v & 15)), [(pal[3 * c + 1], pal[3 * c], pal[3 * c + 2]) for c in range(16)]
 
 
 def pcm4(data):

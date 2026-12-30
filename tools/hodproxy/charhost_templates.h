@@ -61,7 +61,7 @@ static const Field kFields_soma[] = {
     {"capabilities", 1, 528, 1, 0, 0.0, 0.0, 0.0},
 };
 static const NativeOffGroup kOff_soma[] = {
-    {"guardian", 3, 0x80, 528, 0, 0, 0, 1},
+    {"guardian", 3, 0x80, 528, 0, 0, 0, 2},
     {"bullet", 1, 0x80, 0, 0, 0, 0, 0},
     {"weapon_y", 1, 0x40, 0, 0, 0, 53, 0},
     {"weapon_x", 1, 0x20, 0, 0, 0, 53, 0},

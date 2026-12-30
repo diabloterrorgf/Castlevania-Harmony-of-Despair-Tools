@@ -1,0 +1,9523 @@
+{
+ "format": "hodmod",
+ "format_version": 2,
+ "uuid": "e399d2d4-635f-4876-8357-7db8b13cba20",
+ "id": "rusty",
+ "version": 4,
+ "title": "Rusty (PC-98)",
+ "summary": "By Dana (GitHub: DanaCrysalis), CVHDmods. Rustea Sprincul from C-Lab's Rusty (PC-98) as a new character on the Julius character host: her own whip in every direction, body art, sounds and menu art, and her four sub-weapons (Chappy, Hourglass, Mind Slasher, Shadow Dance) as Lua scripts, two copies of each from the start. Her art and sounds are made on your machine from your own Rusty hard-disk image (the Japanese release or the English patch). Needs Julius's DLC.",
+ "author": "Dana (danacrysalis)",
+ "made_with": {
+  "tool": "pack_dana_mods.py",
+  "version": "1.0.0"
+ },
+ "resources": {
+  "sources": [
+   {
+    "id": "rusty",
+    "label": "Rusty (PC-98) hard-disk image",
+    "kind": "pc98-hdi",
+    "required": true,
+    "hint": "Your own Rusty hard-disk image (.hdi or .nhd, or a .zip holding it): the Japanese release or the English patch.",
+    "accept": [
+     {
+      "id": "jpn",
+      "label": "Japanese release (folder RUSTY)",
+      "game_code": "PC98-RUSTY",
+      "folder": "RUSTY",
+      "files": {
+       "JO.EXE": "25c21c494bb8b7eb1f6664ba13d34ea4042a6ee3a9596169b72e6df3d9b6b111"
+      }
+     },
+     {
+      "id": "en",
+      "label": "English patch",
+      "game_code": "PC98-RUSTY",
+      "files": {
+       "JO.EXE": "94a543108e0770ad92ead333334672bdfe851569d5fcac4119db123ac8596804"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/rusty/JO.EXE",
+    "from": "rusty",
+    "get": {
+     "path": "JO.EXE"
+    },
+    "sha256": {
+     "jpn": "25c21c494bb8b7eb1f6664ba13d34ea4042a6ee3a9596169b72e6df3d9b6b111",
+     "en": "94a543108e0770ad92ead333334672bdfe851569d5fcac4119db123ac8596804"
+    }
+   },
+   {
+    "name": "raw/rusty/PAGE0.TBL",
+    "from": "rusty",
+    "get": {
+     "path": "PAGE0.TBL"
+    },
+    "sha256": "17e630cafe100037264659d5ec8dd3c1d0c2eaf4d74cf0afe8f495678c862f93"
+   },
+   {
+    "name": "raw/rusty/PAGE0.DAT",
+    "from": "rusty",
+    "get": {
+     "path": "PAGE0.DAT"
+    },
+    "sha256": "62f422a691d8ab6f4ff2be031e62e5114dee2baf3e46ef97b81394baf27c1109"
+   },
+   {
+    "name": "raw/rusty/PAGE1.TBL",
+    "from": "rusty",
+    "get": {
+     "path": "PAGE1.TBL"
+    },
+    "sha256": "21a23b261fa31084995750a2813828495f8102f26408c96e0630ed75a8032798"
+   },
+   {
+    "name": "raw/rusty/PAGE1.DAT",
+    "from": "rusty",
+    "get": {
+     "path": "PAGE1.DAT"
+    },
+    "sha256": "1c9e8a4472806611bb89cd640a580ca48d06e1e90758a4c42dfd2fdff20e9777"
+   },
+   {
+    "name": "raw/rusty/PAGE2.TBL",
+    "from": "rusty",
+    "get": {
+     "path": "PAGE2.TBL"
+    },
+    "sha256": "5077db2b3dbc248e44708b1c76ff2b9092c0e5bf4c80da421100241a62f24395"
+   },
+   {
+    "name": "raw/rusty/PAGE2.DAT",
+    "from": "rusty",
+    "get": {
+     "path": "PAGE2.DAT"
+    },
+    "sha256": "68a7c8a7d5a35a543346a7748806ac55e57100d6029742fe9d54254140c4758a"
+   },
+   {
+    "name": "raw/rusty/KIME.TBL",
+    "from": "rusty",
+    "get": {
+     "path": "KIME.TBL"
+    },
+    "sha256": "e2c2111a7edc7beade0ec7c18a36857f9cb5603c2a04bb978a4f4ef4f2760983"
+   },
+   {
+    "name": "raw/rusty/KIME.DAT",
+    "from": "rusty",
+    "get": {
+     "path": "KIME.DAT"
+    },
+    "sha256": "2ab4b77289aea11fa01974c75c4ec64c23fa8fb99174d408858c4115e1f0dcec"
+   },
+   {
+    "name": "raw/rusty/BG1.RGB",
+    "from": "rusty",
+    "get": {
+     "path": "BG1.RGB"
+    },
+    "sha256": "9c6933fb2b5a72e30445b8367f579bb8b9915f10681edc020faca829ba0e522f"
+   },
+   {
+    "name": "raw/rusty/GAMES.PPS",
+    "from": "rusty",
+    "get": {
+     "path": "GAMES.PPS"
+    },
+    "sha256": "72ed52b8406170190d18d7aed1fa1c611b1b9512016548ad9ccbb6372fdacf8f"
+   },
+   {
+    "name": "raw/rusty/CLEAR.PPS",
+    "from": "rusty",
+    "get": {
+     "path": "CLEAR.PPS"
+    },
+    "sha256": "57183306136cab953564ac80d157b61aaa1d5dd16297b9d5838795fb274a71ef"
+   },
+   {
+    "name": "raw/rusty/VS6_01.MAG",
+    "from": "rusty",
+    "get": {
+     "path": "VS6_01.MAG"
+    },
+    "sha256": "367d5c42b60e27e12636354188872a1a0fe1bcbca9a93cf56b44f69d65cf176c"
+   }
+  ]
+ },
+ "items": [
+  {
+   "id": "chappy",
+   "uuid": "bfa3fa36-9965-4edf-a5b6-6829c666a0b4",
+   "kind": "subweapon",
+   "copy_of": "game:subweapon/javelin",
+   "name": {
+    "en": "Chappy",
+    "ja": "チャッピー"
+   },
+   "description": {
+    "en": "An owl swoops on\nnearby enemies.",
+    "de": "Eine Eule stößt auf\nnahe Feinde herab.",
+    "es": "Un búho se lanza sobre\nlos enemigos cercanos.",
+    "fr": "Une chouette fond sur\nles ennemis proches.",
+    "it": "Un gufo piomba sui\nnemici vicini.",
+    "ja": "フクロウが近くの敵に\n襲いかかる。"
+   },
+   "icon": {
+    "art": "icon-chappy"
+   },
+   "set": {
+    "element": "slash",
+    "power": 8,
+    "power_max": 40,
+    "mp": 12
+   }
+  },
+  {
+   "id": "hourglass",
+   "uuid": "f415c1b8-2317-4652-92e3-ada5ba81e41f",
+   "kind": "subweapon",
+   "copy_of": "game:subweapon/javelin",
+   "name": {
+    "en": "Hourglass",
+    "de": "Sanduhr",
+    "es": "Reloj de arena",
+    "fr": "Sablier",
+    "it": "Clessidra",
+    "ja": "砂時計"
+   },
+   "description": {
+    "en": "Quickens your steps\nfor a short time.",
+    "de": "Beschleunigt deine\nSchritte für kurze Zeit.",
+    "es": "Acelera tus pasos\ndurante un tiempo.",
+    "fr": "Accélère tes pas\npendant un moment.",
+    "it": "Accelera i tuoi passi\nper breve tempo.",
+    "ja": "しばらくの間\n足が速くなる。"
+   },
+   "icon": {
+    "art": "icon-hourglass"
+   },
+   "set": {
+    "element": [],
+    "power": 0,
+    "power_max": 0,
+    "mp": 50
+   }
+  },
+  {
+   "id": "mind-slasher",
+   "uuid": "07d0e597-6df1-422c-96a4-7d12c22c0920",
+   "kind": "subweapon",
+   "copy_of": "game:subweapon/javelin",
+   "name": {
+    "en": "Mind Slasher",
+    "ja": "マインドスラッシャー"
+   },
+   "description": {
+    "en": "Star discs spiral out\nfrom you, cutting all.",
+    "de": "Sternscheiben kreisen\nspiralförmig aus dir.",
+    "es": "Discos estelares salen\nde ti en espiral.",
+    "fr": "Des disques étoilés\njaillissent en spirale.",
+    "it": "Dischi stellati escono\nda te a spirale.",
+    "ja": "星の円盤が\n渦を描いて広がる。"
+   },
+   "icon": {
+    "art": "icon-mind-slasher"
+   },
+   "set": {
+    "element": "slash",
+    "power": 14,
+    "power_max": 56,
+    "mp": 30
+   }
+  },
+  {
+   "id": "shadow-dance",
+   "uuid": "633957a2-c813-4690-87c0-30a5c097cc75",
+   "kind": "subweapon",
+   "copy_of": "game:subweapon/javelin",
+   "name": {
+    "en": "Shadow Dance",
+    "ja": "シャドウダンス"
+   },
+   "description": {
+    "en": "Your shadows dance with\nyou; nothing can hurt you.",
+    "de": "Deine Schatten tanzen\nmit; nichts verletzt dich.",
+    "es": "Tus sombras danzan\ncontigo: nada te hiere.",
+    "fr": "Tes ombres dansent avec\ntoi : rien ne te blesse.",
+    "it": "Le tue ombre danzano\ncon te: nulla ti ferisce.",
+    "ja": "分身と舞い\nしばらく無敵になる。"
+   },
+   "icon": {
+    "art": "icon-shadow-dance"
+   },
+   "set": {
+    "element": [],
+    "power": 0,
+    "power_max": 0,
+    "mp": 90
+   }
+  },
+  {
+   "id": "rustys-whip",
+   "uuid": "36e442ee-6aea-5806-924e-4c8e3de17329",
+   "kind": "weapon",
+   "copy_of": "game:weapon/vampire-killer",
+   "name": {
+    "en": "Rusty's Whip",
+    "de": "Rustys Peitsche",
+    "es": "Látigo de Rusty",
+    "fr": "Fouet de Rusty",
+    "it": "Frusta di Rusty",
+    "ja": "ラスティの鞭"
+   },
+   "description": {
+    "en": "The whip Rusty carried\ninto the castle.",
+    "de": "Die Peitsche, mit der\nRusty ins Schloss zog.",
+    "es": "El látigo que Rusty\nllevó al castillo.",
+    "fr": "Le fouet que Rusty\nemporta au château.",
+    "it": "La frusta che Rusty\nportò nel castello.",
+    "ja": "ラスティが城へ携えた鞭。"
+   },
+   "art": {
+    "art": "rustys-whip"
+   },
+   "set": {
+    "+0x98": [
+     "u16",
+     0
+    ]
+   }
+  }
+ ],
+ "characters": [
+  {
+   "id": "rusty",
+   "uuid": "900586b1-dcf0-42ee-bbf3-e66b1a2429fe",
+   "name": "Rusty",
+   "title": "Rustea Sprincul",
+   "bio": {
+    "en": "A vampire hunter of\nthe whip, who stormed\nthe castle alone.",
+    "de": "Eine Vampirjägerin mit\nder Peitsche, die das\nSchloss allein stürmte.",
+    "es": "Cazavampiros del látigo\nque asaltó el castillo\nella sola.",
+    "fr": "Chasseuse de vampires\nau fouet, partie seule\nà l'assaut du château.",
+    "it": "Cacciatrice di vampiri\ncon la frusta, che assaltò\nil castello da sola.",
+    "ja": "鞭を操るヴァンパイアハンター。\nたった一人で城に挑んだ。"
+   },
+   "host": "julius",
+   "start": {
+    "main_hand": "rustys-whip",
+    "skill": "chappy",
+    "skill_2": "hourglass",
+    "skill_3": "mind-slasher",
+    "skill_4": "shadow-dance"
+   },
+   "skill_list": [
+    "chappy",
+    "hourglass",
+    "mind-slasher",
+    "shadow-dance"
+   ],
+   "equips": {
+    "items": [
+     "chappy",
+     "hourglass",
+     "mind-slasher",
+     "shadow-dance",
+     "rustys-whip",
+     "game:armor/artemis-shoes",
+     "game:armor/winged-boots",
+     "game:armor/diamond-shoes",
+     "game:armor/moonwalkers",
+     "game:armor/platinum-leggings",
+     "game:armor/gold-leggings",
+     "game:armor/mercury-boots",
+     "game:armor/slick-boots",
+     "game:armor/spiked-boots",
+     "game:armor/succubus-boots",
+     "game:armor/oxfords",
+     "game:armor/royal-sandals",
+     "game:armor/silver-leggings",
+     "game:armor/combat-boots",
+     "game:armor/engineer-boots",
+     "game:armor/nuns-shoes",
+     "game:armor/prima-shoes",
+     "game:armor/glamorous-pumps",
+     "game:armor/hiking-boots",
+     "game:armor/steel-greaves",
+     "game:armor/enamel-pinheels",
+     "game:armor/glass-shoes",
+     "game:armor/inuit-boots",
+     "game:armor/sandals",
+     "game:armor/silent-sandals",
+     "game:armor/wingtips",
+     "game:armor/minerva-greaves",
+     "game:armor/combo-boots",
+     "game:armor/valkyrie-greaves",
+     "game:armor/crimson-greaves",
+     "game:armor/iron-leggings",
+     "game:armor/sabrina-shoes",
+     "game:armor/gambler-glasses",
+     "game:armor/royal-crown",
+     "game:armor/arachne-hennin",
+     "game:armor/holy-veil",
+     "game:armor/midnight-tiara",
+     "game:armor/skull-mask",
+     "game:armor/travelers-hat",
+     "game:armor/uraeus",
+     "game:armor/witchs-hat",
+     "game:armor/ballroom-masque",
+     "game:armor/combat-beret",
+     "game:armor/iron-helmet",
+     "game:armor/mourning-veil",
+     "game:armor/open-veil",
+     "game:armor/porkpie-hat",
+     "game:armor/stone-mask",
+     "game:armor/fedora",
+     "game:armor/goggles",
+     "game:armor/nuns-habit",
+     "game:armor/clover-tiara",
+     "game:armor/sunglasses",
+     "game:armor/thick-glasses",
+     "game:armor/glasses",
+     "game:armor/velvet-ribbon",
+     "game:armor/minerva-mask",
+     "game:armor/valkyrie-mask",
+     "game:armor/crimson-mask",
+     "game:armor/velvet-hat",
+     "game:armor/leather-hat",
+     "game:armor/circlet",
+     "game:armor/steel-helm",
+     "game:armor/chaos-ring",
+     "game:armor/megingiord",
+     "game:armor/black-belt",
+     "game:armor/flame-necklace",
+     "game:armor/gold-stud",
+     "game:armor/rosary",
+     "game:armor/platinum-stud",
+     "game:armor/power-belt",
+     "game:armor/red-scarf",
+     "game:armor/bloody-stud",
+     "game:armor/scarf",
+     "game:armor/silver-stud",
+     "game:armor/neck-warmer",
+     "game:armor/skull-necklace",
+     "game:armor/hoop-earring",
+     "game:armor/lucky-charm",
+     "game:armor/pendant",
+     "game:armor/turquoise-stud",
+     "game:armor/gold-ring",
+     "game:armor/master-ring",
+     "game:armor/miser-ring",
+     "game:armor/thief-ring",
+     "game:armor/astral-ring",
+     "game:armor/blessed-ankh",
+     "game:armor/diamond-brooch",
+     "game:armor/sage-ring",
+     "game:armor/venus-brooch",
+     "game:armor/astral-brooch",
+     "game:armor/charm-necklace",
+     "game:armor/crystal-necklet",
+     "game:armor/heart-brooch",
+     "game:armor/hercules-ring",
+     "game:armor/moon-brooch",
+     "game:armor/rose-corsage",
+     "game:armor/skull-ring",
+     "game:armor/tough-ring",
+     "game:armor/abalone-brooch",
+     "game:armor/blessed-ring",
+     "game:armor/immunity-ring",
+     "game:armor/platinum-chain",
+     "game:armor/studded-choker",
+     "game:armor/forget-me-not",
+     "game:armor/laurel-brooch",
+     "game:armor/pearl-ring",
+     "game:armor/orchid-corsage",
+     "game:armor/white-corsage",
+     "game:armor/sunstone",
+     "game:armor/moonstone",
+     "game:armor/deaths-robe",
+     "game:armor/demons-mail",
+     "game:armor/aquarius",
+     "game:armor/serenity-robe",
+     "game:armor/three-7s",
+     "game:armor/wyrm-robe",
+     "game:armor/army-jacket",
+     "game:armor/mage-robe",
+     "game:armor/ring-mail",
+     "game:armor/elfin-robe",
+     "game:armor/ninja-suit",
+     "game:armor/silk-robe",
+     "game:armor/war-fatigues",
+     "game:armor/cloth-tunic",
+     "game:armor/gym-clothes",
+     "game:armor/leather-plate",
+     "game:armor/berserker-mail",
+     "game:armor/feather-gear",
+     "game:armor/healing-mail",
+     "game:armor/impervious-mail",
+     "game:armor/robe-decollete",
+     "game:armor/ancient-armor",
+     "game:armor/heavy-armor",
+     "game:armor/princess-coat",
+     "game:armor/clown-shirt",
+     "game:armor/dalmatica",
+     "game:armor/miko-dress",
+     "game:armor/cocktail-dress",
+     "game:armor/kalasiris",
+     "game:armor/mirror-cuirass",
+     "game:armor/wedding-dress",
+     "game:armor/bathrobe",
+     "game:armor/frilly-camisole",
+     "game:armor/nuns-robes",
+     "game:armor/sequined-dress",
+     "game:armor/bikers-jacket",
+     "game:armor/dancers-blouse",
+     "game:armor/justaucorps",
+     "game:armor/poncho",
+     "game:armor/silk-negligee",
+     "game:armor/surcoat",
+     "game:armor/casual-clothes",
+     "game:armor/cotehardie",
+     "game:armor/cotton-apron",
+     "game:armor/hobos-clothes",
+     "game:armor/houppelande",
+     "game:armor/kirtle",
+     "game:armor/minerva-mail",
+     "game:armor/valkyrie-mail",
+     "game:armor/crimson-mail",
+     "game:armor/gods-garb",
+     "game:armor/diamond-plate",
+     "game:armor/platinum-mail",
+     "game:armor/mojo-mail",
+     "game:armor/lightning-mail",
+     "game:armor/fire-mail",
+     "game:armor/holy-mail",
+     "game:armor/ice-mail",
+     "game:armor/fury-plate",
+     "game:armor/traveler-cape",
+     "game:armor/assassins-cape",
+     "game:armor/elven-cape",
+     "game:armor/paludamentum",
+     "game:armor/cape-of-invisibility",
+     "game:armor/holy-mantle",
+     "game:armor/blue-cape",
+     "game:armor/heros-cape",
+     "game:armor/cape",
+     "game:armor/cloth-cape",
+     "game:armor/blood-cloak",
+     "game:armor/impervious-helm",
+     "game:armor/slide-boots",
+     "game:armor/artemisian-ring",
+     "game:armor/apollonian-ring",
+     "game:armor/fools-tablet",
+     "game:armor/sonic-boots",
+     "game:armor/daikoku-raiment",
+     "game:armor/benten-raiment",
+     "game:armor/feather-boots",
+     "game:armor/ebisu-raiment",
+     "game:armor/bishamon-raiment"
+    ]
+   },
+   "body": {
+    "art": "body"
+   },
+   "voice": false,
+   "select_voice": {
+    "art": "bank-se",
+    "cue": "RUSTY_YATTA"
+   },
+   "menu_art": {
+    "art": "portrait"
+   },
+   "menu_like": "game:character/julius",
+   "hud_icon": {
+    "portrait": [
+     0.213,
+     0.05,
+     0.639,
+     0.429
+    ]
+   },
+   "menu_boxes": {
+    "select": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "panel": [
+     0.03,
+     0,
+     0.94,
+     0.606
+    ]
+   },
+   "scripts": [
+    "rusty"
+   ],
+   "motions": "files/behaviour/rusty/motions.json"
+  }
+ ],
+ "scripts": [
+  {
+   "id": "rusty",
+   "lua": "files/behaviour/rusty/rusty.lua"
+  }
+ ],
+ "data": {
+  "settings": "files/behaviour/rusty/settings.json"
+ },
+ "sounds": [
+  {
+   "id": "se",
+   "art": "bank-se"
+  }
+ ],
+ "sprites": [
+  {
+   "id": "rsw",
+   "art": {
+    "art": "rsw"
+   }
+  }
+ ],
+ "art": [
+  {
+   "id": "body",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "PC98-RUSTY",
+    "sources": {
+     "p0": {
+      "format": "pc98-tbl",
+      "tbl": "PAGE0.TBL",
+      "rgb": "BG1.RGB",
+      "black": 1,
+      "origin": "game",
+      "exe": "JO.EXE",
+      "scale": {
+       "mode": "factor",
+       "x": 0.72,
+       "y": 1.0222222222222221
+      }
+     },
+     "kime": {
+      "format": "pc98-tbl",
+      "tbl": "KIME.TBL",
+      "rgb": "BG1.RGB",
+      "black": 1,
+      "scale": {
+       "mode": "factor",
+       "x": 0.72,
+       "y": 1.0222222222222221
+      }
+     },
+     "disc": {
+      "format": "pc98-tbl",
+      "tbl": "PAGE2.TBL",
+      "rgb": "BG1.RGB",
+      "black": 13,
+      "origin": "center",
+      "scale": {
+       "mode": "factor",
+       "x": 0.625,
+       "y": 1.25
+      }
+     }
+    },
+    "sprites": [
+     {
+      "opd": "p_rusty.opd",
+      "pages": "f_rusty",
+      "col": "c_rusty.col",
+      "to": "package:data/opd/player/chost/",
+      "pack": "rows",
+      "frames": [
+       {
+        "src": "p0",
+        "frame": 39,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 40,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 41,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          2,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 42,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 43,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          2,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 44,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 45,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          2,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 46,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          2,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 47,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          2,
+          0
+         ]
+        ],
+        "box": [
+         -8,
+         -40,
+         8,
+         28
+        ]
+       },
+       {
+        "src": "p0",
+        "frame": 48,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          1,
+          0
+         ]
+        ],
+        "box": [
+         -6,
+         -40,
+         8,
+         28
+        ]
+       },
+       {
+        "src": "p0",
+        "frame": 49,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -2,
+          0
+         ]
+        ],
+        "box": [
+         -6,
+         -40,
+         8,
+         28
+        ]
+       },
+       {
+        "src": "p0",
+        "frame": 50,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          1,
+          0
+         ]
+        ],
+        "box": [
+         -5,
+         -21,
+         8,
+         19
+        ]
+       },
+       {
+        "src": "p0",
+        "frame": 58,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -1,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 60,
+        "trim": true,
+        "ops": [],
+        "box": [
+         -5,
+         -21,
+         8,
+         19
+        ]
+       },
+       {
+        "src": "p0",
+        "frame": 61,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -3,
+          0
+         ]
+        ],
+        "box": [
+         -5,
+         -21,
+         8,
+         19
+        ]
+       },
+       {
+        "src": "p0",
+        "frame": 63,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -1,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 64,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          1,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 65,
+        "trim": true,
+        "ops": [],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 66,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          6,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 67,
+        "trim": true,
+        "ops": [],
+        "box": [
+         -8,
+         -40,
+         8,
+         28
+        ]
+       },
+       {
+        "src": "p0",
+        "frame": 68,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          1,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 69,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 70,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          2,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 71,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          8,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 74,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          4,
+          0
+         ]
+        ],
+        "boxes": [
+         [
+          -4,
+          -46,
+          8,
+          16
+         ],
+         [
+          -10,
+          -26,
+          30,
+          34
+         ]
+        ]
+       },
+       {
+        "src": "p0",
+        "frame": 76,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          -17
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 77,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -19,
+          1
+         ]
+        ],
+        "boxes": [
+         [
+          -10,
+          -42,
+          11,
+          16
+         ],
+         [
+          0,
+          -24,
+          34,
+          30
+         ]
+        ]
+       },
+       {
+        "src": "p0",
+        "frame": 78,
+        "trim": true,
+        "ops": [],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 79,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          1,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 80,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 81,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          1,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 77,
+        "trim": true,
+        "ops": [
+         [
+          "rotate",
+          -24
+         ],
+         [
+          "move",
+          -9,
+          15
+         ]
+        ],
+        "boxes": [
+         [
+          -8,
+          -16,
+          12,
+          13
+         ],
+         [
+          11,
+          -14,
+          28,
+          15
+         ]
+        ]
+       },
+       {
+        "src": "p0",
+        "frame": 76,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          2,
+          45
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 0,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          1,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 1,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -4,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 2,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -4,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 3,
+        "trim": true,
+        "ops": [],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 4,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -1,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 5,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          6,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 6,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          8,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 7,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          8,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 8,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          10,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 9,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -2,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 10,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -6,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 11,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -2,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 12,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -1,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 13,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          1,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 14,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 15,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "kime",
+        "frame": 16,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -1,
+          0
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 66,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          6,
+          0
+         ],
+         [
+          "crop",
+          -32,
+          -54,
+          39,
+          56
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 66,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          6,
+          0
+         ],
+         [
+          "crop",
+          7,
+          -31,
+          34,
+          34
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 66,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          6,
+          0
+         ],
+         [
+          "crop",
+          7,
+          -54,
+          34,
+          16
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 66,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          6,
+          0
+         ],
+         [
+          "crop",
+          7,
+          -38,
+          34,
+          7
+         ],
+         [
+          "move",
+          -7,
+          36
+         ],
+         [
+          "rotate",
+          -45
+         ],
+         [
+          "move",
+          7,
+          -36
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 69,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ],
+         [
+          "crop",
+          -32,
+          -54,
+          38,
+          56
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 69,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ],
+         [
+          "crop",
+          6,
+          -31,
+          34,
+          34
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 69,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ],
+         [
+          "crop",
+          6,
+          -54,
+          34,
+          16
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 69,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ],
+         [
+          "crop",
+          6,
+          -38,
+          34,
+          7
+         ],
+         [
+          "move",
+          -6,
+          35
+         ],
+         [
+          "rotate",
+          -45
+         ],
+         [
+          "move",
+          6,
+          -35
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 69,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ],
+         [
+          "crop",
+          -32,
+          -54,
+          38,
+          56
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 69,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ],
+         [
+          "crop",
+          6,
+          -31,
+          34,
+          34
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 69,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ],
+         [
+          "crop",
+          6,
+          -54,
+          34,
+          16
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "p0",
+        "frame": 69,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          3,
+          0
+         ],
+         [
+          "crop",
+          6,
+          -38,
+          34,
+          7
+         ],
+         [
+          "move",
+          -6,
+          35
+         ],
+         [
+          "rotate",
+          45
+         ],
+         [
+          "move",
+          7,
+          -35
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "disc",
+        "frame": 51,
+        "trim": true,
+        "ops": [],
+        "box": false
+       },
+       {
+        "src": "disc",
+        "frame": 51,
+        "trim": true,
+        "ops": [
+         [
+          "crop",
+          -2,
+          -2,
+          4,
+          4
+         ]
+        ],
+        "box": false
+       }
+      ],
+      "palettes": [
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "5a0810",
+         "3": "a51921",
+         "4": "de524a",
+         "5": "ffa58c",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "efce4a",
+         "12": "946319",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "083a19",
+         "3": "19733a",
+         "4": "4aad63",
+         "5": "9ce6a5",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "de6b31",
+         "12": "843110",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "31105a",
+         "3": "632994",
+         "4": "9c63ce",
+         "5": "d6adff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "d6c5ef",
+         "12": "736b94",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "633a00",
+         "3": "ad7310",
+         "4": "e6b531",
+         "5": "ffef94",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9c6331",
+         "12": "522110",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "73194a",
+         "3": "bd4284",
+         "4": "ef84b5",
+         "5": "ffc5de",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "5a84de",
+         "12": "293a8c",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "525a6b",
+         "3": "8c94a5",
+         "4": "bdc5d6",
+         "5": "eff7ff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "e64a42",
+         "12": "841921",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "101019",
+         "3": "292931",
+         "4": "4a4a5a",
+         "5": "8c8ca5",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "efe6b5",
+         "12": "948452",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "000000",
+         "2": "21318c",
+         "3": "4263bd",
+         "4": "739cde",
+         "5": "9cbdff",
+         "6": "421000",
+         "7": "733110",
+         "8": "9c5231",
+         "9": "bd7352",
+         "10": "ce9c73",
+         "11": "9cbd21",
+         "12": "217342",
+         "13": "001031",
+         "14": "730000",
+         "15": "cedede"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "ffffff",
+         "2": "ffffff",
+         "3": "ffffff",
+         "4": "ffffff",
+         "5": "ffffff",
+         "6": "ffffff",
+         "7": "ffffff",
+         "8": "ffffff",
+         "9": "ffffff",
+         "10": "ffffff",
+         "11": "ffffff",
+         "12": "ffffff",
+         "13": "ffffff",
+         "14": "ffffff",
+         "15": "ffffff"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "94adf7",
+         "2": "94adf7",
+         "3": "94adf7",
+         "4": "94adf7",
+         "5": "94adf7",
+         "6": "94adf7",
+         "7": "94adf7",
+         "8": "94adf7",
+         "9": "94adf7",
+         "10": "94adf7",
+         "11": "94adf7",
+         "12": "94adf7",
+         "13": "94adf7",
+         "14": "94adf7",
+         "15": "94adf7"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "4a63ce",
+         "2": "4a63ce",
+         "3": "4a63ce",
+         "4": "4a63ce",
+         "5": "4a63ce",
+         "6": "4a63ce",
+         "7": "4a63ce",
+         "8": "4a63ce",
+         "9": "4a63ce",
+         "10": "4a63ce",
+         "11": "4a63ce",
+         "12": "4a63ce",
+         "13": "4a63ce",
+         "14": "4a63ce",
+         "15": "4a63ce"
+        }
+       },
+       {
+        "src": "p0",
+        "set": {
+         "1": "9cbd21",
+         "2": "9cbd21",
+         "3": "9cbd21",
+         "4": "9cbd21",
+         "5": "9cbd21",
+         "6": "9cbd21",
+         "7": "9cbd21",
+         "8": "9cbd21",
+         "9": "9cbd21",
+         "10": "9cbd21",
+         "11": "9cbd21",
+         "12": "9cbd21",
+         "13": "9cbd21",
+         "14": "9cbd21",
+         "15": "9cbd21"
+        }
+       }
+      ],
+      "rest": 0,
+      "template": {
+       "opd": "dlc:11/data/opd/player/julius/p_juli.opd",
+       "csr": "dlc:11/data/opd/player/julius/f_juli00.csr",
+       "col": "dlc:11/data/opd/player/julius/c_juli.col"
+      },
+      "anims": {
+       "count": 51,
+       "default": [
+        [
+         0,
+         8
+        ]
+       ],
+       "set": {
+        "0": [
+         [
+          0,
+          8
+         ],
+         [
+          0,
+          8
+         ],
+         [
+          0,
+          8
+         ],
+         [
+          0,
+          8
+         ],
+         [
+          0,
+          8
+         ],
+         [
+          0,
+          8
+         ],
+         [
+          0,
+          8
+         ],
+         [
+          0,
+          8
+         ],
+         [
+          0,
+          8
+         ],
+         [
+          0,
+          8
+         ],
+         [
+          0,
+          8
+         ],
+         [
+          0,
+          31
+         ]
+        ],
+        "1": [
+         [
+          1,
+          4
+         ],
+         [
+          2,
+          4
+         ],
+         [
+          3,
+          4
+         ],
+         [
+          4,
+          6
+         ],
+         [
+          5,
+          4
+         ],
+         [
+          6,
+          4
+         ],
+         [
+          7,
+          4
+         ],
+         [
+          0,
+          6
+         ]
+        ],
+        "2": [
+         [
+          1,
+          4
+         ],
+         [
+          1,
+          4
+         ]
+        ],
+        "3": [
+         [
+          27,
+          3
+         ],
+         [
+          27,
+          3
+         ],
+         [
+          27,
+          3
+         ],
+         [
+          27,
+          3
+         ]
+        ],
+        "4": [
+         [
+          0,
+          3
+         ],
+         [
+          0,
+          3
+         ],
+         [
+          0,
+          3
+         ],
+         [
+          0,
+          3
+         ]
+        ],
+        "5": [
+         [
+          11,
+          3
+         ]
+        ],
+        "6": [
+         [
+          11,
+          3
+         ],
+         [
+          11,
+          3
+         ],
+         [
+          11,
+          3
+         ],
+         [
+          11,
+          3
+         ]
+        ],
+        "7": [
+         [
+          11,
+          2
+         ],
+         [
+          11,
+          2
+         ],
+         [
+          11,
+          3
+         ],
+         [
+          0,
+          3
+         ],
+         [
+          0,
+          3
+         ]
+        ],
+        "8": [
+         [
+          8,
+          3
+         ],
+         [
+          8,
+          3
+         ],
+         [
+          8,
+          3
+         ]
+        ],
+        "9": [
+         [
+          10,
+          4
+         ],
+         [
+          10,
+          4
+         ],
+         [
+          10,
+          4
+         ],
+         [
+          10,
+          3
+         ],
+         [
+          10,
+          3
+         ],
+         [
+          10,
+          3
+         ],
+         [
+          10,
+          3
+         ],
+         [
+          10,
+          3
+         ],
+         [
+          9,
+          3
+         ],
+         [
+          9,
+          3
+         ],
+         [
+          9,
+          3
+         ],
+         [
+          9,
+          3
+         ],
+         [
+          9,
+          3
+         ],
+         [
+          9,
+          3
+         ],
+         [
+          9,
+          3
+         ],
+         [
+          9,
+          3
+         ]
+        ],
+        "10": [
+         [
+          8,
+          3
+         ],
+         [
+          8,
+          3
+         ],
+         [
+          8,
+          3
+         ]
+        ],
+        "11": [
+         [
+          8,
+          1
+         ],
+         [
+          8,
+          1
+         ]
+        ],
+        "12": [
+         [
+          11,
+          3
+         ],
+         [
+          11,
+          3
+         ],
+         [
+          0,
+          3
+         ],
+         [
+          0,
+          3
+         ]
+        ],
+        "13": [
+         [
+          11,
+          3
+         ],
+         [
+          11,
+          3
+         ],
+         [
+          0,
+          3
+         ]
+        ],
+        "14": [
+         [
+          16,
+          3
+         ],
+         [
+          16,
+          3
+         ],
+         [
+          16,
+          2
+         ],
+         [
+          17,
+          2
+         ],
+         [
+          17,
+          2
+         ],
+         [
+          17,
+          2
+         ],
+         [
+          18,
+          1
+         ],
+         [
+          18,
+          1
+         ],
+         [
+          18,
+          1
+         ],
+         [
+          18,
+          4
+         ],
+         [
+          18,
+          4
+         ],
+         [
+          18,
+          6
+         ]
+        ],
+        "15": [
+         [
+          18,
+          4
+         ],
+         [
+          18,
+          2
+         ],
+         [
+          0,
+          2
+         ]
+        ],
+        "16": [
+         [
+          13,
+          3
+         ],
+         [
+          13,
+          3
+         ],
+         [
+          13,
+          2
+         ],
+         [
+          13,
+          2
+         ],
+         [
+          13,
+          2
+         ],
+         [
+          13,
+          2
+         ],
+         [
+          14,
+          1
+         ],
+         [
+          14,
+          1
+         ],
+         [
+          14,
+          1
+         ],
+         [
+          14,
+          3
+         ],
+         [
+          14,
+          4
+         ],
+         [
+          14,
+          6
+         ]
+        ],
+        "17": [
+         [
+          14,
+          4
+         ],
+         [
+          14,
+          2
+         ],
+         [
+          11,
+          2
+         ]
+        ],
+        "18": [
+         [
+          19,
+          3
+         ],
+         [
+          19,
+          3
+         ],
+         [
+          19,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          21,
+          1
+         ],
+         [
+          21,
+          1
+         ],
+         [
+          21,
+          1
+         ],
+         [
+          21,
+          3
+         ],
+         [
+          21,
+          4
+         ],
+         [
+          21,
+          6
+         ]
+        ],
+        "19": [
+         [
+          18,
+          4
+         ],
+         [
+          18,
+          2
+         ],
+         [
+          18,
+          2
+         ]
+        ],
+        "20": [
+         [
+          12,
+          31
+         ],
+         [
+          12,
+          4
+         ],
+         [
+          12,
+          4
+         ],
+         [
+          12,
+          4
+         ]
+        ],
+        "21": [
+         [
+          31,
+          3
+         ],
+         [
+          31,
+          3
+         ],
+         [
+          31,
+          3
+         ],
+         [
+          31,
+          3
+         ],
+         [
+          31,
+          3
+         ],
+         [
+          31,
+          3
+         ],
+         [
+          31,
+          3
+         ],
+         [
+          31,
+          3
+         ],
+         [
+          31,
+          3
+         ]
+        ],
+        "22": [
+         [
+          15,
+          1
+         ],
+         [
+          15,
+          1
+         ],
+         [
+          15,
+          1
+         ],
+         [
+          15,
+          1
+         ],
+         [
+          15,
+          1
+         ],
+         [
+          16,
+          1
+         ],
+         [
+          16,
+          1
+         ],
+         [
+          16,
+          4
+         ],
+         [
+          16,
+          4
+         ],
+         [
+          18,
+          4
+         ],
+         [
+          18,
+          2
+         ],
+         [
+          18,
+          2
+         ],
+         [
+          18,
+          2
+         ]
+        ],
+        "23": [
+         [
+          19,
+          1
+         ],
+         [
+          19,
+          1
+         ],
+         [
+          19,
+          1
+         ],
+         [
+          20,
+          1
+         ],
+         [
+          20,
+          1
+         ],
+         [
+          20,
+          6
+         ],
+         [
+          21,
+          6
+         ],
+         [
+          21,
+          6
+         ]
+        ],
+        "24": [
+         [
+          28,
+          4
+         ],
+         [
+          28,
+          4
+         ]
+        ],
+        "25": [
+         [
+          28,
+          3
+         ],
+         [
+          28,
+          3
+         ]
+        ],
+        "26": [
+         [
+          22,
+          1
+         ]
+        ],
+        "27": [
+         [
+          23,
+          1
+         ]
+        ],
+        "28": [
+         [
+          23,
+          160
+         ]
+        ],
+        "29": [
+         [
+          26,
+          3
+         ],
+         [
+          26,
+          3
+         ],
+         [
+          26,
+          3
+         ],
+         [
+          26,
+          3
+         ],
+         [
+          26,
+          3
+         ],
+         [
+          26,
+          3
+         ],
+         [
+          26,
+          3
+         ],
+         [
+          26,
+          3
+         ],
+         [
+          26,
+          3
+         ]
+        ],
+        "30": [
+         [
+          33,
+          6
+         ],
+         [
+          33,
+          10
+         ],
+         [
+          33,
+          4
+         ]
+        ],
+        "31": [
+         [
+          26,
+          3
+         ],
+         [
+          26,
+          3
+         ]
+        ],
+        "32": [
+         [
+          24,
+          3
+         ],
+         [
+          24,
+          3
+         ]
+        ],
+        "33": [
+         [
+          1,
+          4
+         ],
+         [
+          2,
+          4
+         ],
+         [
+          3,
+          4
+         ],
+         [
+          4,
+          6
+         ],
+         [
+          5,
+          4
+         ],
+         [
+          6,
+          4
+         ],
+         [
+          7,
+          4
+         ],
+         [
+          0,
+          6
+         ]
+        ],
+        "34": [
+         [
+          27,
+          3
+         ],
+         [
+          27,
+          3
+         ],
+         [
+          28,
+          2
+         ],
+         [
+          28,
+          2
+         ],
+         [
+          29,
+          2
+         ],
+         [
+          29,
+          2
+         ],
+         [
+          30,
+          1
+         ],
+         [
+          30,
+          1
+         ],
+         [
+          30,
+          1
+         ],
+         [
+          30,
+          4
+         ],
+         [
+          30,
+          4
+         ],
+         [
+          30,
+          6
+         ]
+        ],
+        "35": [
+         [
+          16,
+          3
+         ],
+         [
+          16,
+          3
+         ],
+         [
+          16,
+          2
+         ],
+         [
+          17,
+          2
+         ],
+         [
+          17,
+          2
+         ],
+         [
+          17,
+          2
+         ],
+         [
+          50,
+          1
+         ],
+         [
+          50,
+          1
+         ],
+         [
+          50,
+          1
+         ],
+         [
+          50,
+          4
+         ],
+         [
+          50,
+          4
+         ],
+         [
+          50,
+          6
+         ]
+        ],
+        "36": [
+         [
+          19,
+          3
+         ],
+         [
+          19,
+          3
+         ],
+         [
+          19,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          1
+         ],
+         [
+          25,
+          2
+         ],
+         [
+          25,
+          1
+         ],
+         [
+          25,
+          1
+         ],
+         [
+          25,
+          3
+         ],
+         [
+          25,
+          4
+         ],
+         [
+          25,
+          6
+         ]
+        ],
+        "37": [
+         [
+          19,
+          3
+         ],
+         [
+          19,
+          3
+         ],
+         [
+          19,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          54,
+          1
+         ],
+         [
+          54,
+          1
+         ],
+         [
+          54,
+          1
+         ],
+         [
+          54,
+          4
+         ],
+         [
+          54,
+          4
+         ],
+         [
+          54,
+          6
+         ]
+        ],
+        "38": [
+         [
+          19,
+          3
+         ],
+         [
+          19,
+          3
+         ],
+         [
+          19,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          58,
+          1
+         ],
+         [
+          58,
+          1
+         ],
+         [
+          58,
+          1
+         ],
+         [
+          58,
+          3
+         ],
+         [
+          58,
+          4
+         ],
+         [
+          58,
+          6
+         ]
+        ],
+        "39": [
+         [
+          19,
+          3
+         ],
+         [
+          19,
+          3
+         ],
+         [
+          19,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          21,
+          1
+         ],
+         [
+          21,
+          1
+         ],
+         [
+          21,
+          1
+         ],
+         [
+          21,
+          3
+         ],
+         [
+          21,
+          4
+         ],
+         [
+          21,
+          6
+         ]
+        ],
+        "40": [
+         [
+          30,
+          2
+         ],
+         [
+          30,
+          2
+         ],
+         [
+          30,
+          2
+         ],
+         [
+          30,
+          2
+         ]
+        ],
+        "41": [
+         [
+          0,
+          1
+         ]
+        ],
+        "42": [
+         [
+          0,
+          2
+         ],
+         [
+          0,
+          2
+         ],
+         [
+          0,
+          2
+         ]
+        ],
+        "43": [
+         [
+          32,
+          1
+         ]
+        ],
+        "44": [
+         [
+          32,
+          1
+         ]
+        ],
+        "45": [
+         [
+          32,
+          1
+         ]
+        ],
+        "46": [
+         [
+          27,
+          4
+         ],
+         [
+          27,
+          4
+         ],
+         [
+          27,
+          4
+         ],
+         [
+          27,
+          4
+         ],
+         [
+          27,
+          4
+         ]
+        ],
+        "47": [
+         [
+          28,
+          2
+         ],
+         [
+          28,
+          2
+         ],
+         [
+          28,
+          3
+         ],
+         [
+          28,
+          2
+         ],
+         [
+          28,
+          2
+         ],
+         [
+          28,
+          2
+         ],
+         [
+          28,
+          4
+         ],
+         [
+          28,
+          4
+         ],
+         [
+          28,
+          4
+         ]
+        ],
+        "48": [
+         [
+          30,
+          3
+         ],
+         [
+          30,
+          3
+         ],
+         [
+          30,
+          3
+         ],
+         [
+          30,
+          3
+         ],
+         [
+          30,
+          3
+         ],
+         [
+          30,
+          3
+         ],
+         [
+          30,
+          3
+         ],
+         [
+          30,
+          3
+         ],
+         [
+          30,
+          3
+         ]
+        ],
+        "49": [
+         [
+          33,
+          5
+         ],
+         [
+          34,
+          5
+         ],
+         [
+          35,
+          5
+         ],
+         [
+          36,
+          5
+         ],
+         [
+          37,
+          5
+         ],
+         [
+          38,
+          5
+         ],
+         [
+          39,
+          5
+         ],
+         [
+          40,
+          5
+         ],
+         [
+          41,
+          5
+         ],
+         [
+          42,
+          5
+         ],
+         [
+          43,
+          5
+         ],
+         [
+          44,
+          5
+         ],
+         [
+          45,
+          5
+         ],
+         [
+          46,
+          5
+         ],
+         [
+          47,
+          5
+         ],
+         [
+          48,
+          5
+         ],
+         [
+          49,
+          70
+         ]
+        ],
+        "50": [
+         [
+          33,
+          60
+         ]
+        ]
+       },
+       "head": "own",
+       "tail": 0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "rustys-whip",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "PC98-RUSTY",
+    "sources": {
+     "whip": {
+      "format": "pc98-tbl",
+      "tbl": "PAGE1.TBL",
+      "rgb": "BG1.RGB",
+      "black": 13,
+      "origin": "top-left",
+      "scale": {
+       "mode": "factor",
+       "x": 0.72,
+       "y": 1.0222222222222221
+      }
+     }
+    },
+    "sprites": [
+     {
+      "opd": "p_wpe0.opd",
+      "pages": "f_wpe0",
+      "col": "c_wpe0.col",
+      "to": "package:data/opd/weapon/wp/",
+      "pack": "rows",
+      "frames": [
+       {
+        "src": "whip",
+        "frame": 3,
+        "ops": [
+         [
+          "crop",
+          20,
+          4,
+          1,
+          1
+         ],
+         [
+          "scale",
+          4
+         ],
+         [
+          "move",
+          -82,
+          -18
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "ops": [
+         [
+          "crop",
+          20,
+          4,
+          1,
+          1
+         ],
+         [
+          "scale",
+          4
+         ],
+         [
+          "move",
+          -82,
+          -18
+         ]
+        ],
+        "box": false
+       },
+       {
+        "empty": true
+       },
+       {
+        "src": "whip",
+        "frame": 4,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -33,
+          -44
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 5,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -50,
+          -61
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 2,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -10,
+          -56
+         ]
+        ],
+        "box": [
+         25,
+         -56,
+         21,
+         22
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          25,
+          -40
+         ]
+        ],
+        "box": [
+         25,
+         -42,
+         91,
+         11
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 0,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -44,
+          -54
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 1,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -63,
+          -53
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 2,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -18,
+          -45
+         ]
+        ],
+        "box": [
+         17,
+         -45,
+         21,
+         22
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          17,
+          -29
+         ]
+        ],
+        "box": [
+         17,
+         -31,
+         91,
+         11
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 4,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -33,
+          -43
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 5,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -50,
+          -63
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 2,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -13,
+          -55
+         ]
+        ],
+        "box": [
+         22,
+         -55,
+         21,
+         22
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          22,
+          -39
+         ]
+        ],
+        "box": [
+         22,
+         -41,
+         91,
+         11
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 12,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          9,
+          -19
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 13,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          15,
+          -25
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 14,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          17,
+          -68
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 14,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          4,
+          -100
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 15,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -9,
+          -106
+         ]
+        ],
+        "box": [
+         -10,
+         -106,
+         21,
+         42
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 16,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          4,
+          -124
+         ]
+        ],
+        "box": [
+         0,
+         -123,
+         12,
+         58
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 14,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          19,
+          -89
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          -4
+         ],
+         [
+          "rotate",
+          -45
+         ],
+         [
+          "move",
+          21,
+          -48
+         ]
+        ],
+        "box": [
+         15,
+         -75,
+         31,
+         31
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          -4
+         ],
+         [
+          "rotate",
+          -45
+         ],
+         [
+          "move",
+          21,
+          -48
+         ]
+        ],
+        "box": [
+         36,
+         -96,
+         31,
+         31
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          -4
+         ],
+         [
+          "rotate",
+          -45
+         ],
+         [
+          "move",
+          21,
+          -48
+         ]
+        ],
+        "box": [
+         57,
+         -117,
+         31,
+         31
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 5,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -48,
+          -56
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 15,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -13,
+          -110
+         ]
+        ],
+        "box": [
+         -14,
+         -110,
+         21,
+         42
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 16,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          -128
+         ]
+        ],
+        "box": [
+         -4,
+         -127,
+         12,
+         58
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 14,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          16,
+          -86
+         ]
+        ],
+        "box": false
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          -4
+         ],
+         [
+          "rotate",
+          -45
+         ],
+         [
+          "move",
+          18,
+          -45
+         ]
+        ],
+        "box": [
+         12,
+         -72,
+         31,
+         31
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          -4
+         ],
+         [
+          "rotate",
+          -45
+         ],
+         [
+          "move",
+          18,
+          -45
+         ]
+        ],
+        "box": [
+         33,
+         -93,
+         31,
+         31
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          -4
+         ],
+         [
+          "rotate",
+          -45
+         ],
+         [
+          "move",
+          18,
+          -45
+         ]
+        ],
+        "box": [
+         54,
+         -114,
+         31,
+         31
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 2,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -18,
+          -44
+         ]
+        ],
+        "box": [
+         17,
+         -44,
+         21,
+         22
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          -4
+         ],
+         [
+          "rotate",
+          45
+         ],
+         [
+          "move",
+          18,
+          -23
+         ]
+        ],
+        "box": [
+         12,
+         -29,
+         31,
+         31
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          -4
+         ],
+         [
+          "rotate",
+          45
+         ],
+         [
+          "move",
+          18,
+          -23
+         ]
+        ],
+        "box": [
+         33,
+         -8,
+         31,
+         31
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 3,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          0,
+          -4
+         ],
+         [
+          "rotate",
+          45
+         ],
+         [
+          "move",
+          18,
+          -23
+         ]
+        ],
+        "box": [
+         54,
+         13,
+         31,
+         31
+        ]
+       },
+       {
+        "src": "whip",
+        "frame": 16,
+        "trim": true,
+        "ops": [
+         [
+          "move",
+          -1,
+          -64
+         ],
+         [
+          "rotate",
+          180
+         ],
+         [
+          "move",
+          23,
+          -34
+         ]
+        ],
+        "box": [
+         20,
+         -39,
+         4,
+         68
+        ]
+       }
+      ],
+      "palettes": [
+       {
+        "src": "whip"
+       }
+      ],
+      "rest": 0,
+      "template": {
+       "opd": "opd/weapon/wp/p_wpa9.opd",
+       "csr": "opd/weapon/wp/f_wpa9_00.csr",
+       "col": "opd/weapon/wp/c_wpa9.col"
+      },
+      "anims": {
+       "count": 9,
+       "default": [
+        [
+         2,
+         8
+        ]
+       ],
+       "set": {
+        "0": [
+         [
+          2,
+          3
+         ],
+         [
+          3,
+          3
+         ],
+         [
+          3,
+          2
+         ],
+         [
+          4,
+          2
+         ],
+         [
+          4,
+          2
+         ],
+         [
+          4,
+          2
+         ],
+         [
+          5,
+          1
+         ],
+         [
+          5,
+          1
+         ],
+         [
+          5,
+          1
+         ],
+         [
+          6,
+          4
+         ],
+         [
+          6,
+          2
+         ],
+         [
+          6,
+          2
+         ],
+         [
+          6,
+          2
+         ],
+         [
+          6,
+          2
+         ],
+         [
+          6,
+          2
+         ]
+        ],
+        "1": [
+         [
+          2,
+          3
+         ],
+         [
+          7,
+          3
+         ],
+         [
+          7,
+          2
+         ],
+         [
+          8,
+          2
+         ],
+         [
+          8,
+          2
+         ],
+         [
+          8,
+          2
+         ],
+         [
+          9,
+          1
+         ],
+         [
+          9,
+          1
+         ],
+         [
+          9,
+          1
+         ],
+         [
+          10,
+          3
+         ],
+         [
+          10,
+          2
+         ],
+         [
+          10,
+          2
+         ],
+         [
+          10,
+          2
+         ],
+         [
+          10,
+          2
+         ],
+         [
+          10,
+          2
+         ]
+        ],
+        "2": [
+         [
+          2,
+          3
+         ],
+         [
+          11,
+          3
+         ],
+         [
+          11,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          13,
+          1
+         ],
+         [
+          13,
+          1
+         ],
+         [
+          13,
+          1
+         ],
+         [
+          14,
+          3
+         ],
+         [
+          14,
+          2
+         ],
+         [
+          14,
+          2
+         ],
+         [
+          14,
+          2
+         ],
+         [
+          14,
+          2
+         ],
+         [
+          14,
+          2
+         ]
+        ],
+        "3": [
+         [
+          2,
+          3
+         ],
+         [
+          2,
+          3
+         ],
+         [
+          2,
+          2
+         ],
+         [
+          15,
+          2
+         ],
+         [
+          16,
+          2
+         ],
+         [
+          17,
+          2
+         ],
+         [
+          18,
+          1
+         ],
+         [
+          19,
+          1
+         ],
+         [
+          19,
+          1
+         ],
+         [
+          20,
+          4
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ],
+         [
+          20,
+          2
+         ]
+        ],
+        "4": [
+         [
+          2,
+          3
+         ],
+         [
+          3,
+          3
+         ],
+         [
+          3,
+          2
+         ],
+         [
+          4,
+          2
+         ],
+         [
+          4,
+          2
+         ],
+         [
+          4,
+          2
+         ],
+         [
+          21,
+          1
+         ],
+         [
+          21,
+          1
+         ],
+         [
+          21,
+          1
+         ],
+         [
+          22,
+          4
+         ],
+         [
+          23,
+          2
+         ],
+         [
+          24,
+          2
+         ],
+         [
+          22,
+          2
+         ],
+         [
+          23,
+          2
+         ],
+         [
+          24,
+          2
+         ]
+        ],
+        "5": [
+         [
+          2,
+          3
+         ],
+         [
+          25,
+          3
+         ],
+         [
+          25,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          12,
+          1
+         ],
+         [
+          26,
+          2
+         ],
+         [
+          26,
+          1
+         ],
+         [
+          26,
+          1
+         ],
+         [
+          27,
+          3
+         ],
+         [
+          27,
+          2
+         ],
+         [
+          27,
+          2
+         ],
+         [
+          27,
+          2
+         ],
+         [
+          27,
+          2
+         ],
+         [
+          27,
+          2
+         ]
+        ],
+        "6": [
+         [
+          2,
+          3
+         ],
+         [
+          11,
+          3
+         ],
+         [
+          11,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          28,
+          1
+         ],
+         [
+          28,
+          1
+         ],
+         [
+          28,
+          1
+         ],
+         [
+          29,
+          4
+         ],
+         [
+          30,
+          2
+         ],
+         [
+          31,
+          2
+         ],
+         [
+          29,
+          2
+         ],
+         [
+          30,
+          2
+         ],
+         [
+          31,
+          2
+         ]
+        ],
+        "7": [
+         [
+          2,
+          3
+         ],
+         [
+          11,
+          3
+         ],
+         [
+          11,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          32,
+          1
+         ],
+         [
+          32,
+          1
+         ],
+         [
+          32,
+          1
+         ],
+         [
+          33,
+          3
+         ],
+         [
+          34,
+          2
+         ],
+         [
+          35,
+          2
+         ],
+         [
+          33,
+          2
+         ],
+         [
+          34,
+          2
+         ],
+         [
+          35,
+          2
+         ]
+        ],
+        "8": [
+         [
+          2,
+          3
+         ],
+         [
+          11,
+          3
+         ],
+         [
+          11,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          12,
+          2
+         ],
+         [
+          36,
+          1
+         ],
+         [
+          36,
+          1
+         ],
+         [
+          36,
+          1
+         ],
+         [
+          36,
+          3
+         ],
+         [
+          36,
+          2
+         ],
+         [
+          36,
+          2
+         ],
+         [
+          36,
+          2
+         ],
+         [
+          36,
+          2
+         ],
+         [
+          36,
+          2
+         ]
+        ]
+       },
+       "head": "own",
+       "tail": 0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "rsw",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "PC98-RUSTY",
+    "sources": {
+     "p1": {
+      "format": "pc98-tbl",
+      "tbl": "PAGE1.TBL",
+      "rgb": "BG1.RGB",
+      "black": 13,
+      "origin": "center",
+      "scale": {
+       "mode": "factor",
+       "x": 0.8518518518518519,
+       "y": 1.0222222222222221
+      }
+     },
+     "p2": {
+      "format": "pc98-tbl",
+      "tbl": "PAGE2.TBL",
+      "rgb": "BG1.RGB",
+      "black": 13,
+      "origin": "center",
+      "scale": {
+       "mode": "factor",
+       "x": 0.8518518518518519,
+       "y": 1.0222222222222221
+      }
+     },
+     "disc": {
+      "format": "pc98-tbl",
+      "tbl": "PAGE2.TBL",
+      "rgb": "BG1.RGB",
+      "black": 13,
+      "origin": "center",
+      "scale": {
+       "mode": "factor",
+       "x": 0.625,
+       "y": 1.25
+      }
+     }
+    },
+    "sprites": [
+     {
+      "opd": "p_rsw.opd",
+      "pages": "f_rsw",
+      "col": "c_rsw00.col",
+      "to": "file:data/opd/skill/rsw/",
+      "pack": "rows",
+      "frames": [
+       {
+        "src": "disc",
+        "frame": 51,
+        "box": false
+       },
+       {
+        "src": "p2",
+        "frame": 8,
+        "box": false
+       },
+       {
+        "src": "p2",
+        "frame": 40,
+        "box": false
+       },
+       {
+        "src": "p2",
+        "frame": 41,
+        "box": false
+       },
+       {
+        "src": "p2",
+        "frame": 42,
+        "box": false
+       },
+       {
+        "src": "p2",
+        "frame": 43,
+        "box": false
+       },
+       {
+        "src": "p1",
+        "frame": 17,
+        "box": false
+       },
+       {
+        "src": "p1",
+        "frame": 18,
+        "box": false
+       },
+       {
+        "src": "p1",
+        "frame": 19,
+        "box": false
+       },
+       {
+        "src": "p1",
+        "frame": 20,
+        "box": false
+       },
+       {
+        "src": "p1",
+        "frame": 25,
+        "box": false
+       },
+       {
+        "src": "p1",
+        "frame": 26,
+        "box": false
+       },
+       {
+        "src": "p1",
+        "frame": 27,
+        "box": false
+       }
+      ],
+      "palettes": [
+       {
+        "src": "p2"
+       }
+      ],
+      "template": {
+       "opd": "opd/skill/rbc/p_rbc08.opd",
+       "csr": "opd/skill/rbc/f_rbc08.csr",
+       "col": "opd/skill/rbc/c_rbc08.col"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "bank-se",
+   "kind": "rom-sound",
+   "params": {
+    "rom": "PC98-RUSTY",
+    "rate": 44100,
+    "channels": 2,
+    "trim": true,
+    "fade": true,
+    "sounds": {
+     "rusty_mind_slasher": {
+      "format": "pc98-pps",
+      "pps": "GAMES.PPS",
+      "index": 0,
+      "seconds": 4
+     },
+     "rusty_shadow": {
+      "format": "pc98-pps",
+      "pps": "GAMES.PPS",
+      "index": 1,
+      "seconds": 4
+     },
+     "rusty_hourglass": {
+      "format": "pc98-pps",
+      "pps": "GAMES.PPS",
+      "index": 2,
+      "seconds": 4
+     },
+     "rusty_death": {
+      "format": "pc98-pps",
+      "pps": "GAMES.PPS",
+      "index": 3,
+      "seconds": 4
+     },
+     "rusty_yatta": {
+      "format": "pc98-pps",
+      "pps": "CLEAR.PPS",
+      "index": 0,
+      "seconds": 4
+     }
+    },
+    "banks": [
+     {
+      "name": "VX_RUSTY",
+      "layout": "cvhd",
+      "to": "file:data/sound/",
+      "category": 9,
+      "volume": 68,
+      "peak": 29000,
+      "cues": [
+       {
+        "name": "RUSTY_MIND_SLASHER",
+        "sound": "rusty_mind_slasher"
+       },
+       {
+        "name": "RUSTY_SHADOW",
+        "sound": "rusty_shadow"
+       },
+       {
+        "name": "RUSTY_HOURGLASS",
+        "sound": "rusty_hourglass"
+       },
+       {
+        "name": "RUSTY_DEATH",
+        "sound": "rusty_death"
+       },
+       {
+        "name": "RUSTY_YATTA",
+        "sound": "rusty_yatta"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "portrait",
+   "kind": "rom-picture",
+   "params": {
+    "rom": "PC98-RUSTY",
+    "file": "VS6_01.MAG",
+    "clear": [
+     [
+      0,
+      0
+     ],
+     [
+      175,
+      0
+     ],
+     [
+      175,
+      271
+     ],
+     [
+      2,
+      271
+     ],
+     [
+      130,
+      135
+     ],
+     [
+      172,
+      158
+     ],
+     [
+      37,
+      1
+     ],
+     [
+      113,
+      21
+     ]
+    ],
+    "crop": [
+     0,
+     0,
+     176,
+     165
+    ],
+    "size": [
+     704,
+     792
+    ]
+   }
+  },
+  {
+   "id": "icon-chappy",
+   "kind": "rom-icon",
+   "params": {
+    "rom": "PC98-RUSTY",
+    "icons": [
+     {
+      "tbl": "PAGE2.TBL",
+      "dat": "PAGE2.DAT",
+      "rgb": "BG1.RGB",
+      "frame": 9,
+      "crop": [
+       6,
+       26
+      ],
+      "size": [
+       16,
+       15
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "icon-hourglass",
+   "kind": "rom-icon",
+   "params": {
+    "rom": "PC98-RUSTY",
+    "icons": [
+     {
+      "tbl": "PAGE2.TBL",
+      "dat": "PAGE2.DAT",
+      "rgb": "BG1.RGB",
+      "frame": 8,
+      "crop": [
+       6,
+       26
+      ],
+      "size": [
+       16,
+       15
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "icon-mind-slasher",
+   "kind": "rom-icon",
+   "params": {
+    "rom": "PC98-RUSTY",
+    "icons": [
+     {
+      "tbl": "PAGE2.TBL",
+      "dat": "PAGE2.DAT",
+      "rgb": "BG1.RGB",
+      "frame": 6,
+      "crop": [
+       6,
+       26
+      ],
+      "size": [
+       16,
+       15
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "icon-shadow-dance",
+   "kind": "rom-icon",
+   "params": {
+    "rom": "PC98-RUSTY",
+    "icons": [
+     {
+      "tbl": "PAGE2.TBL",
+      "dat": "PAGE2.DAT",
+      "rgb": "BG1.RGB",
+      "frame": 7,
+      "crop": [
+       6,
+       26
+      ],
+      "size": [
+       16,
+       15
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

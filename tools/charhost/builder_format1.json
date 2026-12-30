@@ -1,0 +1,2460 @@
+{
+ "made_by": "tools/charhost/charbuild.py of eab23349^ (the last writer of format 1)",
+ "mods": [
+  {
+   "project": {
+    "schema": "hod-charparts/1",
+    "name": "Vlad",
+    "seat": 13,
+    "frame": "soma",
+    "stats": {
+     "hp": 321,
+     "mp": 0,
+     "stat_0": 9,
+     "stat_4": 7
+    },
+    "move": {
+     "walk_speed": 1.2,
+     "air_jumps_max": 2
+    },
+    "body": {
+     "from": "alucard",
+     "pick": {
+      "187": 3
+     }
+    },
+    "native_off": [],
+    "voice": {
+     "from": "alucard",
+     "lines": {
+      "DAM1": {
+       "own": "ouch"
+      },
+      "DAM2": null
+     },
+     "own": [
+      {
+       "name": "ouch",
+       "wav": "UklGRlwRAABXQVZFZm10IBAAAAABAAIAIlYAAIhYAQAEABAAZGF0YTgRAAAAAAAAZQRlBLkIuQjpDOkM5hDmEJ8UnxQFGAUYCxsLG6Mdox3FH8UfZyFnIYMigyIUIxQjGCMYI48ijyJ7IXsh4B/gH8Ydxh0zGzMbNBg0GNMU0xQeER4RJQ0lDfcI9wilBKUEQABAANv72/uF94X3UvNS81LvUu+V65XrKugq6B7lHuV/4n/iV+BX4K3erd6K3Yrd8dzx3OXc5dxm3Wbdct5y3gXgBeAY4hjipOSk5J7nnuf56vnqqu6q7qDyoPLL9sv2HPsc+4D/gP/mA+YDPAg8CHIMcgx1EHUQNxQ3FKcXpxe4GrgaXh1eHY0fjR8+IT4haSJpIgojCiMeIx4jpSKlIqEhoSEWIBYgCR4JHoQbhBuQGJAYOhU6FY4RjhGcDZwNcwlzCSQFJAXAAMAAWvxa/AL4AvjK88rzw+/D7/7r/uuJ6InocuVy5cbixuKP4I/g197X3qTdpN373Pvc39zf3FDdUN1M3kze0N/Q39bh1uFU5FTkQudC55Pqk+o77jvuKfIp8lD2UPad+p36AP8A/2YDZgO/B78H+gv6CwQQBBDNE80TRxdHF2QaZBoWHRYdVB9UHxQhFCFOIk4i/yL/IiMjIyO6IroixiHGIUkgSSBLHkse0xvTG+sY6xifFZ8V/RH9ERIOEg7uCe4JogWiBUABQAHa/Nr8f/h/+EP0Q/Q28DbwaOxo7Ono6ejH5cflDuMO48ngyeAC3wLfwN3A3QfdB93b3NvcPN083SneKd6e357fleGV4QbkBuTo5ujmLuou6sztzO208bTx1fXV9R76HvqA/oD+5gLmAkIHQgeBC4ELkQ+RD2MTYxPnFucWDxoPGs4czhwZHxkf5yDnIDEiMSLyIvIiJiMmI80izSLoIegheyB7IIseix4hHCEcRRlFGQQWBBZqEmoShw6HDmkKaQohBiEGwAHAAVr9Wv39+P34vPS89KnwqfDT7NPsSulK6R3mHeZX41fjBeEF4S/fL9/e3d7dFd0V3dnc2dwq3SrdB94H3m3fbd9V4VXhueO5447mjubK6crpX+1f7T/xP/Fa9Vr1oPmg+QD+AP5mAmYCxAbEBgcLBwseDx4P9xL3EoUWhRa4GbgZgxyDHNwe3B65ILkgEyITIuMi4yInIycj3iLeIgkiCSKrIKsgyh7KHm0cbRyeGZ4ZZxZnFtcS1xL7DvsO4wrjCp8GnwZAAkAC2v3a/Xv5e/k29Tb1HPEc8T/tP+2t6a3pdOZ05qLjouND4UPhXt9e3/3d/d0l3SXd2dzZ3BrdGt3n3efdPd893xfhF+Ft423jN+Y35mfpZ+nz7PPsy/DL8OD04PQi+SL5gP2A/eYB5gFGBkYGjQqNCqkOqQ6LEosSIhYiFmAZYBk4HDgcnh6eHoogiiDyIfIh0yLTIicjJyPuIu4iKCIoItog2iAHHwcfuBy4HPUZ9RnKFsoWQxNDE28Pbw9dC10LHQcdB8ACwAJa/lr++fn5+bD1sPWR8ZHxrO2s7RDqEOrN5s3m7+Pv44LhguGP34/fH94f3jbdNt3a3NrcC90L3cndyd0Q3xDf2+Db4CTjJOPg5eDlBukG6YjsiOxY8FjwZ/Rn9KX4pfgA/QD9ZgFmAcgFyAUSChIKNQ41Dh0SHRK+Fb4VBhkGGeob6hteHl4eWCBYINAh0CHAIsAiJCMkI/si+yJGIkYiByEHIUMfQx8BHQEdSxpLGisXKxeuE64T4g/iD9YL1guaB5oHQANAA9r+2v53+nf6K/Yr9gbyBvIa7hrudep16ifnJ+c95D3kwuHC4cHfwd9C3kLeSt1K3d7c3tz+3P7crN2s3eTe5N6g4KDg2+Lb4ovli+Wl6KXoHewd7OXv5e/u8+7zJ/gn+ID8gPzmAOYASQVJBZcJlwm/Db8NrxGvEVgVWBWsGKwYnBucGx0eHR4lICUgrCGsIawirCIgIyAjByMHI2IiYiIyITIhfB98H0kdSR2fGp8aixeLFxcUFxRUEFQQTgxODBcIFwjAA8ADWv9a//b69vqm9qb2fPJ88ojuiO7b6tvqgueC54zkjOQE4gTi9d/132feZ95f3V/d49zj3PTc9NyR3ZHdud653mfgZ+CU4pTiN+U35UboRui067TrdO9073bzdvOr96v3AfwB/GYAZgDKBMoEHAkcCUgNSA1AEUAR8hTyFFAYUBhMG0wb2h3aHfAf8B+GIYYhliKWIhojGiMRIxEjeyJ7IlshWyG1H7Ufjx2PHfIa8hrpF+kXgBSAFMUQxRDGDMYMlAiUCD8EPwTa/9r/dft1+yL3Ivfz8vPy+O747kLrQuvf59/n3eTd5EjiSOIr4Cvgjd6N3nbddt3q3Orc69zr3HjdeN2R3pHeMOAw4E/iT+Ll5OXk6Ofo50zrTOsD7wPv/vL+8i73LveB+4H75//n/0sESwSgCKAI0QzRDNAQ0BCKFIoU8hfyF/oa+hqVHZUduh+6H18hXyF+In4iEiMSIxkjGSOTIpMigyGDIesf6x/THdMdRBtEG0cYRxjoFOgUNRE1ET0NPQ0QCRAJvgS+BFoAWgD0+/T7n/ef92rzavNp72nvquuq6z3oPegv5S/ljeKN4mLgYuC13rXej92P3fPc89zj3OPcYd1h3Wreat763/rfC+IL4pTklOSL54vn5erl6pPuk+6I8ojysvay9gL7Avtm/2b/zAPMAyMIIwhaDFoMXhBeECIUIhSUF5QXpxqnGk8dTx2CH4IfNiE2IWQiZCIIIwgjICMgI6oiqiKpIakhICAgIBceFx6UG5QboxijGE4VThWkEaQRtA20DYwJjAk9BT0F2gDaAHT8dPwb+Bv44/Pj89rv2u8T7BPsnOic6IPlg+XU4tTim+Cb4ODe4N6p3and/dz93N7c3txM3UzdRd5F3sbfxt/I4cjhRORE5DDnMOd/6n/qJO4k7hLyEvI39jf2g/qD+ub+5v5MA0wDpgemB+EL4QvtD+0PuBO4EzQXNBdTGlMaCB0IHUgfSB8LIQshSSJJIv0i/SIkIyQjviK+Is0hzSFTIFMgWB5YHuMb4xv+GP4YtBW0FRMSExIpDikOBwoHCrwFvAVaAVoB9Pz0/Jn4mfhb9Fv0TfBN8H3sfez86Pzo2OXY5R3jHePV4NXgC98L38bdxt0K3Qrd2tza3DjdON0i3iLelN+U34jhiOH24/bj1ebV5hrqGuq27bbtnPGc8bz1vPUF+gX6Zv5m/swCzAIpBykHaAtoC3oPeg9NE00T0xbTFv0Z/Rm/HL8cDR8NH94g3iArIisi7yLvIicjJyPRItEi7yHvIYUghSCYHpgeMBwwHFcZVxkYFhgWgBKAEp4Ong6BCoEKOgY6BtoB2gF0/XT9FvkW+dX01fTA8MDw6ezp7F7pXuku5i7mZuNm4xHhEeE53znf5N3k3RjdGN3Z3NncJt0m3QDeAN5j32PfSeFJ4arjquN95n3mtum26UntSe0n8SfxQfVB9Yf5h/nm/eb9TQJNAqsGqwbvCu8KBg8GD+ES4RJxFnEWphmmGXQcdBzQHtAesCCwIAwiDCLgIuAiJyMnI+Ii4iIQIhAitSC1INYe1h58HHwcrxmvGXsWexbtEu0SEw8TD/wK/Aq4BrgGWgJaAvP98/2U+ZT5TvVO9TTxNPFV7VXtwenB6Ybmhuay47LjT+FP4WjfaN8E3gTeKN0o3dnc2dwX3Rfd4d3h3TTfNN8L4QvhXuNe4yXmJeZT6VPp3ezd7LTwtPDI9Mj0CfkJ+Wb9Zv3MAcwBLQYtBnQKdAqSDpIOdRJ1Eg4WDhZOGU4ZKBwoHJEekR6AIIAg7CHsIc8izyImIyYj8SLxIi8iLyLjIOMgEx8TH8ccxxwGGgYa3RbdFlkTWROGD4YPdQt1CzYHNgfaAtoCdP50/hL6EvrJ9cn1qfGp8cLtwu0l6iXq3+bf5v7j/uOP4Y/hmd+Z3ybeJt463Trd29zb3AjdCN3D3cPdB98H38/gz+AV4xXjz+XP5fLo8uhy7HLsQfBB8E70TvSL+Iv45vzm/EwBTAGuBa4F+gn6CR0OHQ4HEgcSqRWpFfQY9BjbG9sbUR5RHk4gTiDJIckhvCK8IiQjJCP+Iv4iTCJMIg8hDyFOH04fEB0QHVwaXBo+Fz4XwxPDE/kP+Q/uC+4LswezB1oDWgP0/vT+kfqR+kT2RPYe8h7yMO4w7orqiuo55znnTeRN5M/hz+HL38vfSd5J3k7dTt3e3N7c/Nz83Kfdp93b3tveleCV4M3izeJ65XrlkuiS6AjsCOzO787v1vPW8w74Dvhm/Gb8zADMADAFMAV+CX4Jpw2nDZkRmRFEFUQVmRiZGIwbjBsQHhAeGyAbIKUhpSGnIqciHyMfIwkjCSNnImciOiE6IYgfiB9XHVcdsBqwGp4XnhctFC0UaxBrEGYMZgwwCDAI2QPZA3T/dP8Q+xD7v/a/9pTylPKf7p/u8Orw6pXnleec5JzkEuIS4gDgAOBu3m7eZN1k3eTc5Nzy3PLcjN2M3bHesd5c4FzghuKG4iblJuUz6DPon+uf613vXe9e817zkfeR9+f75/tMAEwAsQSxBAMJAwkwDTANKREpEd0U3RQ9GD0YOxs7G8wdzB3mH+YffyF/IZEikSIYIxgjEyMTI4AigCJjIWMhwB/AH50dnR0DGwMb/Bf8F5UUlRTcENwQ3gzeDK0IrQhZBFkE9P/0/4/7j/s79zv3C/ML8w/vD+9X61fr8ufy5+7k7uRW4lbiNuA24JXeld573Xvd69zr3Onc6dx03XTdid6J3iXgJeBB4kHi1OTU5NXn1ec36zfr7O7s7uby5vIV9xX3aPto+83/zf8xBDEEhgiGCLkMuQy5ELkQdRR1FN8X3xfpGukahx2HHa8frx9XIVcheSJ5IhAjECMbIxsjmCKYIoohiiH2H/Yf4R3hHVQbVBtZGFkY/RT9FEwRTBFVDVUNKQkpCdgE2ARzAHMADvwO/Lj3uPeD84PzgO+A77/rv+tQ6FDoQOVA5ZzinOJt4G3gvt6+3pTdlN313PXc4tzi3F3dXd1j3mPe79/v3/3h/eGE5ITkeed559Dq0Op97n3ucPJw8pn2mfbp+un6TP9M/7IDsgMKCAoIQQxBDEcQRxAMFAwUgBeAF5YalhpBHUEddh92Hy0hLSFfIl8iBiMGIyEjISOuIq4isCGwISsgKyAkHiQepBukG7UYtRhjFWMVuxG7EcsNyw2kCaQJVwVXBfQA9ACO/I78Nfg1+Pvz+/Px7/HvKewp7K/or+iU5ZTl4+Lj4qbgpuDo3ujer92v3QDdAN3d3N3cSN1I3T7ePt6837zfu+G74TTkNOQd5x3naupq6g7uDu768frxHvYe9mr6avrM/sz+MgMyA40HjQfJC8kL1Q/VD6ITohMgFyAXQhpCGvkc+Rw8HzwfAiECIUMiQyL6IvoiJSMlI8IiwiLUIdQhXiBeIGUeZR7zG/MbEBkQGcgVyBUpEikSQQ5BDiAKIArVBdUFdAF0AQ39Df2y+LL4dPR09GTwZPCT7JPsEOkQ6enl6eUr4yvj4eDh4BTfFN/M3czdDd0N3drc2tw13TXdG94b3orfit974Xvh5+Pn48Pmw+YG6gbqoO2g7YTxhPGj9aP16/nr+Uz+TP6zArMCDwcPB1ALUAtiD2IPOBM4E78WvxbsGewZsBywHAEfAR/VINUgJSIlIuwi7CInIycj1CLUIvYh9iGPII8gpR6lHkAcQBxpGWkZLBYsFpYSlhK2DrYOmgqaClQGVAb0AfQBjf2N/TD5MPnt9O301/DX8P7s/uxy6XLpQOZA5nXjdeMe4R7hQt9C3+rd6t0b3Rvd2dzZ3CPdI9363frdWd9Z3zzhPOGa45rja+Zr5qLpoukz7TPtEPEQ8Sn1KfVt+W35"
+      }
+     ],
+     "extra": {
+      "ROAR": {
+       "from": "soma",
+       "line": "ATK1"
+      },
+      "A_SELECT": {
+       "from": "soma",
+       "line": "ATK2"
+      }
+     },
+     "select": {
+      "from": "alucard",
+      "line": "SELECT"
+     }
+    },
+    "weapon": {
+     "index": 300,
+     "name": "Night Whip",
+     "description": "Cuts\nthe night."
+    },
+    "uuids": [
+     "07e0ed66-0076-5520-b5be-ee8c5a03968d",
+     "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+     "a099f742-e77b-568c-90aa-1081e06dfae2"
+    ],
+    "bio": "Son of nobody.\nHe has two lines.",
+    "moves": [
+     {
+      "id": "slide",
+      "trigger": "down-jump"
+     }
+    ],
+    "slots": {
+     "sets": 2
+    },
+    "costumes": {
+     "0": {
+      "1": "ff0000"
+     }
+    },
+    "record": {
+     "start": {
+      "3": 556,
+      "12": {
+       "item": "0d6ceb73-c929-552d-b5e4-ec8d37020a3d",
+       "kind": "martial",
+       "tested": 12,
+       "name": "Kick",
+       "mod": {
+        "uuid": "dfcdb6b7-988f-5ba0-9488-680e1bf447b2",
+        "name": "Kicks"
+       },
+       "slot": "special"
+      },
+      "14": 2325
+     },
+     "fixed": [
+      0,
+      1,
+      14
+     ],
+     "growth": {
+      "by": "owned",
+      "items": [
+       1551,
+       2161
+      ]
+     }
+    },
+    "equips": {
+     "like": true,
+     "kinds": [
+      "glyph"
+     ],
+     "items": [
+      556
+     ]
+    },
+    "abilities": {
+     "kick": true,
+     "slide": 40
+    },
+    "mechanics": [
+     {
+      "from": "shanoa",
+      "group": "magnes"
+     }
+    ]
+   },
+   "manifest": {
+    "format": "hodmod",
+    "format_version": 1,
+    "uuid": "07e0ed66-0076-5520-b5be-ee8c5a03968d",
+    "id": "charparts-vlad",
+    "version": 1,
+    "title": "Vlad (built from parts)",
+    "summary": "A custom character built from parts: Soma's moves (frame), Alucard's body art, Alucard's voice. Made with HoD Tools' Build a character; the art and voices are copied from your own game when the mod is turned on.",
+    "author": "HoD Tools character builder",
+    "needs": [
+     "packages",
+     "behaviour",
+     "file-overlay",
+     "table-edit",
+     "character-layout"
+    ],
+    "builds": [
+     {
+      "name": "harmonyrecomp-v0.6.0-2d977c2",
+      "family": "harmonyrecomp",
+      "tested": false
+     },
+     {
+      "name": "harmonyrecomp-v0.6.0",
+      "family": "harmonyrecomp",
+      "tested": false
+     }
+    ],
+    "characters": [
+     {
+      "uuid": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+      "name": "Vlad",
+      "seat": 13,
+      "package": "cf92665d7",
+      "def": "data/player/player_test13.def",
+      "equips": {
+       "like": "f9b5688b-2918-5bfe-b94c-77208bbd0507",
+       "kinds": [
+        "glyph"
+       ],
+       "items": [
+        "09697a20-0622-56f3-9aa2-cbe87293ba8d"
+       ]
+      },
+      "weapon_sprites": {
+       "like": "f9b5688b-2918-5bfe-b94c-77208bbd0507"
+      }
+     }
+    ],
+    "packages": [
+     {
+      "id": "cf92665d7",
+      "uuid": "a099f742-e77b-568c-90aa-1081e06dfae2",
+      "title": "Vlad",
+      "built_package": 17,
+      "seat_names": true,
+      "make": {
+       "data/player/player_test13.def": {
+        "kind": "def-clone",
+        "params": {
+         "from": {
+          "host": "soma"
+         },
+         "seat": 13,
+         "fields": {
+          "hp": 321,
+          "mp": 0,
+          "stat_0": 9,
+          "stat_4": 7,
+          "name_text": 393216,
+          "title_text": 458752,
+          "bio_text": 524288,
+          "weapon": 351,
+          "equip_1": 351,
+          "permission_bits": 16380,
+          "collection_mode": 1,
+          "collection_count": 2,
+          "collection_0": 1551,
+          "collection_1": 2161
+         },
+         "set": [
+          [
+           60,
+           "u32",
+           556
+          ],
+          [
+           96,
+           "u32",
+           {
+            "item": "0d6ceb73-c929-552d-b5e4-ec8d37020a3d",
+            "as": "id",
+            "kind": "martial",
+            "tested": 12,
+            "name": "Kick"
+           }
+          ],
+          [
+           104,
+           "u32",
+           2325
+          ]
+         ],
+         "text_ids": [
+          8,
+          12,
+          16
+         ]
+        }
+       },
+       "data/menu/": {
+        "kind": "nathan-menu-art",
+        "params": {
+         "files": {
+          "nathan_menu_art.png": "files/vlad/portrait.png"
+         },
+         "seat": 13
+        }
+       },
+       "data/item/weaponset_dlc17.dat": {
+        "kind": "table-row",
+        "params": {
+         "from": {
+          "host": "soma"
+         },
+         "seat": 13,
+         "first": 300
+        }
+       },
+       "data/text/textres17_de.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "de",
+         "groups": 17,
+         "strings": [
+          [
+           0,
+           {
+            "text": "Night Whip"
+           }
+          ],
+          [
+           1,
+           {
+            "text": "Cuts\nthe night."
+           }
+          ],
+          [
+           6,
+           {
+            "text": "Vlad"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Son of nobody.\nHe has two lines."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Vlad"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_en.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "en",
+         "groups": 17,
+         "strings": [
+          [
+           0,
+           {
+            "text": "Night Whip"
+           }
+          ],
+          [
+           1,
+           {
+            "text": "Cuts\nthe night."
+           }
+          ],
+          [
+           6,
+           {
+            "text": "Vlad"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Son of nobody.\nHe has two lines."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Vlad"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_es.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "es",
+         "groups": 17,
+         "strings": [
+          [
+           0,
+           {
+            "text": "Night Whip"
+           }
+          ],
+          [
+           1,
+           {
+            "text": "Cuts\nthe night."
+           }
+          ],
+          [
+           6,
+           {
+            "text": "Vlad"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Son of nobody.\nHe has two lines."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Vlad"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_fr.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "fr",
+         "groups": 17,
+         "strings": [
+          [
+           0,
+           {
+            "text": "Night Whip"
+           }
+          ],
+          [
+           1,
+           {
+            "text": "Cuts\nthe night."
+           }
+          ],
+          [
+           6,
+           {
+            "text": "Vlad"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Son of nobody.\nHe has two lines."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Vlad"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_it.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "it",
+         "groups": 17,
+         "strings": [
+          [
+           0,
+           {
+            "text": "Night Whip"
+           }
+          ],
+          [
+           1,
+           {
+            "text": "Cuts\nthe night."
+           }
+          ],
+          [
+           6,
+           {
+            "text": "Vlad"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Son of nobody.\nHe has two lines."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Vlad"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_ja.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "ja",
+         "groups": 17,
+         "strings": [
+          [
+           0,
+           {
+            "text": "Night Whip"
+           }
+          ],
+          [
+           1,
+           {
+            "text": "Cuts\nthe night."
+           }
+          ],
+          [
+           6,
+           {
+            "text": "Vlad"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Son of nobody.\nHe has two lines."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Vlad"
+           }
+          ]
+         ]
+        }
+       },
+       "data/opd/weapon/wp/": {
+        "kind": "host-weapon-art",
+        "params": {
+         "host": "soma"
+        }
+       },
+       "data/opd/player/ch/p_body.opd": {
+        "kind": "host-body-art",
+        "params": {
+         "from": "alucard",
+         "host": "soma",
+         "sha256": "15603f34e72657ba57bb39788c4999332ad0948d1f5aaf42ac6f6728bcad0115",
+         "costumes": {
+          "0": {
+           "1": "ff0000"
+          }
+         }
+        },
+        "take": "p_aru_00.opd"
+       },
+       "data/opd/player/ch/": {
+        "kind": "host-body-art",
+        "params": {
+         "from": "alucard",
+         "host": "soma",
+         "sha256": "15603f34e72657ba57bb39788c4999332ad0948d1f5aaf42ac6f6728bcad0115",
+         "costumes": {
+          "0": {
+           "1": "ff0000"
+          }
+         }
+        },
+        "take": "data/opd/player/hostbody/"
+       },
+       "data/sound/VX_CH.xsb": {
+        "kind": "host-voice-bank",
+        "params": {
+         "from": "alucard",
+         "host": "soma",
+         "seat": 13,
+         "lines": {
+          "DAM1": {
+           "own": "ouch"
+          },
+          "DAM2": null
+         },
+         "files": {
+          "ouch.wav": "files/vlad/voice/ouch.wav"
+         }
+        },
+        "take": "VX_CH.xsb"
+       },
+       "data/sound/VX_CH.xwb": {
+        "kind": "host-voice-bank",
+        "params": {
+         "from": "alucard",
+         "host": "soma",
+         "seat": 13,
+         "lines": {
+          "DAM1": {
+           "own": "ouch"
+          },
+          "DAM2": null
+         },
+         "files": {
+          "ouch.wav": "files/vlad/voice/ouch.wav"
+         }
+        },
+        "take": "VX_CH.xwb"
+       },
+       "data/sound/VXJ_CH.xsb": {
+        "kind": "host-voice-bank",
+        "params": {
+         "from": "alucard",
+         "host": "soma",
+         "seat": 13,
+         "lines": {
+          "DAM1": {
+           "own": "ouch"
+          },
+          "DAM2": null
+         },
+         "files": {
+          "ouch.wav": "files/vlad/voice/ouch.wav"
+         }
+        },
+        "take": "VXJ_CH.xsb"
+       },
+       "data/sound/VXJ_CH.xwb": {
+        "kind": "host-voice-bank",
+        "params": {
+         "from": "alucard",
+         "host": "soma",
+         "seat": 13,
+         "lines": {
+          "DAM1": {
+           "own": "ouch"
+          },
+          "DAM2": null
+         },
+         "files": {
+          "ouch.wav": "files/vlad/voice/ouch.wav"
+         }
+        },
+        "take": "VXJ_CH.xwb"
+       },
+       "data/sound/VX_KF92665D7.xsb": {
+        "kind": "host-voice-lines",
+        "params": {
+         "name": "KF92665D7",
+         "cues": {
+          "A_SELECT": {
+           "from": "soma",
+           "line": "ATK2"
+          },
+          "ROAR": {
+           "from": "soma",
+           "line": "ATK1"
+          },
+          "SELECT": {
+           "from": "alucard",
+           "line": "SELECT"
+          }
+         }
+        },
+        "take": "VX_KF92665D7.xsb"
+       },
+       "data/sound/VX_KF92665D7.xwb": {
+        "kind": "host-voice-lines",
+        "params": {
+         "name": "KF92665D7",
+         "cues": {
+          "A_SELECT": {
+           "from": "soma",
+           "line": "ATK2"
+          },
+          "ROAR": {
+           "from": "soma",
+           "line": "ATK1"
+          },
+          "SELECT": {
+           "from": "alucard",
+           "line": "SELECT"
+          }
+         }
+        },
+        "take": "VX_KF92665D7.xwb"
+       },
+       "data/sound/VXJ_KF92665D7.xsb": {
+        "kind": "host-voice-lines",
+        "params": {
+         "name": "KF92665D7",
+         "cues": {
+          "A_SELECT": {
+           "from": "soma",
+           "line": "ATK2"
+          },
+          "ROAR": {
+           "from": "soma",
+           "line": "ATK1"
+          },
+          "SELECT": {
+           "from": "alucard",
+           "line": "SELECT"
+          }
+         }
+        },
+        "take": "VXJ_KF92665D7.xsb"
+       },
+       "data/sound/VXJ_KF92665D7.xwb": {
+        "kind": "host-voice-lines",
+        "params": {
+         "name": "KF92665D7",
+         "cues": {
+          "A_SELECT": {
+           "from": "soma",
+           "line": "ATK2"
+          },
+          "ROAR": {
+           "from": "soma",
+           "line": "ATK1"
+          },
+          "SELECT": {
+           "from": "alucard",
+           "line": "SELECT"
+          }
+         }
+        },
+        "take": "VXJ_KF92665D7.xwb"
+       }
+      }
+     }
+    ],
+    "behaviour": {
+     "api": 1,
+     "families": [
+      "harmonyrecomp"
+     ],
+     "scripts": [
+      {
+       "id": "vlad",
+       "lua": "files/behaviour/vlad/main.lua"
+      },
+      {
+       "id": "vlad-moves",
+       "lua": "files/behaviour/vlad/moves.lua"
+      }
+     ],
+     "characters": {
+      "vlad": {
+       "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+       "host": "soma",
+       "scripts": [
+        "vlad",
+        "vlad-moves"
+       ],
+       "motions": "motions",
+       "move": {
+        "walk_speed": 1.2,
+        "air_jumps_max": 2
+       },
+       "mechanics": [
+        {
+         "from": "shanoa",
+         "group": "magnes"
+        }
+       ],
+       "borrow": [
+        {
+         "name": "mech-shanoa-37",
+         "from": "shanoa",
+         "state": 37,
+         "remap": {
+          "38": "mech-shanoa-38"
+         }
+        },
+        {
+         "name": "mech-shanoa-38",
+         "from": "shanoa",
+         "state": 38,
+         "remap": {
+          "37": "mech-shanoa-37"
+         }
+        }
+       ],
+       "select_voice": {
+        "bank": "voice",
+        "cue": "VX_KF92665D7_SELECT",
+        "cue_ja": "VXJ_KF92665D7_SELECT"
+       }
+      }
+     },
+     "assets": {
+      "sounds": [
+       {
+        "id": "voice",
+        "bank": "data/sound/VX_KF92665D7.xsb"
+       }
+      ]
+     },
+     "data": {
+      "motions": "files/behaviour/vlad/motions.json",
+      "moves": "files/behaviour/vlad/moves.json"
+     }
+    },
+    "charparts": {
+     "schema": "hod-charparts/1",
+     "name": "Vlad",
+     "seat": 13,
+     "frame": "soma",
+     "bio": "Son of nobody.\nHe has two lines.",
+     "stats": {
+      "hp": 321,
+      "mp": 0,
+      "stat_0": 9,
+      "stat_4": 7
+     },
+     "move": {
+      "walk_speed": 1.2,
+      "air_jumps_max": 2
+     },
+     "body": {
+      "from": "alucard",
+      "pick": {
+       "187": 3
+      }
+     },
+     "voice": {
+      "from": "alucard",
+      "lines": {
+       "DAM1": {
+        "own": "ouch"
+       },
+       "DAM2": null
+      },
+      "own": [
+       {
+        "name": "ouch"
+       }
+      ],
+      "select": {
+       "from": "alucard",
+       "line": "SELECT"
+      },
+      "extra": {
+       "A_SELECT": {
+        "from": "soma",
+        "line": "ATK2"
+       },
+       "ROAR": {
+        "from": "soma",
+        "line": "ATK1"
+       }
+      }
+     },
+     "native_off": [],
+     "uuids": [
+      "07e0ed66-0076-5520-b5be-ee8c5a03968d",
+      "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+      "a099f742-e77b-568c-90aa-1081e06dfae2"
+     ],
+     "weapon": {
+      "index": 300,
+      "name": "Night Whip",
+      "description": "Cuts\nthe night."
+     },
+     "slots": {
+      "sets": 2,
+      "groups": []
+     },
+     "equips": {
+      "like": true,
+      "kinds": [
+       "glyph"
+      ],
+      "items": [
+       556
+      ]
+     },
+     "record": {
+      "start": {
+       "3": 556,
+       "12": {
+        "item": "0d6ceb73-c929-552d-b5e4-ec8d37020a3d",
+        "kind": "martial",
+        "tested": 12,
+        "name": "Kick",
+        "mod": {
+         "uuid": "dfcdb6b7-988f-5ba0-9488-680e1bf447b2",
+         "name": "Kicks"
+        },
+        "slot": "special"
+       },
+       "14": 2325
+      },
+      "fixed": [
+       0,
+       1,
+       14
+      ],
+      "growth": {
+       "by": "owned",
+       "items": [
+        1551,
+        2161
+       ]
+      }
+     },
+     "abilities": {
+      "kick": true,
+      "slide": 40
+     },
+     "costumes": {
+      "0": {
+       "1": "ff0000"
+      }
+     },
+     "moves": [
+      {
+       "id": "slide",
+       "params": {
+        "speed": 3.0,
+        "seconds": 0.45,
+        "power": 0.0
+       },
+       "trigger": "down-jump",
+       "anims": {}
+      }
+     ],
+     "mechanics": [
+      {
+       "from": "shanoa",
+       "group": "magnes"
+      }
+     ]
+    },
+    "needs_features": [
+     "char-mechanics"
+    ],
+    "overlays": [
+     {
+      "id": "equip-bits-guardset",
+      "target": "data/player/guardset.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "GURD",
+        "version": 1,
+        "size": 78,
+        "offset": 20,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 147
+       }
+      },
+      "expect_sha256": "e00ba6c3ec5caa1380858296be9e2baa33a43014d3d1d1a98611df8d6c6a9050",
+      "sha256": "71b09e4e9763782a90cb7f67f15dc0866fa370b53650586c8e663a5d8c891462"
+     },
+     {
+      "id": "equip-bits-guardset-dlc02",
+      "target": "dlc:02/data/item/guardset_dlc02.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "GURD",
+        "version": 1,
+        "size": 78,
+        "offset": 20,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 4
+       }
+      },
+      "expect_sha256": "ac17aea3fb0b7c494a7475994d0490d97b359ca18719bfc3f8ebb6077b495ce8",
+      "sha256": "093f3f7f79c479d647169ba9dfabefc43211b3a20111d1e106a6c53930ab1c02",
+      "enabled_if": "dlc.02=installed"
+     },
+     {
+      "id": "equip-bits-guardset-dlc03",
+      "target": "dlc:03/data/item/guardset_dlc03.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "GURD",
+        "version": 1,
+        "size": 78,
+        "offset": 20,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 4
+       }
+      },
+      "expect_sha256": "8d2b336d302d6d8ca1dcd7771fbbeba56f417b5d16826523056690c6468b2f7c",
+      "sha256": "54bb59a584bfb9f1c189a6dd5a36e5254b26f6f08eb29138eacfba3d7c9316e4",
+      "enabled_if": "dlc.03=installed"
+     },
+     {
+      "id": "equip-bits-guardset-dlc04",
+      "target": "dlc:04/data/item/guardset_dlc04.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "GURD",
+        "version": 1,
+        "size": 78,
+        "offset": 20,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 1
+       }
+      },
+      "expect_sha256": "d5892061df4a6c842443b04ec9dd4a57780e6d1e30eb63070cb9c0b6540aec72",
+      "sha256": "0c06574d14b38972d69d78a83d7dbaa0cd3bc7035bec01c46ad1541f0f246af0",
+      "enabled_if": "dlc.04=installed"
+     },
+     {
+      "id": "equip-bits-guardset-dlc07",
+      "target": "dlc:07/data/item/guardset_dlc07.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "GURD",
+        "version": 1,
+        "size": 78,
+        "offset": 20,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 2
+       }
+      },
+      "expect_sha256": "f76b6f71a39c0ded5ae3ddf2f3c7092beda34b7ae69b5f77a61104fc4041cb02",
+      "sha256": "6a336fca083e1f38e2a6880600f8472ad05841f7bcb98cef2b5a6a5cfd0e3b31",
+      "enabled_if": "dlc.07=installed"
+     },
+     {
+      "id": "equip-bits-weaponset",
+      "target": "data/player/weaponset.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "WEPN",
+        "version": 3,
+        "size": 150,
+        "offset": 56,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 80,
+        "copy": {
+         "from": 84,
+         "base": 84,
+         "index": {
+          "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+          "as": "index"
+         }
+        }
+       }
+      },
+      "expect_sha256": "5e16c45739fee354e9c3e11eae4508a58faf8769da0a84ff1814c8b01a0a2c1b",
+      "sha256": "fec7050e9fdeb1efd2ef1c6196b96de6350e5104b84904d15b6d892facbe0dbd"
+     },
+     {
+      "id": "equip-bits-weaponset-dlc03",
+      "target": "dlc:03/data/item/weaponset_dlc03.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "WEPN",
+        "version": 3,
+        "size": 150,
+        "offset": 56,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 1,
+        "copy": {
+         "from": 84,
+         "base": 84,
+         "index": {
+          "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+          "as": "index"
+         }
+        }
+       }
+      },
+      "expect_sha256": "8961a373b7416d78da8432a08a8483f82097a4b0bce31c9700adfeab75cf3ee3",
+      "sha256": "8dc6de37980c95d7adf3b34831c9c7516b3cbc1ba11e9d8dfe8be6455b4155c3",
+      "enabled_if": "dlc.03=installed"
+     },
+     {
+      "id": "equip-bits-weaponset-dlc04",
+      "target": "dlc:04/data/item/weaponset_dlc04.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "WEPN",
+        "version": 3,
+        "size": 150,
+        "offset": 56,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 2,
+        "copy": {
+         "from": 84,
+         "base": 84,
+         "index": {
+          "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+          "as": "index"
+         }
+        }
+       }
+      },
+      "expect_sha256": "5ca2539174e59afd94f5a171d3ffb7fec0416c38486c051858d003120ab3f91b",
+      "sha256": "6dee4d5c8eeb28b8a3a6edc53f9776ddaa043effe5815e609c2aa88cdd9a1c9b",
+      "enabled_if": "dlc.04=installed"
+     },
+     {
+      "id": "equip-bits-weaponset-dlc07",
+      "target": "dlc:07/data/item/weaponset_dlc07.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "WEPN",
+        "version": 3,
+        "size": 150,
+        "offset": 56,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 2,
+        "copy": {
+         "from": 84,
+         "base": 84,
+         "index": {
+          "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+          "as": "index"
+         }
+        }
+       }
+      },
+      "expect_sha256": "9ab5a1e80f1cd278e0e6dbc8d9ee9813ee8edc020aa5cb3fd2238d74b528fd27",
+      "sha256": "eaac691358dc50a33d9d4398cda60305ac6a1d25416ed4147b7553e1c394fa5a",
+      "enabled_if": "dlc.07=installed"
+     },
+     {
+      "id": "equip-bits-soulset",
+      "target": "data/player/soulset.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "SOUL",
+        "version": 1,
+        "size": 60,
+        "offset": 12,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 53
+       }
+      },
+      "expect_sha256": "3ac8e7704a1262e2e7dd9b5cbacb535d24ea5de2c2a296b227e7c6195def2335",
+      "sha256": "cc8e6fc2469327a4dfb72e4021f230d7601a28bea37493325adc9f4ff1cf3dc1"
+     },
+     {
+      "id": "equip-bits-soulset-dlc02",
+      "target": "dlc:02/data/item/soulset_dlc02.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "SOUL",
+        "version": 1,
+        "size": 60,
+        "offset": 12,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 3
+       }
+      },
+      "expect_sha256": "6d92c17e0467ce1c694e7646b05de0b329847fd0b25c5abd9d9677899e45ad99",
+      "sha256": "cd7e924f7062f8d7ab311b730e0116cd8086f4546550c6848c9db4149dcefea3",
+      "enabled_if": "dlc.02=installed"
+     },
+     {
+      "id": "equip-bits-soulset-dlc03",
+      "target": "dlc:03/data/item/soulset_dlc03.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "SOUL",
+        "version": 1,
+        "size": 60,
+        "offset": 12,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 4
+       }
+      },
+      "expect_sha256": "33fdd0b9debdcfda92d091311a19f21beb495728f72e4d2c0f50441eb1f8ba0e",
+      "sha256": "30fa86ae8da7a853a9f30d691bae1cc364e464db9e76ff7c26539f18e0d4c745",
+      "enabled_if": "dlc.03=installed"
+     },
+     {
+      "id": "equip-bits-soulset-dlc04",
+      "target": "dlc:04/data/item/soulset_dlc04.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "SOUL",
+        "version": 1,
+        "size": 60,
+        "offset": 12,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 20
+       }
+      },
+      "expect_sha256": "c51ef05a264bc4544d230cfe6c6b3a2d4174758691e4d4ff6c6d664aa56bd740",
+      "sha256": "1e35e591cfa12f971447b9de21259f6e9e4802e190eec972a27e7003523a4eb7",
+      "enabled_if": "dlc.04=installed"
+     },
+     {
+      "id": "equip-bits-soulset-dlc07",
+      "target": "dlc:07/data/item/soulset_dlc07.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "SOUL",
+        "version": 1,
+        "size": 60,
+        "offset": 12,
+        "type": "u32",
+        "test": 1,
+        "set": {
+         "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+         "as": "bit"
+        },
+        "expect_rows": 10
+       }
+      },
+      "expect_sha256": "91b62dc137a93118565cbd7d8b9a9606aa2b3e20b11ed904630249745fd7e7be",
+      "sha256": "512bb49927d88d3f2745ddec44910c5b24589677fa05adb29a5d5a8b476975ed",
+      "enabled_if": "dlc.07=installed"
+     }
+    ],
+    "character_layout": [
+     {
+      "character": "50faebcf-dc17-5435-9f80-3fef4b0ecc1f",
+      "sets": 2
+     }
+    ],
+    "depends": [
+     {
+      "uuid": "dfcdb6b7-988f-5ba0-9488-680e1bf447b2",
+      "name": "Kicks"
+     }
+    ]
+   },
+   "files": {
+    "files/behaviour/vlad/main.lua": "LS0gY2hhcnBhcnRzLXZsYWQ6IFZsYWQsIGJ1aWx0IGZyb20gcGFydHMgKGZyYW1lIHNvbWEsIGJvZHkgYWx1Y2FyZCwgdm9pY2UgYWx1Y2FyZCkKaG9kLm9uKCJzdGFnZV9zdGFydCIsIGZ1bmN0aW9uKCkgaG9kLmxvZygiaW5mbyIsICJjaGFycGFydHMtdmxhZDogZnJhbWUgc29tYSwgYm9keSBhbHVjYXJkIikgZW5kKQotLSBpdHMgbW92ZSBzZXR0aW5ncyAoQnVpbGQgYSBjaGFyYWN0ZXIsIE1vdmVtZW50KTogZWFjaCBjb3B5IG9mIHRoZSBwbGF5ZXIgZ2V0cyB0aGVtIHdoZW4gaXQgaXMgbWFkZQpob2Qub24oImNoYXJhY3Rlcl9zcGF3biIsIGZ1bmN0aW9uKHApCiAgaG9kLm1vZGlmaWVye3BsYXllciA9IHAsIHN0YXQgPSAiY2FuX2tpY2siLCBhdF9sZWFzdCA9IDF9CiAgaG9kLm1vZGlmaWVye3BsYXllciA9IHAsIHN0YXQgPSAiYWJpbGl0eS5zbGlja19ib290cyIsIGFkZCA9IDQwfQplbmQsIHtmaWx0ZXIgPSB7Y2hhcmFjdGVyID0gInZsYWQifX0pCi0tIGl0cyBvd24gc291bmQgYmFuayAoQnVpbGQgYSBjaGFyYWN0ZXIsIFZvaWNlKTsgdGhlIGdhbWUgdGFrZXMgdGhlIFZYSl8gdHdpbiBmb3IgSmFwYW5lc2Ugdm9pY2VzCmxvY2FsIGJhbmsgPSAoaG9kLmRhdGEoImFzc2V0cyIpIG9yIHt9KS5zb3VuZHMKYmFuayA9IGJhbmsgYW5kIGJhbmsudm9pY2UKaWYgYmFuayB0aGVuIGhvZC5zb3VuZF9iYW5rKGJhbmsueHNiLCBiYW5rLnh3YikgZW5kCg==",
+    "files/behaviour/vlad/motions.json": "ewogIm0wIjogewogICJhY3Rpb24iOiAwLAogICJhbmltIjogMAogfSwKICJtMiI6IHsKICAiYWN0aW9uIjogMiwKICAiYW5pbSI6IDAKIH0sCiAibTYiOiB7CiAgImFjdGlvbiI6IDYsCiAgImFuaW0iOiAyMgogfSwKICJtOSI6IHsKICAiYWN0aW9uIjogOSwKICAiYW5pbSI6IDUKIH0sCiAibTExIjogewogICJhY3Rpb24iOiAxMSwKICAiYW5pbSI6IDkKIH0sCiAibTEyIjogewogICJhY3Rpb24iOiAxMiwKICAiYW5pbSI6IDkKIH0sCiAibTEzIjogewogICJhY3Rpb24iOiAxMywKICAiYW5pbSI6IDEwCiB9LAogIm0xNSI6IHsKICAiYWN0aW9uIjogMTUsCiAgImFuaW0iOiAxMQogfSwKICJtMTciOiB7CiAgImFjdGlvbiI6IDE3LAogICJhbmltIjogNwogfSwKICJtMTkiOiB7CiAgImFjdGlvbiI6IDE5LAogICJhbmltIjogOAogfSwKICJtMjAiOiB7CiAgImFjdGlvbiI6IDIwLAogICJhbmltIjogMTIKIH0sCiAibTIxIjogewogICJhY3Rpb24iOiAyMSwKICAiYW5pbSI6IDEzCiB9LAogIm0yMiI6IHsKICAiYWN0aW9uIjogMjIsCiAgImFuaW0iOiAxNAogfSwKICJtMjMiOiB7CiAgImFjdGlvbiI6IDIzLAogICJhbmltIjogNjEKIH0sCiAibTI0IjogewogICJhY3Rpb24iOiAyNCwKICAiYW5pbSI6IDYyCiB9LAogIm0yOCI6IHsKICAiYWN0aW9uIjogMjgsCiAgImFuaW0iOiAxNQogfSwKICJtMzEiOiB7CiAgImFjdGlvbiI6IDMxLAogICJhbmltIjogMTgKIH0sCiAibTMyIjogewogICJhY3Rpb24iOiAzMiwKICAiYW5pbSI6IDMxCiB9LAogIm0zMyI6IHsKICAiYWN0aW9uIjogMzMsCiAgImFuaW0iOiAxNgogfSwKICJtMzQiOiB7CiAgImFjdGlvbiI6IDM0LAogICJhbmltIjogMTkKIH0sCiAibTM1IjogewogICJhY3Rpb24iOiAzNSwKICAiYW5pbSI6IDIwCiB9LAogIm0zNyI6IHsKICAiYWN0aW9uIjogMzcsCiAgImFuaW0iOiAyMQogfSwKICJtMzgiOiB7CiAgImFjdGlvbiI6IDM4LAogICJhbmltIjogNTIKIH0sCiAibTM5IjogewogICJhY3Rpb24iOiAzOSwKICAiYW5pbSI6IDUyCiB9LAogIm00MCI6IHsKICAiYWN0aW9uIjogNDAsCiAgImFuaW0iOiA5CiB9LAogIm00MSI6IHsKICAiYWN0aW9uIjogNDEsCiAgImFuaW0iOiA1CiB9LAogIm00MiI6IHsKICAiYWN0aW9uIjogNDIsCiAgImFuaW0iOiAxMAogfSwKICJtNDMiOiB7CiAgImFjdGlvbiI6IDQzLAogICJhbmltIjogMTAKIH0sCiAibTQ0IjogewogICJhY3Rpb24iOiA0NCwKICAiYW5pbSI6IDc3CiB9LAogIm00NSI6IHsKICAiYWN0aW9uIjogNDUsCiAgImFuaW0iOiA3NwogfSwKICJtNDYiOiB7CiAgImFjdGlvbiI6IDQ2LAogICJhbmltIjogMzAKIH0sCiAibTUwIjogewogICJhY3Rpb24iOiA1MCwKICAiYW5pbSI6IDM2CiB9LAogIm01NCI6IHsKICAiYWN0aW9uIjogNTQsCiAgImFuaW0iOiAzOQogfSwKICJtNTUiOiB7CiAgImFjdGlvbiI6IDU1LAogICJhbmltIjogNTIKIH0sCiAibTU2IjogewogICJhY3Rpb24iOiA1NiwKICAiYW5pbSI6IDM0CiB9LAogIm01NyI6IHsKICAiYWN0aW9uIjogNTcsCiAgImFuaW0iOiAzNAogfSwKICJtNjQiOiB7CiAgImFjdGlvbiI6IDY0LAogICJhbmltIjogNjUKIH0sCiAibTY1IjogewogICJhY3Rpb24iOiA2NSwKICAiYW5pbSI6IDY2CiB9LAogIm03MCI6IHsKICAiYWN0aW9uIjogNzAsCiAgImFuaW0iOiA0NgogfSwKICJtNzMiOiB7CiAgImFjdGlvbiI6IDczLAogICJhbmltIjogNzkKIH0sCiAibTc0IjogewogICJhY3Rpb24iOiA3NCwKICAiYW5pbSI6IDgxCiB9LAogIm03NSI6IHsKICAiYWN0aW9uIjogNzUsCiAgImFuaW0iOiA4MwogfSwKICJtNzciOiB7CiAgImFjdGlvbiI6IDc3LAogICJhbmltIjogODAKIH0sCiAibTc4IjogewogICJhY3Rpb24iOiA3OCwKICAiYW5pbSI6IDgyCiB9LAogIm05NyI6IHsKICAiYWN0aW9uIjogOTcsCiAgImFuaW0iOiA4NQogfSwKICJtOTgiOiB7CiAgImFjdGlvbiI6IDk4LAogICJhbmltIjogODUKIH0sCiAibTk5IjogewogICJhY3Rpb24iOiA5OSwKICAiYW5pbSI6IDg1CiB9LAogIm0xMDEiOiB7CiAgImFjdGlvbiI6IDEwMSwKICAiYW5pbSI6IDg1CiB9LAogIm0xMDIiOiB7CiAgImFjdGlvbiI6IDEwMiwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMDMiOiB7CiAgImFjdGlvbiI6IDEwMywKICAiYW5pbSI6IDQ3CiB9LAogIm0xMDQiOiB7CiAgImFjdGlvbiI6IDEwNCwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMDUiOiB7CiAgImFjdGlvbiI6IDEwNSwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMDciOiB7CiAgImFjdGlvbiI6IDEwNywKICAiYW5pbSI6IDQ3CiB9LAogIm0xMDgiOiB7CiAgImFjdGlvbiI6IDEwOCwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMDkiOiB7CiAgImFjdGlvbiI6IDEwOSwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMTAiOiB7CiAgImFjdGlvbiI6IDExMCwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMTEiOiB7CiAgImFjdGlvbiI6IDExMSwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMTMiOiB7CiAgImFjdGlvbiI6IDExMywKICAiYW5pbSI6IDQ3CiB9LAogIm0xMTQiOiB7CiAgImFjdGlvbiI6IDExNCwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMTUiOiB7CiAgImFjdGlvbiI6IDExNSwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMTYiOiB7CiAgImFjdGlvbiI6IDExNiwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMTciOiB7CiAgImFjdGlvbiI6IDExNywKICAiYW5pbSI6IDQ3CiB9LAogIm0xMTkiOiB7CiAgImFjdGlvbiI6IDExOSwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMjAiOiB7CiAgImFjdGlvbiI6IDEyMCwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMjEiOiB7CiAgImFjdGlvbiI6IDEyMSwKICAiYW5pbSI6IDQ3CiB9LAogIm0xMjIiOiB7CiAgImFjdGlvbiI6IDEyMiwKICAiYW5pbSI6IDUxCiB9LAogIm0xMjMiOiB7CiAgImFjdGlvbiI6IDEyMywKICAiYW5pbSI6IDU0CiB9LAogIm0xMjUiOiB7CiAgImFjdGlvbiI6IDEyNSwKICAiYW5pbSI6IDQ4CiB9LAogIm0xMjYiOiB7CiAgImFjdGlvbiI6IDEyNiwKICAiYW5pbSI6IDQ4CiB9LAogIm0xMzMiOiB7CiAgImFjdGlvbiI6IDEzMywKICAiYW5pbSI6IDUzCiB9LAogIm0xMzQiOiB7CiAgImFjdGlvbiI6IDEzNCwKICAiYW5pbSI6IDUzCiB9LAogIm0xMzUiOiB7CiAgImFjdGlvbiI6IDEzNSwKICAiYW5pbSI6IDUzCiB9LAogIm0xMzkiOiB7CiAgImFjdGlvbiI6IDEzOSwKICAiYW5pbSI6IDUzCiB9LAogIm0xNDAiOiB7CiAgImFjdGlvbiI6IDE0MCwKICAiYW5pbSI6IDUzCiB9LAogIm0xNDEiOiB7CiAgImFjdGlvbiI6IDE0MSwKICAiYW5pbSI6IDUzCiB9LAogIm0xNDUiOiB7CiAgImFjdGlvbiI6IDE0NSwKICAiYW5pbSI6IDUzCiB9LAogIm0xNDYiOiB7CiAgImFjdGlvbiI6IDE0NiwKICAiYW5pbSI6IDUzCiB9LAogIm0xNDciOiB7CiAgImFjdGlvbiI6IDE0NywKICAiYW5pbSI6IDUzCiB9LAogIm0xNTEiOiB7CiAgImFjdGlvbiI6IDE1MSwKICAiYW5pbSI6IDI0CiB9LAogIm0xNTIiOiB7CiAgImFjdGlvbiI6IDE1MiwKICAiYW5pbSI6IDI0CiB9LAogIm0xNTMiOiB7CiAgImFjdGlvbiI6IDE1MywKICAiYW5pbSI6IDI0CiB9LAogIm0xNTciOiB7CiAgImFjdGlvbiI6IDE1NywKICAiYW5pbSI6IDI0CiB9LAogIm0xNTgiOiB7CiAgImFjdGlvbiI6IDE1OCwKICAiYW5pbSI6IDI0CiB9LAogIm0xNTkiOiB7CiAgImFjdGlvbiI6IDE1OSwKICAiYW5pbSI6IDI0CiB9LAogIm0xNjEiOiB7CiAgImFjdGlvbiI6IDE2MSwKICAiYW5pbSI6IDI0CiB9LAogIm0xNjIiOiB7CiAgImFjdGlvbiI6IDE2MiwKICAiYW5pbSI6IDI0CiB9LAogIm0xNjMiOiB7CiAgImFjdGlvbiI6IDE2MywKICAiYW5pbSI6IDI0CiB9LAogIm0xNjQiOiB7CiAgImFjdGlvbiI6IDE2NCwKICAiYW5pbSI6IDI2CiB9LAogIm0xNjUiOiB7CiAgImFjdGlvbiI6IDE2NSwKICAiYW5pbSI6IDI4CiB9LAogIm0xNjciOiB7CiAgImFjdGlvbiI6IDE2NywKICAiYW5pbSI6IDI1CiB9LAogIm0xNjgiOiB7CiAgImFjdGlvbiI6IDE2OCwKICAiYW5pbSI6IDI3CiB9LAogIm0xNjkiOiB7CiAgImFjdGlvbiI6IDE2OSwKICAiYW5pbSI6IDI3CiB9LAogIm0xNzAiOiB7CiAgImFjdGlvbiI6IDE3MCwKICAiYW5pbSI6IDI3CiB9LAogIm0xNzEiOiB7CiAgImFjdGlvbiI6IDE3MSwKICAiYW5pbSI6IDI3CiB9LAogIm0xNzMiOiB7CiAgImFjdGlvbiI6IDE3MywKICAiYW5pbSI6IDI3CiB9LAogIm0xNzQiOiB7CiAgImFjdGlvbiI6IDE3NCwKICAiYW5pbSI6IDI3CiB9LAogIm0xNzUiOiB7CiAgImFjdGlvbiI6IDE3NSwKICAiYW5pbSI6IDI3CiB9LAogIm0xNzYiOiB7CiAgImFjdGlvbiI6IDE3NiwKICAiYW5pbSI6IDI3CiB9LAogIm0xNzciOiB7CiAgImFjdGlvbiI6IDE3NywKICAiYW5pbSI6IDI3CiB9LAogIm0xODEiOiB7CiAgImFjdGlvbiI6IDE4MSwKICAiYW5pbSI6IDI3CiB9LAogIm0xODIiOiB7CiAgImFjdGlvbiI6IDE4MiwKICAiYW5pbSI6IDI3CiB9LAogIm0xODMiOiB7CiAgImFjdGlvbiI6IDE4MywKICAiYW5pbSI6IDI3CiB9LAogIm0xODciOiB7CiAgImFjdGlvbiI6IDE4NywKICAiYW5pbSI6IDMKIH0sCiAibTE5OSI6IHsKICAiYWN0aW9uIjogMTk5LAogICJhbmltIjogNjMKIH0sCiAibTIwMCI6IHsKICAiYWN0aW9uIjogMjAwLAogICJhbmltIjogNjMKIH0sCiAibTIwMSI6IHsKICAiYWN0aW9uIjogMjAxLAogICJhbmltIjogNjMKIH0sCiAibTIwMiI6IHsKICAiYWN0aW9uIjogMjAyLAogICJhbmltIjogNjMKIH0sCiAibTIwMyI6IHsKICAiYWN0aW9uIjogMjAzLAogICJhbmltIjogNjMKIH0sCiAibTIwNCI6IHsKICAiYWN0aW9uIjogMjA0LAogICJhbmltIjogNjMKIH0sCiAibTIxNSI6IHsKICAiYWN0aW9uIjogMjE1LAogICJhbmltIjogNjMKIH0sCiAibTIyMiI6IHsKICAiYWN0aW9uIjogMjIyLAogICJhbmltIjogNzQKIH0sCiAibTIyMyI6IHsKICAiYWN0aW9uIjogMjIzLAogICJhbmltIjogNzYKIH0sCiAibTIyNCI6IHsKICAiYWN0aW9uIjogMjI0LAogICJhbmltIjogMjkKIH0sCiAibTIzNCI6IHsKICAiYWN0aW9uIjogMjM0LAogICJhbmltIjogNzIKIH0sCiAibTIzNiI6IHsKICAiYWN0aW9uIjogMjM2LAogICJhbmltIjogNzIKIH0sCiAibTIzNyI6IHsKICAiYWN0aW9uIjogMjM3LAogICJhbmltIjogNzMKIH0sCiAibTIzOCI6IHsKICAiYWN0aW9uIjogMjM4LAogICJhbmltIjogNzQKIH0sCiAibTIzOSI6IHsKICAiYWN0aW9uIjogMjM5LAogICJhbmltIjogNDMKIH0sCiAibTI0MCI6IHsKICAiYWN0aW9uIjogMjQwLAogICJhbmltIjogNTQKIH0sCiAibTI0NCI6IHsKICAiYWN0aW9uIjogMjQ0LAogICJhbmltIjogNjAKIH0sCiAibTI0NSI6IHsKICAiYWN0aW9uIjogMjQ1LAogICJhbmltIjogNTgKIH0sCiAibTI0NiI6IHsKICAiYWN0aW9uIjogMjQ2LAogICJhbmltIjogMTYKIH0sCiAibTI0NyI6IHsKICAiYWN0aW9uIjogMjQ3LAogICJhbmltIjogNTkKIH0sCiAibTI0OCI6IHsKICAiYWN0aW9uIjogMjQ4LAogICJhbmltIjogMzIKIH0sCiAibTI0OSI6IHsKICAiYWN0aW9uIjogMjQ5LAogICJhbmltIjogNTcKIH0sCiAibTI1MCI6IHsKICAiYWN0aW9uIjogMjUwLAogICJhbmltIjogNTcKIH0sCiAibTI1MiI6IHsKICAiYWN0aW9uIjogMjUyLAogICJhbmltIjogMzUKIH0sCiAibXZfc2xpZGVfc2xpZGUiOiB7CiAgImFuaW0iOiAxMgogfQp9",
+    "files/behaviour/vlad/moves.json": "ewogImlkbGUiOiAxLAogImZhbGwiOiAxNSwKICJtb3ZlcyI6IFsKICB7CiAgICJpZCI6ICJzbGlkZSIsCiAgICJwYXJhbXMiOiB7CiAgICAic3BlZWQiOiAzLjAsCiAgICAic2Vjb25kcyI6IDAuNDUsCiAgICAicG93ZXIiOiAwLjAKICAgfSwKICAgInRyaWdnZXIiOiAiZG93bi1qdW1wIiwKICAgIm1vdGlvbnMiOiB7CiAgICAic2xpZGUiOiAibXZfc2xpZGVfc2xpZGUiCiAgIH0KICB9CiBdCn0=",
+    "files/behaviour/vlad/moves.lua": "LS0gSG9EIFRvb2xzIG1vdmUgbGlicmFyeTogdGhlIHJ1bm5lciAodG9vbHMvY2hhcmhvc3QvbW92ZXMvcnVubmVyLmx1YTsgcGxhbiBDSEFSQUNURVJfUEFSVFNfTEFURVJfU1RFUFMubWQgwqczKS4KLS0gVGhlIGNoYXJhY3RlciBidWlsZGVyIChjaGFyYnVpbGQucHkgdGhyb3VnaCBtb3ZlbGliLnB5KSB3cml0ZXMgb25lIHNjcmlwdCBmcm9tIHRoaXMgZmlsZTogdGhlIGNob3NlbiBtb3ZlcycKLS0gbW92ZS5sdWEgYm9kaWVzIGdvIHdoZXJlIHRoZSBNT1ZFUyBsaW5lIGlzLCB0aGUgY2hhcmFjdGVyJ3MgbG9jYWwgbmFtZSBpbiBDSEFSICh3cml0dGVuIG91dCwgc28gdGhhdCBhIGNoZWNrIGNhbiByZWFkCi0tIHdob20gdGhlIGhhbmRsZXJzIGFyZSBmb3I6IGhvZGxpYi9hcGlib3RoLnB5KSwgYW5kIHRoZSBkYXRhIGZpbGUgIm1vdmVzIiBob2xkcyB0aGUgc2V0dGluZ3M6Ci0tICAgeyJpZGxlIjogbiwgImZhbGwiOiBuLAotLSAgICAibW92ZXMiOiBbeyJpZCIsICJwYXJhbXMiOiB7Li4ufSwgInRyaWdnZXIiOiBuYW1lLCAibW90aW9ucyI6IHttb3ZlJ3MgbmFtZTogbW90aW9uIG5hbWUgaW4gdGhlIG1vdGlvbnMgZGF0YX19XX0KLS0gVGhlIHJ1bm5lciBkZWNsYXJlcyBlYWNoIG1vdmUncyBzY3JpcHQgc3RhdGVzIGluIG9yZGVyIChzbyBldmVyeSBtYWNoaW5lIG1hcHMgdGhlbSB0byB0aGUgc2FtZSBzbG90cyksIHJ1bnMgb25lCi0tIGlucHV0IGRpc3BhdGNoZXIgZm9yIGFsbCB0cmlnZ2VycyAob25lIG1vdmUgcGVyIHJlYWQsIHRoZSB0cmlnZ2VyJ3MgYnV0dG9ucyBjb25zdW1lZCBzbyB0aGUgbmF0aXZlIGNvZGUgbmV2ZXIgc2VlcwotLSB0aGF0IHByZXNzKSwgYW5kIGNoYWlucyB0aGUgbW92ZXMnIGh1cnQgYW5zd2VycyBhbmQgc3Bhd24gLyBhZnRlcl91cGRhdGUgaG9va3MuIEhvc3QgY2hhcmFjdGVycyBvbmx5Lgpsb2NhbCBDRkcgPSBob2QuZGF0YSgibW92ZXMiKQphc3NlcnQoQ0ZHIH49IG5pbCBhbmQgQ0ZHLm1vdmVzIH49IG5pbCwgIm1vdmVzOiB0aGUgZGF0YSBmaWxlIFwibW92ZXNcIiBpcyBtaXNzaW5nIikKbG9jYWwgQ0hBUiA9ICJ2bGFkIgpsb2NhbCBCWSA9IHtmaWx0ZXIgPSB7Y2hhcmFjdGVyID0gQ0hBUn19CmxvY2FsIElETEUsIEZBTEwgPSBDRkcuaWRsZSBvciAxLCBDRkcuZmFsbCBvciAxNQoKLS0gUGFkIGJpdHMgb2YgdGhlIGlucHV0IHdvcmRzIChGSUVMRF9DQVRBTE9HVUUubWQ7IDB4MjAwIHRoZSBiYWNrZGFzaCBwcmVzcywgc3BlYyAiRXF1aXBtZW50IG1vdmVzIDIiKQpsb2NhbCBCID0ge2xlZnQgPSAweDEsIHJpZ2h0ID0gMHgyLCB1cCA9IDB4NCwgZG93biA9IDB4OCwganVtcCA9IDB4MTAsIHggPSAweDIwLCB5ID0gMHg0MCwgYiA9IDB4ODAsIHJiID0gMHgxMDAsCiAgICAgICAgICAgYmFja2Rhc2ggPSAweDIwMH0KCi0tIHN0YW5kLCB3YWxrLCB0dXJuLCBiYWNrZGFzaCwgY3JvdWNoICgxLTkpLCBsYW5kaW5nICgxNywgMTgpLCBoZWxkIFVwICgzMzogdGhlIGRvb3IgLyB1cCBwb3NlIG9uIGV2ZXJ5IGhvc3QpCmxvY2FsIGZ1bmN0aW9uIGdyb3VuZF9zdGF0ZShzKSByZXR1cm4gcyB+PSBuaWwgYW5kICgocyA+PSAxIGFuZCBzIDw9IDkpIG9yIHMgPT0gMTcgb3IgcyA9PSAxOCBvciBzID09IDMzKSBlbmQKbG9jYWwgZnVuY3Rpb24gYWlyX3N0YXRlKHMpIHJldHVybiBzIH49IG5pbCBhbmQgcyA+PSAxMSBhbmQgcyA8PSAxNiBlbmQgICAgICAgLS0ganVtcCwgZG91YmxlIGp1bXAsIHJpc2UsIGZhbGwKbG9jYWwgZnVuY3Rpb24gaHVydF9zdGF0ZShzKSByZXR1cm4gcyB+PSBuaWwgYW5kIHMgPj0gMjYgYW5kIHMgPD0gMzAgZW5kICAgICAgLS0gdGhlIGh1cnQgcmVhY3Rpb25zIChUcnlIdXJ0KQpsb2NhbCBRVUVVRV9MSUZFID0gMi4wICAgLS0gKHM6IGEgbW92ZSBxdWV1ZWQgaW4gYSBodXJ0IHN0YXRlIGlzIGRyb3BwZWQgd2hlbiB0aGUga25vY2tiYWNrIG91dGxhc3RzIHRoaXMpCmxvY2FsIGZ1bmN0aW9uIGZyYW1lX2R0KGR0KSByZXR1cm4gKHR5cGUoZHQpID09ICJudW1iZXIiIGFuZCBkdCA+IDAgYW5kIGR0IDw9IDAuMSkgYW5kIGR0IG9yIDEgLyA2MCBlbmQKCi0tIFRoZSBoZWxwZXJzIGEgbW92ZSBnZXRzIChNKS4gQSBtb3ZlIGZpbGUgaXMgYHJldHVybiBmdW5jdGlvbihNKSAuLi4gcmV0dXJuIHsuLi59IGVuZGAuCmxvY2FsIGZ1bmN0aW9uIGhlbHBlcnMoZW50cnkpCiAgbG9jYWwgTSA9IHtwYXJhbXMgPSBlbnRyeS5wYXJhbXMgb3Ige30sIEIgPSBCLCBJRExFID0gSURMRSwgRkFMTCA9IEZBTEwsIGdyb3VuZF9zdGF0ZSA9IGdyb3VuZF9zdGF0ZSwKICAgICAgICAgICAgIGFpcl9zdGF0ZSA9IGFpcl9zdGF0ZSwgZHQgPSBmcmFtZV9kdH0KICBmdW5jdGlvbiBNLm1vdGlvbihuYW1lKSByZXR1cm4gKGVudHJ5Lm1vdGlvbnMgb3Ige30pW25hbWVdIGVuZAogIGZ1bmN0aW9uIE0uZmFjaW5nKHApIHJldHVybiBwLmZhY2luZyA9PSAtMSBhbmQgLTEgb3IgMSBlbmQKICBmdW5jdGlvbiBNLnZ4KHAsIHYpIGhvZC5zZXQocCwgInZlbG9jaXR5LngiLCBtYXRoLm1heCgtMzAwMCwgbWF0aC5taW4oMzAwMCwgdikpKSBlbmQKICBmdW5jdGlvbiBNLnZ5KHAsIHYpIGhvZC5zZXQocCwgInZlbG9jaXR5LnkiLCBtYXRoLm1heCgtMzAwMCwgbWF0aC5taW4oMzAwMCwgdikpKSBlbmQKICBmdW5jdGlvbiBNLmdldF92eChwKSBsb2NhbCB2ID0gaG9kLmdldChwLCAidmVsb2NpdHkueCIpIHJldHVybiB0eXBlKHYpID09ICJudW1iZXIiIGFuZCB2IG9yIDAgZW5kCiAgZnVuY3Rpb24gTS5nZXRfdnkocCkgbG9jYWwgdiA9IGhvZC5nZXQocCwgInZlbG9jaXR5LnkiKSByZXR1cm4gdHlwZSh2KSA9PSAibnVtYmVyIiBhbmQgdiBvciAwIGVuZAogIGZ1bmN0aW9uIE0ud2FsayhwKSAgIC0tIHRoZSBuYXRpdmUgd2FsayBzcGVlZCBpbiBweC9zIChib2R5KzMxNiwgOTAgYXQgaW5pdCkKICAgIGxvY2FsIHcgPSBob2QuZ2V0KHAsICJ3YWxrX2Jhc2UiKQogICAgcmV0dXJuICh0eXBlKHcpID09ICJudW1iZXIiIGFuZCB3ID4gMCkgYW5kIHcgb3IgOTAKICBlbmQKICBmdW5jdGlvbiBNLnBvd2VyKHAsIHNjYWxlKSAgIC0tIHRoZSB3ZWFwb24ncyBhdHRhY2sgdmFsdWUgeCBzY2FsZSwgZmxvb3JlZCwgYXQgbGVhc3QgMTsgbmlsIHdpdGhvdXQgYSB3ZWFwb24gdmFsdWUKICAgIGxvY2FsIGF0ayA9IHAuYXRrCiAgICBpZiB0eXBlKGF0aykgfj0gIm51bWJlciIgb3Igc2NhbGUgPD0gMCB0aGVuIHJldHVybiBuaWwgZW5kCiAgICByZXR1cm4gbWF0aC5tYXgoMSwgbWF0aC5mbG9vcihhdGsgKiBzY2FsZSkpCiAgZW5kCiAgZnVuY3Rpb24gTS5mZWV0X3kocCkgICAtLSB0aGUgYm90dG9tIG9mIHRoZSBib2R5IGJveCAocC55IGlzIHRoZSBib3gncyBtaWRkbGUpCiAgICBsb2NhbCBmID0gcC5mZWV0X3kKICAgIHJldHVybiB0eXBlKGYpID09ICJudW1iZXIiIGFuZCBmIG9yIHAueQogIGVuZAogIC0tIG9uZSBhdHRhY2sgYm94IGFoZWFkIG9mIHRoZSBwbGF5ZXIgZm9yIHRoaXMgZnJhbWUuIG86IGFoZWFkIChweCksIHVwIChweCBhYm92ZSB0aGUgYm94J3MgbWlkZGxlLCBvciBhYm92ZSB0aGUKICAtLSBmZWV0IHdpdGggZmVldCA9IHRydWUpLCBodywgaGgsIHBvd2VyIChuaWw6IG5vIGhpdCksIHJlcGVhdCwga2V5ICgwLTEyNzogc3RyaWtlcyB3aXRoIG9uZSBrZXkgc2hhcmUgYSB0YXJnZXQncyByZXBlYXQgd2luZG93KQogIGZ1bmN0aW9uIE0uaGl0KHAsIGRpciwgbykKICAgIGlmIG5vdCBvLnBvd2VyIHRoZW4gcmV0dXJuIGVuZAogICAgbG9jYWwgeTAgPSBvLmZlZXQgYW5kIE0uZmVldF95KHApIG9yIHAueQogICAgaG9kLnN0cmlrZXtvd25lciA9IHAsIHggPSBwLnggKyBkaXIgKiBvLmFoZWFkLCB5ID0geTAgLSBvLnVwLCBodyA9IG8uaHcsIGhoID0gby5oaCwgcG93ZXIgPSBvLnBvd2VyLCBrZXkgPSBvLmtleSBvciAwLAogICAgICAgICAgICAgICBbInJlcGVhdCJdID0gb1sicmVwZWF0Il0gb3IgMC41LCBsaWZlID0gMiAvIDYwfQogIGVuZAogIGZ1bmN0aW9uIE0ubGFuZGVkKHAsIHZ5KSAgIC0tIG9uIHRoZSBmbG9vcjogdGhlIGdhbWUncyBvd24gZmxhZywgb3IgdGhlIGZsb29yJ3MgcHVzaC1vdXQganVzdCB1bmRlciB0aGUgZmVldAogICAgaWYgdnkgfj0gbmlsIGFuZCB2eSA8IDAgdGhlbiByZXR1cm4gZmFsc2UgZW5kCiAgICBpZiBob2QuZ3JvdW5kZWQocCkgdGhlbiByZXR1cm4gdHJ1ZSBlbmQKICAgIGxvY2FsIHgsIHkgPSBwLmZlZXRfeCBvciBwLngsIE0uZmVldF95KHApCiAgICBpZiB0eXBlKHgpIH49ICJudW1iZXIiIG9yIHR5cGUoeSkgfj0gIm51bWJlciIgdGhlbiByZXR1cm4gZmFsc2UgZW5kCiAgICBsb2NhbCBwdXNoID0gaG9kLmZsb29yX3B1c2goeCwgeSArIDEpCiAgICByZXR1cm4gdHlwZShwdXNoKSA9PSAibnVtYmVyIiBhbmQgcHVzaCA8IDAKICBlbmQKICByZXR1cm4gTQplbmQKCi0tIFRoZSB0cmlnZ2VycyAob25lIHBlciBtb3ZlOyB0aGUgYnVpbGRlciByZWZ1c2VzIHR3byBtb3ZlcyB3aXRoIG9uZSB0cmlnZ2VyKS4gdGVzdChwLCBzLCBoZWxkLCBwcmVzc2VkLCB2KSAtPiB0cnVlCi0tIHdoZW4gdGhlIHByZXNzIHN0YXJ0cyB0aGUgbW92ZTsgY29uc3VtZTogdGhlIGJpdHMgdGFrZW4gZnJvbSB0aGF0IHJlYWQuIHMgPSB0aGUgbmF0aXZlIHN0YXRlLgpsb2NhbCBmdW5jdGlvbiBmb3J3YXJkKHApIHJldHVybiBwLmZhY2luZyA9PSAtMSBhbmQgQi5sZWZ0IG9yIEIucmlnaHQgZW5kCmxvY2FsIFRSSUdHRVJTID0gewogIFsidGFwMi1mb3J3YXJkIl0gPSB7Y29uc3VtZSA9IDAsIHRlc3QgPSBmdW5jdGlvbihwLCBzLCBoZWxkLCBwcmVzc2VkLCB2LCBub3cpICAgLS0gZm9yd2FyZCB0d2ljZSB3aXRoaW4gMC4yNSBzCiAgICBpZiBub3QgZ3JvdW5kX3N0YXRlKHMpIHRoZW4gcmV0dXJuIGZhbHNlIGVuZAogICAgbG9jYWwgZiA9IGZvcndhcmQocCkKICAgIGlmIHByZXNzZWQgJiBmID09IDAgdGhlbiByZXR1cm4gZmFsc2UgZW5kCiAgICBsb2NhbCBsYXN0ID0gdi50YXBfdAogICAgdi50YXBfdCA9IG5vdwogICAgaWYgbGFzdCBhbmQgdi50YXBfZGlyID09IGYgYW5kIG5vdyAtIGxhc3QgPD0gMC4yNSB0aGVuIHYudGFwX3QgPSBuaWwgcmV0dXJuIHRydWUgZW5kCiAgICB2LnRhcF9kaXIgPSBmCiAgICByZXR1cm4gZmFsc2UKICBlbmR9LAogIFsiZG93bi1qdW1wIl0gPSB7Y29uc3VtZSA9IEIuanVtcCwgZGlyID0gQi5kb3duLCB0ZXN0ID0gZnVuY3Rpb24ocCwgcywgaGVsZCwgcHJlc3NlZCkgICAtLSBEb3duIGhlbGQgKyBKdW1wLCBvbiB0aGUgZ3JvdW5kCiAgICByZXR1cm4gZ3JvdW5kX3N0YXRlKHMpIGFuZCBoZWxkICYgQi5kb3duIH49IDAgYW5kIHByZXNzZWQgJiBCLmp1bXAgfj0gMAogIGVuZH0sCiAgWyJ1cC14Il0gPSB7Y29uc3VtZSA9IEIueCwgZGlyID0gQi51cCwgdGVzdCA9IGZ1bmN0aW9uKHAsIHMsIGhlbGQsIHByZXNzZWQpICAgLS0gVXAgaGVsZCArIFgsIG9uIHRoZSBncm91bmQKICAgIHJldHVybiBncm91bmRfc3RhdGUocykgYW5kIGhlbGQgJiBCLnVwIH49IDAgYW5kIHByZXNzZWQgJiBCLnggfj0gMAogIGVuZH0sCiAgWyJkb3duLXgtYWlyIl0gPSB7Y29uc3VtZSA9IEIueCwgZGlyID0gQi5kb3duLCB0ZXN0ID0gZnVuY3Rpb24ocCwgcywgaGVsZCwgcHJlc3NlZCkgICAtLSBEb3duIGhlbGQgKyBYLCBpbiB0aGUgYWlyCiAgICByZXR1cm4gYWlyX3N0YXRlKHMpIGFuZCBoZWxkICYgQi5kb3duIH49IDAgYW5kIHByZXNzZWQgJiBCLnggfj0gMAogIGVuZH0sCiAgWyJyYiJdID0ge2NvbnN1bWUgPSBCLnJiLCB0ZXN0ID0gZnVuY3Rpb24ocCwgcywgaGVsZCwgcHJlc3NlZCkgICAtLSBSQiwgb24gdGhlIGdyb3VuZAogICAgcmV0dXJuIGdyb3VuZF9zdGF0ZShzKSBhbmQgcHJlc3NlZCAmIEIucmIgfj0gMAogIGVuZH0sCiAgWyJ4LWFmdGVyLWh1cnQiXSA9IHtjb25zdW1lID0gQi54LCB0ZXN0ID0gZnVuY3Rpb24ocCwgcywgaGVsZCwgcHJlc3NlZCwgdiwgbm93KSAgIC0tIFggc29vbiBhZnRlciBhIGhpdAogICAgcmV0dXJuIChncm91bmRfc3RhdGUocykgb3IgYWlyX3N0YXRlKHMpIG9yIGh1cnRfc3RhdGUocykgb3IgcyA9PSAxOSBvciBzID09IDIwKSBhbmQgcHJlc3NlZCAmIEIueCB+PSAwIGFuZAogICAgICAgICAgIHYuaHVydF90IH49IG5pbCBhbmQKICAgICAgICAgICBub3cgLSB2Lmh1cnRfdCA8PSAodi5jb3VudGVyX3dpbmRvdyBvciAxLjApCiAgZW5kfSwKICBbImJhY2tkYXNoIl0gPSB7Y29uc3VtZSA9IDAsIHRlc3QgPSBmdW5jdGlvbigpIHJldHVybiBmYWxzZSBlbmR9LCAgIC0tIHRoZSBuYXRpdmUgYmFja2Rhc2ggKG1vZGlmaWVyIG1vdmVzKQp9Cgpsb2NhbCBMSUIgPSB7fQotLSAodGhlIGJ1aWxkZXIgcHV0cyBlYWNoIGNob3NlbiBtb3ZlIGhlcmUgYXMgTElCWyI8aWQ+Il0gPSBmdW5jdGlvbihNKSAuLi4gZW5kKQpMSUJbInNsaWRlIl0gPSAoZnVuY3Rpb24oKQotLSBzbGlkZTogRG93biArIEp1bXAgb24gdGhlIGdyb3VuZC4gQSBidXJzdCBvZiBzcGVlZCB0aGF0IHNsb3dzIHRvIGEgc3RvcCwgbG93IHRvIHRoZSBncm91bmQgKHRoZSBodXJ0IGJveCBjb21lcyBmcm9tCi0tIHRoZSBjaG9zZW4gYW5pbWF0aW9uJ3MgZnJhbWVzLCBzbyBwaWNrIGEgY3JvdWNoLWhlaWdodCBvbmUpLCB3aXRoIGFuIG9wdGlvbmFsIGhpdCBhdCB0aGUgZmVldC4KcmV0dXJuIGZ1bmN0aW9uKE0pCiAgbG9jYWwgUCA9IE0ucGFyYW1zCiAgbG9jYWwgSUQgPSAibXYtc2xpZGUiCiAgcmV0dXJuIHtzdGF0ZXMgPSB7ewogICAgaWQgPSBJRCwgbW90aW9uID0gTS5tb3Rpb24oInNsaWRlIiksCiAgICBlbnRlciA9IGZ1bmN0aW9uKHApCiAgICAgIGhvZC52YXJzKHApLnNsaWRlID0ge3QgPSAwLCBkaXIgPSBNLmZhY2luZyhwKX0KICAgICAgTS52eShwLCAwKSAgIC0tIChhIGxhdGUgRG93bjogdGhlIG5hdGl2ZSBqdW1wIGJlZ2FuIGEgcmVhZCBlYXJsaWVyKQogICAgICBNLnZ4KHAsIE0uZmFjaW5nKHApICogTS53YWxrKHApICogUC5zcGVlZCkKICAgIGVuZCwKICAgIHVwZGF0ZSA9IGZ1bmN0aW9uKHAsIGR0KQogICAgICBsb2NhbCBrID0gaG9kLnZhcnMocCkuc2xpZGUKICAgICAgaWYgbm90IGsgdGhlbiBob2Quc2V0X3N0YXRlKHAsIE0uSURMRSkgcmV0dXJuIGVuZAogICAgICBkdCA9IE0uZHQoZHQpCiAgICAgIGsudCA9IGsudCArIGR0CiAgICAgIGlmIGsudCA+PSBQLnNlY29uZHMgdGhlbgogICAgICAgIE0udngocCwgMCkKICAgICAgICBob2Quc2V0X3N0YXRlKHAsIE0uSURMRSkKICAgICAgICByZXR1cm4KICAgICAgZW5kCiAgICAgIGxvY2FsIHN0YXJ0ID0gTS53YWxrKHApICogUC5zcGVlZAogICAgICBNLnZ4KHAsIGsuZGlyICogbWF0aC5taW4obWF0aC5hYnMoTS5nZXRfdngocCkpLCBzdGFydCAqICgxIC0gay50IC8gUC5zZWNvbmRzKSkpICAgLS0gKGxpbmVhciBzbG93LWRvd247IHdhbGxzIGtlZXAgMCkKICAgICAgaWYgUC5wb3dlciA+IDAgdGhlbgogICAgICAgIE0uaGl0KHAsIGsuZGlyLCB7YWhlYWQgPSAxNiwgdXAgPSAxMCwgZmVldCA9IHRydWUsIGh3ID0gMTYsIGhoID0gMTAsIHBvd2VyID0gTS5wb3dlcihwLCBQLnBvd2VyKSwgWyJyZXBlYXQiXSA9IFAuc2Vjb25kc30pCiAgICAgIGVuZAogICAgZW5kLAogICAgZXhpdCA9IGZ1bmN0aW9uKHApCiAgICAgIE0udngocCwgMCkKICAgICAgaG9kLnZhcnMocCkuc2xpZGUgPSBuaWwKICAgIGVuZCwKICB9fX0KZW5kCmVuZCkoKQoKLS0gQnVpbGQgdGhlIG1vdmVzIGluIHRoZSBkYXRhIGZpbGUncyBvcmRlciBhbmQgZGVjbGFyZSB0aGVpciBzdGF0ZXMgKHNsb3RzIGluIGRlY2xhcmF0aW9uIG9yZGVyKQpsb2NhbCBNT1ZFUyA9IHt9CmZvciBpLCBlbnRyeSBpbiBpcGFpcnMoQ0ZHLm1vdmVzKSBkbwogIGxvY2FsIG1ha2UgPSBMSUJbZW50cnkuaWRdCiAgYXNzZXJ0KG1ha2UsICJtb3ZlczogbW92ZSAnIiAuLiB0b3N0cmluZyhlbnRyeS5pZCkgLi4gIicgaXMgbm90IGluIHRoaXMgc2NyaXB0IikKICBsb2NhbCBtdiA9IG1ha2UoaGVscGVycyhlbnRyeSkpCiAgbXYuaWQsIG12LnRyaWdnZXIgPSBlbnRyeS5pZCwgZW50cnkudHJpZ2dlciBhbmQgVFJJR0dFUlNbZW50cnkudHJpZ2dlcl0KICBhc3NlcnQoZW50cnkudHJpZ2dlciA9PSBuaWwgb3IgbXYudHJpZ2dlciwgIm1vdmVzOiB1bmtub3duIHRyaWdnZXIgJyIgLi4gdG9zdHJpbmcoZW50cnkudHJpZ2dlcikgLi4gIiciKQogIGZvciBfLCBzdCBpbiBpcGFpcnMobXYuc3RhdGVzIG9yIHt9KSBkbwogICAgaG9kLnN0YXRle2lkID0gc3QuaWQsIG1vdGlvbiA9IHN0Lm1vdGlvbiwgYWlyID0gc3QuYWlyIG9yIG5pbCwgZW50ZXIgPSBzdC5lbnRlciwgdXBkYXRlID0gc3QudXBkYXRlLAogICAgICAgICAgICAgIGV4aXQgPSBzdC5leGl0LCBkaXNwbGF5ID0gc3QuZGlzcGxheSwgbWlycm9yID0gc3QubWlycm9yfQogIGVuZAogIE1PVkVTW2ldID0gbXYKZW5kCgpob2Qub24oImNoYXJhY3Rlcl9zcGF3biIsIGZ1bmN0aW9uKHApCiAgbG9jYWwgdiA9IGhvZC52YXJzKHApCiAgdi50LCB2LnRhcF90LCB2Lmh1cnRfdCwgdi5iYWNrLCB2LnF1ZXVlZCA9IDAsIG5pbCwgbmlsLCBuaWwsIG5pbCAgIC0tICh2LnQ6IHRoaXMgcGxheWVyJ3Mgc2Vjb25kcyBvZiBwbGF5LCB0aGUgdHJpZ2dlcnMnIGNsb2NrKQogIGZvciBfLCBtdiBpbiBpcGFpcnMoTU9WRVMpIGRvIGlmIG12LnNwYXduIHRoZW4gbXYuc3Bhd24ocCwgdikgZW5kIGVuZAplbmQsIEJZKQoKaG9kLm9uKCJpbnB1dCIsIGZ1bmN0aW9uKHAsIGhlbGQsIHByZXNzZWQsIHJlbGVhc2VkKQogIGxvY2FsIHMgPSBob2QuZ2V0KHAsICJzdGF0ZSIpCiAgbG9jYWwgdiA9IGhvZC52YXJzKHApCiAgbG9jYWwgbm93ID0gdi50IG9yIDAKICAtLSAodGhlIGxhc3QgdHdvIHJlYWRzOiBhIGNvbWJvJ3MgYnV0dG9uIG1heSBjb21lIGEgcmVhZCBiZWZvcmUgaXRzIGRpcmVjdGlvbiwgdGhlIGdhbWUncyBELXBhZCBpcyBhIGZyYW1lIGJlaGluZCkKICBsb2NhbCBiYWNrID0gdi5iYWNrCiAgdi5iYWNrID0ge3tzID0gcywgcHJlc3NlZCA9IHByZXNzZWQsIHQgPSBub3d9LCBiYWNrIGFuZCBiYWNrWzFdIG9yIG5pbH0KICAtLSAoYSBtb3ZlJ3Mgb3duIGlucHV0IGhvb2sgZmlyc3Q6IGl0IG1heSBjaGFuZ2UgdGhlIHdvcmRzLCBlLmcuIGEgcmUtcHJlc3MuIEEgaG9vaydzIGFuc3dlciBlbmRzIHRoZSByZWFkLCB1bmxlc3MKICAtLSBpdCBzYXlzIGdvX29uOiB0aGVuIGl0cyB3b3JkcyBhcmUgdGhlIHJlYWQncyBmcm9tIHRoZXJlIG9uIGFuZCB0aGUgbmV4dCBob29rcyBhbmQgdGhlIHRyaWdnZXJzIHN0aWxsIHJ1bikKICBsb2NhbCBuYXJyb3dlZCA9IGZhbHNlCiAgZm9yIF8sIG12IGluIGlwYWlycyhNT1ZFUykgZG8KICAgIGlmIG12LmlucHV0IHRoZW4KICAgICAgbG9jYWwgciA9IG12LmlucHV0KHAsIHMsIGhlbGQsIHByZXNzZWQsIHYpCiAgICAgIGlmIHIgdGhlbgogICAgICAgIGlmIG5vdCByLmdvX29uIHRoZW4gcmV0dXJuIHIgZW5kCiAgICAgICAgaGVsZCwgcHJlc3NlZCwgbmFycm93ZWQgPSByLmJ1dHRvbnMgb3IgaGVsZCwgci5wcmVzc2VkIG9yIHByZXNzZWQsIHRydWUKICAgICAgZW5kCiAgICBlbmQKICBlbmQKICBmb3IgXywgbXYgaW4gaXBhaXJzKE1PVkVTKSBkbwogICAgbG9jYWwgdCA9IG12LnRyaWdnZXIKICAgIGxvY2FsIG9rID0gdCBhbmQgdC50ZXN0KHAsIHMsIGhlbGQsIHByZXNzZWQsIHYsIG5vdykKICAgIGlmIG5vdCBvayBhbmQgdCBhbmQgdC5kaXIgYW5kIHByZXNzZWQgJiB0LmRpciB+PSAwIGFuZCBiYWNrIGFuZCBzIH49IG5pbCBhbmQgcyA8IDI2IHRoZW4gICAtLSAodGhlIGRpcmVjdGlvbiBub3csIHRoZSBidXR0b24ganVzdCBiZWZvcmUpCiAgICAgIGZvciBpID0gMSwgMiBkbwogICAgICAgIGxvY2FsIHIgPSBiYWNrW2ldCiAgICAgICAgaWYgciBhbmQgbm93IC0gci50ID49IDAgYW5kIG5vdyAtIHIudCA8PSAwLjA1MSBhbmQgci5wcmVzc2VkICYgdC5jb25zdW1lIH49IDAgYW5kIHQudGVzdChwLCByLnMsIGhlbGQsIHIucHJlc3NlZCwgdiwgbm93KSB0aGVuCiAgICAgICAgICBvayA9IHRydWUKICAgICAgICAgIGJyZWFrCiAgICAgICAgZW5kCiAgICAgIGVuZAogICAgZW5kCiAgICBpZiBvayB0aGVuCiAgICAgIHYuYmFjayA9IG5pbAogICAgICBsb2NhbCB0YXJnZXQgPSBtdi5zdGFydCBhbmQgbXYuc3RhcnQocCwgdikgb3IgKG12LnN0YXRlcyBhbmQgbXYuc3RhdGVzWzFdIGFuZCBtdi5zdGF0ZXNbMV0uaWQpCiAgICAgIGlmIHRhcmdldCBhbmQgaG9kLnNldF9zdGF0ZShwLCB0YXJnZXQpIHRoZW4KICAgICAgICBpZiB0LmNvbnN1bWUgfj0gMCB0aGVuCiAgICAgICAgICByZXR1cm4ge2J1dHRvbnMgPSBoZWxkICYgfnQuY29uc3VtZSwgcHJlc3NlZCA9IHByZXNzZWQgJiB+dC5jb25zdW1lfQogICAgICAgIGVuZAogICAgICAgIGJyZWFrCiAgICAgIGVuZAogICAgICAtLSAoaW4gYSBodXJ0IHN0YXRlIHRoZSBlbmdpbmUgcmVmdXNlcyBob2Quc2V0X3N0YXRlOiB0aGUgZ2FtZSdzIHN0YXRlIHVwZGF0ZSB3b3VsZCBzZW5kIHRoZSBwbGF5ZXIgc3RyYWlnaHQKICAgICAgLS0gYmFjayBpbnRvIHRoZSBrbm9ja2JhY2suIEEgbW92ZSB0aGF0IG1heSBzdGFydCB0aGVyZSwgdGhlIGNvdW50ZXIsIHdhaXRzIGZvciB0aGUga25vY2tiYWNrIHRvIGVuZDoKICAgICAgLS0gYWZ0ZXJfdXBkYXRlIHN0YXJ0cyBpdCBvbiB0aGUgZmlyc3QgZnJhbWUgb3V0IG9mIHRoZSBodXJ0IHN0YXRlcywgaXRzIHByZXNzIGNvbnN1bWVkIG5vdykKICAgICAgaWYgdGFyZ2V0IGFuZCBodXJ0X3N0YXRlKHMpIHRoZW4KICAgICAgICB2LnF1ZXVlZCA9IHt0YXJnZXQgPSB0YXJnZXQsIHQgPSBub3d9CiAgICAgICAgaWYgdC5jb25zdW1lIH49IDAgdGhlbgogICAgICAgICAgcmV0dXJuIHtidXR0b25zID0gaGVsZCAmIH50LmNvbnN1bWUsIHByZXNzZWQgPSBwcmVzc2VkICYgfnQuY29uc3VtZX0KICAgICAgICBlbmQKICAgICAgICBicmVhawogICAgICBlbmQKICAgIGVuZAogIGVuZAogIGlmIG5hcnJvd2VkIHRoZW4gcmV0dXJuIHtidXR0b25zID0gaGVsZCwgcHJlc3NlZCA9IHByZXNzZWR9IGVuZAplbmQsIEJZKQoKaG9kLm9uKCJhZnRlcl91cGRhdGUiLCBmdW5jdGlvbihwLCBkdCkKICBsb2NhbCB2ID0gaG9kLnZhcnMocCkKICB2LnQgPSAodi50IG9yIDApICsgZnJhbWVfZHQoZHQpCiAgbG9jYWwgcSA9IHYucXVldWVkCiAgaWYgcSB0aGVuICAgLS0gKGEgbW92ZSBwcmVzc2VkIGR1cmluZyB0aGUga25vY2tiYWNrOiBzdGFydCBpdCBvbmNlIHRoZSBnYW1lIGhhcyBsZWZ0IHRoZSBodXJ0IHN0YXRlcykKICAgIGxvY2FsIHMgPSBob2QuZ2V0KHAsICJzdGF0ZSIpCiAgICBpZiB2LnQgLSBxLnQgPiBRVUVVRV9MSUZFIHRoZW4KICAgICAgdi5xdWV1ZWQgPSBuaWwKICAgIGVsc2VpZiBub3QgaHVydF9zdGF0ZShzKSB0aGVuCiAgICAgIHYucXVldWVkID0gbmlsCiAgICAgIGlmIGdyb3VuZF9zdGF0ZShzKSBvciBhaXJfc3RhdGUocykgb3IgcyA9PSAxOSBvciBzID09IDIwIHRoZW4gaG9kLnNldF9zdGF0ZShwLCBxLnRhcmdldCkgZW5kCiAgICBlbmQKICBlbmQKICBmb3IgXywgbXYgaW4gaXBhaXJzKE1PVkVTKSBkbyBpZiBtdi5hZnRlcl91cGRhdGUgdGhlbiBtdi5hZnRlcl91cGRhdGUocCwgdiwgZHQpIGVuZCBlbmQKZW5kLCBCWSkKCmhvZC5vbigiaHVydCIsIGZ1bmN0aW9uKHRhcmdldCwgc291cmNlLCBhbW91bnQsIGVsZW1lbnRzLCBzdGF0dXMsIGJ5KQogIGxvY2FsIHYgPSBob2QudmFycyh0YXJnZXQpCiAgbG9jYWwgYW5zd2VyCiAgZm9yIF8sIG12IGluIGlwYWlycyhNT1ZFUykgZG8KICAgIGlmIG12Lmh1cnQgYW5kIG5vdCBhbnN3ZXIgdGhlbiBhbnN3ZXIgPSBtdi5odXJ0KHRhcmdldCwgdiwgYW1vdW50KSBlbmQKICBlbmQKICBpZiBub3QgYW5zd2VyIHRoZW4gdi5odXJ0X3QgPSB2LnQgb3IgMCBlbmQgICAtLSAoYSBoaXQgdGhhdCBsYW5kcyBvcGVucyB0aGUgY291bnRlciB3aW5kb3cpCiAgcmV0dXJuIGFuc3dlcgplbmQsIEJZKQo=",
+    "files/vlad/portrait.png": "iVBORw0KGgoAAAANSUhEUgAAAZAAAAJYCAYAAABM7LCIAAALdElEQVR4nO3bz6pdVx3A8X1jCLW2Oij4pyqorc4upQ7M2IlzJ8WRk9CH6BP0IfoGnfgWDjrtQE2TSolFKwgBlYYGcqUZiEaC937vOWfvtfbnAxmckHPZ57dgf/da9+Ts/PadiwUArujGVd8AAAICQGYHAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAcrO9Debx3rtv5fe+/c77B70WGMnZ+e07F2tfBIwQi8sSFfZCQJjaKYLx/wgKsxIQprOFaDyPmDATAWEaWw7Hs4SEGQgIQxspGs8jJoxKQBjSDOF4lpAwGv8PhOHMGI+ZPxfzsgNhGHu6wdqNMAIBYfP2FI5nCQlb5giLTdtzPL6098/PttmBsElunP/LboStsQNhc8TDXBiDgLAp4mE+jENA2AzxMCfGIiBsgniYF+MREFYnHubGmASEVYmH+TEuAWE14mGOjE1AWIV4mCfjExBOTjzMlTkICCclHubLPASEkxEPc2YuAsJJiMdpmTenICAcnZvZOsydYxMQABIB4ag8Ba/L/DkmAeFo3Ly2wTpwLAICQCIgHIWn3m2xHhyDgHBwblbbZF04NAEBIBEQDspT7rZZHw5JQABIBISD8XQ7BuvEoQgIAImAcBCeasdivTgEAQEgERCuzdPsmKwb1yUgACQCAkAiIFyLY5CxWT+uQ0AASAQEgERAyBx/zME6UgkIAImAAJAICIljj7lYTwoBASAREAASAQEgERCuzHn5nKwrVyUgACQCAkAiIAAkAgJAIiAAJALClfimztysL1chIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgXMnb77xvYhOzvlyFgACQCAgAiYAAkAgIAImAAJAICFfmmzpzsq5clYAAkAgIAImAAJAICInz8rlYTwoBASAREAASASFz7DEH60glIAAkAgJAIiBci+OPsVk/rkNAAEgEBIBEQLg2xyBjsm5cl4AAkAgIB+FpdizWi0MQEAASAeFgPNWOwTpxKAICQCIgHJSn222zPhySgACQCAgH5yl3m6wLhyYgHIWb1bZYD45BQABIBISj8dS7DdaBYxEQjsrNa13mzzEJCACJgHB0noLXYe4cm4BwEm5mp2XenIKAcDJuaubMXASEkxIR82UeAsLJiYi5MgcBYRUiYp6MT0BYjYiYI2MTEFYlIubHuASE1YmIuTEmAWETRMS8GI+AsBkiYk6MRUDYFBExH8YhIGyOiJgLYzg7v33nYu2LgOd57923dj8cQWWr7EDYtL3fPPf++dk2OxCGsafdiHAwAgFhODOHRDgYiSMshjPrTXbWz8W87EAY2gy7EeFgVALCNEaKiWgwAwFhOlsOiXAwEwFhaluIiWgwKwFhV04RFMFgLwRkcr/82Q/XvgR27jcf/HHtS+BIfI0XgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBAABAeB07EAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBIRd+8XPP1t++sbD//q7X//qk+Xb33y02jXBKASEXfvDvZeXH7/2j3+/vnXryfKNrz9e/vLXF1a9LhiBgLBrD/704vKdbz1abty4ePr6Rz/453Lv45fWviwYgoCwa08uluXBp19dvvfq509f/+T1vy+//+jltS8LhiAg7N7d/zjG+v6rny+fPHhx9zMBAYFL+Ojjrz09uvryKOvPn72wPHlyZm5wCXYg7N6jR19ZHj++sbz5xsPld3cdX8FlCQgsy3L33kvLm+cPl/t+gQ6XdvPy/xTm9dsPXnn6B7g8OxAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQAJKb7W3M5t7fPl325vVXvnuwn2V+7NHZ+e07F2tfBOs7f+3Wsjcf3v/iYD/L/NgjR1gAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAICACnYwcCQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgACQCAkAiIAAkAgJAcrO9jdl8eP+LtS9haObHHtmBAJAICACJgACQCAgAiYAAkAgIAImAAJAICABL8S9NBFLyUuSOfQAAAABJRU5ErkJggg==",
+    "files/vlad/voice/ouch.wav": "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"
+   }
+  },
+  {
+   "project": {
+    "schema": "hod-charparts/1",
+    "name": "Any",
+    "seat": 13,
+    "frame": "jonathan",
+    "stats": {},
+    "move": {},
+    "body": {
+     "from": "jonathan"
+    },
+    "voice": {
+     "from": "jonathan"
+    },
+    "weapon": {},
+    "uuids": [
+     "06657b0a-e798-5c44-b12c-de52313d2b6c",
+     "2588a42f-ba40-5cb6-bfdf-377dd9d8b27a",
+     "dc501ffc-589d-5533-8971-dfa4b3450bd1"
+    ],
+    "bio": "",
+    "abilities": {
+     "kick": false
+    }
+   },
+   "manifest": {
+    "format": "hodmod",
+    "format_version": 1,
+    "uuid": "06657b0a-e798-5c44-b12c-de52313d2b6c",
+    "id": "charparts-any",
+    "version": 1,
+    "title": "Any (built from parts)",
+    "summary": "A custom character built from parts: Jonathan's moves (frame), Jonathan's body art, Jonathan's voice. Made with HoD Tools' Build a character; the art and voices are copied from your own game when the mod is turned on.",
+    "author": "HoD Tools character builder",
+    "needs": [
+     "packages",
+     "behaviour",
+     "file-overlay",
+     "table-edit"
+    ],
+    "builds": [
+     {
+      "name": "harmonyrecomp-v0.6.0-2d977c2",
+      "family": "harmonyrecomp",
+      "tested": false
+     },
+     {
+      "name": "harmonyrecomp-v0.6.0",
+      "family": "harmonyrecomp",
+      "tested": false
+     }
+    ],
+    "characters": [
+     {
+      "uuid": "2588a42f-ba40-5cb6-bfdf-377dd9d8b27a",
+      "name": "Any",
+      "seat": 13,
+      "package": "c2e512631",
+      "def": "data/player/player_test13.def",
+      "equips": {
+       "like": "8001d643-c672-58e0-8db9-9411bc04e178"
+      },
+      "weapon_sprites": {
+       "like": "8001d643-c672-58e0-8db9-9411bc04e178"
+      }
+     }
+    ],
+    "packages": [
+     {
+      "id": "c2e512631",
+      "uuid": "dc501ffc-589d-5533-8971-dfa4b3450bd1",
+      "title": "Any",
+      "built_package": 17,
+      "seat_names": true,
+      "make": {
+       "data/player/player_test13.def": {
+        "kind": "def-clone",
+        "params": {
+         "from": {
+          "host": "jonathan"
+         },
+         "seat": 13,
+         "fields": {
+          "name_text": 393216,
+          "title_text": 458752,
+          "bio_text": 524288,
+          "weapon": 341
+         },
+         "text_ids": [
+          8,
+          12,
+          16
+         ]
+        }
+       },
+       "data/menu/": {
+        "kind": "nathan-menu-art",
+        "params": {
+         "files": {
+          "nathan_menu_art.png": "files/any/portrait.png"
+         },
+         "seat": 13
+        }
+       },
+       "data/item/weaponset_dlc17.dat": {
+        "kind": "table-row",
+        "params": {
+         "from": {
+          "host": "jonathan"
+         },
+         "seat": 13,
+         "first": 290
+        }
+       },
+       "data/text/textres17_de.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "de",
+         "groups": 17,
+         "strings": [
+          [
+           0,
+           {
+            "text": "Any's Weapon"
+           }
+          ],
+          [
+           1,
+           {
+            "text": "The weapon of Any."
+           }
+          ],
+          [
+           6,
+           {
+            "text": "Any"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Built from parts: Jonathan's\nmoves, Jonathan's looks."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Any"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_en.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "en",
+         "groups": 17,
+         "strings": [
+          [
+           0,
+           {
+            "text": "Any's Weapon"
+           }
+          ],
+          [
+           1,
+           {
+            "text": "The weapon of Any."
+           }
+          ],
+          [
+           6,
+           {
+            "text": "Any"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Built from parts: Jonathan's\nmoves, Jonathan's looks."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Any"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_es.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "es",
+         "groups": 17,
+         "strings": [
+          [
+           0,
+           {
+            "text": "Any's Weapon"
+           }
+          ],
+          [
+           1,
+           {
+            "text": "The weapon of Any."
+           }
+          ],
+          [
+           6,
+           {
+            "text": "Any"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Built from parts: Jonathan's\nmoves, Jonathan's looks."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Any"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_fr.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "fr",
+         "groups": 17,
+         "strings": [
+          [
+           0,
+           {
+            "text": "Any's Weapon"
+           }
+          ],
+          [
+           1,
+           {
+            "text": "The weapon of Any."
+           }
+          ],
+          [
+           6,
+           {
+            "text": "Any"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Built from parts: Jonathan's\nmoves, Jonathan's looks."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Any"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_it.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "it",
+         "groups": 17,
+         "strings": [
+          [
+           0,
+           {
+            "text": "Any's Weapon"
+           }
+          ],
+          [
+           1,
+           {
+            "text": "The weapon of Any."
+           }
+          ],
+          [
+           6,
+           {
+            "text": "Any"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Built from parts: Jonathan's\nmoves, Jonathan's looks."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Any"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_ja.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "ja",
+         "groups": 17,
+         "strings": [
+          [
+           0,
+           {
+            "text": "Any's Weapon"
+           }
+          ],
+          [
+           1,
+           {
+            "text": "The weapon of Any."
+           }
+          ],
+          [
+           6,
+           {
+            "text": "Any"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Built from parts: Jonathan's\nmoves, Jonathan's looks."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Any"
+           }
+          ]
+         ]
+        }
+       },
+       "data/opd/weapon/wp/": {
+        "kind": "host-weapon-art",
+        "params": {
+         "host": "jonathan"
+        }
+       },
+       "data/opd/player/chost/p_body.opd": {
+        "kind": "host-body-art",
+        "params": {
+         "from": "jonathan",
+         "host": "jonathan",
+         "sha256": "f04ad3cbad91a0c76248cddb6aec49d690361a738c1a83ca5078307d698dd355"
+        },
+        "take": "p_tpm.opd"
+       },
+       "data/opd/player/chost/": {
+        "kind": "host-body-art",
+        "params": {
+         "from": "jonathan",
+         "host": "jonathan",
+         "sha256": "f04ad3cbad91a0c76248cddb6aec49d690361a738c1a83ca5078307d698dd355"
+        },
+        "take": "data/opd/player/hostbody/"
+       },
+       "data/sound/VX_CH.xsb": {
+        "kind": "host-voice-bank",
+        "params": {
+         "from": "jonathan",
+         "host": "jonathan",
+         "seat": 13
+        },
+        "take": "VX_CH.xsb"
+       },
+       "data/sound/VX_CH.xwb": {
+        "kind": "host-voice-bank",
+        "params": {
+         "from": "jonathan",
+         "host": "jonathan",
+         "seat": 13
+        },
+        "take": "VX_CH.xwb"
+       },
+       "data/sound/VXJ_CH.xsb": {
+        "kind": "host-voice-bank",
+        "params": {
+         "from": "jonathan",
+         "host": "jonathan",
+         "seat": 13
+        },
+        "take": "VXJ_CH.xsb"
+       },
+       "data/sound/VXJ_CH.xwb": {
+        "kind": "host-voice-bank",
+        "params": {
+         "from": "jonathan",
+         "host": "jonathan",
+         "seat": 13
+        },
+        "take": "VXJ_CH.xwb"
+       }
+      }
+     }
+    ],
+    "behaviour": {
+     "api": 1,
+     "families": [
+      "harmonyrecomp"
+     ],
+     "scripts": [
+      {
+       "id": "any",
+       "lua": "files/behaviour/any/main.lua"
+      }
+     ],
+     "characters": {
+      "any": {
+       "character": "2588a42f-ba40-5cb6-bfdf-377dd9d8b27a",
+       "host": "jonathan",
+       "scripts": [
+        "any"
+       ]
+      }
+     }
+    },
+    "charparts": {
+     "schema": "hod-charparts/1",
+     "name": "Any",
+     "seat": 13,
+     "frame": "jonathan",
+     "bio": "",
+     "stats": {},
+     "move": {},
+     "body": {
+      "from": "jonathan",
+      "pick": {}
+     },
+     "voice": {
+      "from": "jonathan"
+     },
+     "native_off": [],
+     "uuids": [
+      "06657b0a-e798-5c44-b12c-de52313d2b6c",
+      "2588a42f-ba40-5cb6-bfdf-377dd9d8b27a",
+      "dc501ffc-589d-5533-8971-dfa4b3450bd1"
+     ],
+     "weapon": {
+      "index": 290,
+      "name": "Any's Weapon",
+      "description": "The weapon of Any."
+     },
+     "slots": null,
+     "equips": null,
+     "record": null,
+     "abilities": {
+      "kick": false
+     },
+     "costumes": null,
+     "moves": []
+    },
+    "overlays": [
+     {
+      "id": "equip-bits-guardset",
+      "target": "data/player/guardset.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "GURD",
+        "version": 1,
+        "size": 78,
+        "offset": 20,
+        "type": "u32",
+        "test": 4,
+        "set": {
+         "character": "2588a42f-ba40-5cb6-bfdf-377dd9d8b27a",
+         "as": "bit"
+        },
+        "expect_rows": 151
+       }
+      },
+      "expect_sha256": "e00ba6c3ec5caa1380858296be9e2baa33a43014d3d1d1a98611df8d6c6a9050",
+      "sha256": "c27430a56e7210bbb6afad111ff746f9e8a0dae65a71386944fcb7cac10e5f9b"
+     },
+     {
+      "id": "equip-bits-guardset-dlc02",
+      "target": "dlc:02/data/item/guardset_dlc02.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "GURD",
+        "version": 1,
+        "size": 78,
+        "offset": 20,
+        "type": "u32",
+        "test": 4,
+        "set": {
+         "character": "2588a42f-ba40-5cb6-bfdf-377dd9d8b27a",
+         "as": "bit"
+        },
+        "expect_rows": 5
+       }
+      },
+      "expect_sha256": "ac17aea3fb0b7c494a7475994d0490d97b359ca18719bfc3f8ebb6077b495ce8",
+      "sha256": "3cccd65e3a47d572e08cc4746ddff8a5bcf47c6705ba4bde94922c4dc7498a9d",
+      "enabled_if": "dlc.02=installed"
+     },
+     {
+      "id": "equip-bits-guardset-dlc03",
+      "target": "dlc:03/data/item/guardset_dlc03.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "GURD",
+        "version": 1,
+        "size": 78,
+        "offset": 20,
+        "type": "u32",
+        "test": 4,
+        "set": {
+         "character": "2588a42f-ba40-5cb6-bfdf-377dd9d8b27a",
+         "as": "bit"
+        },
+        "expect_rows": 4
+       }
+      },
+      "expect_sha256": "8d2b336d302d6d8ca1dcd7771fbbeba56f417b5d16826523056690c6468b2f7c",
+      "sha256": "54bb59a584bfb9f1c189a6dd5a36e5254b26f6f08eb29138eacfba3d7c9316e4",
+      "enabled_if": "dlc.03=installed"
+     },
+     {
+      "id": "equip-bits-guardset-dlc04",
+      "target": "dlc:04/data/item/guardset_dlc04.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "GURD",
+        "version": 1,
+        "size": 78,
+        "offset": 20,
+        "type": "u32",
+        "test": 4,
+        "set": {
+         "character": "2588a42f-ba40-5cb6-bfdf-377dd9d8b27a",
+         "as": "bit"
+        },
+        "expect_rows": 5
+       }
+      },
+      "expect_sha256": "d5892061df4a6c842443b04ec9dd4a57780e6d1e30eb63070cb9c0b6540aec72",
+      "sha256": "18ee9e07dab3e0d8f9723d389343792afe055bbf7f9125295ce48f620e2d79c7",
+      "enabled_if": "dlc.04=installed"
+     },
+     {
+      "id": "equip-bits-guardset-dlc07",
+      "target": "dlc:07/data/item/guardset_dlc07.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "GURD",
+        "version": 1,
+        "size": 78,
+        "offset": 20,
+        "type": "u32",
+        "test": 4,
+        "set": {
+         "character": "2588a42f-ba40-5cb6-bfdf-377dd9d8b27a",
+         "as": "bit"
+        },
+        "expect_rows": 5
+       }
+      },
+      "expect_sha256": "f76b6f71a39c0ded5ae3ddf2f3c7092beda34b7ae69b5f77a61104fc4041cb02",
+      "sha256": "58a195b2fb8d8b8cf9b5a3c7fe4425f5ad1c282fd9674b4dea2dcdaf1ba10848",
+      "enabled_if": "dlc.07=installed"
+     },
+     {
+      "id": "equip-bits-subweaponset",
+      "target": "data/player/subweaponset.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "SWPN",
+        "version": 3,
+        "size": 70,
+        "offset": 34,
+        "type": "u32",
+        "test": 4,
+        "set": {
+         "character": "2588a42f-ba40-5cb6-bfdf-377dd9d8b27a",
+         "as": "bit"
+        },
+        "expect_rows": 12
+       }
+      },
+      "expect_sha256": "d48798a973eda3a9491e9e5d6f69c735ccaf88b952e7484b658460e6049c6e02",
+      "sha256": "2d7c6e0bc3f6c307cc68cdc367991f6fd42289231124bc3425d286e6d9f57541"
+     },
+     {
+      "id": "equip-bits-subweaponset-dlc02",
+      "target": "dlc:02/data/item/subweaponset_dlc02.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "SWPN",
+        "version": 3,
+        "size": 70,
+        "offset": 34,
+        "type": "u32",
+        "test": 4,
+        "set": {
+         "character": "2588a42f-ba40-5cb6-bfdf-377dd9d8b27a",
+         "as": "bit"
+        },
+        "expect_rows": 1
+       }
+      },
+      "expect_sha256": "d9e27fc7511818d8a4c92ff5eaba899b20338450cab8ac5a8552aeb067dc8020",
+      "sha256": "db2d7b94736e056bb31455fd971fbc49c3497bc50df3e227f3d98874421dcfda",
+      "enabled_if": "dlc.02=installed"
+     },
+     {
+      "id": "equip-bits-subweaponset-dlc04",
+      "target": "dlc:04/data/item/subweaponset_dlc04.dat",
+      "build": {
+       "kind": "table-bits",
+       "params": {
+        "magic": "SWPN",
+        "version": 3,
+        "size": 70,
+        "offset": 34,
+        "type": "u32",
+        "test": 4,
+        "set": {
+         "character": "2588a42f-ba40-5cb6-bfdf-377dd9d8b27a",
+         "as": "bit"
+        },
+        "expect_rows": 4
+       }
+      },
+      "expect_sha256": "555afb9ed65903cd5315c541a3bbb518f317a014629c9a30129b756f70a4083f",
+      "sha256": "55a86f0c3cd4238f68e613894d78c34283a72e8596661d91408c01ba77bf5029",
+      "enabled_if": "dlc.04=installed"
+     }
+    ]
+   },
+   "files": {
+    "files/any/portrait.png": "iVBORw0KGgoAAAANSUhEUgAAAZAAAAJYCAYAAABM7LCIAAALfUlEQVR4nO3bPatlVx3A4X0nF0zEGImXXGcyvjRa+AEsbAVFphixSOVnCFbWqa0k38A2hRCsIqSxsLKzEBQhRGPMIL5E8QWjN8RiiglD7vndfc7ea+/n6e4wZ9jnv2D/1lrcObu8uHc1AcCBbh36AQAQEAAyJxAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQAJLz9jHYjldfeTF/9v4LL8/6LDCSs8uLe1dLPwSMEIvrEhX2QkDYtFME46MIClslIGzOGqLxOGLClggIm7HmcDxKSNgCAWFoI0XjccSEUQkIQ9pCOB4lJIzG/wNhOFuMx5a/F9vlBMIw9vSCdRphBALC6u0pHI8SEtbMFRartud4fGDv3591cwJhlbw4P8xphLVxAmF1xMNcGIOAsCriYT6MQ0BYDfEwJ8YiIKyCeJgX4xEQFice5saYBIRFiYf5MS4BYTHiYY6MTUBYhHiYJ+MTEE5OPMyVbRAQTko8zJftEBBORjzMmW0REE5CPE7LvDkFAeHovMyWYe4cm4AAkAgIR2UXvCzz55gEhKPx8loH68CxCAgAiYBwFHa962I9OAYBYXZeVutkXZibgACQCAizsstdN+vDnAQEgERAmI3d7RisE3MREAASAWEWdrVjsV7MQUAASASEG7ObHZN146YEBIBEQABIBIQbcQ0yNuvHTQgIAImAAJAICJnrj22wjlQCAkAiIAAkAkLi2mNbrCeFgACQCAgAiYAAkAgIB3Nfvk3WlUMJCACJgACQCAgAiYAAkAgIAImAcBC/qbNt1pdDCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICAe5/8LLJrZh1pdDCAgAiYAAkAgIAImAAJAICACJgHAwv6mzTdaVQwkIAImAAJAICACJgJC4L98W60khIAAkAgJAIiBkrj22wTpSCQgAiYAAkAgIN+L6Y2zWj5sQEAASAQEgERBuzDXImKwbNyUgACQCwizsZsdivZiDgACQCAizsasdg3ViLgICQCIgzMrudt2sD3MSEAASAWF2drnrZF2Ym4BwFF5W62I9OAYBASAREI7GrncdrAPHIiAclZfXssyfYxIQABIB4ejsgpdh7hybgHASXmanZd6cgoBwMl5q5sy2CAgnJSLmy3YICCcnIubKNggIixAR82R8AsJiRMQcGZuAsCgRMT/GJSAsTkTMjTEJCKsgIubFeASE1RARc2IsAsKqiIj5MA4BYXVExFwYw9nlxb2rpR8CHufVV17c/XAElbVyAmHV9v7y3Pv3Z92cQBjGnk4jwsEIBIThbDkkwsFIXGExnK2+ZLf6vdguJxCGtoXTiHAwKgFhM0aKiWiwBQLC5qw5JMLBlggIm7aGmIgGWyUg7MopgiIY7IWAbNz3X/ru0o/Azn3vpR8s/QgciV/jBSAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQFAQAA4HScQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgGBaZq++IVfTd/51g+nJz/2T/OAaxIQmKbp7u3fTr/8zZenu5/5nXnANQkIu3f+xHvT+RP/mX79xpf+HxLgegSE3btz+db0+3fuTu/+7ZnpEx//+3Tr1v92PxO4jvNr/S3YsM/efnN69lN/mj7//BvTU0/+Y7q8+MP09oM7Sz8WrJ6AsGtnZ1fTJ59+d/rx6/cfnkY+uMYSEPhorrDYtec+/c70578++/DnB3+8nO4899aizwSjEBCmvV9fvf3g9sOf3/vv+fSvfz81PfP0XxZ9LhiBKyx27ee/+MqH/uy1n35zkWeB0TiBAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQnLePsTWv/exH095846vfnu3fMj/26Ozy4t7V0g/B8r729c9Ne/P6T96c7d8yP/bIFRYAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICAACAsDpOIEAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQnF1e3LtqHwVgz5xAAEgEBIBEQABIBASAREAASAQEgERAAEgEBICpeB/BH0SeEQ1+mQAAAABJRU5ErkJggg==",
+    "files/behaviour/any/main.lua": "LS0gY2hhcnBhcnRzLWFueTogQW55LCBidWlsdCBmcm9tIHBhcnRzIChmcmFtZSBqb25hdGhhbiwgYm9keSBqb25hdGhhbiwgdm9pY2Ugam9uYXRoYW4pCmhvZC5vbigic3RhZ2Vfc3RhcnQiLCBmdW5jdGlvbigpIGhvZC5sb2coImluZm8iLCAiY2hhcnBhcnRzLWFueTogZnJhbWUgam9uYXRoYW4sIGJvZHkgam9uYXRoYW4iKSBlbmQpCi0tIGl0cyBtb3ZlIHNldHRpbmdzIChCdWlsZCBhIGNoYXJhY3RlciwgTW92ZW1lbnQpOiBlYWNoIGNvcHkgb2YgdGhlIHBsYXllciBnZXRzIHRoZW0gd2hlbiBpdCBpcyBtYWRlCmhvZC5vbigiY2hhcmFjdGVyX3NwYXduIiwgZnVuY3Rpb24ocCkKICBob2QubW9kaWZpZXJ7cGxheWVyID0gcCwgc3RhdCA9ICJjYW5fa2ljayIsIGF0X21vc3QgPSAwfQplbmQsIHtmaWx0ZXIgPSB7Y2hhcmFjdGVyID0gImFueSJ9fSkK"
+   }
+  },
+  {
+   "project": {
+    "schema": "hod-charparts/1",
+    "name": "Golem",
+    "seat": 15,
+    "frame": "axearmor",
+    "stats": {
+     "hp": 500
+    },
+    "body": {
+     "from": "axearmor"
+    },
+    "voice": {
+     "from": "soma"
+    },
+    "uuids": [
+     "7d154e67-4f88-55bd-ba0b-0b81d7b42764",
+     "4146716d-ced8-5742-8e47-ec4bc30ea337",
+     "bb58d8b8-e183-5c04-8fe6-f7a4d5f48cc2"
+    ]
+   },
+   "manifest": {
+    "format": "hodmod",
+    "format_version": 1,
+    "uuid": "7d154e67-4f88-55bd-ba0b-0b81d7b42764",
+    "id": "charparts-golem",
+    "version": 1,
+    "title": "Golem (built from parts)",
+    "summary": "A custom character built from parts: Axe Armor's moves (frame), Axe Armor's body art, Soma's voice. Made with HoD Tools' Build a character; the art and voices are copied from your own game when the mod is turned on.",
+    "author": "HoD Tools character builder",
+    "needs": [
+     "packages",
+     "behaviour",
+     "file-overlay",
+     "table-edit"
+    ],
+    "builds": [
+     {
+      "name": "harmonyrecomp-v0.6.0-2d977c2",
+      "family": "harmonyrecomp",
+      "tested": false
+     },
+     {
+      "name": "harmonyrecomp-v0.6.0",
+      "family": "harmonyrecomp",
+      "tested": false
+     }
+    ],
+    "characters": [
+     {
+      "uuid": "4146716d-ced8-5742-8e47-ec4bc30ea337",
+      "name": "Golem",
+      "seat": 15,
+      "package": "cc93aaa70",
+      "def": "data/player/player_test15.def"
+     }
+    ],
+    "packages": [
+     {
+      "id": "cc93aaa70",
+      "uuid": "bb58d8b8-e183-5c04-8fe6-f7a4d5f48cc2",
+      "title": "Golem",
+      "built_package": 17,
+      "seat_names": true,
+      "make": {
+       "data/player/player_test15.def": {
+        "kind": "def-clone",
+        "params": {
+         "from": {
+          "host": "axearmor"
+         },
+         "seat": 15,
+         "fields": {
+          "hp": 500
+         }
+        }
+       },
+       "data/menu/": {
+        "kind": "nathan-menu-art",
+        "params": {
+         "files": {
+          "nathan_menu_art.png": "files/golem/portrait.png"
+         },
+         "seat": 15
+        }
+       },
+       "data/text/textres17_de.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "de",
+         "groups": 17,
+         "strings": [
+          [
+           6,
+           {
+            "text": "Golem"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Built from parts: Axe Armor's\nmoves, Axe Armor's looks."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Golem"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_en.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "en",
+         "groups": 17,
+         "strings": [
+          [
+           6,
+           {
+            "text": "Golem"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Built from parts: Axe Armor's\nmoves, Axe Armor's looks."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Golem"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_es.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "es",
+         "groups": 17,
+         "strings": [
+          [
+           6,
+           {
+            "text": "Golem"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Built from parts: Axe Armor's\nmoves, Axe Armor's looks."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Golem"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_fr.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "fr",
+         "groups": 17,
+         "strings": [
+          [
+           6,
+           {
+            "text": "Golem"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Built from parts: Axe Armor's\nmoves, Axe Armor's looks."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Golem"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_it.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "it",
+         "groups": 17,
+         "strings": [
+          [
+           6,
+           {
+            "text": "Golem"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Built from parts: Axe Armor's\nmoves, Axe Armor's looks."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Golem"
+           }
+          ]
+         ]
+        }
+       },
+       "data/text/textres17_ja.txrc": {
+        "kind": "text-bank",
+        "params": {
+         "lang": "ja",
+         "groups": 17,
+         "strings": [
+          [
+           6,
+           {
+            "text": "Golem"
+           }
+          ],
+          [
+           7,
+           {
+            "text": "Built from parts: Axe Armor's\nmoves, Axe Armor's looks."
+           }
+          ],
+          [
+           8,
+           {
+            "text": "Golem"
+           }
+          ]
+         ]
+        }
+       },
+       "data/opd/player/chost/p_body.opd": {
+        "kind": "host-body-art",
+        "params": {
+         "from": "axearmor",
+         "host": "axearmor",
+         "sha256": "61ab26eb162fe411615e9a4f6cd918f220a35626377a9fa788f538631c065173"
+        },
+        "take": "p_axe_pl.opd"
+       },
+       "data/opd/player/chost/": {
+        "kind": "host-body-art",
+        "params": {
+         "from": "axearmor",
+         "host": "axearmor",
+         "sha256": "61ab26eb162fe411615e9a4f6cd918f220a35626377a9fa788f538631c065173"
+        },
+        "take": "data/opd/player/hostbody/"
+       },
+       "data/sound/VX_KC93AAA70.xsb": {
+        "kind": "host-voice-lines",
+        "params": {
+         "name": "KC93AAA70",
+         "cues": {
+          "ATK1": {
+           "from": "soma",
+           "line": "ATK1"
+          },
+          "ATK2": {
+           "from": "soma",
+           "line": "ATK2"
+          },
+          "ATK3": {
+           "from": "soma",
+           "line": "ATK3"
+          },
+          "ATK4": {
+           "from": "soma",
+           "line": "ATK4"
+          },
+          "DAM1": {
+           "from": "soma",
+           "line": "DAM1"
+          },
+          "DAM2": {
+           "from": "soma",
+           "line": "DAM2"
+          },
+          "DAM3": {
+           "from": "soma",
+           "line": "DAM3"
+          },
+          "DAM4": {
+           "from": "soma",
+           "line": "DAM4"
+          },
+          "OUT1": {
+           "from": "soma",
+           "line": "OUT1"
+          },
+          "OUT2": {
+           "from": "soma",
+           "line": "OUT2"
+          }
+         }
+        },
+        "take": "VX_KC93AAA70.xsb"
+       },
+       "data/sound/VX_KC93AAA70.xwb": {
+        "kind": "host-voice-lines",
+        "params": {
+         "name": "KC93AAA70",
+         "cues": {
+          "ATK1": {
+           "from": "soma",
+           "line": "ATK1"
+          },
+          "ATK2": {
+           "from": "soma",
+           "line": "ATK2"
+          },
+          "ATK3": {
+           "from": "soma",
+           "line": "ATK3"
+          },
+          "ATK4": {
+           "from": "soma",
+           "line": "ATK4"
+          },
+          "DAM1": {
+           "from": "soma",
+           "line": "DAM1"
+          },
+          "DAM2": {
+           "from": "soma",
+           "line": "DAM2"
+          },
+          "DAM3": {
+           "from": "soma",
+           "line": "DAM3"
+          },
+          "DAM4": {
+           "from": "soma",
+           "line": "DAM4"
+          },
+          "OUT1": {
+           "from": "soma",
+           "line": "OUT1"
+          },
+          "OUT2": {
+           "from": "soma",
+           "line": "OUT2"
+          }
+         }
+        },
+        "take": "VX_KC93AAA70.xwb"
+       },
+       "data/sound/VXJ_KC93AAA70.xsb": {
+        "kind": "host-voice-lines",
+        "params": {
+         "name": "KC93AAA70",
+         "cues": {
+          "ATK1": {
+           "from": "soma",
+           "line": "ATK1"
+          },
+          "ATK2": {
+           "from": "soma",
+           "line": "ATK2"
+          },
+          "ATK3": {
+           "from": "soma",
+           "line": "ATK3"
+          },
+          "ATK4": {
+           "from": "soma",
+           "line": "ATK4"
+          },
+          "DAM1": {
+           "from": "soma",
+           "line": "DAM1"
+          },
+          "DAM2": {
+           "from": "soma",
+           "line": "DAM2"
+          },
+          "DAM3": {
+           "from": "soma",
+           "line": "DAM3"
+          },
+          "DAM4": {
+           "from": "soma",
+           "line": "DAM4"
+          },
+          "OUT1": {
+           "from": "soma",
+           "line": "OUT1"
+          },
+          "OUT2": {
+           "from": "soma",
+           "line": "OUT2"
+          }
+         }
+        },
+        "take": "VXJ_KC93AAA70.xsb"
+       },
+       "data/sound/VXJ_KC93AAA70.xwb": {
+        "kind": "host-voice-lines",
+        "params": {
+         "name": "KC93AAA70",
+         "cues": {
+          "ATK1": {
+           "from": "soma",
+           "line": "ATK1"
+          },
+          "ATK2": {
+           "from": "soma",
+           "line": "ATK2"
+          },
+          "ATK3": {
+           "from": "soma",
+           "line": "ATK3"
+          },
+          "ATK4": {
+           "from": "soma",
+           "line": "ATK4"
+          },
+          "DAM1": {
+           "from": "soma",
+           "line": "DAM1"
+          },
+          "DAM2": {
+           "from": "soma",
+           "line": "DAM2"
+          },
+          "DAM3": {
+           "from": "soma",
+           "line": "DAM3"
+          },
+          "DAM4": {
+           "from": "soma",
+           "line": "DAM4"
+          },
+          "OUT1": {
+           "from": "soma",
+           "line": "OUT1"
+          },
+          "OUT2": {
+           "from": "soma",
+           "line": "OUT2"
+          }
+         }
+        },
+        "take": "VXJ_KC93AAA70.xwb"
+       }
+      }
+     }
+    ],
+    "behaviour": {
+     "api": 1,
+     "families": [
+      "harmonyrecomp"
+     ],
+     "scripts": [
+      {
+       "id": "golem",
+       "lua": "files/behaviour/golem/main.lua"
+      }
+     ],
+     "characters": {
+      "golem": {
+       "character": "4146716d-ced8-5742-8e47-ec4bc30ea337",
+       "host": "axearmor",
+       "scripts": [
+        "golem"
+       ]
+      }
+     },
+     "assets": {
+      "sounds": [
+       {
+        "id": "voice",
+        "bank": "data/sound/VX_KC93AAA70.xsb"
+       }
+      ]
+     }
+    },
+    "charparts": {
+     "schema": "hod-charparts/1",
+     "name": "Golem",
+     "seat": 15,
+     "frame": "axearmor",
+     "bio": "",
+     "stats": {
+      "hp": 500
+     },
+     "move": {},
+     "body": {
+      "from": "axearmor",
+      "pick": {}
+     },
+     "voice": {
+      "from": "soma"
+     },
+     "native_off": [],
+     "uuids": [
+      "7d154e67-4f88-55bd-ba0b-0b81d7b42764",
+      "4146716d-ced8-5742-8e47-ec4bc30ea337",
+      "bb58d8b8-e183-5c04-8fe6-f7a4d5f48cc2"
+     ],
+     "weapon": {
+      "index": 283,
+      "name": "Golem's Weapon",
+      "description": "The weapon of Golem."
+     },
+     "slots": null,
+     "equips": null,
+     "record": null,
+     "abilities": null,
+     "costumes": null,
+     "moves": []
+    }
+   },
+   "files": {
+    "files/behaviour/golem/main.lua": "LS0gY2hhcnBhcnRzLWdvbGVtOiBHb2xlbSwgYnVpbHQgZnJvbSBwYXJ0cyAoZnJhbWUgYXhlYXJtb3IsIGJvZHkgYXhlYXJtb3IsIHZvaWNlIHNvbWEpCmhvZC5vbigic3RhZ2Vfc3RhcnQiLCBmdW5jdGlvbigpIGhvZC5sb2coImluZm8iLCAiY2hhcnBhcnRzLWdvbGVtOiBmcmFtZSBheGVhcm1vciwgYm9keSBheGVhcm1vciIpIGVuZCkKLS0gaXRzIG93biBzb3VuZCBiYW5rIChCdWlsZCBhIGNoYXJhY3RlciwgVm9pY2UpOyB0aGUgZ2FtZSB0YWtlcyB0aGUgVlhKXyB0d2luIGZvciBKYXBhbmVzZSB2b2ljZXMKbG9jYWwgYmFuayA9IChob2QuZGF0YSgiYXNzZXRzIikgb3Ige30pLnNvdW5kcwpiYW5rID0gYmFuayBhbmQgYmFuay52b2ljZQppZiBiYW5rIHRoZW4gaG9kLnNvdW5kX2JhbmsoYmFuay54c2IsIGJhbmsueHdiKSBlbmQKLS0gdGhpcyBmcmFtZSBwbGF5cyBubyB2b2ljZXMgb2YgaXRzIG93bjogdGhlIHNjcmlwdCBzYXlzIHRoZW0KbG9jYWwgZnVuY3Rpb24gc2F5KHAsIGN1ZXMpIGhvZC5zb3VuZChjdWVzW2hvZC5yYW5kX2ludCgxLCAjY3VlcyldLCBwLngsIHAueSkgZW5kCmxvY2FsIEFUSyA9IHsiVlhfS0M5M0FBQTcwX0FUSzEiLCAiVlhfS0M5M0FBQTcwX0FUSzIiLCAiVlhfS0M5M0FBQTcwX0FUSzMiLCAiVlhfS0M5M0FBQTcwX0FUSzQifQpob2Qub24oImFmdGVyX3VwZGF0ZSIsIGZ1bmN0aW9uKHAsIGR0KQogIGxvY2FsIHYgPSBob2QudmFycyhwKQogIHYudm9pY2VfdCA9ICh2LnZvaWNlX3Qgb3IgMCkgKyBkdAplbmQsIHtmaWx0ZXIgPSB7Y2hhcmFjdGVyID0gImdvbGVtIn19KQpob2Qub24oImF0dGFjayIsIGZ1bmN0aW9uKHApCiAgbG9jYWwgdiA9IGhvZC52YXJzKHApCiAgbG9jYWwgbm93ID0gdi52b2ljZV90IG9yIDAKICBsb2NhbCBuZXcgPSBub3Qgdi52b2ljZV9oaXQgb3Igbm93IC0gdi52b2ljZV9oaXQgPiAwLjI1CiAgdi52b2ljZV9oaXQgPSBub3cKICBpZiBuZXcgdGhlbiBzYXkocCwgQVRLKSBlbmQKZW5kLCB7ZmlsdGVyID0ge2NoYXJhY3RlciA9ICJnb2xlbSJ9fSkKbG9jYWwgREFNID0geyJWWF9LQzkzQUFBNzBfREFNMSIsICJWWF9LQzkzQUFBNzBfREFNMiIsICJWWF9LQzkzQUFBNzBfREFNMyIsICJWWF9LQzkzQUFBNzBfREFNNCJ9CmhvZC5vbigiaHVydCIsIGZ1bmN0aW9uKHAsIF8sIGFtb3VudCkKICBsb2NhbCBocCA9IHAuaHAKICBpZiBhbW91bnQgPiAwIGFuZCBub3QgKGhwIGFuZCBhbW91bnQgPj0gaHApIHRoZW4gc2F5KHAsIERBTSkgZW5kCmVuZCwge2ZpbHRlciA9IHtjaGFyYWN0ZXIgPSAiZ29sZW0ifSwgb3JkZXIgPSAxMDB9KQpsb2NhbCBPVVQgPSB7IlZYX0tDOTNBQUE3MF9PVVQxIiwgIlZYX0tDOTNBQUE3MF9PVVQyIn0KaG9kLm9uKCJhZnRlcl91cGRhdGUiLCBmdW5jdGlvbihwKQogIGxvY2FsIHYsIGhwID0gaG9kLnZhcnMocCksIHAuaHAKICBpZiBocCB0aGVuCiAgICBpZiB2LnZvaWNlX2hwIGFuZCB2LnZvaWNlX2hwID4gMCBhbmQgaHAgPD0gMCB0aGVuIHNheShwLCBPVVQpIGVuZAogICAgdi52b2ljZV9ocCA9IGhwCiAgZW5kCmVuZCwge2ZpbHRlciA9IHtjaGFyYWN0ZXIgPSAiZ29sZW0ifX0pCg==",
+    "files/golem/portrait.png": "iVBORw0KGgoAAAANSUhEUgAAAZAAAAJYCAYAAABM7LCIAAALqUlEQVR4nO3bT4tdZx3A8TNpWootGsuMSihV6UKyFVHQzaDoqovu8gLc9R30FfQFuLVryU6kK/8tRahF7EY3/kGkraA1GCsNbTPFEUUiMc537r3nPOd8PhDIXdzh3N9Dzvc8z9wcHZ+cnk0AcEFXLvoGABAQADI7EAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAkqvtbbAer9x6Mb/3uZsv7fRaYCRHxyenZ3NfBIwQi/+XqLAVAsKqHSIYDyMorJWAsDpLiMaDiAlrIiCsxpLDcT8hYQ0EhKGNFI0HERNGJSAMaQ3huJ+QMBr/D4ThrDEea/5crJcdCMPY0g3WboQRCAiLt6Vw3E9IWDJHWCzaluPxD1v//CybHQiL5Mb53+xGWBo7EBZHPMyFMQgIiyIe5sM4BITFEA9zYiwCwiKIh3kxHgFhduJhboxJQJiVeJgf4xIQZiMe5sjYBIRZiId5Mj4B4eDEw1xZBwHhoMTDfFkPAeFgxMOcWRcB4SDE47DMm0MQEPbOzWwe5s6+CQgAiYCwV56C52X+7JOAsDduXstgHdgXAQEgERD2wlPvslgP9kFA2Dk3q2WyLuyagACQCAg75Sl32awPuyQgACQCws54uh2DdWJXBASAREDYCU+1Y7Fe7IKAAJAICJfmaXZM1o3LEhAAEgEBIBEQLsUxyNisH5chIAAkAgJAIiBkjj/WwTpSCQgAiYAAkAgIiWOPdbGeFAICQCIgACQCAkAiIFyY8/J1sq5clIAAkAgIAImAAJAICACJgACQCAgX4ps662Z9uQgBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgHhQp67+ZKJrZj15SIEBIBEQABIBASAREAASAQEgERAuDDf1Fkn68pFCQgAiYAAkAgIAImAkDgvXxfrSSEgACQCAkAiIGSOPdbBOlIJCACJgACQCAiX4vhjbNaPyxAQABIBASAREC7NMciYrBuXJSAAJALCTniaHYv1YhcEBIBEQNgZT7VjsE7sioAAkAgIO+XpdtmsD7skIAAkAsLOecpdJuvCrgkIe+FmtSzWg30QEAASAWFvPPUug3VgXwSEvXLzmpf5s08CAkAiIOydp+B5mDv7JiAchJvZYZk3hyAgHIybmjmzLgLCQYmI+bIeAsLBiYi5sg4CwixExDwZn4AwGxExR8YmIMxKRMyPcQkIsxMRc2NMAsIiiIh5MR4BYTFExJwYi4CwKCJiPoxDQFgcETEXxnB0fHJ6NvdFwIO8cuvFzQ9HUFkqOxAWbes3z61/fpbNDoRhbGk3IhyMQEAYzppDIhyMxBEWw1nrTXatn4v1sgNhaGvYjQgHoxIQVmOkmIgGayAgrM6SQyIcrImAsGpLiIlosFYCwqYcIiiCwVYIyMrdev5rc18CG3fzuz+a+xLYE1/jBSAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQFAQAA4HDsQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAkqvtbbAe179we7r++dvT2b1pev/dR6Zffe9T092/Pjr3ZcHi2YGwaU89+850cuPO9NrLn55e+/Znptu/+8h04/k3574sGIKAsGnPfOXP029/fDydfXB0/voPr358uvfelenIvwx4KEdYbNoTJ3env/3x8X+//uDulen17zw96zXBKASETfvPncYzX357Ov7cnemxJ9+ffvqtZ+e8LBiCjTqb9ve3H5ue/OS753///U+eOt99PH7tvbkvC4YgIGzaGz+7Nn32q3+ajh45O3/99Bf/Mp3d++fvQ4D/zREWm/bW6x87/z3Il174zXT3zqPTW7/46PnXeYGHExC27Wyafv3DT5z/+Zc3f35t1kuCUTjCAiAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgERAAEgEBIBEQABIBASAREAASAQEgudrextq8/M4b09Z884nrO/tZ5scWHR2fnJ7NfRHM7xtfvzFtzfd/8Mud/SzzY4scYQGQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAACAgAByOHQgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICACJgACQCAgAiYAAkAgIAImAAJAICADJ0fHJ6Vl7KwBbZgcCQCIgACQCAkAiIAAkAgJAIiAAJAICQCIgAEzFh4YUVRuBU7NaAAAAAElFTkSuQmCC"
+   }
+  }
+ ]
+}

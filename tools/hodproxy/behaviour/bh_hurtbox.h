@@ -21,7 +21,7 @@
 //     A touch queues the owning mod's `hurtbox_touch(h, attacker, kind)` for the owner's drain: attacker the player or
 //     enemy behind it (nil: a hazard or unknown), kind "weapon", "subweapon", "strike", "shot", "enemy", "player",
 //     "hazard" or "other". `repeat` (0-5 s, default 0.5): one source reports once in that time per box (16 sources a
-//     box). 16 touch boxes a mod, 64 in all (nil past them). Local information: each machine sees its own touches.
+//     box). 16 touch boxes a mod, 64 in all (nil past them; OpenHoD: any number). Local information: each machine sees its own touches.
 // WASM: hurtbox(i32 p, i32 mode (0 replace, 1 grow), f64 l, t, r, b, f64 cl, ct, cr, cb (cl NaN: no crouch box))
 //   -> i32 handle (0 none); a bad player, mode or box traps; withdraw(h) as Lua's. hurtbox_touch(i32 p, f64 l, t, r, b,
 //   i32 team (0 enemy, 1 player), f64 repeat) -> i32 handle; the event hurtbox_touch(i32 h, i32 attacker, i32 kind 0-7
@@ -31,7 +31,12 @@
 #pragma once
 // (included by bh_api.h inside namespace bh, after bh_strike.h)
 
-static const int kHurtboxSlots = 64, kHurtboxPerPlayer = 8;
+static const int kHurtboxSlots = 64;   // (the older proxy; OpenHoD: any number, of a player and in all)
+#ifdef HOD_FORK_HOST
+static const int kHurtboxPerPlayer = INT32_MAX;
+#else
+static const int kHurtboxPerPlayer = 8;
+#endif
 static const double kHurtboxSide = 512;   // (each side, or delta, within +-512 px)
 enum HurtboxMode : uint8_t { HB_REPLACE = 0, HB_GROW = 1 };
 struct HurtboxPick {
@@ -46,7 +51,7 @@ struct HurtboxSlot {
   uint64_t seq;     // (newest wins)
   HurtboxPick pk;
 };
-static HurtboxSlot g_hurtbox[kHurtboxSlots];
+static Grow<HurtboxSlot, kHurtboxSlots> g_hurtbox;
 static uint64_t g_hurtbox_seq;
 static SRWLOCK g_hurtbox_lk = SRWLOCK_INIT;
 static std::atomic<int> g_hurtbox_live{0};   // (slots held: the row's quick test; a dead handle's slot until swept)
@@ -62,7 +67,7 @@ static void hurtbox_count_locked() {
   for (const HurtboxSlot& s : g_hurtbox) n += s.guest != 0;
   g_hurtbox_live.store(n, std::memory_order_relaxed);
 }
-// A new box for the guest player; its handle or 0 (the player's 8, or all 64 slots, held)
+// A new box for the guest player; its handle or 0 (the player's 8, or all 64 slots, held; OpenHoD: no memory)
 static uint64_t hurtbox_make(Mod& m, uint32_t guest, int32_t owner, const HurtboxPick& pk) {
   if (!guest) return 0;
   uint64_t now = now_ms(), h = 0;
@@ -77,6 +82,7 @@ static uint64_t hurtbox_make(Mod& m, uint32_t guest, int32_t owner, const Hurtbo
     if (s.guest == guest) mine++;
     if (!s.guest && !free) free = &s;
   }
+  if (!free && mine < kHurtboxPerPlayer) free = g_hurtbox.add();
   if (free && mine < kHurtboxPerPlayer && (h = handle_make(g_handles, K_HURTBOX, m.index, owner, guest, now)))
     *free = {guest, h, &m, ++g_hurtbox_seq, pk};
   hurtbox_count_locked();
@@ -84,13 +90,25 @@ static uint64_t hurtbox_make(Mod& m, uint32_t guest, int32_t owner, const Hurtbo
   return h;
 }
 // --- phase 2: touch boxes (the table under g_touch_lk, a leaf lock but for handle_get / handle_release inside) ---
-static const int kTouchSlots = 64, kTouchPerMod = 16, kTouchSources = 16;
+static const int kTouchSlots = 64, kTouchSources = 64;   // (the older proxy; OpenHoD: any number of both)
+#ifdef HOD_FORK_HOST
+static const int kTouchPerMod = INT32_MAX;
+#else
+static const int kTouchPerMod = 16;
+#endif
 static const double kTouchRepeatMax = 5, kTouchRepeatDefault = 0.5;
 enum TouchTeam : uint8_t { TT_ENEMY = 0, TT_PLAYER = 1 };
 // The kinds a touch reports, in the WASM numbers' order; their names are kEmitStrings from kTouchKindStr0 on
 enum TouchKind : uint8_t { TK_WEAPON = 0, TK_SUBWEAPON, TK_STRIKE, TK_SHOT, TK_ENEMY, TK_PLAYER, TK_HAZARD, TK_OTHER };
 static const int kTouchKindStr0 = 3;   // (bh_deferred.h kEmitStrings: "weapon" .. "other" after store's / item_use's)
-static_assert(sizeof kEmitStrings / sizeof kEmitStrings[0] == kTouchKindStr0 + 8, "the touch kinds' strings");
+static_assert(kClearHowStr0 == kTouchKindStr0 + 8 && kBossRoomStr0 == kGimmickMsgStr0 + 3 &&
+                  kThrowLandStr0 == kBossRoomStr0 + 2 && kGrabEndStr0 == kThrowLandStr0 + 3 &&
+                  sizeof kEmitStrings / sizeof kEmitStrings[0] == kGrabEndStr0 + kGrabEndStrs,
+              "the touch kinds' strings, then the level events' (bh_deferred.h)");
+struct TouchSeen {
+  uint32_t key;     // the source's game handle (a hazard's: its shape | 1)
+  uint64_t at;      // GetTickCount64 of its last report
+};
 struct TouchSlot {
   uint32_t guest;   // the owner player object (0 free)
   uint64_t h;
@@ -99,12 +117,17 @@ struct TouchSlot {
   float box[4];
   uint8_t team;
   float repeat;     // seconds
-  struct {
-    uint32_t key;   // the source's game handle (a hazard's: its shape | 1), 0 free
-    uint64_t at;    // GetTickCount64 of its last report
-  } seen[kTouchSources];
+  TouchSeen* seen;    // [seen_cap] the sources it reported (stays with the place when the box goes: touch_free)
+  int seen_n, seen_cap;
 };
-static TouchSlot g_touch[kTouchSlots];
+// (g_touch_lk held) A place in the table free again; it keeps its list's memory for the next box there
+static void touch_free(TouchSlot& s) {
+  TouchSeen* seen = s.seen;
+  const int cap = s.seen_cap;
+  s = {};
+  s.seen = seen, s.seen_cap = cap;
+}
+static Grow<TouchSlot, kTouchSlots> g_touch;
 static SRWLOCK g_touch_lk = SRWLOCK_INIT;
 static std::atomic<int> g_touch_live{0};
 static void touch_count_locked() {
@@ -121,13 +144,14 @@ static uint64_t touch_make(Mod& m, uint32_t guest, int32_t owner, const float bo
   for (TouchSlot& s : g_touch) {
     if (s.guest && (!s.mod || s.mod->off.load(std::memory_order_relaxed) || !handle_get(g_handles, s.h, K_HURTBOX, nullptr))) {
       handle_release(g_handles, s.h, now);
-      s = {};
+      touch_free(s);
     }
     if (s.guest && s.mod == &m) mine++;
     if (!s.guest && !free) free = &s;
   }
+  if (!free && mine < kTouchPerMod) free = g_touch.add();
   if (free && mine < kTouchPerMod && (h = handle_make(g_handles, K_HURTBOX, m.index, owner, guest, now))) {
-    *free = {};
+    touch_free(*free);
     free->guest = guest, free->h = h, free->mod = &m, free->owner = owner, free->team = team, free->repeat = repeat;
     for (int i = 0; i < 4; i++) free->box[i] = box[i];
   }
@@ -148,7 +172,7 @@ static bool hurtbox_withdraw(Mod& m, uint64_t h) {
   ReleaseSRWLockExclusive(&g_hurtbox_lk);
   AcquireSRWLockExclusive(&g_touch_lk);
   for (TouchSlot& s : g_touch)
-    if (s.guest && s.h == h) s = {}, found = true;
+    if (s.guest && s.h == h) touch_free(s), found = true;
   touch_count_locked();
   ReleaseSRWLockExclusive(&g_touch_lk);
   handle_release(g_handles, h, now_ms());
@@ -172,7 +196,7 @@ static void hurtbox_clear(uint32_t guest = 0, const Mod* mod = nullptr) {
     for (TouchSlot& s : g_touch)
       if (s.guest && (mod ? s.mod == mod : !guest || s.guest == guest)) {
         handle_release(g_handles, s.h, now);
-        s = {};
+        touch_free(s);
       }
     touch_count_locked();
     ReleaseSRWLockExclusive(&g_touch_lk);
@@ -182,19 +206,16 @@ static void hurtbox_clear(uint32_t guest = 0, const Mod* mod = nullptr) {
 // The row's question (features.h behaviour_hurtbox_shape, any game thread): the box for this player object now
 static bool hurtbox_for(uint32_t guest, HurtboxPick* out) {
   if (!guest || !g_hurtbox_live.load(std::memory_order_relaxed)) return false;
-  HurtboxSlot mine[kHurtboxPerPlayer];
-  int n = 0;
-  AcquireSRWLockShared(&g_hurtbox_lk);
-  for (const HurtboxSlot& s : g_hurtbox)
-    if (s.guest == guest && n < kHurtboxPerPlayer) mine[n++] = s;
-  ReleaseSRWLockShared(&g_hurtbox_lk);
   const HurtboxSlot* best = nullptr;
-  for (int i = 0; i < n; i++)   // (the newest live one; handle_get outside this table's lock)
-    if ((!best || mine[i].seq > best->seq) && mine[i].mod && !mine[i].mod->off.load(std::memory_order_relaxed) &&
-        handle_get(g_handles, mine[i].h, K_HURTBOX, nullptr))
-      best = &mine[i];
+  AcquireSRWLockShared(&g_hurtbox_lk);
+  for (uint32_t i = g_hurtbox.n; i-- > 0;) {   // (the newest live one; from the end, where the newest are: few liveness tests)
+    const HurtboxSlot& s = g_hurtbox[i];
+    if (s.guest == guest && (!best || s.seq > best->seq) && !hurtbox_dead_locked(s)) best = &s;
+  }
   if (best) *out = best->pk;
-  return best != nullptr;
+  const bool found = best != nullptr;
+  ReleaseSRWLockShared(&g_hurtbox_lk);
+  return found;
 }
 
 // The checks both runtimes share: finite sides within +-512; replace: l < r and t < b
@@ -262,7 +283,7 @@ struct TouchHit {
   uint32_t who;
   uint8_t who_kind, kind;
 };
-static bhcv::Rec g_touch_recs[bhcv::kRecs];   // (the scan's copy of the capture: under g_touch_scan_lk)
+static Grow<bhcv::Rec, bhcv::kRecs> g_touch_recs;   // (the scan's copy of the capture: under g_touch_scan_lk)
 static SRWLOCK g_touch_scan_lk = SRWLOCK_INIT;
 static void touch_deliver(const TouchHit& t);   // (bh_events.h's queue: below, after ev_queue)
 // The owner player's update (bh_events.h ev_player_update, before its drain; outside the collision lock): its touch
@@ -282,34 +303,49 @@ static void hurtbox_touch_scan(uint32_t guest, int32_t index, uint32_t frame) {
     return;
   game_field(guest, PF_FACING, &facing);
   bool left = facing < 0;
-  TouchHit hits[kTouchSlots];
-  int nh = 0;
+  Grow<TouchHit, kTouchSlots> hits = {};
   AcquireSRWLockExclusive(&g_touch_scan_lk);
-  int nr = bhcv::take(frame, g_touch_recs, bhcv::kRecs);   // (the capture's lock, then released: never nested)
+  int nr = bhcv::count(frame);
+  nr = g_touch_recs.reserve((uint32_t)nr) ? bhcv::take(frame, g_touch_recs.p, nr) : 0;   // (the capture's lock, then released: never nested)
   AcquireSRWLockExclusive(&g_touch_lk);
   for (TouchSlot& s : g_touch) {
     if (s.guest != guest || !s.mod || s.mod->off.load(std::memory_order_relaxed)) continue;
     float l = (float)fx + (left ? -s.box[2] : s.box[0]), r = (float)fx + (left ? -s.box[0] : s.box[2]);
     float t = (float)fy + s.box[1], b = (float)fy + s.box[3];
-    for (int i = 0; i < nr && nh < kTouchSlots; i++) {
+    for (int i = 0; i < nr; i++) {
       const bhcv::Rec& c = g_touch_recs[i];
       if (c.bx1 < l || c.bx0 > r || c.by1 < t || c.by0 > b || !touch_team_meets(s.team, c)) continue;
       if (c.who == guest) continue;   // (never the owner's own attacks)
       uint32_t key = c.src ? c.src : (c.shape | 1);
-      int at = -1, oldest = 0;
-      for (int k = 0; k < kTouchSources; k++) {
+      const uint64_t rest = (uint64_t)(s.repeat * 1000.0f);
+      int at = -1, over = -1;
+      for (int k = 0; k < s.seen_n && at < 0; k++) {
         if (s.seen[k].key == key) at = k;
-        if (s.seen[k].at < s.seen[oldest].at) oldest = k;
+        else if (over < 0 && tick - s.seen[k].at >= rest) over = k;
       }
-      if (at >= 0 && tick - s.seen[at].at < (uint64_t)(s.repeat * 1000.0f)) continue;   // (reported within repeat)
-      if (at < 0) at = oldest;
+      if (at >= 0 && tick - s.seen[at].at < rest) continue;   // (reported within repeat)
+      if (at < 0) {   // (a new source: a place whose repeat time is over, else one more. None: it waits, as forgetting a
+                      //  source that still rests in the box would report it again each update, B-bh-touch-repeat-17)
+        at = over;
+#ifndef HOD_FORK_HOST
+        if (at < 0 && s.seen_n >= kTouchSources) continue;
+#endif
+        if (at < 0) {
+          if (!array_room(s.seen, s.seen_cap, s.seen_n + 1)) continue;
+          at = s.seen_n;
+        }
+      }
+      TouchHit* hit = hits.add();
+      if (!hit) break;   // (no room: this touch is reported at the next scan that meets it)
       s.seen[at].key = key, s.seen[at].at = tick;
-      hits[nh++] = {s.mod, s.h, index, c.who, c.who_kind, touch_kind(c)};
+      if (at == s.seen_n) s.seen_n++;
+      *hit = {s.mod, s.h, index, c.who, c.who_kind, touch_kind(c)};
     }
   }
   ReleaseSRWLockExclusive(&g_touch_lk);
   ReleaseSRWLockExclusive(&g_touch_scan_lk);
-  for (int i = 0; i < nh; i++) touch_deliver(hits[i]);
+  for (const TouchHit& t : hits) touch_deliver(t);
+  hits.release();
 }
 
 static int api_hurtbox_touch(lua_State* L, uint64_t ph);
@@ -399,7 +435,10 @@ m3ApiRawFunction(wapi_hurtbox) {
   for (int i = 0; i < 4; i++) pk.box[i] = (float)v[i], pk.crouch[i] = pk.has_crouch ? (float)v[4 + i] : 0.0f;
   if (!wm_pay(runtime, kGetCost * 4)) m3ApiTrap(wm_pay_trap(runtime));
   uint64_t ph = wg_player(wh);
-  if (!ph) m3ApiTrap("hod.hurtbox: owner must be a player");
+  if (!ph) {   // (a player who has gone: 0, as Lua's nil; a live handle of another kind traps)
+    if (handle_of_wasm(wh)) m3ApiTrap("hod.hurtbox: owner must be a player");
+    m3ApiReturn(0);
+  }
   uint64_t h = hurtbox_now(*((WasmMod*)m3_GetUserData(runtime))->mod, ph, pk);
   m3ApiReturn(h ? wasm_handle(h) : 0);
 }
@@ -419,7 +458,10 @@ m3ApiRawFunction(wapi_hurtbox_touch) {
   if (!(rep >= 0 && rep <= kTouchRepeatMax)) m3ApiTrap("hod.hurtbox_touch: repeat must be from 0 to 5");
   if (!wm_pay(runtime, kGetCost * 4)) m3ApiTrap(wm_pay_trap(runtime));
   uint64_t ph = wg_player(wh);
-  if (!ph) m3ApiTrap("hod.hurtbox_touch: owner must be a player");
+  if (!ph) {   // (a player who has gone: 0, as Lua's nil; a live handle of another kind traps)
+    if (handle_of_wasm(wh)) m3ApiTrap("hod.hurtbox_touch: owner must be a player");
+    m3ApiReturn(0);
+  }
   int32_t owner = -1;
   uint32_t g = player_guest(ph, &owner);
   float box[4] = {(float)v[0], (float)v[1], (float)v[2], (float)v[3]};

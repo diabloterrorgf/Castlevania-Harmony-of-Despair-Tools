@@ -1,7 +1,7 @@
 """Checks for hodlib/romweapon.py (the generic rom-weapon kind, docs/research/ROM_ART_RECIPES.md 11).
 
   py -3 tools/hodlib/test_romweapon.py     params and plumbing; then, with the SotN USA CHD in the checkout's root and the
-                                           dev Wrexxial game (read only), the Shield Rod's sprite byte for byte as
+                                           older PC build (read only), the Shield Rod's sprite byte for byte as
                                            sotn_sprites.rod_sprite makes it, through rom-weapon and the old kind
 """
 import json
@@ -11,10 +11,11 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from hodlib import resrecipes, romweapon  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 CHD = os.path.join(ROOT, "Castlevania - Symphony of the Night (USA).chd")
-EXE = os.path.join(ROOT, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.EXE
 FAILS = []
 
 
@@ -82,11 +83,11 @@ def synthetic():
 def golden():
     print("-- the Shield Rod's sprite from the disc")
     if not (os.path.isfile(CHD) and os.path.isfile(EXE)):
-        print("skip: no SotN USA CHD or dev Wrexxial game here")
+        print("skip: no SotN USA CHD or older PC build here")
         return
     from hodlib import dumps, hodmod
     from hodlib import sotn_sprites as ss
-    read = ss.folder_reader(os.path.join(hodmod._wrexxial_game_data(EXE), "data"))
+    read = ss.folder_reader(os.path.join(hodmod.exe_game_data(EXE), "data"))
     d = dumps.open_dump(CHD, "ps1-disc")
     try:
         disc = resrecipes.DiscFiles(d)

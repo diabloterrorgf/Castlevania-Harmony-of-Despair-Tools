@@ -97,9 +97,31 @@ def check_ai(ai, own_shots=None, sounds=None):
         raise
     if blob is None:
         return clean, script, None
-    check_script(script, own_shots)
-    _check_format2(blob)
+    try:
+        check_script(script, own_shots)
+        _check_format2(blob)
+    except EA.ScriptError as ex:
+        if clean.get("level") != "lua":
+            raise
+        raise _in_lua(clean, ex, list(sounds) if sounds else None)
     return clean, script, blob
+
+
+def _in_lua(ai, ex, sounds):
+    """A refusal of the script made from an AI in Lua, said for the Lua: its line, its word."""
+    text = re.sub(r"^line \d+: ", "", str(ex))
+    if ex.line:
+        lines = EA.from_lua(ai, None, sounds)[1]
+        return EA.ScriptError(text, lines[min(ex.line, len(lines)) - 1])
+    m = re.match(r"(\w+): ", text)
+    word = m.group(1) if m else ""
+    call = {"hitbox": "attack_box", "hitbox_frame": "attack_box_of_frame", "path_move": "follow_path", "own_running": "own_state", "hit": "was_hit",
+            "anim_frame": "animation_frame", "show": "(?:show|hide)", "teleport": "teleport\\w*", "randint": "random_int"}.get(word, word)
+    for n, ln in enumerate(str(ai.get("lua") or "").split("\n"), 1):
+        got = re.search(r"\bme:(%s)\b|\bmath\.(%s)\b" % (call, call), ln.split("--")[0]) if word else None
+        if got:
+            return EA.ScriptError("%s: an enemy made from scratch can't do that in the game yet" % got.group(0), n)
+    return EA.ScriptError(text)
 
 
 def _check_format2(blob):

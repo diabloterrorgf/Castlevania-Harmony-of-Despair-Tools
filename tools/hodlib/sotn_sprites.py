@@ -43,6 +43,7 @@ import os
 import struct
 import zipfile
 
+from . import ziputil
 from . import opd as _opd
 from . import txrc as _txrc
 
@@ -667,21 +668,25 @@ def shield_items(read):
     return out
 
 
+def _boot_rects(dra):
+    """Where F_GAME.BIN's 8 KB blocks lie in VRAM, in file order: [(x, y, width in words, height)]. 32 texture blocks of
+    32 x 128, their x from DRA.BIN's table, two in the upper half of the texture rows (from 256) and two in the lower
+    (from 384) in turn; then the 256 x 16 palette strip at (0, 240)."""
+    columns = struct.unpack_from("<32h", dra, DRA_VRAM_X)
+    rects = [(x, 384 if n % 4 >= 2 else 256, 32, 128) for n, x in enumerate(columns)]
+    x, y, w, h = rects[26]
+    rects[26] = (x, y + 1, w, h - 1)              # (this one starts a row lower and is a row shorter)
+    return rects + [(0, 240, 256, 16)]
+
+
 def common_vram(dra, f_game):
-    """The 1024x512 VRAM (rows of u16) as F_GAME.BIN fills it at boot (Dana's common_vram)."""
-    v = [[0] * 1024 for _ in range(512)]
-    xs = struct.unpack_from("<32h", dra, DRA_VRAM_X)
-    for i in range(33):
-        x = xs[i] if i < 32 else 0
-        y = ((i << 6) & 128) + 256 if i < 32 else 240
-        w, h = (32, 128) if i < 32 else (256, 16)
-        if i == 26:
-            y, h = 385, 127
-        _need(0 <= x and x + w <= 1024 and y + h <= 512, "VRAM block %d outside VRAM" % i)
-        words = struct.unpack_from("<%dH" % (w * h), f_game, i * 8192)
+    """The 1024x512 VRAM (rows of u16) with F_GAME.BIN's blocks in place, as after the game's start."""
+    vram = [[0] * 1024 for _ in range(512)]
+    for n, (x, y, w, h) in enumerate(_boot_rects(dra)):
+        _need(0 <= x and x + w <= 1024 and y + h <= 512, "VRAM block %d outside VRAM" % n)
         for r in range(h):
-            v[y + r][x:x + w] = words[r * w:(r + 1) * w]
-    return v
+            vram[y + r][x:x + w] = struct.unpack_from("<%dH" % w, f_game, n * 8192 + r * w * 2)
+    return vram
 
 
 def _f_game_palette(f_game, clut):
@@ -781,6 +786,9 @@ def drawn_prims(trace):
             yield raw
 
 
+TRACES_MAX = 256 << 20   # (bytes of traces in one zip: Dana's 57 files are a few MB)
+
+
 class Traces:
     """Dana-layout spell traces: sotn_spell_traces/<slot:02>_<facing>.json and sotn_child_traces/<slot:02>_*.json
     (a folder holding them, possibly under modding/build/, or a zip of it). parent(slot, facing) and children(slot)
@@ -795,7 +803,7 @@ class Traces:
         """path: a folder or a zip (a path or an open binary file). A zip is read whole and closed here."""
         files = {}
         if zipfile.is_zipfile(path):
-            with zipfile.ZipFile(path) as z:
+            with ziputil.BoundedZip(path, TRACES_MAX) as z:
                 for n in z.namelist():
                     if cls._key(n):
                         cls._add(files, n, z.read(n))
@@ -890,6 +898,15 @@ class Traces:
 def _read_file(path):
     with open(path, "rb") as f:
         return f.read()
+
+
+def unconverted_shields(read):
+    """Refuses, as shield_spells would, when a mod has put the frames into the shields' sprites already: asked before the disc's code is
+    traced, which takes many seconds (Shield Rod is looked at beside Familiars, which is on, at every check of the mods)."""
+    items = shield_items(read)
+    for sid in sorted({items[name][1] for name in SPELL_SHIELDS}):
+        rel = AR + "P_ARSH%02X.OPD" % sid
+        refuse_converted(read_opd(read, rel), rel, ("T_SF",))
 
 
 def shield_spells(disc, read, traces=None):
@@ -1063,9 +1080,23 @@ def attacking_art(files):
     return {"Bat": bat_frames, "Demon": demon_frames, "Sword": sword_frames}, palettes
 
 
+def shown_piece(ft, bank, flags, x, y, box):
+    """(x, y, w, h, pixels) of a sprite piece as SotN shows it: box = its texture rectangle (u0, v0, u1, v1). The flags
+    say which edge columns and rows of the texture are left out (0x10 left, 0x04 right, 0x20 top, 0x08 bottom) and
+    whether the picture is turned over sideways (0x02) or upside down (0x01); what is left stays where it was, so the
+    corner moves by the edge that ends up on its side."""
+    u0, v0, u1, v1 = box
+    columns = [int(bool(flags & bit)) for bit in (0x10, 0x04)]      # (texels off the left and the right)
+    lines = [int(bool(flags & bit)) for bit in (0x20, 0x08)]        # (off the top and the bottom)
+    w, h = u1 - u0 - sum(columns), v1 - v0 - sum(lines)
+    px = texture_rect(ft, bank, u0 + columns[0], v0 + lines[0], w, h)
+    across, down = (-1 if flags & 0x02 else 1), (-1 if flags & 0x01 else 1)
+    rows = [px[at:at + w][::across] for at in range(0, w * h, w)]
+    return x + columns[::across][0], y + lines[::down][0], w, h, b"".join(rows[::down])
+
+
 def faerie_art(tt, ft):
-    """(frames by SotN part number, palettes, animations) of the Faerie (TT_002), trims and flips applied as SotN's
-    renderer does (flags 0x10/0x04/0x20/0x08 trim a texel, 0x02/0x01 mirror)."""
+    """(frames by SotN part number, palettes, animations) of the Faerie (TT_002), each piece as SotN shows it."""
     parts = [struct.unpack_from("<I", tt, 0x40 + 4 * k)[0] for k in range(126)]
     _need(parts[0] == 0 and all(OVERLAY_BASE < p < OVERLAY_BASE + len(tt) for p in parts[1:]), "Faerie part table")
     last = max(parts) - OVERLAY_BASE
@@ -1103,26 +1134,7 @@ def faerie_art(tt, ft):
         for i in range(struct.unpack_from("<h", tt, at)[0]):
             flags, x, y, w, h, clut, bank, u0, v0, u1, v1 = struct.unpack_from("<11h", tt, at + 2 + 22 * i)
             _need((u1 - u0, v1 - v0) == (w, h) and 0 <= clut < 2 and 0 <= bank < 3, "Faerie piece %d/%d" % (part, i))
-            if flags & 0x10:
-                u0 += 1
-                x += 0 if flags & 2 else 1
-            if flags & 0x04:
-                u1 -= 1
-                x += 1 if flags & 2 else 0
-            if flags & 0x20:
-                v0 += 1
-                y += 0 if flags & 1 else 1
-            if flags & 0x08:
-                v1 -= 1
-                y += 1 if flags & 1 else 0
-            w, h = u1 - u0, v1 - v0
-            px = texture_rect(ft, bank, u0, v0, w, h)
-            rows = [px[r * w:(r + 1) * w] for r in range(h)]
-            if flags & 2:
-                rows = [r[::-1] for r in rows]
-            if flags & 1:
-                rows = rows[::-1]
-            px = b"".join(rows)
+            x, y, w, h, px = shown_piece(ft, bank, flags, x, y, (u0, v0, u1, v1))
             if any(px):
                 pieces.append((x, y, FAERIE_SLOTS[clut], w, h, px))
         _need(pieces, "Faerie part %d is empty" % part)

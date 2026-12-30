@@ -13,7 +13,7 @@ import wave
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TOOLS)
-from hodlib import customenemies, enemyai, enemyclone, enemylib, enemysounds as es  # noqa: E402
+from hodlib import cotm_enemy_audio as cea, customenemies, enemyai, enemyclone, enemylib, enemysounds as es, xact  # noqa: E402
 
 
 def wav_bytes(seconds=0.1, rate=es.RATE, channels=1, width=2, value=1000):
@@ -84,6 +84,20 @@ class Bank(unittest.TestCase):
         self.assertNotIn(b"VXJ_C_AB12C_S00", files["VX_ENEMY_C_AB12C.xsb"])
         real = len(files["VX_ENEMY_C_AB12C.xsb"]) + len(files["VX_ENEMY_C_AB12C.xwb"])
         self.assertLess(abs(es.bank_bytes([clip(0.1), clip(0.2)]) - real), 200)   # (an estimate: shorter placeholder names)
+
+    def test_heard(self):
+        got = es.clean_sounds("x", [{"name": "Hit", "file": "a.wav"}, {"name": "Bell", "file": "b.wav", "heard": "everywhere"},
+                                    {"name": "Low", "file": "c.wav", "heard": "near"}])
+        self.assertEqual(got, [{"name": "Hit", "file": "a.wav"}, {"name": "Bell", "file": "b.wav", "heard": "everywhere"},
+                               {"name": "Low", "file": "c.wav"}])
+        self.assertEqual(es.nears(got), [True, False, True])
+        with self.assertRaises(es.SoundError):
+            es.clean_sounds("x", [{"name": "Hit", "file": "a.wav", "heard": "far"}])
+        files = es.build_bank("C_AB12C", [clip(0.1)] * 3, es.nears(got))
+        for pre in ("VX", "VXJ"):   # (the game's distance block on all but the one heard everywhere, as loud close by)
+            sb = xact.read_soundbank(files[pre + "_ENEMY_C_AB12C.xsb"], check_crc=False)
+            self.assertEqual([(s.flags, s.volume, s.rpc) for s in sb.sounds],
+                             [(2, 140, cea.DISTANCE_RPC), (0, 110, b""), (2, 140, cea.DISTANCE_RPC)])
 
     def test_limits(self):
         with self.assertRaises(es.SoundError):

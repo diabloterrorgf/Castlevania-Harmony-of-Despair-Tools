@@ -1,5 +1,6 @@
 """The game's stage list is in package order and its music lookup stops at the first higher chapter, so the Mod Loader
-picks package numbers that keep the order and warns where it can't (B-loader-chapter-package-order). Offline: the game,
+picks package numbers that keep the order and warns where it can't (B-loader-chapter-package-order). OpenHoD reads the
+list to its end: no choice and no warning there. Offline: the game,
 the pack and the install are stood in for; nothing is written.
   .venv/Scripts/python.exe -I tools/modloader/test_chapter_order.py"""
 import os
@@ -39,7 +40,7 @@ check(len(ml.order_warnings([pk(21, 20)] + [pk(22 + i, 12 + i) for i in range(5)
 
 
 # install(): the number it picks, with the game and the pack stood in for.
-def run(installed, chapter, package=None, free=(21, 22, 23, 5, 6, 8), man=None):
+def run(installed, chapter, package=None, free=(21, 22, 23, 5, 6, 8), man=None, openhod=False):
     packs = OFFICIAL + installed
     used = {p["package"] for p in packs}
     got = {}
@@ -48,17 +49,18 @@ def run(installed, chapter, package=None, free=(21, 22, 23, 5, 6, 8), man=None):
         got["package"] = n
         packs.append(pk(n, ch, title="New"))
         return {}
-    slots = [{"entries": []} for _ in range(ml.MAX_STAGES)]
-    stubs = dict(config=lambda: {"exe": None}, _need_game_closed=lambda: None, find_mod=lambda i: {"path": "x"},
+    slots = [{"chapter": c, "entries": []} for c in range(1, ml.MAX_STAGES + 1)]
+    stubs = dict(top_chapter=lambda: 32, max_stages=lambda: 32, config=lambda: {"exe": "x/harmonyrecomp.exe"}, _need_game_closed=lambda: None, find_mod=lambda i: {"path": "x"},
                  state=lambda: {"slots": slots, "mods": [], "stage_count": 11, "enemy_modules": None,
                                 "free_packages": [n for n in free if n not in used]},
-                 packages=lambda cfg: list(packs), _need_roms=lambda *a: None, _pack_uuid=lambda *a: None,
+                 packages=lambda cfg: list(packs), _need_roms=lambda *a: None, _need_game_files=lambda *a: None, _pack_uuid=lambda *a: None,
                  same_level_installed=lambda *a: None, module_refusal=lambda *a, **k: None,
                  marketplace=lambda cfg: "", headers_dir=lambda cfg: "", game_data_dir=lambda cfg: "",
                  _sound_index=lambda *a: ({}, {}, "base"), _sound_check=lambda *a: None, _missing_music=lambda *a: [],
                  _relist=lambda *a: None)
     other = [(ml.gamepaths, "check_listable", lambda e: None), (ml.chapterpack, "read_manifest", lambda p: man or {}),
              (ml.chapterpack, "install", put), (ml.modlist, "pack_hash", lambda p: "h"),
+             (ml.forkstamp, "is_fork", lambda exe: openhod),
              (ml.customenemies, "missing_dlc", lambda *a: []), (ml.savemusic, "refresh_note", lambda *a: None)]
     other += [(ml, k, v) for k, v in stubs.items()]
     saved = [(o, k, getattr(o, k)) for o, k, _ in other]
@@ -85,5 +87,9 @@ check(n == 21 and len(w) == 1, "order never sends a chapter past online play's p
 ce = {"custom_enemies": 1, "custom_enemy_packages": [20, 19, 22]}
 n, w = run([pk(21, 12)], 13, free=(22, 20, 19), man=ce)
 check(n == 20 and len(w) == 1, "nor custom enemies past the kill counts' packages (20): %s" % n)
+n, w = run([pk(21, 13)], 12, openhod=True)
+check(n == 22 and not w, "OpenHoD finds the music in any order: the first free number, no warning: %s %s" % (n, w))
+n, w = run([pk(31, 32), pk(21, 13)], 12, package=22, openhod=True)
+check(n == 22 and not w, "nor for a number asked for: %s %s" % (n, w))
 print("%d failed" % len(fails))
 sys.exit(1 if fails else 0)

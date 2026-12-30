@@ -1,0 +1,11 @@
+{
+ "name": "with no enemy under the player nothing is grabbed and every button goes through",
+ "fields": {"grounded": true, "is_local": true},
+ "steps": [
+  {"event": "update", "repeat": 5, "expect": {"no_calls": ["grab"], "no_log": ["warn", "error"]}},
+  {"event": "input", "held": 24, "pressed": 16, "expect": {"held": 24, "pressed": 16}},
+  {"event": "update", "repeat": 29, "fields": {"held": 8}, "expect": {"no_calls": ["things"]}},
+  {"event": "update", "expect": {"calls": ["things"], "no_calls": ["grab"], "no_log": ["warn", "error"]}},
+  {"event": "update", "repeat": 60, "expect": {"no_calls": ["things"]}}
+ ]
+}

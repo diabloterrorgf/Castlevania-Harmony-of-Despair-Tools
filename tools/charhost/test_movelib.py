@@ -100,7 +100,7 @@ def main():
     lua = r["files"]["files/behaviour/vlad/moves.lua"].decode()
     check(L.MARK not in lua and all('LIB["%s"]' % i in lua for i in FIRST), "make: the script holds every move")
     cfg = json.loads(r["files"]["files/behaviour/vlad/moves.json"])
-    check(cfg["character"] == "vlad" and cfg["idle"] == 1 and cfg["fall"] == 15 and
+    check('local CHAR = "vlad"\n' in lua and "who" not in cfg and cfg["idle"] == 1 and cfg["fall"] == 15 and
           [m["id"] for m in cfg["moves"]] == FIRST[:6] + ["counter"] and
           cfg["moves"][1]["motions"] == {"slide": "mv_slide_slide"}, "make: the moves data (character, idle, fall, order)")
     check(r["scripts"] == [{"id": "vlad-moves", "lua": "files/behaviour/vlad/moves.lua"}] and
@@ -114,12 +114,12 @@ def main():
         files = dict(r["files"])
         files["files/behaviour/vlad/main.lua"] = b"--\n"
         files["files/behaviour/vlad/motions.json"] = json.dumps(mo).encode()
-        block = {"api": 1, "families": ["wrexxial"],
+        block = {"api": 1, "families": ["harmonyrecomp"],
                  "scripts": [{"id": "vlad", "lua": "files/behaviour/vlad/main.lua"}] + r["scripts"],
                  "data": dict(r["data"], motions="files/behaviour/vlad/motions.json"),
                  "characters": {"vlad": {"character": "11111111-2222-3333-4444-555555555555", "host": "simon",
                                          "scripts": ["vlad", "vlad-moves"], "motions": "motions"}}}
-        parsed = behaviourmod.parse_block(block, set(files), ["wrexxial"])
+        parsed = behaviourmod.parse_block(block, set(files), ["harmonyrecomp"])
         behaviourmod.check_files(parsed, files)
         ok = True
     except behaviourmod.BehaviourError as e:

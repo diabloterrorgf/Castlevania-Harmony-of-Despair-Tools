@@ -5,9 +5,10 @@
   POST /api/enemylib/new             {base, kind} -> a new enemy (not saved)
   POST /api/enemylib/save            {enemy} -> saved enemy (version + 1)
   POST /api/enemylib/variant         {source: {id} | {base}, spec: {name, kind?, art?, stats?, resist?}, dry?}: a quick
-                                     variant (enemylib.make_variant) -> {enemy} (saved; dry: checked only)
+                                     variant (enemylib.make_variant) -> {enemy} (saved; dry: checked only, and "size":
+                                     variant_size, the Size select's state and page count)
   POST /api/enemylib/delete          {id}
-  POST /api/enemylib/build           {id}: build a clone's modules, or an enemy made from scratch whole (art, XEX, store,
+  POST /api/enemylib/build           {level}: build what a saved level's enemies lack; {id}: build a clone's modules, or an enemy made from scratch whole (art, XEX, store,
                                      host libraries; in the background); GET .../build_status
   POST /api/enemylib/ai              {ai, base, ...}: an AI checked and previewed; base "own" + own: {name, own}: an enemy
                                      made from scratch (aicomp's check, its own frames, animations and collision box)
@@ -28,9 +29,13 @@
   POST /api/enemylib/own_rom_take    {table, path, enemy?}: the player's ROM (a file on this PC) taken into the store for
                                      that table (hodlib/scratch/ownrom.py; enemy {name, own}: its own folder filled too)
                                      -> the store's status
-  POST /api/enemylib/own_rom_enemies {table}: its enemies, each with its first frame drawn from the store (PNG data URL)
+  POST /api/enemylib/own_rom_enemies {table}: its enemies, each with the first picture of its first animation drawn from the store (PNG data URL)
   POST /api/enemylib/own_rom_use     {enemy, table, id}: that enemy's rom block, frames, animations and hurt/death sounds
                                      for the own section (nothing saved) -> {own, sounds, note}
+  POST /api/enemylib/own_rom_import  {table, id, strength: hod | own}: that enemy whole, with its behaviour (hodlib/enemyimport.py),
+                                     as a new enemy of the library -> {enemy, left_out: [text], old_game: the OpenHoD here can't run it} | {stopped: true}; it reads
+                                     the ROM for up to a minute the first time
+  POST /api/enemylib/own_rom_import_state {stop?}: how far that is -> {done, steps} | {}; stop: true ends it
   POST /api/enemylib/own_rom_sounds  {table}: the sounds an author may add from that ROM -> {format, songs | strm, ready}
   POST /api/enemylib/own_rom_listen  {table, pick}: one of them decoded from this PC's store -> {wav: WAV data URL}
   POST /api/enemylib/own_rom_sound   {enemy, table, pick, name}: it added to the enemy's sounds as "name" (its rom block
@@ -48,18 +53,6 @@
                                      {found, kind, title, summary, states, script, fidelity, not_expressible}
   POST /api/enemylib/ai_timeline     {script}: the script read back into a timeline (hodlib/enemytimeline.py) ->
                                      {timeline} when nothing in it would be lost, else {readonly: a note, line}
-  GET  /api/enemylib/kit_plan        clone building for the game in use (hodlib/clonekit.py): its steps, sizes, sources
-                                     (read-only: it changes no file; zips older tools kept under the assets' own names
-                                     are renamed per release by kit_start's setup and by kit_remove)
-  POST /api/enemylib/kit_start       {}: set it up, resume or repair (in the background, with no yes); {answer: {run,
-                                     step}}: yes to the question that run asked, and go on; GET .../kit_status
-  POST /api/enemylib/kit_clear       no to the pending question: it and every earlier yes of that run are dropped
-  POST /api/enemylib/kit_cancel      {run?}: stop it (Resume goes on from the last finished step); with `run`, only
-                                     when that is the run going now (a test passes a run that never is)
-  POST /api/enemylib/kit_remove      {tag}: remove the kit of that release, the game's or any other on this PC (its
-                                     downloads and partial downloads too, and Microsoft's components we downloaded when
-                                     no other kit uses them); {msvc: true}: only those, when no kit uses them;
-                                     {unknown: true}: downloads of no known release. {} is refused: the page names it
 """
 import base64
 import io
@@ -70,16 +63,12 @@ import threading
 import time
 import urllib.parse
 
-from hodlib import chapterpack, clonekit, customenemies, enemylib, enemymodule, enemyproxy, gamepaths, library, spritepages
+from hodlib import chapterpack, customenemies, enemylib, enemymodule, enemyproxy, gamepaths, library, saveio, spritepages, things, toolcaps
 from hodlib.sprites import Sprite, parse_col
 
 EXPORTS = os.path.join(library.ROOT, "work", "exports", "enemies")
 BUILD = {"thread": None, "id": None, "log": [], "result": None, "error": None, "started": 0}
 BUILD_LOCK = threading.Lock()
-# (the setup in the background; "run_id" counts the runs, "allow": the yeses given in this chain of runs, kept here:
-# the page only answers the question the latest run asked)
-KIT = {"thread": None, "run": None, "tag": None, "ask": None, "error": None, "result": None, "started": 0, "cancelled": False,
-       "run_id": 0, "allow": []}
 
 
 def _png_data(img):
@@ -103,7 +92,8 @@ def _base_folder(base):
         d = customenemies.basegame_art_dir(base)
         if not d:
             raise customenemies.CustomEnemyError("colours of its own are not available for %s yet: it has no sprite "
-                                                 "folder the HoD proxy can load (it draws as its base)" % base)
+                                                 "folder %s can load (it draws as its base)" % (
+                                                     base, "OpenHoD" if toolcaps.is_openhod() else "the HoD proxy"))
         if not os.path.isdir(d):
             raise customenemies.CustomEnemyError("the game's sprite folder for %s is missing" % base)
         return d
@@ -127,32 +117,18 @@ def _main_opd(folder, base):
 
 
 # ------------------------------------------------------------------------------------------------ requests
-def kit_summary():
-    """Clone building for the game in use, in short (the page's status line): {"applies", "tag", "ready", "ok", "why",
-    "how", "repair", "running", "kit", "mb"}. "applies": the game is a Wrexxial release the kit can serve; "ok": a
-    finished kit that fits the game and has Microsoft's components (clonekit.health); "repair": they are gone. Never
-    raises (a damaged exe, runtime or kit.json is a "why"), so the Enemy Maker's state always loads. "advice": for a
-    Wrexxial release the kit doesn't serve, what to do (update the game or the tools); "on_pc": kits, downloads or
-    Microsoft's components of clone building are on this PC (the dialog can remove them)."""
-    t = KIT.get("thread")
-    out = {"applies": False, "tag": None, "ready": False, "ok": False, "how": None, "repair": False,
-           "why": "", "running": bool(t and t.is_alive()), "kit": None, "mb": 0, "advice": "", "on_pc": False}
+def _rom_import():
+    """Whether any enemy of another game can be imported whole. A damaged book hides the button, it doesn't stop the page."""
+    from hodlib import enemyimport
+    from hodlib.scratch import ownrom
     try:
-        out["on_pc"] = os.path.isdir(clonekit.KITS) and bool(os.listdir(clonekit.KITS))
-        g = clonekit.game_info()
-        out.update(applies=not g["why"], tag=g["tag"], why=g["why"])
-        if g["family"] == "wrexxial" and g["tag"] and g["tag"] not in clonekit.KNOWN_ASSETS:
-            out["advice"] = g["why"]
-        if g["why"]:
-            return out
-        k = clonekit.load_kit(g["tag"])
-        out["kit"] = clonekit.kit_dir(g["tag"])
-        if k:
-            h = clonekit.health(k, g)
-            out.update(ready=True, ok=h["ok"], how=h["match"]["how"], why=h["why"], repair=h["repair"], mb=clonekit.kit_mb(k))
-    except Exception as e:  # noqa: BLE001  (the status line says it; the rest of the page works)
-        out.update(ok=False, why="clone building could not be checked (%s)" % e)
-    return out
+        return any(enemyimport.ready(tid) for tid, _ in ownrom.tables())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+ABILITIES = {"falls": "enemy-shot-fall", "brakes": "enemy-shot-brakes", "struck": "enemy-shot-struck", "shot_ends": "enemy-shot-ends-with-enemy",
+             "element": "enemy-attack-element", "death": "enemy-death-anim", "lets_go": "enemy-lets-go", "lets_go_ends": "enemy-ends-with-parent", "parts": "enemy-parts"}
 
 
 def state():
@@ -161,16 +137,45 @@ def state():
         r = enemymodule.profile(p)
         profiles[p] = {"title": v["title"], "available": enemymodule.available(p), "source": r["source"]}
     try:
-        free = enemylib.free_slot(library.CONTENT and os.path.join(library.CONTENT))
+        free = enemylib.new_base(library.CONTENT and os.path.join(library.CONTENT))   # (None on OpenHoD: none is needed)
     except enemylib.EnemyLibError:
         free = None
     rt, prof = enemyproxy.runtime_of(library.PATHS.get("exe"))
+    names = customenemies.variant_names()
     store = customenemies.module_store()
     built = {n: sorted(customenemies.module_profiles(n)) for n in (os.listdir(store) if os.path.isdir(store) else [])
              if customenemies.CLONE_NAME_RE.match(n)}   # (every built module here, also those that came with levels)
-    return {"enemies": enemylib.list_all(), "profiles": profiles, "free_slot": free, "game_profile": prof, "modules": built,
-            "bases": customenemies.bases(library.CONTENT), "basegame": basegame_bases(), "elements": customenemies.ELEMENTS,
-            "name_limit": {b: customenemies.clone_name_limit(b) for b in customenemies.BASES}, "kit": kit_summary()}
+    from hodlib import dlccopies, scriptenemies
+    from hodlib.scratch import ownedit
+    return {"openhod": toolcaps.is_openhod(),   # (static/hostwords.js: what runs the base-game enemies)
+            "dlc_copies": dlccopies.supported(),   # (copies of DLC enemies run on the official modules: nothing to build)
+            "big_bosses": dlccopies.together(),   # (different ones of the four big DLC bosses can be in one stage)
+            "shot_fall": toolcaps.has_feature(ownedit.FALL_FEATURE),   # (the game knows own shots that fall or have a strength of their own)
+            # (what an enemy made from scratch may ask of the game, by the page's own words: enemies_abilities.js)
+            "abilities": {k: toolcaps.has_feature(f) for k, f in ABILITIES.items()},
+            "let_go": scriptenemies.can_be_let_go(),   # (the game's own enemies that another may let go)
+            "rom_import": _rom_import(),   # (whether "From another game" can import any enemy whole)
+            "things": toolcaps.has_feature(things.FEATURE),   # (the game knows objects to pick up, throw and break)
+            "script_enemies": scriptenemies.supported(),   # (enemies made from scratch run on their script: nothing to build)
+            "enemies": enemylib.list_all(), "profiles": profiles, "free_slot": free, "game_profile": prof, "modules": built,
+            "bases": dlc_bases(), "basegame": basegame_bases(), "elements": customenemies.ELEMENTS,
+            "name_limit": {b: customenemies.clone_name_limit(b) for b in customenemies.BASES},
+            "scales": list(customenemies.SCALES),   # (the Size select: art.scale, T-em-variant-scale)
+            "scale_refused": {b: customenemies.scale_refused(b) for b in list(customenemies.BASES) + list(customenemies.BASE_GAME)
+                              if customenemies.scale_refused(b)},
+            # (a DLC base: why a variant of it can't have colours in the game the tools are set to)
+            "variant_colours_refused": {b: why for b in customenemies.BASES
+                                        for why in [customenemies.variant_colours_refused(b, names)] if why}}
+
+
+def dlc_bases():
+    """The DLC enemies a copy can be made of, each with "own_trip" / "own_rise" as basegame_bases has them."""
+    from hodlib import enemyclone
+    out = []
+    for b in customenemies.bases(library.CONTENT):
+        _, where, rise = enemyclone.OWN_TRIPS.get(b["name"], (0, "", False))
+        out.append(dict(b, own_trip=where, own_rise=rise))
+    return out
 
 
 def basegame_bases():
@@ -182,6 +187,8 @@ def basegame_bases():
     animation in some states, where the AI's `anim` / `attack N` are ignored: enemyai.OWN_WAITS "wait"), "own_freeze"
     (one of those waits is on a key or frame of its animation, where another would freeze it: "freezes"), "own_cycle"
     (some states of its own AI move on only at an animation's end, where they are ignored too: OWN_WAITS "cycle"),
+    "own_trip" (where its own AI's attack or leap has to get somewhere, so your moves wait: OWN_TRIPS "where"),
+    "own_rise" (there only up and down is its own: "vertical"),
     "gravity" (its own gravity scale, which the Enemy Maker's Gravity multiplies: customenemies.BASE_GAME_GRAVITY),
     "data_only" (a base-game boss, customenemies.BASE_GAME_BOSSES: only its data and boss settings), "boss_byte" (its
     class is on the boss-byte list, hodlib/bossbyte.py: "Counts as the stage's boss" gives it the boss byte)."""
@@ -198,6 +205,8 @@ def basegame_bases():
                         own_wait=bool((enemyai.OWN_WAITS.get(n) or {}).get("wait")),
                         own_freeze=bool((enemyai.OWN_WAITS.get(n) or {}).get("freezes")),
                         own_cycle=bool((enemyai.OWN_WAITS.get(n) or {}).get("cycle")),
+                        own_trip=(enemyai.OWN_TRIPS.get(n) or {}).get("where", ""),
+                        own_rise=bool((enemyai.OWN_TRIPS.get(n) or {}).get("vertical")),
                         gravity=customenemies.BASE_GAME_GRAVITY.get(n, 1.0),
                         data_only=n in customenemies.BASE_GAME_BOSSES,   # (a boss: no AI, colours or gravity of its own)
                         boss_byte=bossbyte.allowed(n)))
@@ -289,8 +298,20 @@ def page(base, csr, image):
     import hashlib
     name = "page_%s_%s.png" % (re.sub(r"[^A-Za-z0-9_]", "_", os.path.splitext(real)[0])[:30], hashlib.sha256(data).hexdigest()[:10])
     path = os.path.join(enemylib.ASSETS, name)
-    if not os.path.exists(path):
-        open(path, "wb").write(data)
+    try:
+        with open(path, "rb") as f:
+            have = f.read() == data   # (one cut short by a full disk is written again)
+    except OSError:
+        have = False
+    if not have:
+        tmp = "%s.%s.tmp" % (path, os.urandom(3).hex())
+        try:   # (whole or not at all: its name promises these bytes to every later upload)
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
     return {"name": name}
 
 
@@ -400,8 +421,7 @@ def own_import(req):
             n += 1
             name = "%s_%d%s" % (stem[:58], n, ext)
         else:
-            with open(os.path.join(folder, name), "wb") as f:
-                f.write(raw)
+            saveio.write_whole(os.path.join(folder, name), raw)
         if sh:
             sh["image"] = name
     out = {"name": name, "w": w, "h": h, "frames": frames}
@@ -432,12 +452,12 @@ def own_pack(enemy):
         packed = artpack.pack(inputs)
     except ArtError as e:
         raise ValueError(str(e))
-    rows = {r: [_game_rgb(c) for c in cols] for r, cols in packed.rows.items()}
+    rows = {r: [_game_rgb(c[:3]) + tuple(c[3:]) for c in cols] for r, cols in packed.rows.items()}
     pages = [np.zeros((PAGE, PAGE, 4), np.uint8) for _ in packed.pages]
     for fr in packed.frames:
         for p in fr.parts:
             idx = packed.pages[p.page][p.v:p.v + p.h, p.u:p.u + p.w]
-            pal = np.array([(0, 0, 0, 0)] + [c + (255,) for c in rows[p.pal][1:]], np.uint8)
+            pal = np.array([(0, 0, 0, 0)] + [c[:3] + (255 - 17 * artpack.level_of(c),) for c in rows[p.pal][1:]], np.uint8)
             dst = pages[p.page][p.v:p.v + p.h, p.u:p.u + p.w]
             m = idx > 0
             dst[m] = pal[idx][m]
@@ -449,7 +469,7 @@ def own_pack(enemy):
     for i, (fin, fr) in enumerate(zip(inputs, packed.frames)):
         img, (x0, y0) = artpack.render(game, i)
         a = np.asarray(fin["image"])
-        op = a[..., 3] >= artpack.ALPHA_CUT
+        op = a[..., 3] >= (1 if fin.get("parts") else artpack.ALPHA_CUT)
         ys, xs = np.nonzero(op)
         ox0, oy0 = int(xs.min()), int(ys.min())
         orig = np.where(op[..., None], a, 0).astype(np.uint8)[oy0:int(ys.max()) + 1, ox0:int(xs.max()) + 1]
@@ -465,14 +485,55 @@ def own_pack(enemy):
                                                        for r in lost.get(i, [])]})
     names = ["frame %d" % i for i in range(len(inputs))]
     return {"pages": [_png_data(p) for p in pages],
-            "rows": {str(r): ["#%02x%02x%02x" % c for c in cols] for r, cols in rows.items()},
+            "rows": {str(r): ["#%02x%02x%02x" % c[:3] for c in cols] for r, cols in rows.items()},
             "frames": frames, "reduced": packed.reduced, "warnings": artpack.warnings(packed, names),
             "parts": packed.parts_total, "unique": packed.parts_unique}
+
+
+def level_needs(name, project=None):
+    """What a saved level's (or `project`'s, the open one as it is) placed enemies lack for the game in use on this PC: {"names", "cannot": why the first one that
+    can't be built here can't (or "")}, or None."""
+    from hodlib import levelmodules
+    prof = enemyproxy.runtime_of(library.PATHS.get("exe"))[1]
+    if not prof:
+        return None
+    miss = levelmodules.missing(levelmodules.of_project(_level(name) if project is None else project), prof, exe=library.PATHS.get("exe"))
+    if not miss:
+        return None
+    again = levelmodules.again(miss)
+    return {"names": [i["label"] for i, _ in miss], "cannot": levelmodules.why_not(miss, prof) or enemymodule.available(prof), **({"again": again} if again else {})}
+
+
+def _level(name):
+    from hodlib import safejson, sharepack
+    if not sharepack.NAME_RE.match(str(name)):
+        raise ValueError("bad level name")
+    with open(os.path.join(sharepack.PROJECTS, name + ".json"), encoding="utf-8") as f:
+        return safejson.load(f)
+
+
+def start_level_build(name):
+    """Build what a saved level's enemies lack for the game in use (build_status tells how it goes, as for one enemy)."""
+    from hodlib import levelmodules
+    prof = enemyproxy.runtime_of(library.PATHS.get("exe"))[1]
+    if not prof:
+        raise ValueError("the game in use runs no enemies with code of their own")
+    its = levelmodules.of_project(_level(name))
+
+    def run():
+        done = levelmodules.build(its, prof, library.CONTENT, lambda m: BUILD["log"].append(m),
+                                  exe=library.PATHS.get("exe"))
+        return {"built": [prof] if done else [], "skipped": {}, "enemies": done}
+    _start_build("level:" + name, run)
 
 
 def start_build(eid):
     if enemylib.load(eid)["kind"] not in ("clone", "own"):   # (own: made from scratch, enemylib.build_own)
         raise ValueError("only cloned enemies and enemies made from scratch have modules to build")
+    _start_build(eid, lambda: enemylib.build_modules(eid, library.CONTENT, log=lambda m: BUILD["log"].append(m)))
+
+
+def _start_build(eid, work):
     with PREVIEW_LOCK, BUILD_LOCK:   # (always PREVIEW_LOCK first, as preview_start: no deadlock)
         p = PREVIEW.get("thread")
         if p and p.is_alive() and PREVIEW.get("id") == eid:
@@ -480,14 +541,11 @@ def start_build(eid):
         t = BUILD.get("thread")
         if t and t.is_alive():
             raise ValueError("a build is running already (%s)" % BUILD["id"])
-        k = KIT.get("thread")   # (the clone kit it may build with is being set up or repaired: kit_start checks too)
-        if k and k.is_alive():
-            raise ValueError("clone building is being set up: wait for it (or cancel it) first")
         BUILD.update(id=eid, log=[], result=None, error=None, started=time.time())
 
         def run():
             try:
-                BUILD["result"] = enemylib.build_modules(eid, library.CONTENT, log=lambda m: BUILD["log"].append(m))
+                BUILD["result"] = work()
             except Exception as e:  # noqa: BLE001  (reported to the page)
                 BUILD["error"] = str(e)
         th = threading.Thread(target=run, daemon=True)
@@ -499,119 +557,6 @@ def build_status():
     t = BUILD.get("thread")
     return {"id": BUILD["id"], "running": bool(t and t.is_alive()), "log": BUILD["log"][-30:], "result": BUILD["result"],
             "error": BUILD["error"], "seconds": int(time.time() - BUILD["started"]) if BUILD["started"] else 0}
-
-
-# ------------------------------------------------------------------------------------------------ clone kit
-def kit_plan():
-    out = clonekit.plan()   # (offline: the release's sizes and SHA-256 are built in; read-only, also old-named zips)
-    return dict(out, status=kit_status())
-
-
-def kit_start(allow=None, answer=None):
-    """Start, resume or repair (no yes: `allow` must be empty), or answer yes to the question the latest run asked
-    (`answer`: {"run", "step"} of that question) and go on with the yeses given since that chain of runs began. A
-    question of an earlier run, or one a No dropped (kit_clear), can't be answered."""
-    if allow is None:
-        allow = []
-    if not isinstance(allow, list) or not all(isinstance(a, str) for a in allow):
-        raise ValueError("allow must be a list of step names")
-    if allow:
-        raise ValueError("a yes is given by answering the question the setup asked (answer), not by a list")
-    g = clonekit.game_info()
-    if g["why"]:
-        raise ValueError(g["why"])
-    with BUILD_LOCK:   # (start_build takes it too: no module build can start between this check and the run)
-        t = KIT.get("thread")
-        if t and t.is_alive():
-            raise ValueError("clone building is being set up already")
-        b = BUILD.get("thread")
-        if b and b.is_alive():
-            raise ValueError("a module is being built (%s): wait for it to finish first" % BUILD["id"])
-        if answer is not None:
-            ask = KIT.get("ask")
-            if not isinstance(answer, dict) or not ask or answer.get("run") != ask.get("run") or \
-                    answer.get("step") != ask.get("step") or ask.get("run") != KIT["run_id"] or KIT["tag"] != g["tag"]:
-                raise ValueError("that question is no longer open: press %s to ask again"
-                                 % ("Repair" if clonekit.load_kit(g["tag"]) else "Resume"))
-            yes = sorted(set(KIT["allow"]) | {ask["step"]})
-        else:
-            yes = []   # (a new chain: every yes is asked again)
-        run = clonekit.Run()
-        KIT["run_id"] += 1
-        rid = KIT["run_id"]
-        KIT.update(run=run, tag=g["tag"], ask=None, error=None, result=None, started=time.time(), cancelled=False, allow=yes)
-
-        def go():
-            try:
-                k = clonekit.setup(allow=yes, run=run)
-                KIT["result"] = {"tag": k["tag"], "kit": k["dir"], "mb": clonekit.kit_mb(k),
-                                 "peak_mb": clonekit.kit_mb(k, "peak"), "seconds": k.get("seconds", 0),
-                                 "repaired": bool(k.get("repaired")), "match": clonekit.match(k, clonekit.game_info())}
-                KIT["allow"] = []
-            except clonekit.NeedsConsent as e:
-                KIT["ask"] = dict(e.ask, run=rid)
-            except clonekit.Cancelled:
-                KIT["cancelled"] = True
-                run.log("Cancelled: Resume goes on from the last finished step")
-            except Exception as e:  # noqa: BLE001  (reported to the page)
-                KIT["error"] = str(e)
-                run.log("Stopped: %s" % e)
-        th = threading.Thread(target=go, daemon=True)
-        KIT["thread"] = th
-        th.start()
-
-
-def kit_status():
-    t, run = KIT.get("thread"), KIT.get("run")
-    return {"running": bool(t and t.is_alive()), "tag": KIT["tag"], "log": run.lines[-40:] if run else [],
-            "progress": run.progress if run else "", "ask": KIT["ask"], "error": KIT["error"], "result": KIT["result"],
-            "cancelled": KIT["cancelled"], "seconds": int(time.time() - KIT["started"]) if KIT["started"] else 0,
-            "run_id": KIT["run_id"]}
-
-
-def kit_clear():
-    """No to the pending question (or the dialog opened again): the question and every yes given in that chain of runs
-    are dropped, so the next Start / Resume / Repair asks each one again."""
-    with BUILD_LOCK:
-        t = KIT.get("thread")
-        if t and t.is_alive():
-            raise ValueError("clone building is being set up: cancel it first")
-        KIT.update(ask=None, allow=[], error=None, cancelled=False)
-    return {"ok": True}
-
-
-def kit_cancel(run_id=None):
-    """Stop the run going now; `run_id`: only when it is that run (else nothing is stopped)."""
-    run, t = KIT.get("run"), KIT.get("thread")
-    if run_id is not None and run_id != KIT["run_id"]:
-        return {"stopping": False}
-    if run and t and t.is_alive():
-        run.stop()
-        return {"stopping": True}
-    return {"stopping": False}
-
-
-def kit_remove(tag=None, msvc=False, unknown=False):
-    """Remove the kit (and downloads) of release `tag` (the game's or any other on this PC, also with another game or
-    Dojutsu in use); `msvc`: only Microsoft's components we downloaded, when no kit uses them; `unknown`: our downloads
-    of no known release. Exactly one of them: a request that names none is refused (never the game's kit by default),
-    and so is a tag with nothing on this PC."""
-    if tag is not None and (not isinstance(tag, str) or not clonekit.TAG_RE.match(tag)):
-        raise ValueError("bad release tag")
-    if (tag is not None) + bool(msvc) + bool(unknown) != 1:
-        raise ValueError("say what to remove: a release tag, Microsoft's components or the unknown downloads")
-    with BUILD_LOCK:
-        for what, rec in (("clone building is being set up", KIT), ("a module is being built", BUILD)):
-            t = rec.get("thread")
-            if t and t.is_alive():
-                raise ValueError("%s: wait for it (or cancel it) first" % what)
-        if tag is not None and tag not in {k["tag"] for k in clonekit.pc_kits()[0]}:
-            raise ValueError("nothing of clone building for Wrexxial's %s is on this PC" % tag)
-        try:
-            freed = clonekit.remove_msvc() if msvc else clonekit.remove_unknown() if unknown else clonekit.remove(tag)
-        finally:
-            KIT.update(ask=None, allow=[], error=None, result=None, cancelled=False)
-    return {"freed_mb": round(freed / 1048576), "tag": tag, "msvc": bool(msvc), "unknown": bool(unknown)}
 
 
 ARENA_STAGE = "stage00_00"
@@ -689,16 +634,50 @@ def arena_enemy_y(e, floor):
     mode = ai.get("mode") if isinstance(ai, dict) else None   # (no AI of its own runs: as "beside its own AI")
     if not enemyclone_flies(base, mode):
         return floor - 1
-    return floor - enemyclone.fly_box(base)[3]
+    return floor - enemyclone.fly_box(base, enemylib.art_scale(e) if e.get("kind") == "clone" else 1.0)[3]
 
 
-def preview_half_width(base, flies):
+def art_scale(art):
+    """The size an art set asks for (art.scale; 1.0 without one or for a bad value)."""
+    try:
+        v = float((art or {}).get("scale") or 1.0)
+    except (TypeError, ValueError, AttributeError):
+        return 1.0
+    return v if v in customenemies.SCALES else 1.0
+
+
+def preview_half_width(base, flies, scale=1.0):
     """The AI preview body's half width (px, as the game's points: at most 25): a cloned walker's box
-    (enemyclone.WALK_BOX), a flyer's body box (FLY_BOX); base-game classes and the rest: 8. As the game's wall points:
-    |floor((l - r) / 2)| = ceil((r - l) / 2), one px more than (r - l) // 2 for an odd width."""
+    (enemyclone.WALK_BOX), a flyer's body box (FLY_BOX), each at the clone's size `scale`; base-game classes and the
+    rest: 8. As the game's wall points: |floor((l - r) / 2)| = ceil((r - l) / 2), one px more than (r - l) // 2 for an
+    odd width."""
     from hodlib import enemyclone
-    box = None if base in customenemies.BASE_GAME else enemyclone.fly_box(base) if flies else enemyclone.walk_box(base)
+    box = None if base in customenemies.BASE_GAME else enemyclone.fly_box(base, scale) if flies else enemyclone.walk_box(base, scale)
     return min(25, -((box[0] - box[2]) // 2)) if box else 8
+
+
+def variant_size(e):
+    """The quick-variant form's Size select for the enemy `e` would be (T-em-variant-scale): {"why": why it can't have a
+    size of its own, or None; "pages": [pages before, after] of its main sprite set at its art.scale (None at 1.0 or
+    when the base's files can't be read here); "error": why not, then}. Reads the base's sprite files, writes nothing."""
+    from hodlib import spritescale
+    base = e.get("base")
+    if e.get("kind") == "variant" and base not in customenemies.BASE_GAME:
+        why = ("a variant of a DLC enemy runs the official DLC's module, so its size can't change: make it as "
+               "an own module (clone)")
+    else:
+        why = customenemies.scale_refused(base)
+    out = {"why": why, "pages": None}
+    s = art_scale(e.get("art"))
+    if why or s == 1:
+        return out
+    try:
+        folder = _base_folder(base)
+        got = spritescale.scale_sprite_set(folder, os.path.basename(_main_opd(folder, base)), s, dry=True)
+        out["pages"] = [got["pages_before"], got["pages_after"]]
+    except (customenemies.CustomEnemyError, spritescale.ScaleError, ValueError, OSError, KeyError) as ex:
+        out["error"] = str(ex) or ex.__class__.__name__
+    return out
 
 
 def enemyclone_flies(base, mode):
@@ -750,14 +729,14 @@ def enemy_anim_keys(base):
     return {i: [(int(f), max(1, int(d))) for f, d in a.keys] for i, a in enumerate(got[1].anims) if a.keys}
 
 
-def preview_box(base, flies):
+def preview_box(base, flies, scale=1.0):
     """The preview body's box (l, t, r, b from the sprite pivot, y down): a walker clone's WALK_BOX, a flyer's FLY_BOX,
     else from its sprite's first key frame: l, r and t + 1 of its hitbox 0 (else of its picture), the bottom its
     lowest picture row + 2 (gen_fly_box.py's rule: the feet points just under the picture, so it stands on the floor
-    it is drawn on), else a 16 x 27 walker."""
+    it is drawn on), else a 16 x 27 walker. scale: a clone's size (its WALK_BOX / FLY_BOX scaled)."""
     from hodlib import enemyclone
     if base not in customenemies.BASE_GAME:
-        box = enemyclone.fly_box(base) if flies else enemyclone.walk_box(base)
+        box = enemyclone.fly_box(base, scale) if flies else enemyclone.walk_box(base, scale)
         if box:
             return tuple(box)
     got = _enemy_opd(base)
@@ -850,6 +829,16 @@ def ai_sheets(base, art_, character):
     return out
 
 
+def run_ai(what, **k):
+    """enemyai.simulate of an AI in the old language (bytecode), or the same run of a script (enemyrun.Script) in the
+    game's own engine: its trace; the script's log, state names and cost go into what.result."""
+    from hodlib import enemyai, enemyrun
+    if not isinstance(what, enemyrun.Script):
+        return enemyai.simulate(what, **k)
+    what.result = enemyrun.simulate(what, **k)
+    return what.result["rows"]
+
+
 def ai_room_preview(blob, req, base, mode, flies, own_probe, seconds):
     """The page's preview run: the AI in a test room (hodlib/aiscenarios: req's scenario, distance, face) against the
     chosen character's real body, with the base's animation lengths. -> (trace with detail rows, extra fields)."""
@@ -857,12 +846,13 @@ def ai_room_preview(blob, req, base, mode, flies, own_probe, seconds):
     ch = aiscenarios.character(req.get("character"))
     face = req.get("face") if req.get("face") in (-1, 1) else None
     room = aiscenarios.build(str(req.get("scenario") or "flat"), req.get("distance") or aiscenarios.DIST_DEFAULT, face)
-    box = preview_box(base, flies)
+    size = art_scale(req.get("art"))
+    box = preview_box(base, flies, size)
     lengths = enemy_anim_lengths(base)
-    trace = enemyai.simulate(blob, seconds=seconds, every=2, detail=True, room=room, x=float(room["enemy"]["x"]),
+    trace = run_ai(blob, seconds=seconds, every=2, detail=True, room=room, x=float(room["enemy"]["x"]),
                              player_x=float(room["player"]["x"]), box=box, player_box=ch["box"], face=room["face"],
                              flyer=flies, no_collision=base in customenemies.BASE_GAME_NO_COLLISION,
-                             box_check=not own_probe, half_width=preview_half_width(base, flies),
+                             box_check=not own_probe, half_width=preview_half_width(base, flies, size),
                              loops=customenemies.BASE_GAME_LOOPS.get(base),
                              gravity_k=customenemies.effective_gravity(base, req.get("gravity"), mode),
                              step_cap=base not in customenemies.BASE_GAME_NO_STEP_CAP,
@@ -956,17 +946,29 @@ def _own_sprite_version(name, lib):
 
 # ---------------------------------------------------------------------- ROM art (2026-12-05, hodlib/scratch/ownrom.py)
 def own_rom_games():
-    """The ROM picker's tables: {tables: [{table, game, label, kind, enemies, ready}]} (a damaged table: its error)."""
+    """The ROM picker's tables: {tables: [{table, game, label, kind, enemies, imports (how many come with their behaviour), ready}]} (a damaged table: its error)."""
+    from hodlib import enemyimport
     from hodlib.scratch import ownrom
     out = []
     for tid, path in ownrom.tables():
         try:
             t = ownrom.load_table(path)
-            out.append({"table": tid, "game": t.get("game"), "label": t.get("label"), "kind": t.get("kind"),
-                        "enemies": len(t["enemies"]), "ready": ownrom.table_status(t)["ready"]})
+            out.append({"linked": os.path.basename(_linked_rom(t)), "table": tid, "game": t.get("game"), "label": t.get("label"), "kind": t.get("kind"),
+                        "enemies": sum(not e.get("parts") for e in t["enemies"]), "imports": len(enemyimport.ready(tid)), "ready": ownrom.table_status(t)["ready"]})
         except (ownrom.RomError, OSError, ValueError, KeyError, TypeError) as ex:
             out.append({"table": tid, "error": str(ex)})
     return {"tables": out}
+
+
+def _linked_rom(t):
+    """The player's linked copy of a table's game (Settings > Your games), "" without one."""
+    from hodlib import gamelibrary
+    from hodlib.scratch import ownrom
+    lib = gamelibrary.of(ownrom.DATA_DIR)
+    try:
+        return next((p for p in (lib.path_for(a.get("game_code"), t.get("kind"), collections=False) for a in t["accept"]) if p), "")
+    except (gamelibrary.LibraryError, OSError):
+        return ""
 
 
 def own_rom_take(req):
@@ -974,7 +976,9 @@ def own_rom_take(req):
     from that table gets its own folder filled from it. -> the table store's status (+ "enemy": its folder's)."""
     from hodlib.scratch import ownedit, ownrom
     t = ownrom.table(req.get("table"))
-    path = req.get("path")
+    path = _linked_rom(t) or None if req.get("linked") else req.get("path")   # (linked: the copy of Settings > Your games, without a dialog)
+    if path is None and req.get("linked"):
+        raise ValueError("no linked copy of %s is there any more: choose it" % (t.get("label") or t["game"]))
     if path is None:   # (the system's own file dialog, as the level editor's ROM tiles pick)
         from hodlib import dialogs
         what = {"gba-rom": "GBA ROMs", "nds-rom": "NDS ROMs", "j2me-jar": "J2ME games (.jar)"}.get(t.get("kind"),
@@ -989,6 +993,9 @@ def own_rom_take(req):
         out = ownrom.take_table(t, path)
     except ownrom.RomError as ex:
         raise ValueError(str(ex))
+    if out.get("ready") and not req.get("linked"):
+        from hodlib import gamelibrary
+        gamelibrary.of(ownrom.DATA_DIR).link_quietly(path, t.get("kind"))
     enemy = req.get("enemy")
     if isinstance(enemy, dict) and isinstance(enemy.get("own"), dict) and enemy["own"].get("rom"):
         try:
@@ -1001,22 +1008,24 @@ def own_rom_take(req):
 
 
 def own_rom_enemies(req):
-    """A table's enemies, each with its first frame drawn from this PC's store: {table, label, ready, enemies: [{id,
-    name, frames, anims, sounds, picture | error}]}."""
+    """A table's enemies, each with the first picture of its first animation drawn from this PC's store: {table, label, ready, enemies: [{id,
+    name, frames, anims, sounds, behaviour (own_rom_import takes it whole), picture | error}]}."""
+    from hodlib import enemyimport
     from hodlib.scratch import ownrom
     t = ownrom.table(req.get("table"))
-    st = ownrom.table_status(t)
+    st, ready = ownrom.table_status(t), enemyimport.ready(t["id"])
     out = {"table": t["id"], "label": t.get("label"), "game": t.get("game"), "ready": st["ready"], "enemies": []}
     rom = _MemoFiles(ownrom.table_reader(t)) if st["ready"] else None   # (each file read once: the GBA ROM is 8 MB)
     for e in t["enemies"]:
-        if not isinstance(e, dict):
+        if not isinstance(e, dict) or e.get("parts"):    # (made of parts: its sheet alone shows only limbs; Enemy Import puts it together)
             continue
         row = {"id": e.get("id"), "name": e.get("name"), "frames": len(e.get("frames") or ()),
-               "anims": len(e.get("anims") or ()), "sounds": sorted((e.get("sounds") or {}).keys())}
+               "anims": len(e.get("anims") or ()), "sounds": sorted((e.get("sounds") or {}).keys()), "behaviour": e.get("id") in ready}
         if rom is not None:
             try:
-                f = dict((e.get("frames") or [None])[0] or {})
-                pal = f.pop("palette", 0)
+                frames, anims = e.get("frames") or [None], e.get("anims") or ()
+                f = dict(frames[anims[0]["keys"][0][0] if anims else 0] or {})    # (how its first animation begins, in its own colours)
+                pal = f.pop("palette", e.get("palette", 0))
                 for k in ("pivot", "boxes", "name"):
                     f.pop(k, None)
                 srcs = ownrom.open_sources({"rom": ownrom.enemy_rom(t, e)}, rom)
@@ -1028,30 +1037,74 @@ def own_rom_enemies(req):
     return out
 
 
+_ROM_IMPORT = {"lock": threading.Lock(), "now": {}, "stop": False}
+
+
+class _Stopped(Exception):
+    pass
+
+
+def own_rom_import(req):
+    """One at a time: the page shows how far it is, and can stop it."""
+    from hodlib import enemyimport, scriptenemies
+    from hodlib.scratch import ownedit
+    if not _ROM_IMPORT["lock"].acquire(blocking=False):
+        raise ValueError("another enemy is being imported: wait until it is done")
+    try:
+        _ROM_IMPORT.update(now={"done": 0, "steps": 0}, stop=False)
+
+        def progress(done, steps):
+            _ROM_IMPORT["now"] = {"done": done, "steps": steps}
+            if _ROM_IMPORT["stop"]:
+                raise _Stopped()
+        strength = req.get("strength", "hod")
+        if strength not in ("hod", "own"):
+            raise ValueError("strength is hod or own")
+        try:
+            e, left = enemyimport.into_library(req.get("table"), req.get("id"), {"strength": strength}, progress)
+        except _Stopped:
+            return {"stopped": True}
+        old = not scriptenemies.supported() or any(not toolcaps.has_feature(f) for f, _ in scriptenemies.needs(e["own"], (e.get("ai") or {}).get("lua")))
+        return {"enemy": e, "left_out": left, "old_game": old}
+    finally:
+        _ROM_IMPORT["now"] = {}
+        _ROM_IMPORT["lock"].release()
+
+
+def own_rom_import_state(req):
+    if req.get("stop") is True:
+        _ROM_IMPORT["stop"] = True
+    return dict(_ROM_IMPORT["now"])
+
+
 def _rom_body_boxes(t, te, frames):
     """Box 0 (the body) of each ROM frame without boxes: the bounds of its drawn pixels (picture coordinates, as the
-    Frames tab's). Needs the table's ROM on this PC (else nothing changes). -> whether it set any."""
+    Frames tab's). Needs the table's ROM on this PC (else nothing changes). -> (whether it set any, the numbers of the frames
+    that show nothing: a sprite file can't hold them)."""
     import numpy as np
     from hodlib.scratch import ownrom
     if not ownrom.table_status(t)["ready"]:
-        return False
+        return False, set()
     try:
         srcs = ownrom.open_sources({"rom": ownrom.enemy_rom(t, te)}, _MemoFiles(ownrom.table_reader(t)))
     except ownrom.RomError:
-        return False
-    done = False
-    for fr in frames:
+        return False, set()
+    done, nothing = False, set()
+    for n, fr in enumerate(frames):
         if fr.get("boxes"):
             continue
         try:
             img, _ = ownrom.draw(srcs, fr["rom"], fr.get("palette", 0))
         except ownrom.RomError:
+            nothing.add(n)
             continue
+        if not (img[:, :, 3] >= 128).any():
+            nothing.add(n)
         ys, xs = np.nonzero(img[:, :, 3])
         if len(xs):
             fr["boxes"] = [[int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]]
             done = True
-    return done
+    return done, nothing
 
 
 class _MemoFiles:
@@ -1089,10 +1142,10 @@ def own_rom_sounds(req):
 
 
 def own_rom_listen(req):
-    """One table sound decoded from this PC's store: {wav: data URL}."""
+    """One table sound decoded from this PC's store: {wav: data URL}. "pick": as the picker lists it, or "rom": an enemy's sound as it is (a mix, an effect)."""
     from hodlib.scratch import ownrom
     t = ownrom.table(req.get("table"))
-    wav = ownrom.sound_wav(t, ownrom.sound_spec(t, req.get("pick")))
+    wav = ownrom.sound_wav(t, req["rom"] if isinstance(req.get("rom"), dict) else ownrom.sound_spec(t, req.get("pick")))
     return {"wav": "data:audio/wav;base64," + base64.b64encode(wav).decode("ascii")}
 
 
@@ -1155,9 +1208,16 @@ def own_rom_use(req):
     if stand_in:   # (one animation, every frame in order, so a patrol or a projectile still has one to name)
         anims = [{"name": "frames", "keys": [[i, ROM_STAND_IN_TICKS] for i in range(min(len(frames), 64))],
                   "loop": True}]
-    boxed = _rom_body_boxes(t, te, frames)   # (box 0 from each frame's drawn pixels, when this PC has the ROM)
+    boxed, nothing = _rom_body_boxes(t, te, frames)   # (box 0 from each frame's drawn pixels, when this PC has the ROM)
+    if nothing and len(nothing) < len(frames):   # (one empty picture would stop the whole build)
+        at = {n: i for i, n in enumerate(n for n in range(len(frames)) if n not in nothing)}
+        frames = [frames[n] for n in at]
+        anims = [dict(a, keys=[[at[k[0]], k[1]] for k in a["keys"] if k[0] in at]) for a in anims]
+        anims = [a for a in anims if a["keys"]]
     new = dict(own, rom=ownrom.enemy_rom(t, te), frames=frames, anims=anims)
     new.pop("from", None)   # (its frames are all the ROM's now)
+    new.pop("death_anim", None)   # (none of the new animations is its death)
+    ownedit.parts_follow(new, {i: i for i in range(len(anims))})
     mv = dict(new.get("move") or {})
     if isinstance(mv.get("patrol"), dict) and anims:
         mv["patrol"] = dict(mv["patrol"], idle=min(mv["patrol"].get("idle", 0), len(anims) - 1),
@@ -1203,18 +1263,23 @@ def own_rom_use(req):
                 "; sounds of the ROM it had before left its Sounds list: %s" % ", ".join(dropped) if dropped else "")}
 
 
-def own_level_sprite(name, known=None):
+def own_level_sprite(name, known=None, d=None):
     """(M4 step 5) The level editor's map sprite of an enemy made from scratch (`name`: its DLL_ game name), shaped as
     server.custom_sprite's: animation 0 drawn from the library enemy's packed art (game frames from this PC's game) when
     it is in the library, else from its built sprites in the module store. {frames, w, h, origin, durations, faces,
     ground, image_data, version}; {same: true, version} when `known` is still its version (M4e). Raises ValueError when
     there is nothing to draw."""
     import numpy as np
-    from hodlib.scratch import artpack, ownkind
+    from hodlib.scratch import artpack, ownedit, ownkind
     if not customenemies.CLONE_NAME_RE.match(str(name)):
         raise ValueError("bad enemy name")
     pics, keys = None, None
     lib = next((e for e in enemylib.list_all() if e.get("kind") == "own" and e["own"]["name"] == name), None)
+    if lib is None and isinstance(d, dict) and isinstance(d.get("own"), dict):   # (a level from a file has it whole: scriptenemies.py)
+        try:
+            lib = {"name": name, "own": ownedit.validate(d["own"], name)}
+        except (ownedit.OwnEditError, TypeError, ValueError, KeyError, AttributeError) as ex:
+            raise ValueError(str(ex))
     version = _own_sprite_version(name, lib)
     if known is not None and known == version:
         return {"same": True, "version": version}
@@ -1301,7 +1366,7 @@ def own_room_preview(blob, req, seconds):
     box = own_box(own, packed)
     lengths = {n: sum(d for _, d in a["keys"]) for n, a in enumerate(own["anims"]) if a["keys"]}
     loops = {n: 1 if a["loop"] else 0 for n, a in enumerate(own["anims"])}
-    trace = enemyai.simulate(blob, seconds=seconds, every=2, detail=True, room=room, x=float(room["enemy"]["x"]),
+    trace = run_ai(blob, seconds=seconds, every=2, detail=True, room=room, x=float(room["enemy"]["x"]),
                              player_x=float(room["player"]["x"]), box=box, player_box=ch["box"], face=room["face"],
                              flyer=False, half_width=min(25, -((box[0] - box[2]) // 2)), loops=loops,
                              anim_lengths=lengths, start_anim=0 if lengths else None,
@@ -1311,6 +1376,124 @@ def own_room_preview(blob, req, seconds):
                    "player_pos": aiscenarios.player_position(ch, room["player"]["floor"])}
 
 
+def script_of(req):
+    """An enemy's script from a request {id, lua, base, own, anims, sounds, limits} -> (enemyrun.Script, luaenemy.Kind)."""
+    from hodlib import enemylua, enemyrun, luaenemy, soundnames
+    base = str(req.get("base") or "")
+    own = (req.get("own") or {}).get("own") if isinstance(req.get("own"), dict) else None
+    anims, shots = req.get("anims"), []
+    if base == customenemies.OWN_BASE and isinstance(own, dict):
+        anims = [a.get("name") if isinstance(a, dict) else "" for a in own.get("anims") or []]
+        shots = [s["name"] for s in own.get("shots") or [] if isinstance(s, dict) and isinstance(s.get("name"), str)]
+    anims = enemylua.anim_names(anims) if isinstance(anims, list) and anims else enemylua.base_anims(base)
+    settings = enemylua.base_settings(base)
+    lets = [r["name"] for r in (own or {}).get("lets_go") or [] if isinstance(r, dict) and isinstance(r.get("name"), str)]
+    parts = [r for r in (own or {}).get("parts") or [] if isinstance(r, dict) and isinstance(r.get("name"), str) and isinstance(r.get("count"), int) and isinstance(r.get("hp"), (int, float))]
+    sounds = _sound_names(req)
+    limits = {k: int(v) for k, v in (req.get("limits") or (own or {}).get("limits") or {}).items() if k in luaenemy.data()["limits"] and isinstance(v, (int, float)) and 0 <= v <= 1e9}
+    lua = str(req.get("lua") or "")
+    m = re.search(r'\bhod\.enemy\s*(?:\(\s*)?["\']([^"\']+)["\']', lua)
+    eid = str(req.get("id") or (m.group(1) if m else "enemy"))   # (the name it has in its script: the game's file gives it that one)
+    return (enemyrun.Script(str(req.get("lua") or ""), eid, anims, sounds, shots, settings, limits, lets, parts),
+            luaenemy.Kind(eid, anims, sounds, shots, soundnames.known(), [n for n, _ in settings], lets, [p["name"] for p in parts]))
+
+
+def ai_script(req):
+    """An enemy's Lua script checked and, when it can run, run in the preview's room: {"problems": [{line, level, text}],
+    "trace", "log", "steps", "stopped", room fields}. No trace: "no_preview" says why."""
+    from hodlib import enemychecks, enemyclone, enemyrun
+    if len(str(req.get("lua") or "")) > MAX_LUA:
+        return {"problems": [{"line": 1, "level": "error", "text": "the script is too long (at most 1 MB)"}], "trace": []}
+    try:
+        script, kind = script_of(req)
+    except (TypeError, AttributeError, KeyError, ValueError, OverflowError) as e:
+        return {"problems": [{"line": 0, "level": "error", "text": "the enemy is damaged (%s)" % e}], "trace": []}
+    base, mode = str(req.get("base") or ""), str(req.get("mode") or "replace")
+    is_own = base == customenemies.OWN_BASE or not base
+    from hodlib import enemypages
+    game, old = in_game(req, script)
+    out = {"names": {"anims": [a for a in script.anims if not a.startswith("animation_")] or script.anims[:32], "settings": kind.settings},
+           "trace": [], "outline": enemypages.outline(script.code), "game": game, "problems": [p._asdict() for p in enemychecks.check(
+        script.code, kind, None if is_own else base, mode, req.get("gravity"), limits=script.limits)]}
+    if any(p["level"] == "error" for p in out["problems"]) or not req.get("scenario"):
+        return out
+
+    def run(what):
+        if base == customenemies.OWN_BASE:
+            return own_room_preview(what, req, secs)
+        own_probe = enemyclone.COLLISION.get(base) == 686 and mode != "replace"
+        return ai_room_preview(what, req, base, mode, bool(base) and enemyclone_flies(base, mode), own_probe, secs)
+    try:
+        secs = float(req.get("seconds") or 10)
+        secs = min(30.0, max(1.0, secs if secs == secs else 10.0))
+        try:
+            trace, more = run(script)
+            more.update({k: script.result[k] for k in ("log", "steps", "stopped")})
+        except enemyrun.RunError:   # (no script runner here: what the game runs of it today, as before)
+            if not old:
+                raise
+            trace, more = run(old[0])
+            trace = [(r[0], r[1], r[2], old[1][r[3]]) + tuple(r[4:]) for r in trace]
+        out["trace"] = trace
+        out.update(more)
+        json.dumps(out, allow_nan=False)
+    except enemyrun.ScriptProblem as e:
+        out["problems"].append({"line": 0, "level": "error", "text": str(e)})
+    except (enemyrun.RunError, ArithmeticError, ValueError, TypeError, KeyError, IndexError, AttributeError, OSError) as e:   # (the preview never fails the check)
+        out.update(trace=[], no_preview=str(e))
+    return out
+
+
+def in_game(req, script):
+    """Whether the game can run an enemy's Lua as enemies are built now (hodlib/enemyback.py): ({"ok": True}, (its bytecode,
+    its states' names)), or ({"ok": False, "line", "text"}, None)."""
+    from hodlib import enemyai, enemychecks, scriptenemies
+    from hodlib.scratch import aicomp
+    base, mode = str(req.get("base") or ""), str(req.get("mode") or "replace")
+    ai = {"mode": mode if mode in ("replace", "extend") else "replace", "level": "lua", "lua": script.code, "anims": script.anims}
+    try:
+        if base == customenemies.OWN_BASE:
+            _, text, blob = aicomp.check_ai(ai, _req_own_shots(req), script.sounds)
+        else:
+            _, text, blob = enemyai.check(ai, base or None, script.sounds)
+    except enemyai.ScriptError as e:
+        if base == customenemies.OWN_BASE and scriptenemies.supported():   # (made from scratch: the game runs its script itself)
+            return {"ok": True}, None
+        text = re.sub(r"^line \d+: ", "", str(e))
+        return {"ok": False, "line": e.line, "text": enemychecks.in_words(re.sub(r"^the game can't run this line yet: ", "", text))}, None
+    return {"ok": True}, (blob, re.findall(r"(?m)^state (\w+):", text)) if blob else None   # (none: only as Lua)
+
+
+def ai_read(req):
+    """A script for one of the pages without code: {"rules" | "graph" | "timeline": its data}, or {"note", "line"}."""
+    from hodlib import enemypages
+    script, _ = script_of(req)
+    base = str(req.get("base") or "")
+    own = base == customenemies.OWN_BASE
+    return enemypages.read(script.code, str(req.get("to") or ""), script.id, script.anims, script.sounds, None if own else base or None,
+                           _req_own_shots(req) if own else None)
+
+
+def ai_convert(req):
+    """An AI in the old language (any of its forms) as Lua: {"lua", "notes": [{line, text}]}, or {"error_text", "line", "script"}."""
+    from hodlib import enemyai, enemylua
+    base = str(req.get("base") or "")
+    try:
+        script, _ = script_of(req)
+        ai = req.get("ai") or {}
+        c = enemylua.convert(enemyai.to_script(ai), script.id, script.anims, script.sounds,
+                             None if base == customenemies.OWN_BASE else base or None,
+                             _req_own_shots(req) if base == customenemies.OWN_BASE else None, whole=ai.get("level") == "timeline")
+    except enemyai.ScriptError as e:
+        return {"error_text": str(e), "line": e.line, "script": _safe_script(req.get("ai") or {})}
+    except (TypeError, AttributeError, KeyError, ValueError, OverflowError) as e:
+        return {"error_text": "the AI is damaged (%s)" % e, "line": 0, "script": ""}
+    return {"lua": c.lua, "notes": [{"line": n, "text": x} for n, x in c.notes]}
+
+
+MAX_LUA = 1 << 20   # (as the engine: bh_enemybrain.h kEnemyLuaMaxBytes)
+
+
 def _req_own_shots(req):
     """(M5) {name: (type, id)} of the own enemy's projectiles in an AI check request ({"own": {"own": its own section}}),
     or None when it has none (a damaged section: none)."""
@@ -1318,7 +1501,7 @@ def _req_own_shots(req):
     try:
         own = (req.get("own") or {}).get("own") or {}
         names = [s["name"] for s in own.get("shots") or () if isinstance(s, dict) and isinstance(s.get("name"), str)]
-        return ownkind.own_shots(names, int(str(own.get("image_base")), 16)) if names else None
+        return ownkind.own_shots(names, own) if names else None
     except (TypeError, ValueError, AttributeError):
         return None
 
@@ -1337,15 +1520,28 @@ def _own_refusals():
     return out
 
 
+OTHER_SDK_AGAIN = "build its modules again first (Build modules): the update of OpenHoD changed the part of the game they plug into"
+
+
 def own_ready(e, profile=None):
     """'' when an enemy made from scratch can go into the game in use (Test / Preview in game): its build is current
-    and has the host library for `profile` (the game in use; None: any). Else what to do, in words."""
+    and has the host library for `profile` (the game in use; None: any), or the game runs it from its script. Else what to do,
+    in words."""
+    from hodlib import scriptenemies
+    if scriptenemies.supported():
+        try:
+            scriptenemies.describe(e)
+            return ""
+        except customenemies.CustomEnemyError as ex:
+            return str(ex)
     st = enemylib.build_state(e)
     if not st.get("built"):
         return "build it first (Build modules)"
     if st.get("stale"):
         return "its build is out of date (%s): Build modules again" % (st.get("why") or "changed since")
     mods = [p for p in st.get("modules") or [] if p not in (st.get("modules_stale") or [])]
+    if profile and profile in mods and enemylib.other_sdk(e["own"]["name"], profile):
+        return OTHER_SDK_AGAIN
     if profile and profile not in mods:
         return "its module is not built for the game in use: Build modules (for that recomp) first"
     if not mods:
@@ -1364,7 +1560,7 @@ def _safe_script(ai):
 
 def export(eid):
     path = enemylib.export_pack(eid, EXPORTS)
-    return {"url": "/enemyexports/" + urllib.parse.quote(os.path.basename(path)), "bytes": os.path.getsize(path)}
+    return {"url": "/enemyexports/" + urllib.parse.quote(os.path.basename(path)), "bytes": os.path.getsize(path), "note": enemylib.lets_go_too(eid)}
 
 
 # ------------------------------------------------------------------------------------------------ preview in game
@@ -1427,9 +1623,6 @@ def preview_check(req):
         t = BUILD.get("thread")
         if t and t.is_alive() and BUILD.get("id") == eid:
             raise ValueError("its modules are being built: preview it once the build is done")
-        k = KIT.get("thread")
-        if k and k.is_alive():
-            raise ValueError("clone building is being set up: preview once it is done")
     if isinstance(req.get("enemy"), dict):   # (the page's current state, saved as its Save button does)
         if str(req["enemy"].get("id", "")) != eid:
             raise ValueError("the enemy sent is not the one asked for")
@@ -1437,8 +1630,13 @@ def preview_check(req):
     e = enemylib.load(eid)
     if e["kind"] == "clone":
         prof = enemyproxy.runtime_of(library.PATHS.get("exe"))[1]
+        from hodlib import dlccopies
+        if prof and dlccopies.supported() and dlccopies.on_official(e, [e]):
+            prof = None   # (it runs on the official module: an old build of it does not matter)
         if prof and prof not in customenemies.module_profiles(e["clone"]["name"]):
             raise ValueError("build its module for the game in use first (Build modules)")
+        if prof and enemylib.other_sdk(e["clone"]["name"], prof):
+            raise ValueError(OTHER_SDK_AGAIN)
     elif e["kind"] == "own":   # (made from scratch: a current build with the game in use's host library)
         why = own_ready(e, enemyproxy.runtime_of(library.PATHS.get("exe"))[1])
         if why:
@@ -1471,6 +1669,10 @@ def _preview_step(msg):
 
 def preview_start(req, port):
     """Check, then install and start in the background (preview_status follows it)."""
+    from hodlib import msruntime
+    why = msruntime.problem(gamepaths.game_exe(library.PATHS.get("exe")))
+    if why:
+        raise ValueError("The game can't be started. " + why)
     e, sc, ch, close = preview_check(req)
     draft = e.get("ai_error") and " (its AI is a draft that does not work yet: the room uses its base's AI)" or ""
     with PREVIEW_LOCK:
@@ -1481,20 +1683,15 @@ def preview_start(req, port):
             b = BUILD.get("thread")
             if b and b.is_alive() and BUILD.get("id") == e["id"]:
                 raise ValueError("its modules are being built: preview it once the build is done")
-            k = KIT.get("thread")
-            if k and k.is_alive():
-                raise ValueError("clone building is being set up: preview once it is done")
         PREVIEW.update(id=e["id"], steps=[], error=None, code=None, result=None, started=time.time())
 
         def run():
             try:
                 _preview_step("Making the room (%s) with %s…" % (sc["name"].lower(), e["name"]))
                 proj = preview_room(e, sc)
-                if close:
-                    _preview_step("Closing the running game…")
-                    _loopback(port, "/api/game/stop", {})
                 _preview_step("Installing it as chapter 32 (the Play slot)…")
-                x, err = _loopback(port, "/api/export", proj)
+                # (replay=1: the running game is closed first, unless it can show the room by restarting its stage)
+                x, err = _loopback(port, "/api/export" + ("?replay=1" if close else ""), proj)
                 if err:
                     PREVIEW.update(error="Play can't install the room: " + err if not err.startswith("Play") else err,
                                    code="export")
@@ -1503,14 +1700,14 @@ def preview_start(req, port):
                 path = "/api/play?stage=%s&difficulty=normal" % urllib.parse.quote(stage)
                 if ch is not None:
                     path += "&character=%d" % ch
-                _preview_step("Starting the game straight into the room…")
+                _preview_step("Starting the room in the game…")
                 p, err = _loopback(port, path, {})
                 if err:
                     PREVIEW.update(error=err, code="play")
                     return
                 pw = p.get("warnings") or []
                 warn = [w for w in (x["result"].get("warnings") or []) if not any(w in y for y in pw)] + pw
-                PREVIEW["result"] = {"stage": stage, "warnings": list(dict.fromkeys(warn)), "character": ch,
+                PREVIEW["result"] = {"stage": stage, "replay": bool(p.get("replay")), "warnings": list(dict.fromkeys(warn)), "character": ch,
                                      "layout": sc["id"], "distance": sc["distance"], "face": sc["face"],
                                      "draft": draft.strip(" ()")}
             except Exception as ex:  # noqa: BLE001  (reported to the page)
@@ -1668,12 +1865,6 @@ def handle_get(h, url, q):
     if url.path == "/api/enemylib/build_status":
         h.send_json(build_status())
         return True
-    if url.path == "/api/enemylib/kit_status":
-        h.send_json(kit_status())
-        return True
-    if url.path == "/api/enemylib/kit_plan":
-        h.send_json(kit_plan())
-        return True
     if url.path.startswith("/api/enemylib/sound/") and url.path.endswith(".mp3"):   # the sound picker's preview
         from hodlib import gamesounds
         n = url.path[len("/api/enemylib/sound/"):-4]
@@ -1723,13 +1914,15 @@ def handle_post(h, url, q):
     op = url.path[len("/api/enemylib/"):]
     try:
         if op == "new":
-            out = {"enemy": enemylib.new(str(req.get("base", "")), req.get("kind") if req.get("kind") in ("clone", "own") else "variant",
+            out = {"enemy": enemylib.new(str(req.get("base", "")), req.get("kind") if req.get("kind") in ("clone", "own", "thing") else "variant",
                                          library.CONTENT, library.CONTENT)}
         elif op == "save":
             out = {"enemy": enemylib.save(req.get("enemy") or {})}
         elif op == "variant":   # (a quick variant, T-em-quick-variants; dry: the dialog's live values, nothing saved)
             out = {"enemy": enemylib.make_variant(req.get("source") or {}, req.get("spec") or {}, library.CONTENT,
                                                   library.CONTENT, save_it=not req.get("dry"))}
+            if req.get("dry"):
+                out["size"] = variant_size(out["enemy"])
         elif op == "duplicate":   # (a variant or base-game copy: a new id and a new uuid)
             out = {"enemy": enemylib.duplicate(str(req.get("id", "")))}
         elif op == "new_identity":   # (a copy made outside the tools: its own uuid, design 12 D3)
@@ -1744,11 +1937,12 @@ def handle_post(h, url, q):
                 if any(n == name for n, _ in enemylib.stored_builds()):
                     who = enemylib.build_users(library.CONTENT).get(name.lower(), [])
                     out["build"] = {"name": name, "users": who}
-        elif op == "leftovers":   # kept builds nothing uses (each holds one of the 32 guest addresses)
+        elif op == "leftovers":   # kept builds nothing uses (each holds a guest address, but for OpenHoD's)
             with BUILD_LOCK:   # (never the build being made now)
                 t = BUILD.get("thread")
                 busy = enemylib.clone_name(BUILD["id"]) if t and t.is_alive() else None
             out = {"builds": enemylib.leftover_builds(library.CONTENT), "slots_used": len(enemylib.used_slots(library.CONTENT)),
+                   "slots_matter": not toolcaps.is_openhod(),   # (there every module gets its address when it loads)
                    "work_bytes": sum(b for _, b in enemylib.leftover_work(busy))}
         elif op == "remove_builds":
             names = req.get("names") or []
@@ -1763,22 +1957,11 @@ def handle_post(h, url, q):
                 if req.get("work") is True:   # (leftover build folders of earlier builds)
                     res["work_freed"] = enemylib.sweep_work(busy)
             out = res
+        elif op == "level_needs":   # (Play and Install ask before they start: what an update of the game wants built again)
+            out = {"needs": level_needs("", req["project"]) if isinstance(req.get("project"), dict) else level_needs(str(req.get("level") or ""))}
         elif op == "build":
-            with BUILD_LOCK:
-                t = KIT.get("thread")
-                if t and t.is_alive():
-                    raise ValueError("clone building is being set up: build once it is done")
-            start_build(str(req.get("id", "")))
+            start_level_build(str(req["level"])) if req.get("level") else start_build(str(req.get("id", "")))
             out = {"ok": True}
-        elif op == "kit_start":
-            kit_start(req.get("allow") or [], req.get("answer"))
-            out = {"ok": True}
-        elif op == "kit_clear":
-            out = kit_clear()
-        elif op == "kit_cancel":
-            out = kit_cancel(req.get("run"))
-        elif op == "kit_remove":
-            out = kit_remove(req.get("tag"), bool(req.get("msvc")), bool(req.get("unknown")))
         elif op == "art":
             out = art(str(req.get("base", "")))
         elif op == "sprite":
@@ -1790,12 +1973,12 @@ def handle_post(h, url, q):
         elif op == "own_pack":     # made from scratch: the packed view (nothing saved)
             out = own_pack(req.get("enemy"))
         elif op == "own_sprite":   # made from scratch: the level editor's map sprite (its animation 0)
-            out = own_level_sprite(str(req.get("name") or ""), req.get("version") if isinstance(req.get("version"), str) else None)
+            out = own_level_sprite(str(req.get("name") or ""), req.get("version") if isinstance(req.get("version"), str) else None, req.get("def"))
         elif op == "own_start":    # made from scratch: "Start from…" one piece of an installed base (nothing saved)
             from hodlib.scratch import ownstart
             out = ownstart.start(req.get("base"), req.get("piece"), req.get("enemy"), library.CONTENT)
         elif op in ("own_rom_games", "own_rom_take", "own_rom_enemies", "own_rom_use", "own_rom_sounds",
-                    "own_rom_listen", "own_rom_sound"):   # made from scratch: a ROM
+                    "own_rom_listen", "own_rom_sound", "own_rom_import", "own_rom_import_state"):   # made from scratch: a ROM
             from hodlib.scratch import ownrom
             try:
                 out = own_rom_games() if op == "own_rom_games" else globals()[op](req)
@@ -1859,7 +2042,8 @@ def handle_post(h, url, q):
                                                  player_x=float(300 if req.get("player_x") is None else req.get("player_x")),
                                                  flyer=flies,
                                                  no_collision=base in customenemies.BASE_GAME_NO_COLLISION,
-                                                 box_check=not own_probe, half_width=preview_half_width(base, flies),
+                                                 box_check=not own_probe,
+                                                 half_width=preview_half_width(base, flies, art_scale(req.get("art"))),
                                                  loops=customenemies.BASE_GAME_LOOPS.get(base) if mode == "replace" else None,
                                                  gravity_k=customenemies.effective_gravity(base, req.get("gravity"), mode),
                                                  step_cap=base not in customenemies.BASE_GAME_NO_STEP_CAP,
@@ -1879,6 +2063,25 @@ def handle_post(h, url, q):
                 out.update(preview)   # (the room preview: room, character, box, anim lengths)
                 if str(req.get("base") or "") in customenemies.BASE_GAME:   # (what the proxy's engine does not do there)
                     out["basegame_warnings"] = enemyai.basegame_warnings(script, str(req.get("base")), clean.get("mode"))
+        elif op == "ai_script":   # a script enemy's Lua (OpenHoD): checked, and run in the preview's room
+            out = ai_script(req)
+        elif op == "script_hangs":   # whether an enemy with this script starts in the air (hodlib/scriptenemies.py hangs)
+            from hodlib import scriptenemies
+            own = req.get("own") if isinstance(req.get("own"), dict) else {}
+            rom = own.get("rom") if isinstance(own.get("rom"), dict) else {}
+            out = {"hangs": scriptenemies.hangs({"move": {"gravity": True}, "rom": rom}, str(req.get("lua") or "")[:MAX_LUA])}
+        elif op == "ai_convert":   # an AI in the old language as Lua (hodlib/enemylua.py)
+            out = ai_convert(req)
+        elif op == "ai_read":   # a script opened in Rules, State machine or Timeline (hodlib/enemypages.py)
+            out = ai_read(req)
+        elif op == "script_words":   # what the code editor completes, and examples (hodlib/scriptwords.py)
+            from hodlib import enemylua, scriptwords
+            kind = "level" if req.get("kind") == "level" else "enemy"
+            out = dict(scriptwords.level_words() if kind == "level" else scriptwords.enemy_words(), examples=scriptwords.examples(kind),
+                       sounds=[] if kind == "level" else [n for n in enemylua.game_sounds() if n])
+        elif op == "level_script":   # the Level Editor's script: what is wrong with it
+            from hodlib import scriptwords
+            out = {"problems": [p._asdict() for p in scriptwords.check_level(str(req.get("lua") or "")[:1 << 20])]}
         elif op == "ai_timeline":   # a script read back into the Timeline tab, or why not (hodlib/enemytimeline.py)
             from hodlib import enemytimeline
             out = enemytimeline.read_back(str(req.get("script") or "")[:40000])
@@ -1928,7 +2131,7 @@ def handle_post(h, url, q):
         else:
             h.send_error(404)
             return True
-    except (enemylib.EnemyLibError, customenemies.CustomEnemyError, spritepages.PageError, clonekit.KitError, ValueError,
+    except (enemylib.EnemyLibError, customenemies.CustomEnemyError, spritepages.PageError, ValueError,
             TypeError, AttributeError, ArithmeticError) as e:   # (a damaged request or file, Infinity: a message, not a crash)
         h.send_json({"error": str(e)}, 400)
         return True

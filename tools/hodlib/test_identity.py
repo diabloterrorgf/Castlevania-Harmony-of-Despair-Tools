@@ -388,6 +388,22 @@ def test_catalog_files(tmp):
     check(idn.Catalog.load(path).problem == "is not an identity catalog", "version true is not version 1")
     raises(lambda: idn.Catalog.load(tmp), "a file that can't be read is an error, never an empty catalog",
            "can't be read")
+    swap = os.path.join(tmp, "swap.json")      # (B-identity-catalog-read-race: refused while another tool swaps the file)
+    with open(swap, "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "known": {a: {"kind": "mod", "name": "M"}}}, f)
+    left = [3]
+    def refusing(p, *args, **kw):
+        if p == swap and left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "Permission denied", p)
+        return open(p, *args, **kw)
+    idn.open = refusing
+    try:
+        check(idn.Catalog.load(swap).get(a) is not None and left[0] == 0, "a read refused for a moment is tried again")
+        left[0] = 1000
+        raises(lambda: idn.Catalog.load(swap), "a read refused for good is still an error", "can't be read")
+    finally:
+        del idn.open
     raises(lambda: idn.Catalog().save(), "save without a path")
     with open(path, "w", encoding="utf-8-sig") as f:   # (as Notepad or PowerShell 5.1 write it)
         json.dump({"version": 1, "known": {a: {"kind": "mod", "name": "BOM"}}}, f)

@@ -1,0 +1,910 @@
+<!doctype html>
+<!-- Made by tools/docs_ai_reference.py from docs/ENEMY_LUA_GUIDE.md and hodlib/luaenemy.py; edit those, not this file -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Make your own enemy with Lua</title>
+<style>
+:root { color-scheme: dark; } * { box-sizing: border-box; }
+body { margin: 0; background: #14161c; color: #dfe3ea; font: 16px/1.6 "Segoe UI", system-ui, sans-serif; }
+.wrap { display: grid; grid-template-columns: 250px minmax(0, 1fr); max-width: 1320px; margin: 0 auto; }
+nav { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow: auto; padding: 22px 14px; font-size: 13.5px; line-height: 1.4; }
+nav a { display: block; color: #aeb7c6; text-decoration: none; padding: 3px 6px; border-radius: 4px; } nav a.sub { padding-left: 18px; font-size: 12.5px; } nav a:hover { background: #232733; color: #fff; }
+main { padding: 12px 28px 80px; min-width: 0; } main > p, main > ul, main > ol { max-width: 780px; }
+h1 { font-size: 30px; line-height: 1.25; } h2 { font-size: 23px; margin: 46px 0 10px; padding-top: 12px; border-top: 1px solid #2c3140; } h3 { font-size: 17.5px; margin: 30px 0 8px; }
+a { color: #58c9b0; } code { font: 14px Consolas, "Cascadia Mono", monospace; background: #222633; padding: 1px 5px; border-radius: 4px; }
+.lua { position: relative; max-width: 780px; margin: 12px 0; } .lua pre { margin: 0; padding: 12px 16px; background: #1b1e27; border: 1px solid #2c3140; border-radius: 6px; overflow: auto; font: 14px/1.5 Consolas, "Cascadia Mono", monospace; tab-size: 2; }
+.lua button { position: absolute; top: 8px; right: 8px; font: 12px "Segoe UI", sans-serif; background: #2a3040; color: #dfe3ea; border: 1px solid #3a4256; border-radius: 4px; padding: 3px 10px; cursor: pointer; } .lua button:hover { background: #38405a; }
+.lua.wrong pre { border-left: 4px solid #b3364a; } .lua i { font-style: normal; } .lua .c { color: #8a96a8; font-style: italic; } .lua .s { color: #9ccf8f; } .lua .k { color: #c792ea; } .lua .n { color: #e3b169; } .lua .f { color: #7fb8ff; }
+blockquote { max-width: 780px; margin: 8px 0 22px; padding: 6px 12px; border-left: 4px solid #e05068; background: #1d2029; font-size: 14.5px; }
+img { max-width: 100%; border: 1px solid #2c3140; border-radius: 6px; margin: 10px 0; }
+table { border-collapse: collapse; font-size: 14px; margin: 8px 0 18px; } th, td { text-align: left; vertical-align: top; padding: 5px 10px; border: 1px solid #2c3140; } th { background: #1d2029; }
+@media (max-width: 900px) { .wrap { display: block; } nav { position: static; max-height: none; } }
+</style></head>
+<body><div class="wrap">
+<nav>
+<a href="#before-you-start">Before you start</a>
+<a href="#step-1-an-enemy-that-stands-there">Step 1: an enemy that stands there</a>
+<a href="#step-2-it-walks-up-and-down">Step 2: it walks up and down</a>
+<a href="#step-3-it-notices-the-player">Step 3: it notices the player</a>
+<a href="#step-4-it-runs-after-the-player">Step 4: it runs after the player</a>
+<a href="#step-5-it-attacks">Step 5: it attacks</a>
+<a href="#step-6-it-shoots">Step 6: it shoots</a>
+<a href="#step-7-it-shows-its-animations">Step 7: it shows its animations</a>
+<a href="#how-do-i">How do I …?</a>
+<a class="sub" href="#make-it-jump-now-and-then">… make it jump now and then?</a>
+<a class="sub" href="#make-it-jump-over-walls">… make it jump over walls?</a>
+<a class="sub" href="#do-something-every-few-seconds">… do something every few seconds?</a>
+<a class="sub" href="#wait-a-different-time-each-time">… wait a different time each time?</a>
+<a class="sub" href="#shoot-three-shots-at-once">… shoot three shots at once?</a>
+<a class="sub" href="#shoot-right-at-the-player">… shoot right at the player?</a>
+<a class="sub" href="#make-it-fly">… make it fly?</a>
+<a class="sub" href="#keep-it-near-its-place">… keep it near its place?</a>
+<a class="sub" href="#make-it-walk-to-one-end-and-stay-there">… make it walk to one end and stay there?</a>
+<a class="sub" href="#make-it-run-away-when-i-come-close">… make it run away when I come close?</a>
+<a class="sub" href="#let-it-attack-only-when-it-can-see-me">… let it attack only when it can see me?</a>
+<a class="sub" href="#make-it-react-when-i-hit-it">… make it react when I hit it?</a>
+<a class="sub" href="#make-it-angry-when-it-has-little-hp">… make it angry when it has little HP?</a>
+<a class="sub" href="#let-it-count-or-remember-something">… let it count or remember something?</a>
+<a class="sub" href="#do-something-only-once">… do something only once?</a>
+<a class="sub" href="#make-it-vanish-and-come-back-behind-me">… make it vanish and come back behind me?</a>
+<a class="sub" href="#make-a-ghost">… make a ghost?</a>
+<a class="sub" href="#play-a-sound">… play a sound?</a>
+<a class="sub" href="#make-it-harder-on-hard">… make it harder on Hard?</a>
+<a class="sub" href="#make-it-bigger-or-smaller">… make it bigger or smaller?</a>
+<a href="#when-something-goes-wrong">When something goes wrong</a>
+<a href="#everything-an-enemy-can-do">Everything an enemy can do</a>
+<a href="#everything-an-enemy-s-script-can-do">Everything an enemy's script can do</a>
+<a class="sub" href="#time-and-states">Time and states</a>
+<a class="sub" href="#moving-kept-until-the-next-one">Moving (kept until the next one)</a>
+<a class="sub" href="#looks">Looks</a>
+<a class="sub" href="#fighting">Fighting</a>
+<a class="sub" href="#its-parts-its-data-s-parts-more-bodies-of-its-own-each-with-a-place-a-box-and-hp">Its parts (its data's "parts": more bodies of its own, each with a place, a box and HP)</a>
+<a class="sub" href="#copies-of-the-game-s-enemies">Copies of the game's enemies</a>
+<a class="sub" href="#chance-the-same-on-every-pc-of-an-online-game">Chance (the same on every PC of an online game)</a>
+<a class="sub" href="#senses">Senses</a>
+<a class="sub" href="#names-and-limits">Names and limits</a>
+<a class="sub" href="#the-game-s-own-shots">The game's own shots</a>
+<a class="sub" href="#what-is-different-on-a-copy">What is different on a copy</a>
+<a class="sub" href="#their-own-attacks">Their own attacks</a>
+<a class="sub" href="#their-own-states">Their own states</a>
+<a class="sub" href="#ready-made-ais">Ready-made AIs</a>
+<a class="sub" href="#the-pages-without-code">The pages without code</a>
+<a class="sub" href="#for-makers-of-mods">For makers of mods</a>
+</nav>
+<main>
+<h1>Make your own enemy with Lua</h1>
+<p>This guide is for you if you have never programmed. You start with an enemy that does nothing. At the end it walks up and down, notices the player, runs after them, attacks and shoots.</p>
+<p>Every step is a finished script. Copy it into the page, and the preview beside it plays it at once. Nothing can break: if something is wrong, the page says what and in which line.</p>
+<h2 id="before-you-start">Before you start</h2>
+<p>You need OpenHoD in a version that runs enemies from a script. If yours is older, the page says so before anything is installed.</p>
+<ol>
+<li>Open the <b>Enemy Maker</b>. Pick <b>From scratch</b> at the top and click <b>New enemy</b>.</li>
+<li>On the <b>Art</b> tab, add at least one picture. It should look to the left. One is enough for now.</li>
+<li>On the <b>Frames</b> tab, pick your picture and click <b>Add box</b>. Draw the box around the body. This first box is <b>box 0</b>: here players hit your enemy, and touching it hurts them. Every picture you add later needs its box 0 too.</li>
+<li>On the <b>Animations</b> tab, make one animation from your picture.</li>
+<li>On the <b>Behaviour</b> tab, pick <b>My AI</b>. The page then turns <b>Gravity</b> on and takes the collision box <b>from box 0</b>, so that your enemy stands on the floor. Leave both as they are.</li>
+<li>Below, click <b>Script</b>.</li>
+</ol>
+<a href="enemy_guide/1_page.png"><img src="enemy_guide/1_page.png" alt="The Behaviour tab: the script on the left, the preview on the right" loading="lazy"></a>
+<p>The left side is the script. The right side is the <b>preview</b>: a small room with your enemy and one player who stands still. It starts over when you change something, and when you click <b>Run again</b>.</p>
+<p><b>What works today:</b> everything in this guide works for enemies made from scratch, alone and online. <b>Copies</b> of the game's own enemies can have a script too. With an older OpenHoD some lines run only in the preview; the page marks those lines <b>Preview only</b>.</p>
+<h2 id="step-1-an-enemy-that-stands-there">Step 1: an enemy that stands there</h2>
+<div class="lua"><pre><i class="c">-- My first enemy</i>
+<i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+
+enemy.states.stand = <i class="k">function</i>(me)
+  me:<i class="f">stop</i>()
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p>Line by line:</p>
+<ul>
+<li><code>-- My first enemy</code> is a <b>comment</b>. Everything behind <code>--</code> is only for you. The game skips it.</li>
+<li><code>local enemy = hod.enemy("my_enemy")</code> says: this script belongs to an enemy. This line stands at the top of every enemy script. The name between the quotes is up to you.</li>
+<li><code>enemy.states.stand = function(me)</code> begins a <b>state</b>. A state is one thing the enemy can be busy with: standing, walking, biting. This one is called <code>stand</code>.</li>
+<li><code>me:stop()</code> is an <b>order</b>. <code>me</code> is this enemy. After the <code>:</code> comes what it should do. The brackets always belong to it, even when they are empty.</li>
+<li><code>end</code> closes the state.</li>
+</ul>
+<p>One thing is important: <b>the lines of a state run again and again, 60 times a second,</b> until the enemy goes to another state.</p>
+<h2 id="step-2-it-walks-up-and-down">Step 2: it walks up and down</h2>
+<div class="lua"><pre><i class="c">-- It walks up and down</i>
+<i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+
+enemy.states.walk = <i class="k">function</i>(me)
+  me:<i class="f">patrol</i>(<i class="n">40</i>)
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p><code>me:patrol(40)</code> walks the way the enemy faces, and turns around at walls and where the floor ends. The number is its speed: 40 pixels in a second. The player's body is about 40 pixels tall.</p>
+<p><b>Try it:</b> change 40 to 120 and watch the preview.</p>
+<h2 id="step-3-it-notices-the-player">Step 3: it notices the player</h2>
+<p>Now the enemy gets a second state. It has to decide when to change, and for that there is <code>if</code>.</p>
+<div class="lua"><pre><i class="c">-- It walks up and down, and stops when you come near</i>
+<i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+
+enemy.first = <i class="s">"walk"</i>
+
+enemy.states.walk = <i class="k">function</i>(me)
+  me:<i class="f">patrol</i>(<i class="n">40</i>)
+  <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &lt; <i class="n">160</i> <i class="k">then</i>
+    <i class="k">return</i> <i class="s">"notice"</i>
+  <i class="k">end</i>
+<i class="k">end</i>
+
+enemy.states.notice = <i class="k">function</i>(me)
+  me:<i class="f">stop</i>()
+  me:<i class="f">face</i>(<i class="s">"player"</i>)
+  me:<i class="f">say</i>(<i class="s">"!"</i>)
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<ul>
+<li><code>enemy.first = "walk"</code> says which state it begins with. You need this line as soon as there are two states.</li>
+<li><code>me:distance("player")</code> is a <b>question</b>. The answer is a number: how many pixels away the player is.</li>
+<li><code>if … then … end</code> does the lines in between only when it is true. <code>&lt;</code> means "less than", <code>&gt;</code> means "more than".</li>
+<li><code>return "notice"</code> goes to the state <code>notice</code>. Its name stands in quotes.</li>
+<li><code>me:say("!")</code> shows a small bubble, in the preview only. That is handy for seeing what your enemy is up to.</li>
+</ul>
+<h2 id="step-4-it-runs-after-the-player">Step 4: it runs after the player</h2>
+<div class="lua"><pre><i class="c">-- It notices you, runs after you, and gives up when you get away</i>
+<i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+
+enemy.first = <i class="s">"walk"</i>
+
+enemy.states.walk = <i class="k">function</i>(me)
+  me:<i class="f">patrol</i>(<i class="n">40</i>)
+  <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &lt; <i class="n">160</i> <i class="k">then</i>
+    <i class="k">return</i> <i class="s">"notice"</i>
+  <i class="k">end</i>
+<i class="k">end</i>
+
+enemy.states.notice = <i class="k">function</i>(me)
+  me:<i class="f">stop</i>()
+  me:<i class="f">face</i>(<i class="s">"player"</i>)
+  me:<i class="f">say</i>(<i class="s">"!"</i>)
+  me:<i class="f">wait</i>(<i class="n">0.5</i>)
+  <i class="k">return</i> <i class="s">"chase"</i>
+<i class="k">end</i>
+
+enemy.states.chase = <i class="k">function</i>(me)
+  me:<i class="f">walk_toward</i>(<i class="s">"player"</i>, <i class="n">90</i>)
+  <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &gt; <i class="n">300</i> <i class="k">or</i> me:<i class="f">ledge_ahead</i>() <i class="k">then</i>
+    <i class="k">return</i> <i class="s">"walk"</i>
+  <i class="k">end</i>
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<ul>
+<li><code>me:wait(0.5)</code> waits half a second. Then the state goes on with the next line.</li>
+<li><code>me:walk_toward("player", 90)</code> walks to the player. The speed comes second.</li>
+<li><code>or</code> means: one of the two is enough. <code>me:ledge_ahead()</code> asks whether the floor ends in front of it, or goes down by one block or more. So it doesn't fall down while it runs. If it should walk down such a step, use <code>me:walk_forward</code> instead of <code>me:patrol</code>, and leave <code>me:ledge_ahead()</code> out of the question.</li>
+</ul>
+<p>Why does it notice at 160 but give up only at 300? If both numbers were the same, it would change its mind all the time.</p>
+<h2 id="step-5-it-attacks">Step 5: it attacks</h2>
+<p>An attack is easier to play against when you can see it coming. So it has three parts: it winds up, it jumps at you, it rests.</p>
+<div class="lua"><pre><i class="c">-- It chases you and lunges at you</i>
+<i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+
+enemy.first = <i class="s">"walk"</i>
+
+enemy.states.walk = <i class="k">function</i>(me)
+  me:<i class="f">patrol</i>(<i class="n">40</i>)
+  <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &lt; <i class="n">160</i> <i class="k">then</i>
+    <i class="k">return</i> <i class="s">"chase"</i>
+  <i class="k">end</i>
+<i class="k">end</i>
+
+enemy.states.chase = <i class="k">function</i>(me)
+  me:<i class="f">walk_toward</i>(<i class="s">"player"</i>, <i class="n">90</i>)
+  <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &lt; <i class="n">70</i> <i class="k">then</i>
+    <i class="k">return</i> <i class="s">"attack"</i>
+  <i class="k">end</i>
+  <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &gt; <i class="n">300</i> <i class="k">or</i> me:<i class="f">ledge_ahead</i>() <i class="k">then</i>
+    <i class="k">return</i> <i class="s">"walk"</i>
+  <i class="k">end</i>
+<i class="k">end</i>
+
+enemy.states.attack = <i class="k">function</i>(me)
+  <i class="c">-- it winds up</i>
+  me:<i class="f">stop</i>()
+  me:<i class="f">face</i>(<i class="s">"player"</i>)
+  me:<i class="f">wait</i>(<i class="n">0.4</i>)
+  <i class="c">-- it lunges</i>
+  me:<i class="f">jump</i>(<i class="n">20</i>)
+  me:<i class="f">walk_forward</i>(<i class="n">220</i>)
+  me:<i class="f">wait</i>(<i class="n">0.4</i>)
+  <i class="c">-- it rests</i>
+  me:<i class="f">stop</i>()
+  me:<i class="f">wait</i>(<i class="n">0.8</i>)
+  <i class="k">return</i> <i class="s">"chase"</i>
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<ul>
+<li>Touching your enemy hurts the player. So a fast lunge is already an attack.</li>
+<li>A walk goes on until you give the next order. That is why <code>me:walk_forward(220)</code> followed by <code>me:wait(0.4)</code> runs for 0.4 seconds, and <code>me:stop()</code> ends it.</li>
+<li><code>me:jump(20)</code> jumps 20 pixels high. It only works while the enemy stands on the ground.</li>
+</ul>
+<h2 id="step-6-it-shoots">Step 6: it shoots</h2>
+<div class="lua"><pre><i class="c">-- It chases you, lunges at you, and throws a bone from far away</i>
+<i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+
+enemy.first = <i class="s">"walk"</i>
+
+enemy.states.walk = <i class="k">function</i>(me)
+  me:<i class="f">patrol</i>(<i class="n">40</i>)
+  <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &lt; <i class="n">200</i> <i class="k">then</i>
+    <i class="k">return</i> <i class="s">"chase"</i>
+  <i class="k">end</i>
+<i class="k">end</i>
+
+enemy.states.chase = <i class="k">function</i>(me)
+  me:<i class="f">walk_toward</i>(<i class="s">"player"</i>, <i class="n">60</i>)
+  <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &gt; <i class="n">100</i> <i class="k">and</i> me:<i class="f">every</i>(<i class="n">2</i>) <i class="k">then</i>
+    me:<i class="f">shoot</i>(<i class="s">"bone"</i>, {speed = <i class="n">180</i>, angle = <i class="n">30</i>})
+  <i class="k">end</i>
+  <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &lt; <i class="n">70</i> <i class="k">then</i>
+    <i class="k">return</i> <i class="s">"attack"</i>
+  <i class="k">end</i>
+  <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &gt; <i class="n">300</i> <i class="k">or</i> me:<i class="f">ledge_ahead</i>() <i class="k">then</i>
+    <i class="k">return</i> <i class="s">"walk"</i>
+  <i class="k">end</i>
+<i class="k">end</i>
+
+enemy.states.attack = <i class="k">function</i>(me)
+  me:<i class="f">stop</i>()
+  me:<i class="f">face</i>(<i class="s">"player"</i>)
+  me:<i class="f">wait</i>(<i class="n">0.4</i>)
+  me:<i class="f">jump</i>(<i class="n">20</i>)
+  me:<i class="f">walk_forward</i>(<i class="n">220</i>)
+  me:<i class="f">wait</i>(<i class="n">0.4</i>)
+  me:<i class="f">stop</i>()
+  me:<i class="f">wait</i>(<i class="n">0.8</i>)
+  <i class="k">return</i> <i class="s">"chase"</i>
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<ul>
+<li><code>me:every(2)</code> is true once every 2 seconds. Without it the enemy would shoot 60 times a second.</li>
+<li><code>and</code> means: both have to be true.</li>
+<li><code>me:shoot("bone", {speed = 180, angle = 30})</code> throws a bone. <code>angle</code> says how steep: 0 is straight ahead, 90 is straight up.</li>
+<li><code>"bone"</code> is one of the game's own shots. It belongs to the DLC *Origins*: players without that DLC see no bone. Your enemy can also have shots of its own. Make one on the <b>Shots</b> tab and write its name here.</li>
+</ul>
+<h2 id="step-7-it-shows-its-animations">Step 7: it shows its animations</h2>
+<p>So far your enemy slides around with one picture. Give it more animations on the <b>Animations</b> tab. This script needs three, with the names <code>stand</code>, <code>walk</code> and <code>bite</code>.</p>
+<div class="lua"><pre><i class="c">-- The same enemy with its animations. It needs three: stand, walk and bite</i>
+<i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+
+enemy.first = <i class="s">"walk"</i>
+
+enemy.states.walk = {
+  on_enter = <i class="k">function</i>(me)
+    me:<i class="f">play</i>(<i class="s">"walk"</i>)
+  <i class="k">end</i>,
+  each_frame = <i class="k">function</i>(me)
+    me:<i class="f">patrol</i>(<i class="n">40</i>)
+    <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &lt; <i class="n">160</i> <i class="k">then</i>
+      <i class="k">return</i> <i class="s">"chase"</i>
+    <i class="k">end</i>
+  <i class="k">end</i>,
+}
+
+enemy.states.chase = {
+  on_enter = <i class="k">function</i>(me)
+    me:<i class="f">play</i>(<i class="s">"walk"</i>)
+  <i class="k">end</i>,
+  each_frame = <i class="k">function</i>(me)
+    me:<i class="f">walk_toward</i>(<i class="s">"player"</i>, <i class="n">90</i>)
+    <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &lt; <i class="n">50</i> <i class="k">then</i>
+      <i class="k">return</i> <i class="s">"attack"</i>
+    <i class="k">end</i>
+    <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &gt; <i class="n">300</i> <i class="k">or</i> me:<i class="f">ledge_ahead</i>() <i class="k">then</i>
+      <i class="k">return</i> <i class="s">"walk"</i>
+    <i class="k">end</i>
+  <i class="k">end</i>,
+}
+
+enemy.states.attack = <i class="k">function</i>(me)
+  me:<i class="f">stop</i>()
+  me:<i class="f">face</i>(<i class="s">"player"</i>)
+  me:<i class="f">play</i>(<i class="s">"stand"</i>)
+  me:<i class="f">wait</i>(<i class="n">0.4</i>)
+  me:<i class="f">attack</i>(<i class="s">"bite"</i>)
+  me:<i class="f">wait</i>(<i class="n">0.6</i>)
+  me:<i class="f">play</i>(<i class="s">"stand"</i>)
+  me:<i class="f">wait</i>(<i class="n">0.6</i>)
+  <i class="k">return</i> <i class="s">"chase"</i>
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p>An animation has to be started <b>once</b>. If you start it 60 times a second, you only ever see its first picture. That is why a state can have two parts:</p>
+<ul>
+<li><code>on_enter</code> runs once, when the state begins.</li>
+<li><code>each_frame</code> then runs again and again, as you know it.</li>
+</ul>
+<p>The state <code>attack</code> doesn't need this. Its lines run only once, because it waits in between and then leaves.</p>
+<p><code>me:attack("bite")</code> plays an animation too, and for a moment your enemy hurts wherever its body is. Should the bite reach farther than its body? On the <b>Frames</b> tab, add a second box to the biting pictures and tick <b>Box 1 is its attack box</b>.</p>
+<a href="enemy_guide/2_states.png"><img src="enemy_guide/2_states.png" alt="A click on Show its states draws the states and where each one leads" loading="lazy"></a>
+<p><b>That's it.</b> Click <b>Save</b>, then <b>Preview in game</b> to meet your enemy. To use it, open your level in the Level Editor and place it like any other enemy.</p>
+<h2 id="how-do-i">How do I …?</h2>
+<p>Each answer is a piece to put <b>inside a state</b>, between <code>function(me)</code> and <code>end</code>. Where an answer needs more than that, it is a whole script.</p>
+<h3 id="make-it-jump-now-and-then">… make it jump now and then?</h3>
+<div class="lua state"><pre>me:<i class="f">patrol</i>(<i class="n">40</i>)
+<i class="k">if</i> me:<i class="f">every</i>(<i class="n">1</i>) <i class="k">and</i> me:<i class="f">chance</i>(<i class="n">50</i>) <i class="k">then</i>
+  me:<i class="f">jump</i>(<i class="n">48</i>)
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p>Once a second it tosses a coin. <code>me:chance(50)</code> is true in 50 of 100 cases.</p>
+<h3 id="make-it-jump-over-walls">… make it jump over walls?</h3>
+<div class="lua state"><pre>me:<i class="f">walk_toward</i>(<i class="s">"player"</i>, <i class="n">90</i>)
+<i class="k">if</i> me:<i class="f">wall_ahead</i>() <i class="k">then</i>
+  me:<i class="f">jump</i>(<i class="n">60</i>)
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<h3 id="do-something-every-few-seconds">… do something every few seconds?</h3>
+<div class="lua state"><pre>me:<i class="f">stop</i>()
+<i class="k">if</i> me:<i class="f">every</i>(<i class="n">3</i>) <i class="k">then</i>
+  me:<i class="f">turn</i>()
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p>The first time is at once, when the state begins. Write only one <code>me:every</code> in a line.</p>
+<h3 id="wait-a-different-time-each-time">… wait a different time each time?</h3>
+<div class="lua state"><pre>me:<i class="f">stop</i>()
+me:<i class="f">wait</i>(me:<i class="f">random</i>(<i class="n">0.5</i>, <i class="n">2</i>))
+me:<i class="f">jump</i>(<i class="n">30</i>)
+me:<i class="f">wait</i>(<i class="n">0.5</i>)
+</pre><button type="button">Copy</button></div>
+<h3 id="shoot-three-shots-at-once">… shoot three shots at once?</h3>
+<div class="lua state"><pre>me:<i class="f">stop</i>()
+me:<i class="f">face</i>(<i class="s">"player"</i>)
+<i class="k">if</i> me:<i class="f">every</i>(<i class="n">2</i>) <i class="k">then</i>
+  me:<i class="f">shoot</i>(<i class="s">"fireball"</i>, {speed = <i class="n">150</i>, angle = <i class="n">25</i>})
+  me:<i class="f">shoot</i>(<i class="s">"fireball"</i>, {speed = <i class="n">150</i>})
+  me:<i class="f">shoot</i>(<i class="s">"fireball"</i>, {speed = <i class="n">150</i>, angle = -<i class="n">25</i>})
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p>Three shots at once and eight in a second are the most one enemy fires. It leaves out the rest. (An enemy's file can raise that: <code>own.limits</code>.)</p>
+<h3 id="shoot-right-at-the-player">… shoot right at the player?</h3>
+<div class="lua state"><pre>me:<i class="f">stop</i>()
+me:<i class="f">face</i>(<i class="s">"player"</i>)
+<i class="k">if</i> me:<i class="f">every</i>(<i class="n">2</i>) <i class="k">then</i>
+  <i class="k">local</i> ahead = math.abs(me:<i class="f">dx</i>(<i class="s">"player"</i>))
+  <i class="k">local</i> up = -me:<i class="f">dy</i>(<i class="s">"player"</i>)
+  me:<i class="f">shoot</i>(<i class="s">"fireball"</i>, {speed = <i class="n">180</i>, angle = math.deg(math.atan(up, ahead))})
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p><code>me:dx</code> says how far to the side the player is, <code>me:dy</code> how far below. The last line turns that into an angle. You can copy it as it is.</p>
+<h3 id="make-it-fly">… make it fly?</h3>
+<div class="lua state"><pre>me:<i class="f">gravity</i>(<i class="k">false</i>)
+me:<i class="f">fly_toward</i>(<i class="s">"player"</i>, <i class="n">60</i>)
+</pre><button type="button">Copy</button></div>
+<p><code>me:gravity(false)</code> keeps it from falling. With <code>me:walls(false)</code> it also flies through walls.</p>
+<p><b>Hung in the air in a level?</b> Say <code>me:gravity(false)</code> right at the start of its first state, before any <code>if</code> or <code>me:wait</code>. Then it starts exactly where you put it. Otherwise the game puts it on the floor under it as the stage begins.</p>
+<h3 id="keep-it-near-its-place">… keep it near its place?</h3>
+<div class="lua state"><pre>me:<i class="f">leash</i>(<i class="n">120</i>)
+me:<i class="f">patrol</i>(<i class="n">40</i>)
+</pre><button type="button">Copy</button></div>
+<p>"home" is the place where you put it in the level. <code>me:leash(120)</code> never lets it go farther than 120 pixels from there, to the left or right. <code>me:patrol</code> turns around at that end, as at a wall, so the enemy walks up and down near its place. When it chases the player with <code>me:walk_toward</code>, it stops there.</p>
+<h3 id="make-it-walk-to-one-end-and-stay-there">… make it walk to one end and stay there?</h3>
+<div class="lua state"><pre>me:<i class="f">leash</i>(<i class="n">120</i>)
+<i class="k">if</i> math.abs(me:<i class="f">dx</i>(<i class="s">"home"</i>)) &gt; <i class="n">115</i> <i class="k">then</i>
+  me:<i class="f">stop</i>()
+<i class="k">else</i>
+  me:<i class="f">patrol</i>(<i class="n">40</i>)
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p>It stops a little before the end of its leash, where <code>me:patrol</code> would turn it around. Older versions of the tools and of OpenHoD stopped a patrol there by themselves.</p>
+<h3 id="make-it-run-away-when-i-come-close">… make it run away when I come close?</h3>
+<div class="lua state"><pre><i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &lt; <i class="n">120</i> <i class="k">then</i>
+  me:<i class="f">walk_away</i>(<i class="s">"player"</i>, <i class="n">80</i>)
+<i class="k">else</i>
+  me:<i class="f">stop</i>()
+  me:<i class="f">face</i>(<i class="s">"player"</i>)
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p><code>else</code> is for all other cases.</p>
+<h3 id="let-it-attack-only-when-it-can-see-me">… let it attack only when it can see me?</h3>
+<div class="lua state"><pre>me:<i class="f">stop</i>()
+<i class="k">if</i> me:<i class="f">sees_player</i>() <i class="k">and</i> me:<i class="f">every</i>(<i class="n">2</i>) <i class="k">then</i>
+  me:<i class="f">face</i>(<i class="s">"player"</i>)
+  me:<i class="f">shoot</i>(<i class="s">"axe"</i>, {speed = <i class="n">180</i>, angle = <i class="n">45</i>})
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p><code>me:sees_player()</code> is true when no wall stands between the two. It doesn't matter which way the enemy looks, or how far away you are. The preview always answers true, even with a wall between you. Try the wall in the game.</p>
+<h3 id="make-it-react-when-i-hit-it">… make it react when I hit it?</h3>
+<div class="lua state"><pre>me:<i class="f">patrol</i>(<i class="n">40</i>)
+<i class="k">if</i> me:<i class="f">was_hit</i>() <i class="k">then</i>
+  me:<i class="f">face</i>(<i class="s">"player"</i>)
+  me:<i class="f">jump</i>(<i class="n">40</i>)
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p>Nobody hits it in the preview. Try this one in the game. <code>me:was_hit()</code> also says yes when your weapon touches the enemy's own attack box (its sword or fist), though it lost no HP. To count real hits, compare its HP.</p>
+<h3 id="make-it-angry-when-it-has-little-hp">… make it angry when it has little HP?</h3>
+<div class="lua"><pre><i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+
+enemy.first = <i class="s">"calm"</i>
+
+enemy.states.calm = <i class="k">function</i>(me)
+  me:<i class="f">walk_toward</i>(<i class="s">"player"</i>, <i class="n">40</i>)
+  <i class="k">if</i> me:<i class="f">hp_percent</i>() &lt; <i class="n">50</i> <i class="k">then</i>
+    <i class="k">return</i> <i class="s">"angry"</i>
+  <i class="k">end</i>
+<i class="k">end</i>
+
+enemy.states.angry = <i class="k">function</i>(me)
+  me:<i class="f">walk_toward</i>(<i class="s">"player"</i>, <i class="n">110</i>)
+  <i class="k">if</i> me:<i class="f">every</i>(<i class="n">1.5</i>) <i class="k">then</i>
+    me:<i class="f">shoot</i>(<i class="s">"fireball"</i>, {speed = <i class="n">200</i>})
+  <i class="k">end</i>
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p>It never leaves <code>angry</code>, because there is no <code>return</code> in it.</p>
+<h3 id="let-it-count-or-remember-something">… let it count or remember something?</h3>
+<div class="lua"><pre><i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+
+enemy.first = <i class="s">"hop"</i>
+enemy.values = {hops = <i class="n">0</i>}
+
+enemy.states.hop = <i class="k">function</i>(me)
+  me:<i class="f">face</i>(<i class="s">"player"</i>)
+  me:<i class="f">jump</i>(<i class="n">30</i>)
+  me:<i class="f">walk_forward</i>(<i class="n">60</i>)
+  me:<i class="f">wait</i>(<i class="n">0.7</i>)
+  me.hops = me.hops + <i class="n">1</i>
+  <i class="k">if</i> me.hops == <i class="n">3</i> <i class="k">then</i>
+    me.hops = <i class="n">0</i>
+    <i class="k">return</i> <i class="s">"rest"</i>
+  <i class="k">end</i>
+<i class="k">end</i>
+
+enemy.states.rest = <i class="k">function</i>(me)
+  me:<i class="f">stop</i>()
+  me:<i class="f">wait</i>(<i class="n">1.5</i>)
+  <i class="k">return</i> <i class="s">"hop"</i>
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p><code>me.hops</code> is a value of your own. Mind the <b>dot</b>: orders have a <code>:</code>, your own values have a <code>.</code>. <code>enemy.values</code> says what they start with. Each enemy has its own.</p>
+<h3 id="do-something-only-once">… do something only once?</h3>
+<div class="lua"><pre><i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+
+enemy.states.guard = {
+  on_enter = <i class="k">function</i>(me)
+    me:<i class="f">stop</i>()
+    me:<i class="f">say</i>(<i class="s">"Halt!"</i>)
+  <i class="k">end</i>,
+  each_frame = <i class="k">function</i>(me)
+    me:<i class="f">face</i>(<i class="s">"player"</i>)
+  <i class="k">end</i>,
+}
+</pre><button type="button">Copy</button></div>
+<h3 id="make-it-vanish-and-come-back-behind-me">… make it vanish and come back behind me?</h3>
+<div class="lua state"><pre>me:<i class="f">stop</i>()
+me:<i class="f">hide</i>()
+me:<i class="f">wait</i>(<i class="n">1</i>)
+<i class="k">if</i> me:<i class="f">has_player</i>() <i class="k">then</i>
+  <i class="k">if</i> me:<i class="f">dx</i>(<i class="s">"player"</i>) &gt; <i class="n">0</i> <i class="k">then</i>
+    me:<i class="f">teleport</i>(me:<i class="f">dx</i>(<i class="s">"player"</i>) + <i class="n">60</i>, <i class="n">0</i>)
+  <i class="k">else</i>
+    me:<i class="f">teleport</i>(me:<i class="f">dx</i>(<i class="s">"player"</i>) - <i class="n">60</i>, <i class="n">0</i>)
+  <i class="k">end</i>
+<i class="k">end</i>
+me:<i class="f">show</i>()
+me:<i class="f">face</i>(<i class="s">"player"</i>)
+me:<i class="f">wait</i>(<i class="n">2</i>)
+</pre><button type="button">Copy</button></div>
+<p>While it is hidden, it can't hurt anyone and nobody can hit it.</p>
+<h3 id="make-a-ghost">… make a ghost?</h3>
+<div class="lua state"><pre>me:<i class="f">opacity</i>(<i class="n">50</i>)
+me:<i class="f">harmless</i>(<i class="k">true</i>)
+me:<i class="f">gravity</i>(<i class="k">false</i>)
+me:<i class="f">walls</i>(<i class="k">false</i>)
+me:<i class="f">fly_toward</i>(<i class="s">"player"</i>, <i class="n">40</i>)
+</pre><button type="button">Copy</button></div>
+<p><code>me:opacity(50)</code> makes it half see-through. With <code>me:harmless(true)</code> touching it doesn't hurt, but you can still hit it.</p>
+<h3 id="play-a-sound">… play a sound?</h3>
+<div class="lua state"><pre>me:<i class="f">patrol</i>(<i class="n">40</i>)
+<i class="k">if</i> me:<i class="f">every</i>(<i class="n">4</i>) <i class="k">then</i>
+  me:<i class="f">sound</i>(<i class="s">"SE_EN_ZOMBI_COME"</i>)
+<i class="k">end</i>
+</pre><button type="button">Copy</button></div>
+<p>The button <b>Sounds…</b> above the script lists the game's sounds, plays them, and writes the one you pick into the script. Sounds you added to your enemy work too, by their names.</p>
+<h3 id="make-it-harder-on-hard">… make it harder on Hard?</h3>
+<div class="lua state"><pre><i class="k">local</i> speed = <i class="n">60</i>
+<i class="k">if</i> me:<i class="f">hard_mode</i>() <i class="k">then</i>
+  speed = <i class="n">100</i>
+<i class="k">end</i>
+me:<i class="f">walk_toward</i>(<i class="s">"player"</i>, speed)
+</pre><button type="button">Copy</button></div>
+<p><code>local speed = 60</code> gives a number a name. Then you can use it, and change it in one place.</p>
+<h3 id="make-it-bigger-or-smaller">… make it bigger or smaller?</h3>
+<div class="lua state"><pre>me:<i class="f">scale</i>(<i class="n">1.5</i>)
+me:<i class="f">patrol</i>(<i class="n">30</i>)
+</pre><button type="button">Copy</button></div>
+<p>This changes only the picture. The boxes that hit and get hit stay as they were.</p>
+<h2 id="when-something-goes-wrong">When something goes wrong</h2>
+<p>The page checks your script while you type. Mistakes stand in a list under the script, each with its line. Click one to go there.</p>
+<a href="enemy_guide/3_mistake.png"><img src="enemy_guide/3_mistake.png" alt="A mistake in the list, and its line marked in the script" loading="lazy"></a>
+<p>These are the ones you will meet most often.</p>
+<p><b>A word is spelt wrong.</b> The page guesses what you meant.</p>
+<div class="lua wrong"><pre><i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+enemy.states.walk = <i class="k">function</i>(me)
+  me:<i class="f">wlak_forward</i>(<i class="n">60</i>)
+<i class="k">end</i>
+</pre></div>
+<blockquote>Mistake, line 3: there is no me:wlak_forward; did you mean me:walk_forward?</blockquote>
+<p><b>A dot instead of a colon.</b> Orders and questions have a <code>:</code>.</p>
+<div class="lua wrong"><pre><i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+enemy.states.stand = <i class="k">function</i>(me)
+  me.stop()
+<i class="k">end</i>
+</pre></div>
+<blockquote>Mistake, line 3: write me:stop(...), with a colon</blockquote>
+<p><b>An <code>end</code> is missing.</b> Each <code>function</code>, <code>if</code> and <code>for</code> needs its own <code>end</code>. The page names the one that has none.</p>
+<div class="lua wrong"><pre><i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+enemy.states.walk = <i class="k">function</i>(me)
+  me:<i class="f">patrol</i>(<i class="n">40</i>)
+  <i class="k">if</i> me:<i class="f">wall_ahead</i>() <i class="k">then</i>
+    me:<i class="f">jump</i>(<i class="n">40</i>)
+<i class="k">end</i>
+</pre></div>
+<blockquote>Mistake, line 6: <code>function</code> in line 2 has no <code>end</code>: the script ends before it</blockquote>
+<p>It names the <code>function</code>, but the forgotten one belongs to the <code>if</code>. Lines that are moved in evenly make such things easy to see.</p>
+<p><b>The <code>then</code> is missing.</b></p>
+<div class="lua wrong"><pre><i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+enemy.states.walk = <i class="k">function</i>(me)
+  <i class="k">if</i> me:<i class="f">wall_ahead</i>()
+    me:<i class="f">jump</i>(<i class="n">40</i>)
+  <i class="k">end</i>
+<i class="k">end</i>
+</pre></div>
+<blockquote>Mistake, line 4: <code>then</code> is missing here: there is "me" instead</blockquote>
+<p><b>The name of a state is spelt in two ways.</b> Capital letters count too.</p>
+<div class="lua wrong"><pre><i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+enemy.first = <i class="s">"walk"</i>
+enemy.states.walk = <i class="k">function</i>(me)
+  me:<i class="f">patrol</i>(<i class="n">40</i>)
+  <i class="k">if</i> me:<i class="f">distance</i>(<i class="s">"player"</i>) &lt; <i class="n">100</i> <i class="k">then</i>
+    <i class="k">return</i> <i class="s">"chse"</i>
+  <i class="k">end</i>
+<i class="k">end</i>
+enemy.states.chase = <i class="k">function</i>(me)
+  me:<i class="f">walk_toward</i>(<i class="s">"player"</i>, <i class="n">90</i>)
+<i class="k">end</i>
+</pre></div>
+<blockquote>Mistake, line 6: there is no state "chse"; did you mean "chase"?</blockquote>
+<p><b>Nothing says where to begin.</b> With two states or more, it needs <code>enemy.first</code>.</p>
+<div class="lua wrong"><pre><i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+enemy.states.walk = <i class="k">function</i>(me)
+  me:<i class="f">patrol</i>(<i class="n">40</i>)
+  <i class="k">if</i> me:<i class="f">wall_ahead</i>() <i class="k">then</i> <i class="k">return</i> <i class="s">"rest"</i> <i class="k">end</i>
+<i class="k">end</i>
+enemy.states.rest = <i class="k">function</i>(me)
+  me:<i class="f">stop</i>()
+  me:<i class="f">wait</i>(<i class="n">1</i>)
+  <i class="k">return</i> <i class="s">"walk"</i>
+<i class="k">end</i>
+</pre></div>
+<blockquote>Mistake, line 1: the first state is not set (.first = "walk")</blockquote>
+<p><b>The enemy has no animation of that name.</b> Compare it with the <b>Animations</b> tab. In the script the names are in small letters, with <code>_</code> for a space.</p>
+<div class="lua wrong"><pre><i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+enemy.states.attack = <i class="k">function</i>(me)
+  me:<i class="f">attack</i>(<i class="s">"bit"</i>)
+  me:<i class="f">wait</i>(<i class="n">1</i>)
+<i class="k">end</i>
+</pre></div>
+<blockquote>Mistake, line 3: me:attack: this enemy has no animation "bit"; did you mean "bite"?</blockquote>
+<p><b>It wants to shoot all the time.</b> This is no mistake, but hardly what you meant.</p>
+<div class="lua wrong"><pre><i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+enemy.states.stand = <i class="k">function</i>(me)
+  me:<i class="f">shoot</i>(<i class="s">"bone"</i>, {speed = <i class="n">180</i>})
+<i class="k">end</i>
+</pre></div>
+<blockquote>Look at this, line 3: me:shoot in every frame: an enemy fires at most 8 shots a second, the rest are left out; put it in an <code>if me:every(1) then</code></blockquote>
+<p><b>You use a value that was never set.</b> Give it a start in <code>enemy.values</code>.</p>
+<div class="lua wrong"><pre><i class="k">local</i> enemy = hod.enemy(<i class="s">"my_enemy"</i>)
+enemy.states.stand = <i class="k">function</i>(me)
+  <i class="k">if</i> me.angry <i class="k">then</i>
+    me:<i class="f">turn</i>()
+  <i class="k">end</i>
+<i class="k">end</i>
+</pre></div>
+<blockquote>Look at this, line 3: me.angry is never set</blockquote>
+<p>And some things the page can't know:</p>
+<ul>
+<li><b>The animation stands still.</b> It is started in every frame. Put <code>me:play</code> into <code>on_enter</code> (step 7).</li>
+<li><b>It never leaves a state.</b> Look for the <code>return</code>. Is the number in the <code>if</code> one that can happen?</li>
+<li><b>It falls through the floor.</b> On the <b>Behaviour</b> tab it needs a collision box and gravity.</li>
+<li><b>You can't hit it, and it doesn't hurt you.</b> One of its pictures has no box 0. Add it on the <b>Frames</b> tab.</li>
+<li><b>It dies at once in the game, and so do all others of its kind.</b> That is a mistake that shows only while the script runs. It switches the script off until you start the game again. The preview finds many of these. It says "after … s it stopped" and names the line.</li>
+</ul>
+<h2 id="everything-an-enemy-can-do">Everything an enemy can do</h2>
+<p>You don't have to remember any names. Write <code>me:</code> and a list opens. <b>What can I write?</b> above the script shows all calls with a short text, and a button that writes each one for you.</p>
+<a href="enemy_guide/4_what.png"><img src="enemy_guide/4_what.png" alt="What can I write? beside the script" loading="lazy"></a>
+<p>The reference has the same calls with all details, and what is different for copies of the game's enemies: <a href="#everything-an-enemy-s-script-can-do">all calls</a>.</p>
+<p><b>Start from an example…</b> above the script has six small enemies: one that walks, one that throws, one that chases, one that flies, one that hops, and a boss with two phases. Change them as you like. That is the quickest way to learn.</p>
+<h2 id="everything-an-enemy-s-script-can-do">Everything an enemy's script can do</h2>
+<p>Lengths are pixels, speeds are pixels a second, times are seconds. Words in brackets <code>[ ]</code> can be left out. A call that gives "yes / no" goes into an <code>if</code>.</p>
+<h3 id="time-and-states">Time and states</h3>
+<table>
+<tr><th>Call</th><th>Gives</th><th>What it does</th></tr>
+<tr><td><code>me:wait(seconds)</code></td><td></td><td>The state stops here and goes on that many seconds later (0: next frame). Only a state (or a function it calls) can wait.</td></tr>
+<tr><td><code>me:every(seconds)</code></td><td>yes / no</td><td>True when it is due: at once in a new state, then again each time that many seconds have passed. Its timer is the line it stands on: one me:every a line.</td></tr>
+<tr><td><code>me:state()</code></td><td>a text</td><td>The name of the state that runs.</td></tr>
+<tr><td><code>me:time_in_state()</code></td><td>a number</td><td>Seconds since this state began; in each_frame since on_enter was done.</td></tr>
+<tr><td><code>me:frame_time()</code></td><td>a number</td><td>How long this frame is, in seconds.</td></tr>
+</table>
+<h3 id="moving-kept-until-the-next-one">Moving (kept until the next one)</h3>
+<table>
+<tr><th>Call</th><th>Gives</th><th>What it does</th></tr>
+<tr><td><code>me:stop()</code></td><td></td><td>Stands still.</td></tr>
+<tr><td><code>me:walk_toward(to, speed)</code></td><td></td><td>Walks to the player, or home, and faces the way it goes. It stops when it is there.</td></tr>
+<tr><td><code>me:walk_away(from, speed)</code></td><td></td><td>Walks away from the player.</td></tr>
+<tr><td><code>me:walk_forward(speed)</code></td><td></td><td>Goes the way it faces.</td></tr>
+<tr><td><code>me:go_home(speed)</code></td><td></td><td>Goes back to where it started; a flying enemy in a straight line.</td></tr>
+<tr><td><code>me:patrol(speed)</code></td><td></td><td>Goes the way it faces and turns around at walls, at ledges and at the end of its me:leash.</td></tr>
+<tr><td><code>me:fly_toward(to, speed)</code></td><td></td><td>Straight at the player, up and down too when it flies.</td></tr>
+<tr><td><code>me:hover()</code></td><td></td><td>Holds its place, in the air too.</td></tr>
+<tr><td><code>me:follow_path([speed])</code></td><td></td><td>Along the path the level gives it; without a speed at the path's own. Only copies of the game's enemies have a path.</td></tr>
+<tr><td><code>me:velocity(x, y)</code></td><td></td><td>Moves with this speed sideways and down, without turning. An enemy made from scratch that stands on a floor keeps no downward speed from an earlier frame: to press down there, say it every frame.</td></tr>
+<tr><td><code>me:leash(pixels)</code></td><td></td><td>It never walks farther than this from its home, to the left or right: me:patrol turns around there, every other move stops. 0: no limit.</td></tr>
+<tr><td><code>me:face(side)</code></td><td></td><td>Turns to that side.</td></tr>
+<tr><td><code>me:turn()</code></td><td></td><td>Turns around, once.</td></tr>
+<tr><td><code>me:jump(height)</code></td><td></td><td>Jumps that many pixels high, at most 1700. Only when it stands on the ground.</td></tr>
+<tr><td><code>me:gravity(on)</code></td><td></td><td>false: it floats and can fly. true: it falls again.</td></tr>
+<tr><td><code>me:walls(on)</code></td><td></td><td>false: it goes through walls and floors. true: they stop it again.</td></tr>
+<tr><td><code>me:teleport(x, y)</code></td><td></td><td>Moves it at once, that many pixels right and down.</td></tr>
+<tr><td><code>me:teleport_home()</code></td><td></td><td>Back to where it started, at once.</td></tr>
+</table>
+<h3 id="looks">Looks</h3>
+<table>
+<tr><th>Call</th><th>Gives</th><th>What it does</th></tr>
+<tr><td><code>me:play(animation)</code></td><td></td><td>Plays an animation from its start: once when a state begins, never each frame.</td></tr>
+<tr><td><code>me:show()</code></td><td></td><td>Shows its picture again after me:hide.</td></tr>
+<tr><td><code>me:hide()</code></td><td></td><td>Hides its picture. While it is hidden it can't hurt anyone or be hit.</td></tr>
+<tr><td><code>me:opacity(percent)</code></td><td></td><td>How solid its picture is: 100 solid, 0 invisible. An invisible enemy still hurts and can be hit; a hidden one (me:hide) neither.</td></tr>
+<tr><td><code>me:rotate(degrees)</code></td><td></td><td>Turns its picture, counter-clockwise.</td></tr>
+<tr><td><code>me:scale(size)</code></td><td></td><td>The size of its picture: 1 is normal, 16 the most. Its boxes stay as they are.</td></tr>
+<tr><td><code>me:offset(x, y)</code></td><td></td><td>Draws its picture that far from its body, right and down. Its boxes stay where they are.</td></tr>
+<tr><td><code>me:say(text)</code></td><td></td><td>Shows a bubble in the preview and writes a line into the game's log. Players never see it.</td></tr>
+</table>
+<h3 id="fighting">Fighting</h3>
+<table>
+<tr><th>Call</th><th>Gives</th><th>What it does</th></tr>
+<tr><td><code>me:attack(animation)</code></td><td></td><td>Plays an animation. For 0.6 seconds its body and the attack boxes of its pictures hurt the player, also when it is harmless.</td></tr>
+<tr><td><code>me:attack_box(left, top, right, bottom)</code></td><td></td><td>A box that hurts for this one frame: pixels ahead of it and below its position. Say it in every frame in which it should hurt.</td></tr>
+<tr><td><code>me:attack_box_of_frame(box)</code></td><td></td><td>The same with a box of the picture shown now (0 the first).</td></tr>
+<tr><td><code>me:shoot(shot, [{speed = , angle = , x = , y = }])</code></td><td>yes / no</td><td>Fires a shot the way it faces: me:shoot("bone", {speed = 180, angle = 20}). A speed below 0 flies backwards; angle: degrees up; x, y: where it starts, pixels ahead and below. False when one more was too many, or when it would start more than 512 pixels away (ahead or below).</td></tr>
+<tr><td><code>me:shoot_later(shot, seconds, [{speed = , angle = , x = , y = }])</code></td><td>yes / no</td><td>Like me:shoot, but the shot hangs in the air that many seconds first. Only one of its own shots. One that comes after the player aims when it lets go.</td></tr>
+<tr><td><code>me:let_go(enemy, [{x = , y = }])</code></td><td>yes / no</td><td>Lets go another enemy with a life of its own, by its name in the enemy's lets_go; x, y: where, pixels ahead and below. False when as many of them live as at_once allows, or when it was let go itself. It comes a moment later. Not in chapters of the game itself.</td></tr>
+<tr><td><code>me:let_go_alive(enemy)</code></td><td>a number</td><td>How many of them live now, those on their way too.</td></tr>
+<tr><td><code>me:sound(sound)</code></td><td>yes / no</td><td>Plays one of its own sounds, or a sound of the game by its name. False when one more was too many.</td></tr>
+<tr><td><code>me:voice(voice)</code></td><td>yes / no</td><td>Says one of the game's voice lines (VX_...). False when one more was too many.</td></tr>
+<tr><td><code>me:effect(effect, [{x = , y = }])</code></td><td>yes / no</td><td>Shows one of the game's small effects, at {x = , y = } from it. False when one more was too many.</td></tr>
+<tr><td><code>me:harmless(on)</code></td><td></td><td>true: touching it doesn't hurt the player. It can still be hit. false: it hurts again.</td></tr>
+<tr><td><code>me:heal()</code></td><td></td><td>Its HP back to full.</td></tr>
+</table>
+<h3 id="its-parts-its-data-s-parts-more-bodies-of-its-own-each-with-a-place-a-box-and-hp">Its parts (its data's "parts": more bodies of its own, each with a place, a box and HP)</h3>
+<table>
+<tr><th>Call</th><th>Gives</th><th>What it does</th></tr>
+<tr><td><code>me:part_move(part, number, x, y, [degrees])</code></td><td></td><td>Puts part number (from 1) of that name so far to the right of it and below it, turned clockwise by degrees (left out: as it is). Say it in every frame in which it moves.</td></tr>
+<tr><td><code>me:part_show(part, number, on)</code></td><td></td><td>true: it is there. false: it can't be seen, hurts nobody and can't be hit. At the start none is there.</td></tr>
+<tr><td><code>me:part_opacity(part, number, percent)</code></td><td></td><td>How solid its picture is: 100 solid, 0 invisible.</td></tr>
+<tr><td><code>me:part_harmless(part, number, on)</code></td><td></td><td>true: it doesn't hurt the player. It can still be hit. false: it hurts again, if it does in its data.</td></tr>
+<tr><td><code>me:part_mend(part, number)</code></td><td></td><td>Its HP back to full; a broken one is whole again. Say it for all that shall be whole, not only for the broken ones: online they break a moment later on other PCs.</td></tr>
+<tr><td><code>me:part_play(part, number, animation)</code></td><td></td><td>Plays an animation on it from its start. Not for one with "turned" pictures.</td></tr>
+<tr><td><code>me:part_hp(part, number)</code></td><td>a number</td><td>Its HP now. 0: it is broken (also when there is no part with that number).</td></tr>
+<tr><td><code>me:part_x(part, number)</code></td><td>a number</td><td>How far to the right of the enemy it is.</td></tr>
+<tr><td><code>me:part_y(part, number)</code></td><td>a number</td><td>How far below the enemy it is.</td></tr>
+<tr><td><code>me:part_turn(part, number)</code></td><td>a number</td><td>How far it is turned, in degrees clockwise.</td></tr>
+<tr><td><code>me:part_was_hit(part, number)</code></td><td>yes / no</td><td>True in the first frame after it lost HP; lost while the script waits. For sounds and looks: decide by part_hp.</td></tr>
+<tr><td><code>me:part_was_broken(part, number)</code></td><td>yes / no</td><td>True in the first frame after it lost its last HP; lost while the script waits. For sounds and looks: decide by parts_left.</td></tr>
+<tr><td><code>me:parts_left(part)</code></td><td>a number</td><td>How many of that name are not broken, those not shown too.</td></tr>
+</table>
+<h3 id="copies-of-the-game-s-enemies">Copies of the game's enemies</h3>
+<table>
+<tr><th>Call</th><th>Gives</th><th>What it does</th></tr>
+<tr><td><code>me:own_attack(number)</code></td><td>yes / no</td><td>Its original's own attack of that number.</td></tr>
+<tr><td><code>me:own_state(number, [choice])</code></td><td></td><td>Its original's own state of that number; the state goes on when it has ended.</td></tr>
+<tr><td><code>me:own_state_running()</code></td><td>yes / no</td><td>Whether such a state still runs.</td></tr>
+<tr><td><code>me:setting(name)</code></td><td>a number</td><td>What the level editor set for it where it was placed, by the setting's name there (a box: 1 or 0).</td></tr>
+<tr><td><code>me:form(number)</code></td><td></td><td>R. The Count's form (1 or 2).</td></tr>
+</table>
+<h3 id="chance-the-same-on-every-pc-of-an-online-game">Chance (the same on every PC of an online game)</h3>
+<table>
+<tr><th>Call</th><th>Gives</th><th>What it does</th></tr>
+<tr><td><code>me:chance(percent)</code></td><td>yes / no</td><td>True that many times in a hundred.</td></tr>
+<tr><td><code>me:random(from, to)</code></td><td>a number</td><td>A number between the two.</td></tr>
+<tr><td><code>me:random_int(from, to)</code></td><td>a number</td><td>A whole number from the first to the second, both included.</td></tr>
+</table>
+<h3 id="senses">Senses</h3>
+<table>
+<tr><th>Call</th><th>Gives</th><th>What it does</th></tr>
+<tr><td><code>me:distance(to)</code></td><td>a number</td><td>Pixels to the player, or to its home. 1000000 without a player.</td></tr>
+<tr><td><code>me:dx(to)</code></td><td>a number</td><td>How far to the right it is (negative: to the left).</td></tr>
+<tr><td><code>me:dy(to)</code></td><td>a number</td><td>How far below it is (negative: above).</td></tr>
+<tr><td><code>me:facing_player()</code></td><td>yes / no</td><td>Whether it looks at the player.</td></tr>
+<tr><td><code>me:has_player()</code></td><td>yes / no</td><td>Whether there is a living player to go for.</td></tr>
+<tr><td><code>me:players()</code></td><td>a number</td><td>1 while there is a living player to go for, else 0: the game tells an enemy only of the nearest one.</td></tr>
+<tr><td><code>me:sees_player()</code></td><td>yes / no</td><td>Whether no wall stands between it and the player. It doesn't matter which way it looks or how far away the player is. The preview always says true.</td></tr>
+<tr><td><code>me:on_ground()</code></td><td>yes / no</td><td>Whether it stands on something.</td></tr>
+<tr><td><code>me:wall_ahead()</code></td><td>yes / no</td><td>Whether a wall is right in front of it.</td></tr>
+<tr><td><code>me:ledge_ahead()</code></td><td>yes / no</td><td>Whether the floor ends right in front of it, or goes down by one block or more. Half a block and slopes are no ledge.</td></tr>
+<tr><td><code>me:was_hit()</code></td><td>yes / no</td><td>True in the first frame after it lost HP. Also true when your weapon touches its own attack box while that is out, though it lost no HP. Never in the preview: nobody hits it there.</td></tr>
+<tr><td><code>me:hp()</code></td><td>a number</td><td>Its HP now.</td></tr>
+<tr><td><code>me:hp_percent()</code></td><td>a number</td><td>Its HP in percent.</td></tr>
+<tr><td><code>me:animation_done()</code></td><td>yes / no</td><td>Whether the animation has ended (a looped one never does).</td></tr>
+<tr><td><code>me:animation_frame()</code></td><td>a number</td><td>The number of the picture shown now.</td></tr>
+<tr><td><code>me:vx()</code></td><td>a number</td><td>Its speed to the right, pixels a second.</td></tr>
+<tr><td><code>me:vy()</code></td><td>a number</td><td>Its speed down, pixels a second.</td></tr>
+<tr><td><code>me:in_water()</code></td><td>yes / no</td><td>Whether it is in water. Never in the preview: it has no water.</td></tr>
+<tr><td><code>me:has_path()</code></td><td>yes / no</td><td>Whether the level gives it a path (only copies of the game's enemies).</td></tr>
+<tr><td><code>me:hard_mode()</code></td><td>yes / no</td><td>Whether the game is played on Hard.</td></tr>
+<tr><td><code>me:room([of])</code></td><td>a number</td><td>The number of its room; of the player's or its home's with a word.</td></tr>
+<tr><td><code>me:room_left()</code></td><td>a number</td><td>How far its room's left edge is (negative: to the left).</td></tr>
+<tr><td><code>me:room_right()</code></td><td>a number</td><td>How far its room's right edge is.</td></tr>
+</table>
+<h3 id="names-and-limits">Names and limits</h3>
+<ul>
+<li><code>to</code> is <code>"player"</code> or <code>"home"</code>, the place where the level put it. <code>side</code> is <code>"player"</code>, <code>"away"</code>, <code>"left"</code> or <code>"right"</code>.</li>
+<li><b>The player</b> is always the nearest living one. The game tells an enemy of no other.</li>
+<li><b>Animations, shots and sounds</b> of your enemy have the names you gave them on their tabs. In animation names all letters are small, and other signs become <code>_</code>: "Bite 2" is <code>"bite_2"</code>.</li>
+<li><b>At most:</b> 3 shots at once and 8 in a second (<code>me:own_attack</code> counts too), 2 sounds and voices at once and 8 in a second, the same for effects. The rest is left out, and the call gives no. 480 pixels a second is the fastest the game moves an enemy.</li>
+<li><b>A mistake that shows only while the script runs</b> switches the script of an enemy made from scratch off, until the game is started again: all enemies of that kind die as if beaten, also those that come later. The game's log names the state and the line.</li>
+<li><b>Online</b> one player's PC decides which state an enemy goes into, and the others follow. Its values (<code>me.angry = true</code>: numbers, true and false, texts) go with it at each new state. A table in <code>me.something</code> and the script's own local variables stay on each PC: decide from the enemy's values, not from those.</li>
+<li><b>From <code>hod</code></b> an enemy's script has only: <code>hod.enemy</code>, <code>hod.log</code>, <code>hod.lerp</code>, <code>hod.clamp</code>, <code>hod.dist</code>, <code>hod.wall</code>, <code>hod.cell</code>, <code>hod.ray_cell</code>, <code>hod.stage_size</code>, <code>hod.is_host</code>, <code>hod.api</code>. What they do stands in the script API (<code>BEHAVIOUR_API_SPEC.md</code>).</li>
+<li><b>Lua itself</b> is all there, with <code>math</code>, <code>string</code> and <code>table</code>. There are no files, no <code>os</code> and no coroutines.</li>
+<li><b><code>pairs</code> has no fixed order.</b> It may go through one table in another order on each PC, so never let the order decide what the enemy does. For that use a list and <code>ipairs</code>, or <code>for i = 1, #list do</code>.</li>
+</ul>
+<h3 id="the-game-s-own-shots">The game's own shots</h3>
+<p><code>me:shoot</code> takes these names, and those on your enemy's Shots tab. Each one of the game belongs to a DLC: a player without that DLC sees no shot.</p>
+<table>
+<tr><th>DLC</th><th>Shots</th></tr>
+<tr><td>Origins</td><td><code>"axe"</code>, <code>"fireball"</code>, <code>"bone"</code>, <code>"dracula fire"</code>, <code>"dracula wave"</code>, <code>"medusa snake"</code>, <code>"mummy bandage"</code>, <code>"sickle"</code></td></tr>
+<tr><td>The One Who is Many</td><td><code>"legion fire"</code>, <code>"legion body"</code>, <code>"legion laser"</code>, <code>"fish head spit"</code>, <code>"ukoback fire"</code></td></tr>
+<tr><td>Lord of Flies</td><td><code>"fly swarm"</code>, <code>"slogra spear"</code>, <code>"gaibon fire"</code></td></tr>
+<tr><td>Legend of Fuma</td><td><code>"fugu shot"</code>, <code>"dokugan eye"</code>, <code>"oxocutioner soul"</code>, <code>"oxocutioner pillar"</code>, <code>"chimyriad shot"</code>, <code>"ryukotsuki fire"</code>, <code>"ryukotsuki rock"</code>, <code>"dokugan bomb"</code>, <code>"ryukotsuki fan"</code>, <code>"ryukotsuki fan lead"</code></td></tr>
+</table>
+<ul>
+<li><code>"ryukotsuki fan"</code> and <code>"ryukotsuki fan lead"</code> always fly at 150 pixels a second, and bounce off walls and floors twice (on Hard three times).</li>
+<li><code>"ryukotsuki rock"</code> and <code>"oxocutioner pillar"</code> are blades that fall on the player: for them <code>x</code> counts from the player.</li>
+<li><code>"oxocutioner soul"</code> stays where it is.</li>
+</ul>
+<h3 id="what-is-different-on-a-copy">What is different on a copy</h3>
+<p>A copy of a base-game or DLC enemy can have a script too. With an older OpenHoD some lines run only in the preview: the page marks them. A mistake that shows only while the script runs ends the script alone: the copy goes on as the enemy it is a copy of. What such a copy does:</p>
+<table>
+<tr><th>Choice on the page</th><th>What runs</th><th>Which enemies</th></tr>
+<tr><td>Its base's own AI</td><td>It acts like the enemy it is a copy of. No script runs.</td><td>every copy, except of the bosses Gergoth, Puppet Master, Menace, Brauner, Death, Astarte, Dracula</td></tr>
+<tr><td>Its base's AI plus mine</td><td>Its own AI runs first in each frame, then your script. Good for one more attack now and then.</td><td>every copy, except of the bosses Gergoth, Puppet Master, Menace, Brauner, Death, Astarte, Dracula</td></tr>
+<tr><td>Only my AI</td><td>Only your script runs. The enemy's own code still draws it, takes hits and lets it die.</td><td>copies of DLC enemies, and of these base-game enemies: Zombie, Skeleton, Axe Knight, Bat, Imp, Moldy Corpse, Frozen Shade, Amalaric Sniper, Fire Demon, Thunder Demon, Sea Demon</td></tr>
+</table>
+<p>What is different from an enemy made from scratch:</p>
+<table>
+<tr><th>Calls</th><th>On a copy</th></tr>
+<tr><td><code>me:walk_toward</code>, <code>me:walk_away</code>, <code>me:walk_forward</code>, <code>me:go_home</code>, <code>me:patrol</code>, <code>me:fly_toward</code>, <code>me:hover</code>, <code>me:velocity</code>, <code>me:stop</code></td><td>With "Its base's AI plus mine" its own code moves it until your script gives its first order to move. From then on yours counts. The Creature is the only one that can be faster than 480 pixels a second.</td></tr>
+<tr><td><code>me:gravity</code>, <code>me:walls</code>, <code>me:jump</code></td><td>They do nothing on copies that have no collision of their own: Witch, Specter, Ghost, Imp, Aliorumnas, Fire Demon, Thunder Demon, Sea Demon, Spittle Bone, Frozen Shade, White Dragon, Amalaric Sniper, Bat, Ectoplasm, Harpy. A copy of a flying DLC enemy gets a body for walls and jumps only with <code>me:walls(true)</code>; say it in the open.</td></tr>
+<tr><td><code>me:walls</code></td><td>With "Its base's AI plus mine", <code>me:walls(false)</code> lets some sink into the floor or get stuck: the Axe Knight, the Minotaur, Yorick, the Mimic, the Dead Warrior, the Skeleton, Glasya Labolas, the Fleaman, the Cave Troll, Malachi and the Merman.</td></tr>
+<tr><td><code>me:follow_path</code>, <code>me:has_path</code></td><td>Copies of the game's enemies, those of the DLCs too (OpenHoD only), but not of bosses. The path is one you draw on the Level Editor's Paths layer.</td></tr>
+<tr><td><code>me:face</code>, <code>me:turn</code></td><td>Some never turn their picture, only the side they walk and shoot to: R. Phantom Bat, R. Queen Medusa, the Fire Pillar, Peepilliary, Beelzebub, Legion, the Spittle Bone, the Treant.</td></tr>
+<tr><td><code>me:play</code>, <code>me:attack</code></td><td>Animations have the names the page offers, or <code>animation_0</code>, <code>animation_1</code> and so on. With "Its base's AI plus mine" some ignore yours while their own code waits for one of its animations. Legion shows none.</td></tr>
+<tr><td><code>me:attack</code></td><td>On a copy of a base-game enemy the boxes of the pictures themselves hurt, for as long as the animation runs.</td></tr>
+<tr><td><code>me:attack_box</code>, <code>me:attack_box_of_frame</code></td><td>Copies of DLC enemies only. Copies of base-game enemies hurt with the boxes of their own pictures: use <code>me:attack</code>.</td></tr>
+<tr><td><code>me:own_attack</code></td><td>Copies of base-game enemies only, see "Their own attacks".</td></tr>
+<tr><td><code>me:own_state</code>, <code>me:own_state_running</code>, <code>me:form</code></td><td>Only with "Only my AI", see "Their own states". <code>me:form</code> is R. The Count's alone.</td></tr>
+<tr><td><code>me:setting</code></td><td>The boxes and numbers the Level Editor shows for this enemy where you placed it, by the names they have there.</td></tr>
+<tr><td><code>me:sound</code></td><td>Bosses' copies can't have sounds of their own.</td></tr>
+</table>
+<h3 id="their-own-attacks">Their own attacks</h3>
+<p><code>me:own_attack(1)</code> starts the first attack of the enemy it is a copy of, with its real shot. "Plus mine only" means: only with "Its base's AI plus mine". It does nothing while the enemy dies or that attack still runs.</p>
+<table>
+<tr><th>Enemy</th><th>Call</th><th>Works with</th><th>What it does</th></tr>
+<tr><td>Skeleton</td><td><code>me:own_attack(1)</code></td><td>both</td><td>Throws its own bone: the game's bone, made by the Skeleton's own code at frame 31 of its throw (animation 1). Beside its own AI it starts only while it walks (not while it rises, throws, is hurt or in the air); it turns to the player first and stands while it throws (the engine stands it at once; its own throw stops it at frame 19).</td></tr>
+<tr><td>Axe Knight</td><td><code>me:own_attack(1)</code></td><td>both</td><td>Throws its own axe, its first throw: animation 1 (once) and the axe made by the Axe Knight's own code at frame 43, flying straight ahead at 150 px/s from lower down than its second throw's. Beside its own AI it starts only while it patrols or approaches (not while it attacks, is hurt or in the air); it turns to the player first and stands while it throws, then goes back to approaching, as after its own throw.</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>both</td><td>Throws its own axe straight, its second throw: animation 2 (once) and the axe made by the Axe Knight's own code at frame 20, flying straight ahead at 150 px/s. Beside its own AI it starts only while it patrols or approaches (not while it attacks, is hurt or in the air); it turns to the player first and stands while it throws, then goes back to approaching, as after its own throw.</td></tr>
+<tr><td></td><td><code>me:own_attack(3)</code></td><td>both</td><td>Lobs its own axe, its third throw: animation 2 (once) and the axe made by the Axe Knight's own code at frame 20, thrown up in an arc (70 px/s ahead, 200 px/s up). Beside its own AI it starts only while it patrols or approaches (not while it attacks, is hurt or in the air); it turns to the player first and stands while it throws, then goes back to approaching, as after its own throw.</td></tr>
+<tr><td>Skeleton Gunman</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Fires its own bullet at once (its animation stays the one its own AI plays).</td></tr>
+<tr><td>Merman</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own spit: it stops for its own wind-up (animation 1, about 1.85 s), spits at its end and backs off for 0.8 s, then recovers (animation 2). Beside its own AI it starts only while it wanders or walks (not while it attacks; it has no hurt state).</td></tr>
+<tr><td>Malachi</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own spell: its own attack (state 3, its animations 2 and 3), the spell on its own timer about 0.9 s in. Beside its own AI it starts only while it waits between its hops; it stands while it casts.</td></tr>
+<tr><td>Nova Skeleton</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Fires its own beam at once (its animation stays the one its own AI plays).</td></tr>
+<tr><td>Man-eating Plant</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Spits one of its own seeds at once (its animation stays its own; the seed counts toward its own volley of three).</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>plus mine only</td><td>Makes its own second attack's object at once (its animation stays its own; it counts toward its own volley).</td></tr>
+<tr><td>Frozen Shade</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own ice shot: it stops (the engine stands it at once, where its own code slows it to a stop) and fires a few frames later (no animation of its own), then rests about 5 s; your moves come back after 5 s, the engine's limit, before its rest is quite over. Beside its own AI it starts only while it floats (not while it turns or attacks; it has no hurt state).</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>plus mine only</td><td>Starts its own frost breath: it slows to a stop (the engine stands it at once), plays its animation 1, and at its frame 187 breathes (effect 70, sound 70) at the player for 2 s, then animation 3. Beside its own AI it starts only while it floats (not while it turns or attacks; it has no hurt state).</td></tr>
+<tr><td>Harpy</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own feather volley: its own approach and wind-up, then three feathers (2 to 4 s in). Beside its own AI it starts only while it flies about the player (not while it wanders before it has noticed one, nor while it attacks; it has no hurt state).</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>plus mine only</td><td>Starts its own throw: its own approach to 70 px of the player, a 1 s wait, its wind-up and spin, then the load it carries thrown at 45 degrees (it carries nothing after). Beside its own AI it starts only while it carries something and flies about the player (not while it wanders before it has noticed one, nor while it attacks; it has no hurt state).</td></tr>
+<tr><td>Amalaric Sniper</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own aimed shot: animation 2, the bullet at frame 53. Beside its own AI it starts only while it stands aiming (not while it attacks or moves; it has no hurt state).</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>plus mine only</td><td>Starts its own special: it tips for 5 frames, then animation 5 and 16 shots of its own all round it that spin out and fade, then 1 s before it aims again. Beside its own AI it starts only while it stands aiming (not while it attacks or moves; it has no hurt state).</td></tr>
+<tr><td>Moldy Corpse</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own gas breath: animation 7, the gas at frame 11. Beside its own AI it starts only while it walks (not while it attacks or is in the air; it has no hurt state).</td></tr>
+<tr><td>Imp</td><td><code>me:own_attack(1)</code></td><td>both</td><td>Starts its own shot: it turns, slows down while its bobbing fades for 0.5 s, stops and fires its own projectile, waits 1.5 s, then drifts back a little. Beside its own AI it starts only while it flies about (not while it attacks; it has no hurt state).</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>both</td><td>Starts its own swoop: it backs off from the player, slowing, for 0.75 s (a sound), then speeds at the spot where the player stood until it passes it, and brakes for 1 s with a slight rise. Beside its own AI it starts only while it flies about (not while it attacks; it has no hurt state).</td></tr>
+<tr><td></td><td><code>me:own_attack(3)</code></td><td>both</td><td>Starts its own grab: it stops bobbing (a sound), wiggles for 1.2 s, pushes sideways, up and across for 0.7 s each, then dives at the player for up to 4 s; within 10 px it catches them (a sound) and holds on until they mash free (10 presses) or 3 s pass, or it is hit. Beside its own AI it starts only while it flies about (not while it attacks; it has no hurt state).</td></tr>
+<tr><td>Fire Demon</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own close attack: it closes in to 30-75 px beside the player at their height, brakes for 0.4 s, strikes with its own attack (made by its own code) for 0.5 s, is thrown back for 0.3 s and waits 1 s, then hovers again. Beside its own AI it starts only while it hovers (not while it appears, attacks, dives or is hurt); it flies through walls.</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>plus mine only</td><td>Starts its own dive: half the time it first climbs above the player's far side, brakes, backs off from the player's spot for 1 s, then dives at that spot (up to 600 px/s, sound 209) and brakes back to hovering. Beside its own AI it starts only while it hovers (not while it appears, attacks, dives or is hurt); it flies through walls.</td></tr>
+<tr><td>Sea Demon</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own strike: it closes in on a spot 70-115 px beside and 70-130 px above the player, then strikes with its jointed body (its own code's, its own damage) in steps of 0.4, 0.5 and 0.3 s, then 1 s more, and hovers again. Beside its own AI it starts only while it hovers (not while it appears, attacks, dives or is hurt); it flies through walls.</td></tr>
+<tr><td>Succubus</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts her own leap: animation 4, a lunge of about 45 px; if her body touches the player (standing or walking) she bites: she holds on to them for 0.9 s with her own bite (its own damage and sound 193), springs back for 1 s and walks again; a miss walks again after 0.8 s (her leap's sound 194 is her approach's: play it with <code>me:sound(194)</code>). Beside its own AI it starts only while she walks (not while disguised, attacking, hurt or in the air); she turns to the player first.</td></tr>
+<tr><td>Gurkha Master</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own attack A: its model's animation 4, its blade thrown out (300 px/s) and caught again by its own code, with its own sounds, then it rests. Beside its own AI it starts only while it rests between its moves (not while it walks, lunges, attacks or is hurt).</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>plus mine only</td><td>Starts its own attack B: its model's animation 5, a rush at 500 px/s that its own code stops at walls, with its own sounds, then it rests. Beside its own AI it starts only while it rests between its moves (not while it walks, lunges, attacks or is hurt).</td></tr>
+<tr><td>Spittle Bone</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own head shake: its spit made at its mouth and held there while its head swings 45 degrees each way for 2 s. Beside its own AI it starts only with its Spit box on, while its head rests between shakes (its own shakes also come every 7 s).</td></tr>
+<tr><td>Lerajie</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own shot: it turns to the player, stops and draws (animation 4 or 6), holds 2 s, lets its own arrow go (its voice and sound), recovers, then waits until the arrow is gone. Beside its own AI it starts only while it rests (not while it hops, is wary, attacks, is hurt or in the air).</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>plus mine only</td><td>Starts its own wary shot: it stops and draws (animation 8 or 10), holds 2 s, lets its own arrow go, recovers, waits until the arrow is gone, then is wary again. Beside its own AI it starts only while it is wary (after its hop hit a wall; not while it rests, hops, attacks or is hurt); it does not turn first.</td></tr>
+<tr><td>Yorick</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own kick: it stops, turns to the player and plays animation 1; at its 6th frame it kicks its own skull ahead (its kick sound), then walks on when the animation ends. Beside its own AI it starts only while it walks (not while it attacks, kicks, backs off or is in the air).</td></tr>
+<tr><td>White Dragon</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own breath: its head aims near the player for about 1 s, then its own breath streams for 1.5 s. Beside its own AI it starts only while it watches (not while it attacks or once defeated).</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>plus mine only</td><td>Starts its own neck swing: its head swings at the player in several quick phases. Beside its own AI it starts only while it watches (not while it attacks or once defeated).</td></tr>
+<tr><td>Disc Armor</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own disc throw: it stops, turns to the player and plays animation 2; its own disc flies out at frame 21 and comes back, it catches it (animation 3, its catch sound), then stands or backs away as its own roll says. Beside its own AI it starts only while it stands, walks or backs away (not while it throws, is dying or in the air).</td></tr>
+<tr><td>Cave Troll</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own close attack: it stops and turns to the player (animation 3); 0.5 s in (0.3 s on Hard) its own hit box appears just ahead of it for 1 s. Beside its own AI it starts only while it stands deciding, after a landing or an attack (not while it hops, turns, attacks or dies); it turns to the player itself.</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>plus mine only</td><td>Starts its own leap: it winds up (animation 5), leaps straight up, stops in the air and spins toward the player with its own hit box at its head for 0.8 s, springs back and falls, landing with its sound. Beside its own AI it starts only while it stands deciding, after a landing or an attack (not while it hops, turns, attacks or dies); it turns to the player itself.</td></tr>
+<tr><td></td><td><code>me:own_attack(3)</code></td><td>plus mine only</td><td>Starts its own flail: it stops, turns to the player, winds up (animation 3), flails about 2 s, then 2 s more with a sound every 0.25 s and dust. Beside its own AI it starts only while it stands deciding, after a landing or an attack (not while it hops, turns, attacks or dies); it turns to the player itself.</td></tr>
+<tr><td>Glasya Labolas</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own beam: it stops and winds up (animation 17 six times, 18, then 19), then its own beam comes on about 0.9 s in, aimed by its own code ahead of it, and lasts 100/60 s. Beside its own AI it starts only while it stands idle (not while it turns, lunges, steps back, beams or is in the air); it fires the way it faces.</td></tr>
+<tr><td>Witch</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts her own spell: she flies to a spot just past the player and above them (turning first when it is behind her), stops, holds still 1.4 s, then casts (animation 1); her own spell, the game's shot, comes at its picture 19, then she floats again. Beside its own AI it starts only while she floats (not while she flies, casts or dies; she has no hurt state).</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>plus mine only</td><td>Starts her own floor spell: she looks for a floor up to 200 px under her; with one, her voice and her own attack on that floor, then 2 s; without one she goes straight back to floating. Beside its own AI it starts only while she floats (not while she flies, casts or dies; she has no hurt state).</td></tr>
+<tr><td></td><td><code>me:own_attack(3)</code></td><td>plus mine only</td><td>Casts her own spell where she is: animation 1 and her own spell at its picture 19 (frame 37), then she floats again (without the 1.4 s hold and the voice of her own cast). Beside its own AI it starts only while she floats (not while she flies, casts or dies; she has no hurt state).</td></tr>
+<tr><td>Aliorumnas</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Sends out its own part 1 (Special 1): it settles, then its own code places, shows and sends that part (its voice, animation 5); it no longer has that part afterwards. Beside its own AI it starts only while it floats (not while it attacks or dies; it has no hurt state), and only while it still has part 1 (refused once it has sent it, or when the level turned it off).</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>plus mine only</td><td>Sends out its own part 2 (Special 2): it settles, then its own code places, shows and sends that part (its voice, animation 5); it no longer has that part afterwards. Beside its own AI it starts only while it floats (not while it attacks or dies; it has no hurt state), and only while it still has part 2 (refused once it has sent it, or when the level turned it off).</td></tr>
+<tr><td></td><td><code>me:own_attack(3)</code></td><td>plus mine only</td><td>Sends out its own part 3 (Special 3): it settles, then its own code places, shows and sends that part (its voice, animation 5); it no longer has that part afterwards. Beside its own AI it starts only while it floats (not while it attacks or dies; it has no hurt state), and only while it still has part 3 (refused once it has sent it, or when the level turned it off).</td></tr>
+<tr><td></td><td><code>me:own_attack(4)</code></td><td>plus mine only</td><td>Starts its own cast: it faces the player and stops, then animations 1, 2 (its own effect and sound) and 3 on its own body, then floats again (without the short settling its own cast has first). Beside its own AI it starts only while it floats (not while it attacks or dies; it has no hurt state).</td></tr>
+<tr><td>Minotaur</td><td><code>me:own_attack(1)</code></td><td>plus mine only</td><td>Starts its own leap: animation 2 then 3, it jumps with its axe and lands (its own swing, jump and landing sounds and its own landing effects). Beside its own AI it starts only while it walks (not while it waits for a player, attacks, is hurt or dies); it turns to the player first, as its own walk does.</td></tr>
+<tr><td></td><td><code>me:own_attack(2)</code></td><td>plus mine only</td><td>Starts its own axe thrust: animation 10 (its own sound). Beside its own AI it starts only while it walks (not while it waits for a player, attacks, is hurt or dies); it turns to the player first, as its own walk does.</td></tr>
+<tr><td></td><td><code>me:own_attack(3)</code></td><td>plus mine only</td><td>Starts its own roar volley: animation 8; from frame 100 its own sound and six of its own shots (one a frame). Beside its own AI it starts only while it walks (not while it waits for a player, attacks, is hurt or dies); it turns to the player first, as its own walk does.</td></tr>
+<tr><td></td><td><code>me:own_attack(4)</code></td><td>plus mine only</td><td>Starts its own breath: animation 4; its own attack object aimed at the player and held about 2 s, then switched off. Beside its own AI it starts only while it walks (not while it waits for a player, attacks, is hurt or dies); it turns to the player first, as its own walk does.</td></tr>
+</table>
+<p>These have none: Zombie, Bat, Dead Warrior, Fleaman, Ghost, Une, Persephone, Treant, Peeping Eye, Ectoplasm, Buer, Mimic, Specter. Use <code>me:attack</code> or <code>me:shoot</code>.</p>
+<h3 id="their-own-states">Their own states</h3>
+<p><code>me:own_state(number, choice)</code> lets these four do one of their own moves. The script goes on when it has ended. The preview can't show it: there it is over at once.</p>
+<table>
+<tr><th>Enemy</th><th>Numbers</th></tr>
+<tr><td>R. The Count</td><td>1 he rises, 2 he teleports (choice: the column of his room, 16 pixels each), 3 he dashes back to an end of his room, 4 hellfire, 5 he turns into his true form, 6 he hops (choice: the pattern, 0 to 4), 7 he leaps, 8 flame waves, 9 he charges, 10 his far spell. 6 to 10 need his true form, and 6, 7 and 9 the floor.</td></tr>
+<tr><td>Chimyriad</td><td>2 it rises to its height, 4 it glides (choice: the spot, 0 to 15), 5 it flips over, 6 it charges, 7 a stream of 13 shots (choice for 6 and 7: 1 the left wall first, 0 the right). 4 to 7 only after 2.</td></tr>
+<tr><td>R. Queen Medusa</td><td>1 one round of her own attacks, 2 snakes and flight (choice: the direction in degrees, 0 right, 90 down), 4 she pauses (choice: 1 her next flight goes home).</td></tr>
+<tr><td>Ryukotsuki</td><td>21 walk, 22 hop, 23 vanish (choice: the spot, 0 to 7), 24 fire breath, 3 the burst into his second form; in that form 61 walk, 62 high and 63 low fire breath, 7 the burst into his third.</td></tr>
+</table>
+<h3 id="ready-made-ais">Ready-made AIs</h3>
+<p><b>Start from…</b> beside the tabs puts one of these into your enemy, as rules or as a state machine. You can then change it, there or in Lua.</p>
+<table>
+<tr><th>Name</th><th>Kind</th><th>What it does</th></tr>
+<tr><td>Walker</td><td>Basic</td><td>Walks back and forth, turns at walls</td></tr>
+<tr><td>Chaser</td><td>Basic</td><td>Walks toward the nearest player when near, goes home when far</td></tr>
+<tr><td>Flyer</td><td>Basic</td><td>Flies toward the nearest player (no gravity, through walls)</td></tr>
+<tr><td>Floater</td><td>Basic</td><td>Floats in place and turns to face players</td></tr>
+<tr><td>Turret</td><td>Basic</td><td>Stands still and shoots fireballs at players in range (needs Origins installed; any projectile will do)</td></tr>
+<tr><td>Summoner</td><td>Basic</td><td>Sends a swarm of flies at players who come near, now and then (needs Lord of Flies installed)</td></tr>
+<tr><td>Brute</td><td>Basic</td><td>Chases, attacks up close, jumps over walls</td></tr>
+<tr><td>Two-phase boss</td><td>Basic</td><td>Two phases: walks and shoots fireballs, then faster below half HP (needs Origins installed; any projectile will do)</td></tr>
+<tr><td>Zombie (best on R. Zombie)</td><td>Like the game's enemies</td><td>Wanders, then shuffles toward a player who comes within 128 px</td></tr>
+<tr><td>Skeleton (best on R. Skeleton)</td><td>Like the game's enemies</td><td>Paces near its spot and lobs bones at players within 256 px (needs Origins installed)</td></tr>
+<tr><td>Axe Armor (best on R. Axe-Man)</td><td>Like the game's enemies</td><td>Wakes within 256 px, keeps about 100-140 px away and throws an axe in an arc every 2.5 s (needs Origins installed)</td></tr>
+<tr><td>Spear Guard (best on R. Black Knight)</td><td>Like the game's enemies</td><td>Paces slowly and charges a player who comes within 128 px</td></tr>
+<tr><td>Bat (best on R. Vampire Bat)</td><td>Like the game's enemies</td><td>Hangs still until a player comes within 160 px, then swoops at them and flutters about; goes back when they leave</td></tr>
+<tr><td>Medusa Head (best on R. Medusa)</td><td>Like the game's enemies</td><td>Flies across the room through walls, weaving up and down between its own height and the player's</td></tr>
+<tr><td>Ghost (best on R. Ghost)</td><td>Like the game's enemies</td><td>Drifts slowly toward a player within 300 px, through walls</td></tr>
+<tr><td>Fleaman (best on R. Hunchback)</td><td>Like the game's enemies</td><td>Hops at the player in quick low jumps, with a high leap now and then</td></tr>
+<tr><td>Panther (best on R. Black Leopard)</td><td>Like the game's enemies</td><td>Crouches until a player comes within 150 px, then leaps at them and dashes off</td></tr>
+<tr><td>Raven (best on R. Raven)</td><td>Like the game's enemies</td><td>Perches until a player comes within 160 px, dives at them, then flies back up</td></tr>
+<tr><td>Eagle (best on R. Eagle)</td><td>Like the game's enemies</td><td>Flies back and forth high up on the player's side of the room, through walls</td></tr>
+<tr><td>Bone Pillar (best on R. Dragon Cannon)</td><td>Like the game's enemies</td><td>Stays put and spits two fireballs at a player within 192 px (needs Origins installed)</td></tr>
+<tr><td>Bone Dragon (best on R. Skele-Dragon)</td><td>Like the game's enemies</td><td>Hangs in place facing the player and breathes fireballs at them within 208 px (needs Origins installed)</td></tr>
+<tr><td>Merman (best on R. Fish Man)</td><td>Like the game's enemies</td><td>Leaps up high, then walks at the player and spits fireballs (needs Origins installed)</td></tr>
+<tr><td>Warg (best on Warg)</td><td>Like the game's enemies</td><td>Prowls, then charges at a player within 256 px and pounces when close</td></tr>
+<tr><td>Slogra (best on Slogra)</td><td>Like the game's enemies</td><td>Stalks the player, lunges with its spear, then hops back</td></tr>
+<tr><td>Gaibon (best on Gaibon)</td><td>Like the game's enemies</td><td>Flies after the player, spits fireballs down at them, then dives and flies back up (needs Origins installed)</td></tr>
+<tr><td>Ukoback (best on Ukoback)</td><td>Like the game's enemies</td><td>Floats after the player and tosses fireballs down at them (needs Origins installed)</td></tr>
+<tr><td>Giant Bat (best on R. Phantom Bat)</td><td>Like the game's bosses</td><td>Flutters after the player, spits fireballs and swoops at them; faster, with two fireballs, below half HP (needs Origins installed)</td></tr>
+<tr><td>Dracula-like, simple (best on R. The Count)</td><td>Like the game's bosses</td><td>A simple lookalike, not his real AI (that is the copy "R. The Count" of the official AIs): stands his ground and fires three fireballs at once; below half HP he leaps about and adds a wave of flame (needs Origins installed)</td></tr>
+<tr><td>Grim Reaper (best on R. Grim Reaper)</td><td>Like the game's bosses</td><td>Floats after the player through walls and dashes at them; faster below half HP</td></tr>
+<tr><td>The Creature (best on R. The Creature)</td><td>Like the game's bosses</td><td>Lumbers toward the player, leaps at them when close or at a wall, and stomps</td></tr>
+<tr><td>Legion (best on Legion)</td><td>Like the game's bosses</td><td>Hovers and sends bodies, fire and lasers at players, more often below half HP (needs The One Who is Many installed)</td></tr>
+<tr><td>Beelzebub (best on Beelzebub)</td><td>Like the game's bosses</td><td>Hangs in the air facing the player and keeps sending fly swarms, two at a time below half HP (needs Lord of Flies installed)</td></tr>
+</table>
+<h3 id="the-pages-without-code">The pages without code</h3>
+<ul>
+<li><b>Rules</b>, <b>State machine</b> and <b>Timeline</b> make a script too. "The same in Lua" shows it, and "Change it in Lua" goes on with it on the Script page.</li>
+<li>A script opens on one of them when the page can show all of it. If not, the page names the line, and your script stays as it is.</li>
+<li>The Timeline writes comments such as <code>-- timeline 1</code> and <code>-- block move</code> into the script. Keep them if you want to go back to it.</li>
+</ul>
+<h3 id="for-makers-of-mods">For makers of mods</h3>
+<ul>
+<li>A mod of format 2 can bring an enemy made from scratch, with a script of its own: <code>HODMOD_REFERENCE_FOR_AI.md</code>, 9.0c.</li>
+<li>WebAssembly imports the same calls as <code>me_&lt;call&gt;</code>. Online its memory stays on each PC.</li>
+<li>It can raise the limits above for its enemy: <code>shots_a_frame</code>, <code>shots_a_second</code>, <code>sounds_a_frame</code>, <code>sounds_a_second</code>, <code>effects_a_frame</code>, <code>effects_a_second</code>, <code>attack_boxes_a_frame</code>, <code>attack_boxes_a_second</code>. A box is there for one frame, so <code>attack_boxes_a_second</code> is for 60 frames: at 120 FPS a second has twice as many of them, at 30 half as many.</li>
+</ul>
+</main></div>
+<script>
+document.addEventListener('click', async (ev) => {
+  const b = ev.target.closest('.lua button'); if (!b) return;
+  const t = b.parentNode.querySelector('pre').textContent;
+  try { await navigator.clipboard.writeText(t); } catch (e) {
+    const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove();
+  }
+  b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+});
+</script></body></html>

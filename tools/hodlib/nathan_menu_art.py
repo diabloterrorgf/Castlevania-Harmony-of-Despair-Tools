@@ -24,7 +24,7 @@ The face-panel frame. Dana's builder takes as the frame the pixels of Simon's pa
 panel shares (alpha >= 200, each colour channel within 20), over whichever ui_face00-08,10 his extracted assets hold.
 Run on a player's install that would make ui_face11 depend on which other DLC characters the player owns, and fewer
 panels give a visibly worse panel (the base game's five only: interior (32, 17, 289, 222) and ~131 dark specks).
-Decision (made overnight 2026-11-24 by the CVHDmods plan session, the user asleep): ui_face11 must not depend on
+Decision (made overnight 2026-11-24 by the CVHDmods plan session): ui_face11 must not depend on
 which other DLC characters a player owns, and the mod must not carry the frame itself (a stored ten-panel mask, drawn
 as an image, is a recognisable outline of the game's frame art: "a mod never carries another game's files"). Of the
 options, (a) was chosen: the mask is computed at build time from the player's own files with Dana's rule, over
@@ -33,7 +33,7 @@ game's data/menu). That mask is a superset of the ten-panel one (the ten-panel m
 two differ by exactly 131 positions. So what this module stores is only those 131 positions
 (FRAME_REMOVED: y * 320 + x, sorted, with FRAME_REMOVED_SHA256): they are removed from the mask computed from the
 player's own panels, and the result is checked against FRAME_MASK_SHA256 (the sha256 of the ten-panel mask, made
-2026-11-24 from the Wrexxial install: base 00-02, 05, 06 and the official DLC's 03, 04, 07, 08, 10) and its
+2026-11-24 from the older install: base 00-02, 05, 06 and the official DLC's 03, 04, 07, 08, 10) and its
 FRAME_MASK_PIXELS (8541) before use. If it does not match, the player's panels differ from the recorded copies and
 the build is refused (NathanMenuArtError). FRAME_INTERIOR is the inside Dana's builder finds for the ten-panel mask.
 Nothing stored holds game pixels or colours. Drawn as an image, the 131 positions are mostly isolated points in 59
@@ -59,11 +59,14 @@ Pillow is needed: the bytes depend on Pillow's Lanczos resize and alpha_composit
 builder was proven on Pillow 13.0.0; other Pillow versions may round differently). numpy is used directly
 and through hodlib.dds. No expected output hash is pinned here: the outputs depend on the player's copy of the Simon DLC
 (REFERENCE_SHA256 records the copy they were checked with); the test pins the hashes for that copy.
+A game without the DLC gets the same layout from stored numbers and the base game's textures: base_layout(), stored_frame_mask().
 """
+import base64
 import hashlib
 import io
 import os
 import struct
+import zlib
 
 import numpy as np
 
@@ -73,7 +76,7 @@ __all__ = ["NathanMenuArtError", "build", "find_inputs", "build_from_game", "NAM
            "SIMON_PACKAGE", "FRAME_SLOTS", "BASE_SLOTS", "CROPS", "PORTRAIT_SHA256", "REFERENCE_SHA256",
            "BASE_FACE_SHA256", "FRAME_SIZE", "FRAME_INTERIOR", "FRAME_MASK_SHA256", "FRAME_MASK_PIXELS",
            "FRAME_REMOVED", "FRAME_REMOVED_SHA256", "frame_mask", "frame_mask_from_panels",
-           "frame_removed_from_panels", "pack_frame_mask", "positions_sha256", "output_name"]
+           "frame_removed_from_panels", "stored_frame_mask", "base_layout", "pack_frame_mask", "positions_sha256", "output_name"]
 
 
 class NathanMenuArtError(ValueError):
@@ -104,7 +107,7 @@ REFERENCE_SHA256 = {
     "ui_face": "9a513f5189dc65415ab52ab124f25faf19818bc28350a6db5cd632cf30a78bd9",
     "g_face": "36ca400ce9b3815d56805cc6d1662182dea40ccf443890015a5cd94da6e2c13c",
 }
-# The Wrexxial install's base-game face panels (recorded 2026-11-24): the copies FRAME_REMOVED was made with.
+# The older install's base-game face panels (recorded 2026-11-24): the copies FRAME_REMOVED was made with.
 BASE_FACE_SHA256 = {
     0: "375683bd20032c100f34f775e2c025d91ad78efa1e703dca602b7b86a7af8c3e",
     1: "dd4605958939bd5da6776c30ee91446daaf928ba5e2d4af1804f1fb700b698a2",
@@ -120,7 +123,7 @@ CONTENT_SUB = os.path.join("0000000000000000", "58410A7A", "00000002")
 # height), row by row, one bit per pixel (numpy packbits order), FRAME_MASK_PIXELS set. FRAME_REMOVED are the
 # positions (y * width + x, sorted) that Dana's rule over Simon's ui_face09 and the base game's five panels BASE_SLOTS
 # marks as frame and the ten-panel mask does not; FRAME_REMOVED_SHA256 is positions_sha256() of them. Made
-# 2026-11-24 with frame_removed_from_panels() from the Wrexxial install.
+# 2026-11-24 with frame_removed_from_panels() from the older install.
 FRAME_SIZE = (320, 240)
 FRAME_INTERIOR = (32, 17, 297, 222)    # (left, top, right, bottom), right/bottom exclusive: Dana's printed interior
 FRAME_MASK_PIXELS = 8541
@@ -171,62 +174,60 @@ def _write_dds(img, header):
 
 
 # --------------------------------------------------------------------------------------------- Dana's steps
-def _whiteness(c):
-    return min(c[:3])
+def _parts(mask):
+    """(numbers, count): each cell of the bool picture `mask` with the number of the part it belongs to (cells that touch
+    by a side), -1 where it is False. Worked out on each row's runs, not on each cell."""
+    h, w = mask.shape
+    edge = np.zeros((h, w + 2), np.int8)
+    edge[:, 1:-1] = mask
+    edge = np.diff(edge, axis=1)
+    rows, starts = np.nonzero(edge == 1)
+    ends = np.nonzero(edge == -1)[1]
+    root = list(range(len(rows)))
+
+    def top(k):
+        while root[k] != k:
+            root[k] = root[root[k]]
+            k = root[k]
+        return k
+    at, s, e = np.searchsorted(rows, np.arange(h + 1)).tolist(), starts.tolist(), ends.tolist()
+    for y in range(1, h):
+        a, b = at[y - 1], at[y]
+        while a < at[y] and b < at[y + 1]:
+            if s[a] < e[b] and s[b] < e[a]:   # (a run of this row over one of the row above)
+                root[top(b)] = top(a)
+            if e[a] < e[b]:
+                a += 1
+            else:
+                b += 1
+    names, number = np.unique([top(k) for k in range(len(root))], return_inverse=True)
+    out = np.full((h, w), -1, np.int64)
+    out[mask] = np.repeat(number.reshape(-1), ends - starts)
+    return out, len(names)
 
 
 def _cutout(im):
-    """Remove white background touching the border, plus enclosed pure-white areas (make_menu_art.cutout)."""
-    from collections import deque
+    """Remove white background touching the border, plus enclosed pure-white areas (make_menu_art.cutout; test_menu_cutout.py
+    holds it against her cell-by-cell steps)."""
     from PIL import Image
-    im = im.convert("RGB")
-    w, h = im.size
-    px = im.load()
-    white = [[_whiteness(px[x, y]) for x in range(w)] for y in range(h)]
-    bg = [[False] * w for _ in range(h)]
-    q = deque((x, y) for x in range(w) for y in (0, h - 1))
-    q.extend((x, y) for y in range(h) for x in (0, w - 1))
-    while q:
-        x, y = q.popleft()
-        if bg[y][x] or white[y][x] < 228:
-            continue
-        bg[y][x] = True
-        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-            if 0 <= nx < w and 0 <= ny < h and not bg[ny][nx]:
-                q.append((nx, ny))
-    seen = [[False] * w for _ in range(h)]
-    for sy in range(h):
-        for sx in range(w):
-            if bg[sy][sx] or seen[sy][sx] or white[sy][sx] < 235:
-                continue
-            comp, q = [], deque([(sx, sy)])
-            seen[sy][sx] = True
-            while q:
-                x, y = q.popleft()
-                comp.append((x, y))
-                for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-                    if 0 <= nx < w and 0 <= ny < h and not seen[ny][nx] and not bg[ny][nx] and white[ny][nx] >= 235:
-                        seen[ny][nx] = True
-                        q.append((nx, ny))
-            if len(comp) >= 150 and sum(white[y][x] >= 250 for x, y in comp) >= 0.9 * len(comp):
-                for x, y in comp:
-                    bg[y][x] = True
-    out = Image.new("RGBA", (w, h))
-    op = out.load()
-    for y in range(h):
-        for x in range(w):
-            r, g, b = px[x, y]
-            if bg[y][x]:
-                op[x, y] = (r, g, b, 0)
-                continue
-            a = 255
-            if any(0 <= x + dx < w and 0 <= y + dy < h and bg[y + dy][x + dx]
-                   for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
-                wv = white[y][x]
-                if wv > 170:
-                    a = max(0, min(255, int((255 - wv) * 255 / 85)))
-            op[x, y] = (r, g, b, a)
-    return out
+    rgb = np.array(im.convert("RGB"))
+    white = rgb.min(axis=2).astype(np.int64)
+    part, count = _parts(white >= 228)
+    border = np.zeros(count + 1, bool)   # (the last one: -1, no part)
+    for side in (part[0], part[-1], part[:, 0], part[:, -1]):
+        border[side] = True
+    border[-1] = False
+    bg = border[part]
+    part, count = _parts((white >= 235) & ~bg)
+    cells = np.bincount(part[part >= 0], minlength=count)
+    pure = np.bincount(part[(part >= 0) & (white >= 250)], minlength=count)
+    bg |= np.append((cells >= 150) & (pure >= 0.9 * cells), False)[part]
+    near = np.pad(bg, 1)   # (background in the cell or one of the 8 around it)
+    near = near[:, :-2] | near[:, 1:-1] | near[:, 2:]
+    near = near[:-2] | near[1:-1] | near[2:]
+    alpha = np.where(near & (white > 170), (255 - white) * 3, 255)   # (170: solid, 255: clear)
+    alpha[bg] = 0
+    return Image.fromarray(np.dstack((rgb, alpha.astype(np.uint8))), "RGBA")
 
 
 def _load_art(data):
@@ -286,9 +287,11 @@ def _alpha_box(img, threshold, what):
     return box
 
 
-def _check_crops(crops):
-    _need(isinstance(crops, dict) and set(crops) == {"select", "panel", "face"},
-          "crops: needs exactly the boxes select, panel and face")
+def _check_crops(crops, hud=False):
+    """The crops as tuples. hud: the HUD face is a picture of its own, so there is no "face"."""
+    names = ("select", "panel") if hud else ("select", "panel", "face")
+    _need(isinstance(crops, dict) and set(crops) == set(names), "crops: needs exactly the boxes %s and %s%s" % (
+        ", ".join(names[:-1]), names[-1], " (the HUD's face is the picture hud.png)" if hud else ""))
     out = {}
     for k, v in crops.items():
         _need(isinstance(v, (tuple, list)) and len(v) == 4 and
@@ -426,33 +429,117 @@ def frame_mask(simon_face, base_faces):
     return mask
 
 
+
+# ------------------------------------------------------------------------- without the Simon DLC
+# Simon's textures give a portrait's pictures only their sizes, places and frame. A game without his DLC gets them from these numbers
+# and the base game's own textures (user, 2026-12-27: "Why do we need Simon DLC?"), so nobody needs it for a character's pictures.
+LAYOUT_BOXES = {"chara_SEL": ((81, 74, 601, 577), 255), "ui_chara": ((0, 67, 704, 896), 92)}   # (what build() reads of his: the figure's
+#                                                                                                 box and how opaque it is)
+DLC_LAYOUTS = {("dlc:11", 3), ("dlc:12", 8), ("dlc:13", 4), ("dlc:14", 7), ("dlc:15", 9), ("dlc:16", 10)}   # (the DLC characters' own)
+LAYOUT_SLOTS = {"chara_SEL": 2, "ui_chara": 2, "ui_face": 6, "g_face": 2}   # (the base game textures in their place: the panel whose frame
+#                                                               is nearest to his, by 27 of 255 at most; a round mask that differs in 2 pixels)
+FRAME_MASK = (   # (the recorded ten-panel mask, packed as pack_frame_mask() does it, zlib, base85)
+    "c-oDc-HRL76~NEkyPi?uc1CHST*t#|sUc4-%tpnTV6ocbem#W#1%-@Iu>0U9<Ejk{G0|03q?B&G>6;(?;6EY3rH}1ZWVE5kyY#6`G4-emekx^_g&-24>"
+    "A6y3dv~QdGazZT``ej&&pluFo&x~uknaldWyjCICmCFI^6V?0EaA+p68G6x+cEFXLXM?e&mj$h15BWL4r7LJ^?Xz!0?8D+0}XYKGtXto_Uwxczz5Aa+}"
+    "CG0j`Oh7i8uRF@gR&tizywS!P2yu;x%>CuRq4sza>w`Z>29@$W4(OL&={10zW3zblk+ZbKDq*$lINP8D|?sB0;P>!Ktw!H)+NkC)ZQ{7|aLQ0xaM5&U4"
+    "xbIn>NNAjVfWO-t$Si;q147>iI(&HqGThM3@J`)TSL7>D_s`!XH1XDccJe(ft+@gWvm^?EM~u#8-5)Ri2ECQytcC1ePZU@hHOXSiOi6Syf3A1B`g3p4~"
+    "C)KwEsb6<?gtNtcW7*8i)E6x;n0scefEO+aYh$0ABPghZpMu4acYo`~@aMfKAh2TLPLsLcYv(w7`jGGqs3ZVuY@TR3iLa<1cXI#B7QYi5t05Mrztny`G"
+    "|0!;Kh#V--0a;yH#@X#ee%8kyw;T)nMt>Q%#-+Gv{_49NYVk-d;hO1=_5Dxr$Kr)nJP2<s<GxG>{PO{9f>@2;pXgv22je>X_5da4tVWlP)wW*BZM44i5"
+    "Ng_5t)Orw%Q@M5`61|-uR7qco#ou^+DpiVTyPzLTFf<2ucp;MJ%rfj64H1Xhx(khH~z5~N5z#QlmPW}5yp_4u=~luSjx@WFZv7R!X6l}7;pdElX9+?>B"
+    "7hItH!G}$73N1p>db+!D6n2Tvb)#RUywgo)<YZ@LrO*y@$x@46dV~uPSzTBIGE8L)(Eq*j-nOVnbzwgd~Q6olY<A27WUubZq-DsHT(3UgEE1ag_iDQ;_"
+    "e~;xIE5ZA#cnz(4XKn|octfr4ATyG&<tWgqsTdKB(+mCZ%)m?cO4jcInMJh=~JTkYK~k25iLq9Ji$FqGN1<EU3LisrhTCRv<~_7O+$Y1vNWEY3nshfu$"
+    "$Tt#vk8aq0BzSbqc$OxN*T9Q2vXKrD8_3Y)qc>IkPj_l|Lk&^V(#g?+6{tm$<8o83HzthZq@OJn{OTD3vZW3I@N6wG?H^Xf1ivK<2n(b|ZD;IyMlwVrO"
+    "!)YHZntNAiOdBGK^KU5affo_;Er&PMmIFaZak{QTyOm^HCF;GptRt4{Ekf^4U<0T70hO7e-fw70XRuBgWGrY-yaqCKXs%EO;alM3;2g=Jq^ReX!74D-p"
+    "g89e<|CkMnv#nP=+G!7Ksk3!_8gF$341Y=dK3pS`nAyJ)I4x#F!sSE1s(YCIDk!(t4J7nFebT80RxAT(}33n^zAk|4JdbD)Sf~fF7By(T&(kPl(Ee?0W"
+    "k_X50^X+a&QuoVGe`CxS9-d7+fQSq@RN`@v`3`G4?>gVQ)Zk9OK)e?vtE}gNI?A_8U35Lc?&kNJWq*hT9;yB67n#Tq7Tc{t7vIeBu&v{w-R5XyN<*F})"
+    "t>)%G_Y(CdpPxqtOLw7#IH+TVON$I(U%2j1H>=ZEk}zDbR4Z2Z+Dd6$}P3Y8)}@;;`#I9FGY`(sQ+1<>Up9PCnlL-=9&W7yv%SGVGqV;GX=Ce~zG!;my"
+    "LQ4(bZL(<%wOFO84kB)3&BKC0y_5Pr?O9+O?d#F;wjl+m~av%5SL!Wk(^)m3G+$ImsYPgRdq8KUelLmZqXcb8A)(I4b9H@C%pFDuVO{OV@DFnz>Af*)M"
+    "CHVk^N2f2ZA!p_A;;#lLU|Tfzw%5ROFq-?}y#{Vs>9G2voyIIRp{`wlT#m4MXVv(7QVZD5>SffwBF&jNvtJ-NWw?Vvj{Bj1J|M$16NcL-#|It5(er@8i"
+    "s5Ma^=BNt9@jYTFCWqCTkB)KdyvD6BWLaB;OZ`jA<fCM3o-}iU3J0F!HJTci?duCYB@M==i^vAAJ^=4^Kh&e_rd=!Jv<fF!M{y%MF?>JR-u;-1#SElbt"
+    "x1ySUI+NG3GBOHKF6az3gQ0v>upU*@)D8bfvgON$ykJ3OA>TbaY!`su<?6U(hnj!4+Xk__^*ESrXpNvHkFE+`mOR436)>kcw`2Y#@+3(3JF2<?x5>K#@"
+    "6YY_S2))_eXx%Y$fzJ+%mK9}7AGXHN<L!Y#+g>9WrY6!%Jq(`A35xRqD7#)6R?vtH@_70We$7B`9KUg>k>?ul%><o~)dVE2%-*0Q<jdjmFRt-G8$6nJj"
+    "{F>;K`4}QFdvuS+<nmBUo9N`-tI!4)?Yt?UqDLx%$$G0Zm*f-~xL>y!ZyE_1j<m}yecnutMLfLwc2gKLw;34-&Q$ec^k%^btdS4n|JYsPPE)a3G`Bdz="
+    ">MA&dUg?IlH^KT0rT6M$`;Mu*$n5xGgV+<`9)Zk`AC}#@E}@B{$<|Zh9#ybVQO8Y9Hs>9G)J)^LIbzG0Efjp2jAAUN@T^m$6_D%IUR+^)U|ENH$oZGsi"
+    "R-q_k#@#xkz2PbY=U|))=Qk@+=u&qsWdgGiH{d^Ulp)qF?fH?HYat9^RRi?D`4HLbmCr6Se;+2SH{A|Ah!yRee{Q&9^QSiUU6pX!BPtwF8_Yge1iGuGS"
+    "0KLuhD`of7sc?df8&V;u~1vP1d!I+-GgMoU3B}xw0Pe4)CA0c9wH%&^>h4BQ}NlFVtWu$Gny5)L!@D=TLuF*V8A<xH~KLZtK3u>92h^+(@U(xGr><PRu"
+    "5&f5n%2dkF{azY7Q>Q(o@BEZttbjN8J)(kNi&&M)m0exjCf>s3svJQNP=76*mqlKFZd-7z>0<|EuH9xdc-bYQ>25-)0<jn#AvaL1Fk&T-p-fe)~_qe>I"
+    "B9nWxwcg}JZn3^sCEIwh&L^IXO)wjj^uzQx9vOUvPz_DC7#b%NiUx`=iw4a>eevA6)J77tlbz_rBLP^U}w{?c&tv1s>`ksnpVsq9Cfh{k+E-o(|r0H)="
+    "yTr7F@3l0UwNcEvL*jX%pvf)2WVlK5S^vdxI!@Ekye%Y66*rsXgiotzAE(SRh(!oK4!>nw^TY%{rtR~b7p-F2fSHswR@fZjIT#8OJ5Wr&%EUb5pR?yqs"
+    "?(C`Lz%UOm?2_=N}7Jfy>NX|`qG_D+<99_`t`>&JzL(k8B^FLV?i)?vq9AqA}zhZY?bEN8sg1&r)#r1q<zk1u;0NC6jO4h3?{tsWELFGDc%H&_kg7$K9"
+    "7!EV?zlnNZDt}W%N9R&iap*rS{e5<DT_1SxbY^DdmP7M;o)tG>QBlh&VcH")
+
+
+def stored_frame_mask():
+    """frame_mask()'s mask without any panel: its positions as they are stored here, checked against FRAME_MASK_SHA256."""
+    w, h = FRAME_SIZE
+    mask = np.unpackbits(np.frombuffer(zlib.decompress(base64.b85decode(FRAME_MASK)), np.uint8))[:w * h].reshape(h, w).astype(bool)
+    _need(pack_frame_mask(mask)["sha256"] == FRAME_MASK_SHA256, "the stored face-panel frame is damaged")
+    return mask
+
+
+def base_layout(textures):
+    """build()'s `reference` for a game without the character's DLC a portrait is laid out like, from the base game's textures
+    ({name: DDS bytes} at LAYOUT_SLOTS): the figure's boxes as Simon's textures have them. Use it with frame "stored"."""
+    from PIL import Image
+    out = dict(textures)
+    for n, (box, level) in LAYOUT_BOXES.items():
+        header, img = _read_dds(textures[n], "%s%02d.dds" % (n, LAYOUT_SLOTS[n]))
+        flat = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        flat.paste((0, 0, 0, level), box)
+        out[n] = _write_dds(flat, header)
+    return out
+
+
 def _mask_image(mask):
     from PIL import Image
     return Image.fromarray(np.where(mask[..., None], 255, 0).astype(np.uint8).repeat(4, -1), "RGBA")
 
 
+def _hud_face(face, ref, reference_slot):
+    """The face picture fitted into the reference's round mask."""
+    from PIL import Image, ImageChops
+    bx0, by0, bx1, by1 = _alpha_box(ref, 24, "g_face%02d.dds" % reference_slot)
+    face = _fit(face, bx1 - bx0, by1 - by0)
+    c = Image.new("RGBA", ref.size, (0, 0, 0, 0))
+    c.alpha_composite(face, (bx0 + (bx1 - bx0 - face.width) // 2, by0 + (by1 - by0 - face.height) // 2))
+    r, g, b, a = c.split()
+    return Image.merge("RGBA", (r, g, b, ImageChops.multiply(a, ref.split()[3])))
+
+
 # --------------------------------------------------------------------------------------------- build
-def build(portrait, reference, base_faces, crops=None, seat=SEAT, reference_slot=REFERENCE_SLOT, frame="recorded"):
+def build(portrait, reference, base_faces, crops=None, seat=SEAT, reference_slot=REFERENCE_SLOT, frame="recorded",
+          hud=None):
     """({"data/menu/chara_SEL11.dds": bytes, ...}, report) from Dana's portrait (PNG bytes), Simon's four slot-09
     textures ({name: DDS bytes}) and the base game's five face panels ({slot: DDS bytes}, BASE_SLOTS), from which
     frame_mask() rebuilds the face-panel frame. seat (12-15) names the files (output_name); the pixels are the
     same for every seat. See the module docstring.
+    crops: None for CROPS (Nathan's, right for his portrait only); else {"select", "panel", "face": box}.
+    hud: the HUD's face as a picture of its own (PNG bytes), fitted whole into the round mask: crops then has no "face".
+    With hud alone (portrait None) only g_face is made.
     Generic use (resource recipe character-menu-art): reference may be any character's four menu textures, at
     reference_slot (names in messages only); frame "recorded" is the ten-panel frame above (Simon's panel only: other
     panels are refused by its sha256 check), "shared" is Dana's rule over the reference's panel and the base game's
-    five as they are (frame_mask_from_panels: no stored positions, its own interior)."""
+    five as they are (frame_mask_from_panels: no stored positions, its own interior), "stored" the ten-panel frame's
+    stored positions, for base_layout()."""
     try:
         from PIL import Image, ImageChops
     except ImportError:
         raise NathanMenuArtError("Pillow is needed for the menu art (pip install pillow)") from None
-    crops = _check_crops(CROPS if crops is None else crops)
+    _need(portrait is not None or hud is not None, "needs a portrait or a picture for the HUD's face")
+    if portrait is not None:
+        crops = _check_crops(CROPS if crops is None else crops, hud is not None)
     _need(isinstance(reference_slot, int) and 0 <= reference_slot <= 99, "reference_slot: 0 to 99")
-    _need(frame in ("recorded", "shared"), "frame: recorded or shared")
+    _need(frame in ("recorded", "shared", "stored"), "frame: recorded, shared or stored")
     _need(isinstance(reference, dict) and set(reference) == set(NAMES),
           "reference: needs exactly %s" % ", ".join("%s%02d.dds" % (n, reference_slot) for n in NAMES))
     refs = {n: _read_dds(reference[n], "%s%02d.dds" % (n, reference_slot)) for n in NAMES}
+    if portrait is None:
+        return {output_name("g_face", seat): _write_dds(_hud_face(_load_art(hud), refs["g_face"][1], reference_slot),
+                                                        refs["g_face"][0])}, {}
     if frame == "recorded":
         mask, inner = frame_mask(reference["ui_face"], base_faces), FRAME_INTERIOR
+    elif frame == "stored":
+        mask, inner = stored_frame_mask(), FRAME_INTERIOR
     else:
         mask, inner = frame_mask_from_panels(reference["ui_face"], _base_faces(base_faces))
     art = _load_art(portrait)
@@ -502,18 +589,12 @@ def build(portrait, reference, base_faces, crops=None, seat=SEAT, reference_slot
     results["ui_face"] = c
 
     # HUD face: face in the reference's round mask.
-    ref = refs["g_face"][1]
-    bx0, by0, bx1, by1 = _alpha_box(ref, 24, "g_face%02d.dds" % reference_slot)
-    face = _fit(frac("face"), bx1 - bx0, by1 - by0)
-    c = Image.new("RGBA", ref.size, (0, 0, 0, 0))
-    c.alpha_composite(face, (bx0 + (bx1 - bx0 - face.width) // 2, by0 + (by1 - by0 - face.height) // 2))
-    r, g, b, a = c.split()
-    results["g_face"] = Image.merge("RGBA", (r, g, b, ImageChops.multiply(a, ref.split()[3])))
+    results["g_face"] = _hud_face(frac("face") if hud is None else _load_art(hud), refs["g_face"][1], reference_slot)
 
     files = {output_name(n, seat): _write_dds(results[n], refs[n][0]) for n in NAMES}
     sha = lambda b: hashlib.sha256(bytes(b)).hexdigest()  # noqa: E731
     report = {"face_panel_interior": list(inner), "frame": frame,
-              "frame_mask_sha256": FRAME_MASK_SHA256 if frame == "recorded" else pack_frame_mask(mask)["sha256"],
+              "frame_mask_sha256": FRAME_MASK_SHA256 if frame != "shared" else pack_frame_mask(mask)["sha256"],
               "portrait_is_danas": sha(portrait) == PORTRAIT_SHA256,
               "reference_as_recorded": all(sha(reference[n]) == REFERENCE_SHA256[n] for n in NAMES),
               "base_faces_as_recorded": all(sha(base_faces[s]) == BASE_FACE_SHA256[s] for s in BASE_SLOTS),

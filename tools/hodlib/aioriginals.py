@@ -9,6 +9,7 @@ our HoD Script, read-only, with "Copy to my AI"). Read-only descriptions of the 
          dlc_FCzombi.json is read too
   file   {"base", "kind", "title", "summary": [str], "states": [{"name", "what"}], "script": HoD Script,
           "fidelity": "close" | "partial" | "rough", "not_expressible": [str], "sources": [str]}
+  lua/   the same AIs in Lua, for OpenHoD's script enemies: made from these by `python -m hodlib.enemylua --originals`
 """
 import builtins
 import json
@@ -189,4 +190,8 @@ def for_base(base):
         return out
     out.update(found=True, title=d["title"], summary=list(d["summary"]), states=[dict(s) for s in d["states"]],
                script=d["script"], fidelity=d["fidelity"], not_expressible=list(d["not_expressible"]))
+    lua = os.path.join(FOLDER, "lua", os.path.basename(path_of(kind, base))[:-5] + ".lua")   # (hodlib/enemylua.py --originals)
+    if os.path.isfile(lua):
+        with open(lua, encoding="utf-8") as f:
+            out["lua"] = f.read()
     return out

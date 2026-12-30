@@ -75,7 +75,7 @@ static void test_grant_lua() {
   LoadedMod* m = find("ggrant");
   if (!m || !m->lua) return (void)printf("%s", g_log.c_str());
   CHECK(m->mod.ngrants == 4, "grant: the four declared items are read");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();   // (step 1: the calls queued)
   frame();   // (the drain has run; step 2: the remote copy)
   frame();
@@ -137,7 +137,7 @@ end)
   LoadedMod* m = find("ggrantnone");
   if (m && m->lua) {
     CHECK(m->mod.ngrants == 0, "grant loader: no items file, nothing declared");
-    ev_stage_start();
+    ev_stage_enter(); ev_stage_start();
     frame();
     CHECK(gstr(m, "undeclared").find("not one of this mod's behaviour.items") != std::string::npos,
           "grant loader: no items file: every call raises");
@@ -165,7 +165,11 @@ end)
     if (total == 256)
       CHECK(m && !m->mod.off.load() && m->mod.ngrants == 256, "grant loader: 256 items load");
     else
+#ifdef HOD_FORK_HOST
+      CHECK(m && !m->mod.off.load() && m->mod.ngrants == 257, "grant loader: 257 items, all grantable (OpenHoD)");
+#else
       CHECK(m && !m->mod.off.load() && m->mod.ngrants == 256, "grant loader: 257 items: loads, the first 256 grantable");
+#endif
   }
   // (an `items` file of another shape never refuses the mod: scripts read it too; such entries are not grantable)
   const char* bad[] = {"[]", "{\"a\": {\"type\": 3, \"index\": 1}}", "{\"a\": {\"type\": 16, \"index\": 1, \"id\": 5}}",
@@ -197,7 +201,7 @@ static void test_grant_wasm() {
   CHECK(run("ggrantw") == 1, "grant wasm: the mod loads");
   LoadedMod* m = find("ggrantw");
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   for (int i = 0; i < 4; i++) frame();
   CHECK(has("grant: 1 1 0 0"), "grant wasm: id and kind forms queued; a change of 0 and the remote copy 0");
   CHECK(grant_calls(0x1000, 56, 2) == 1 && grant_calls(0x1000, 56, -1) == 1 && grant_calls(0x2000) == 0 &&

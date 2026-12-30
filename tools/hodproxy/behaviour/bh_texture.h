@@ -32,6 +32,7 @@ static bool texture_id_ok(const char* s, size_t n) {   // (the .hodmod id rule: 
 // *why on a shape the Mod Loader never writes, or no sprite left (the load is refused)
 static bool texture_config(Mod& m, char* why, size_t whyn) {
   m.ntex = 0;
+  m.tex.n = 0;   // (its room stays: a reload)
   const DataSet* ds = m.data;
   uint32_t assets = ds_root_of(ds, "assets");
   uint32_t tx = assets != kNoNode && dn_type(ds->nodes[assets]) == DT_OBJ ? ds_obj_get(ds, assets, "textures", 8) : kNoNode;
@@ -58,11 +59,17 @@ static bool texture_config(Mod& m, char* why, size_t whyn) {
                                                           : "no sprite left for the textures");
       return false;
     }
-    ModTex& x = m.tex[m.ntex++];
+    ModTex* to = m.tex.add();
+    if (!to) {
+      snprintf(why, whyn, "assets.textures: no memory for them");
+      return false;
+    }
+    ModTex& x = *to;
+    m.ntex++;
     memcpy(x.id, k, kn);
     x.id[kn] = 0;
     x.sprite = (int16_t)id;
-    x.frame = (uint8_t)f;
+    x.frame = (uint16_t)f;
   }
   return true;
 }

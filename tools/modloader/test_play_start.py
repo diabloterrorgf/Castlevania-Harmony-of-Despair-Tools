@@ -8,6 +8,7 @@ game's exe is only read, for its build).
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -36,11 +37,9 @@ def check(cond, what):
 
 
 def game_exe():
-    try:
-        p = json.load(open(os.path.join(ROOT, "paths.json"))).get("exe")
-    except (OSError, ValueError):
-        p = None
-    return p if p and os.path.isfile(p) else None
+    """The stock build: the plain mods here run through the HoD proxy's file redirects, which OpenHoD has no use for."""
+    from hodlib import gamefiles
+    return gamefiles.STOCK_EXE if os.path.isfile(gamefiles.STOCK_EXE) else None
 
 
 def tree(d):
@@ -167,6 +166,16 @@ def setup_and_play(tmp):
         check(os.path.isfile(os.path.join(tmp, "game", enemyproxy.FOLDER, "redirects.keep")), "the proxy is kept next to the game")
         full = ml.start_env(env, {"PATH": "x", "HOD_REDIRECTS": "old", hodmod.HUB_DATA_VAR: "old", "HOD_COLLSHAPES": "1"})
         check(full == dict(env, PATH="x"), "start_env: earlier game mod variables out, this start's in: %r" % full)
+        # (T-sense-stagefp-log-line: the start says how long stage_fp.txt took, so a kit reads it from the run log)
+        real_fp = ml.stagefp.from_packages
+        ml.stagefp.from_packages = lambda pk: {"0b5a4ad0-1c7e-4f56-9f0e-2c3d4e5f6a7b": 0x1234, "1c6b5be1-2d8f-4a67-8a1f-3d4e5f6a7b8c": 0x5678}
+        try:
+            kinds = ml.start_setup(cfg, check_needs=False)["kinds"]
+        finally:
+            ml.stagefp.from_packages = real_fp
+        fp_lines = [k for k in kinds if k.startswith("stage_fp.txt: ")]
+        check(len(fp_lines) == 1 and re.fullmatch(r"stage_fp\.txt: 2 chapters, \d+ ms", fp_lines[0]) is not None,
+              "the start's summary times stage_fp.txt: %r" % kinds)
 
         # The level editor's own installs have no manifest: their needs come from the built project. Play's copy only
         # gets a note; another editor install is refused like a chapter
@@ -425,7 +434,7 @@ def main():
         if exe:
             plain_via_proxy(os.path.join(tmp, "plain"), exe)
         else:
-            print("plain-mod part skipped: paths.json names no game exe")
+            print("plain-mod part skipped: no stock build in recomps/gamefiles")
         setup_and_play(tmp)
         play_env(tmp)
         pad_daemon_press()

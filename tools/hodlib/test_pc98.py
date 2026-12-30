@@ -11,7 +11,7 @@ Golden (the player's own files, read only; each skipped when absent): Rusty's Ja
 Rusty/Rusty (C-Lab).hdi, unpacked from the rar in the checkout's root) and the English-patched one (the 46 OkuMen
 zip in Downloads, read inside the zip, or its unpacked .hdi under work/pc98_rusty/en_zip/): each release is told
 apart by its files' sha256 and its files taken out under its own folder; PAGE0's 88 frames (39-72 mirror 0-33),
-the 72 voices ending at VOICES.PPL's end, a rom-sound bank, and (with the dev Wrexxial game for the template) a
+the 72 voices ending at VOICES.PPL's end, a rom-sound bank, and (with the older PC build for the template) a
 rom-sprite sprite whose frames read back as the sheet's pixels. Nothing is written but a temporary folder.
 """
 import hashlib
@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from hodlib import dumps, pc98, resources, resrecipes, romart, romsound  # noqa: E402
+from hodlib import dumps, pc98, resources, resrecipes, romart, rompicture, romsound  # noqa: E402
 
 FAILS = []
 JP_HDI = os.path.join(REPO, "work", "pc98_rusty", "jp_rar", "Rusty", "Rusty (C-Lab).hdi")
@@ -432,7 +432,7 @@ def golden(tmp):
     from hodlib import test_romart
     read = test_romart.game_reader()
     if read is None:
-        print("skip: the dev Wrexxial game is not here: the rom-sprite run needs its template")
+        print("skip: the older PC build is not here: the rom-sprite run needs its template")
         return
     tpl = {"opd": "dlc:04/data/enemy/DLL_FCbat/p_FCbat.opd", "csr": "dlc:04/data/enemy/DLL_FCbat/f_FCbat.csr",
            "col": "dlc:04/data/enemy/DLL_FCbat/c_FCbat.col"}
@@ -529,6 +529,54 @@ def golden(tmp):
           "rom-sprite: the .col holds BG1.RGB (slot 1 = colour 0's black), 5-bit B, G, R")
 
 
+def mag_file(w, h, flags_a, flags_b, pixels, mode=0, left=0):
+    """A .MAG picture: 16 colours, colour k = (16 k, k, 255 - k)."""
+    a, size = 80, len(flags_a)
+    head = bytes((0, 0, 0, mode)) + struct.pack("<4H5I", left, 0, left + w - 1, h - 1, a, a + size, len(flags_b), a + size + len(flags_b), len(pixels))
+    pal = b"".join(bytes((k, 16 * k, 255 - k)) for k in range(16))
+    return b"MAKI02  test\x1a" + head + pal + flags_a + flags_b + pixels
+
+
+def pictures():
+    """pc98.mag and the recipe kind rom-picture (rompicture.py)."""
+    # 8x4: line 0 two pixel pairs; line 1 a flag byte that copies (0, 1); line 2 the same flags; line 3 back to pixels
+    b = mag_file(8, 4, bytes((0b01010000,)), bytes((0x44, 0x44)), bytes((0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0)))
+    w, h, px, pal = pc98.mag(b)
+    first = bytes(range(1, 9))
+    check((w, h) == (8, 4) and px == first * 3 + bytes((9, 10, 11, 12, 13, 14, 15, 0)) and pal[2] == (32, 2, 253),
+          "mag: pixels, a copied line, the flags kept from line to line, the palette's G, R, B")
+    refused(lambda: pc98.mag(b[:-1]), "ends too early", "mag: cut short")
+    refused(lambda: pc98.mag(mag_file(8, 1, b"\x80", b"\x44", b"")), "outside it", "mag: a copy from above the picture")
+    refused(lambda: pc98.mag(mag_file(8, 1, b"\x80", b"\x10", b"")), "outside it", "mag: a copy from left of the picture")
+    refused(lambda: pc98.mag(mag_file(8, 1, b"\x00", b"", bytes(4), mode=0x80)), "256 colours", "mag: 256 colours")
+    refused(lambda: pc98.mag(mag_file(2048, 1, bytes(32), b"", bytes(1024))), "damaged", "mag: too wide")
+    refused(lambda: pc98.mag(b"MAKI02A " + b[8:]), "not a MAKI02", "mag: an .MGX")
+
+    class Disk:
+        def read_file(self, name):
+            return b
+    good = {"rom": "PC98-RUSTY", "file": "A.MAG", "clear": [[0, 0]], "crop": [0, 0, 4, 4], "size": [8, 8]}
+    p = resrecipes.parse("rom-picture", good)
+    check(p == good and resrecipes.parse("rom-picture", p) == p and resrecipes.capability("rom-picture", p) == "pc98-convert" and
+          resrecipes.inputs("rom-picture", p) == ("A.MAG",) and resrecipes.source_kind("rom-picture", p) == "pc98-hdi",
+          "rom-picture: its params, its file of the disk, its capability")
+    out = resrecipes.run("rom-picture", p, Disk(), lambda rel: None)
+    from PIL import Image
+    import io
+    im = Image.open(io.BytesIO(out["portrait.png"]))
+    check(list(out) == ["portrait.png"] and resrecipes.output("rom-picture", p, "portrait.png") == ("picture", "portrait.png") and
+          im.size == (8, 8) and im.getpixel((0, 5))[3] == 0 and im.getpixel((2, 0)) == (32, 2, 253, 255) and
+          im.getpixel((1, 7)) == (144, 9, 246, 255), "rom-picture: cropped, one colour's area cleared (not beyond it), enlarged")
+    for bad, part, what in (({"file": "../A.MAG"}, ".MAG picture", "a path"), ({"file": "A.MGX"}, ".MAG picture", "an .MGX"),
+                            ({"rom": "AAME"}, "rom is", "another game"), ({"crop": [4, 0, 4, 4]}, "crop", "an empty crop"),
+                            ({"clear": [[0]]}, "clear", "half a point"), ({"size": [0, 8]}, "size", "no width"),
+                            ({"scale": 2}, "unknown key", "an unknown key"), ({"rom": ["x"]}, "rom is", "a list as rom")):
+        refused(lambda: resrecipes.parse("rom-picture", dict(good, **bad)), part, "rom-picture: " + what)
+    for bad, part in (({"clear": [[8, 0]]}, "outside"), ({"crop": [0, 0, 9, 4]}, "8x4")):
+        refused(lambda: resrecipes.run("rom-picture", resrecipes.parse("rom-picture", dict(good, **bad)), Disk(), None), part,
+                "rom-picture: %s" % list(bad)[0])
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="test-pc98-")
     try:
@@ -536,6 +584,7 @@ def main():
         synthetic_resources(tmp)
         synthetic_formats()
         synthetic_params()
+        pictures()
         golden(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

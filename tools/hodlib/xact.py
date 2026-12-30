@@ -384,6 +384,13 @@ class VariationTable:
         return 8 + struct.calcsize(self._ENTRY[self.type]) * len(self.entries)
 
 
+def forget_hash(sb):
+    """After a cue of a read bank was renamed, added or taken out: its cue hash table was made for the old names (the
+    game looks a cue up by its name's bucket, so a renamed cue would not be found). write_soundbank then makes one
+    whose every bucket visits every cue."""
+    sb.hash_buckets = sb.hash_heads = sb.hash_next = None
+
+
 class SoundBank:
     def __init__(self, name, wavebank_names, sounds, cues, variations=(), platform=3, build_time=(0, 0),
                  unk17=0, unk1e=0, hash_buckets=None, hash_heads=None, hash_next=None, header_version=43,

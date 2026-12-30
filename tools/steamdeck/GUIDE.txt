@@ -1,0 +1,80 @@
+OpenHoD on your Steam Deck: the first try
+=========================================
+
+PRIVATE: this package holds your own game files. Please don't share it or upload it anywhere.
+
+It needs no password, no installation and no change to the Deck's system. Everything stays in one folder. To remove it,
+delete the folder and take the game out of your Steam library. About 15 minutes, plus copying.
+
+Please bring: a USB stick with {need} GB free. With the big old plug it also needs a USB-C adapter or a dock. A spare microSD card works
+too, but not the one your Deck keeps its games on: Windows can't read that and offers to format it. Never say yes to that, it
+would delete your games.
+
+
+1. On the PC
+------------
+Copy this one file to the stick, then eject it:
+    {archive}
+
+
+2. Get it onto the Deck
+-----------------------
+a. Hold the Deck's power button for about 3 seconds and choose "Switch to Desktop".
+   (In Desktop Mode the right trackpad moves the mouse, the right trigger is the left click, the left trigger the right
+   click. Steam button + X opens the keyboard.)
+b. Put the stick in. Open the file manager (the folder symbol at the bottom) and click it in the list on the left.
+c. Drag the file into "Home" on the left and choose "Copy Here". Wait until it has finished. Take the stick out later.
+d. Open "Home", right-click the file and choose "Extract", then "Extract archive here".
+   You get the folder "{folder}". The .tar.gz file can go now.
+
+
+3. Add it to Steam
+------------------
+a. Open the folder "{folder}".
+b. Right-click "Play-OpenHoD.sh" and choose "Add to Steam".
+   No such entry? Open Steam on the desktop: Games > "Add a Non-Steam Game to My Library" > Browse. Set the file type to
+   "All Files", choose Home > {folder} > Play-OpenHoD.sh, then "Add Selected Programs".
+c. Don't switch on "Force the use of a specific Steam Play compatibility tool" (Proton) for it. This is a Linux program.
+
+
+4. Play
+-------
+a. Double-click "Return to Gaming Mode" on the desktop.
+b. Library > Non-Steam > Play-OpenHoD.sh > Play. Always start it from Steam: only then do the buttons work as a gamepad.
+c. The first start takes longer: the game prepares its graphics. A small bar in the top left corner shows it.
+d. Please look at these. One word each is enough:
+     [ ] The title screen comes up
+     [ ] In a chapter the picture fills the Deck's screen, nothing is squeezed or cut off
+         (thin black bars above and below the title screen and the menus are normal)
+     [ ] Music and sounds are there and don't crackle
+     [ ] Buttons and stick do what they should in the menus
+     [ ] Chapter 1 starts with one character. Play it to the end
+     [ ] It runs smoothly (Deck button "..." > the battery symbol > Performance Overlay Level 1 shows the frames per second)
+     [ ] Leave the game: Steam button > Exit game
+     [ ] Start it a second time: what you did is still saved
+   It starts with a new, empty save. Your save on the PC is not in this package and is not touched.
+
+
+5. Send back one file
+---------------------
+Please do this in every case, also when all went well:
+a. In Desktop Mode, open Home > {folder}, double-click "Make-Report.sh" and choose "Execute". A small message says it is ready.
+b. The folder now has this file. Copy it to the stick, put it on the PC and say where it is:
+       SEND-THIS-BACK.tar.gz
+   It holds logs and settings only, no game files and no saves.
+
+
+If something doesn't work
+-------------------------
+- Nothing happens after Play, or it goes straight back to the library: Desktop Mode, double-click "Play-OpenHoD.sh", choose
+  "Execute". A message may say what is missing. Send the file back either way.
+- The file manager opens the .sh file as text: right-click it > Properties > Permissions > tick "Is executable" (or "Allow
+  executing file as program").
+- The buttons do nothing: in Gaming Mode, the game's page > controller symbol > choose the layout "Gamepad".
+- The game hangs: Steam button > Exit game. If that does nothing, hold the power button for 12 seconds.
+
+
+Not needed for this try
+-----------------------
+"Start-HoD-Tools.sh" opens the Mod Loader in Desktop Mode (double-click > "Execute"). It opens in a web browser. If the Deck has
+none yet, "Discover" (the blue bag) offers Firefox for free. It keeps running until you restart the Deck or go back to Gaming Mode. Play the first round without mods.

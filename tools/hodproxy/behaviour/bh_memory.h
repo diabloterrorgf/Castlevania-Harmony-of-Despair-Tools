@@ -98,6 +98,18 @@ static void mem_book(ModMem& m, size_t osize, size_t nsize, bool lua) {
   }
 }
 
+// Whether the engine may take grow bytes more for one of the mod's lists (timers, rules, hod.shared): it says no a little
+// before the cap, so that the script that is told "no" still has room to act on it (at the cap itself its next string turns
+// the mod off)
+static const size_t kModListMargin = 256u << 10;
+static bool mem_list_room(const ModMem& m, size_t grow) { return m.total.load() + grow + kModListMargin <= m.cap; }
+// What a list with room for cap elements counts: nothing up to the free ones (the count the older proxy has at most), so a
+// mod whose memory is full, a WebAssembly module of 256 pages say, still has the timers and rules it always had. In a
+// WebAssembly import a list grows inside wm_keep (bh_wasm.h)
+static size_t mem_list_bytes(size_t element, int cap, int free_ones) {
+  return cap > free_ones ? element * (size_t)(cap - free_ones) : 0;
+}
+
 // WASM memory.grow / instantiation: pages of 64 KB against the same total (v0.15/v0.16)
 static bool mem_wasm_grow(ModMem& m, size_t old_pages, size_t new_pages) {
   if (new_pages <= old_pages) return true;

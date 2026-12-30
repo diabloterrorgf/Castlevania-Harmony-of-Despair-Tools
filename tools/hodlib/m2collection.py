@@ -28,24 +28,31 @@ Formats (M2's, as the public MArchive tools describe them; this code is our own)
   .m file      u32 magic ("mdf\\0": zlib), i32 unpacked size, then the zlib stream XORed with a key repeated from
                byte 8 on: the key is MT19937 seeded by init_by_array with the four little-endian u32 words of
                MD5(seed + the file's own name in lower case), its first outputs as little-endian bytes, cut to the
-               collection's key length (Advance and Anniversary "25G/xpvTbsb+6", 64 bytes; Dominus
-               "Illegal function call", 92 bytes)
+               collection's key length (64 bytes in the Advance and Anniversary Collections, 92 in the Dominus one).
+               The seed is Konami's and is not in our code: it is one of the strings of the collection's own
+               game.exe, and find_seed looks for it in the player's copy, read only, by trying them on the index
   PSB          M2's binary JSON (version 2-4 read): header offsets of the key-name trie, strings, streams and the
                root; the index's root is {id: "archive", file_info: {name: [offset, size]}} into alldata.bin
 """
+import bisect
 import hashlib
 import os
 import re
 import struct
+import threading
 import zlib
 
 MDF = 0x0066646D                       # "mdf\0": a zlib .m file
-KEYS = (("25G/xpvTbsb+6", 64), ("Illegal function call", 92))   # (seed, key length): the collections' own
+KEY_LENGTHS = (64, 92)                 # the collections' own
 MAX_INDEX = 4 << 20                    # the largest alldata.psb.m read (the three are 28-75 KB)
 MAX_INDEX_OUT = 16 << 20
 MAX_MEMBER = 64 << 20                  # the largest file read out of alldata.bin (a GBA ROM is 8 MB, files.bin 24 MB)
 MAX_ENTRIES = 20000
 MAX_DEPTH = 32
+MAX_EXE = 64 << 20                     # the largest game.exe looked through for the seed (the three are 3-6 MB)
+MAX_STRINGS = 20000                    # the most of its strings tried (the three hold 2,700-4,100 different ones)
+STRING_RE = re.compile(rb"(?<![^\0])[\x20-\x7e]{6,64}(?=\0)")   # a whole C string
+BESIDE_RE = re.compile(rb"alldata|\.psb")   # the program's names of its archive: the seed stands near them, so those go first
 EXE = "game.exe"
 
 GBA_RE = re.compile(r"system/roms/0([123])_(circle|byakuya|akatsuki)_(us|eu|jp)\.[a-z0-9_.]*\.bin\.m\Z")
@@ -259,7 +266,45 @@ class Psb:
         raise CollectionError("%s: damaged (a value of type %d)" % (self.what, t))
 
 
+# ------------------------------------------------------------------------------------------------ the seed
+
+def _strings(exe):
+    """The different C strings of a program (bytes), those nearest to its archive's names first."""
+    marks = [m.start() for m in BESIDE_RE.finditer(exe)]
+    first = {}
+    for m in STRING_RE.finditer(exe):
+        at, i = m.start(), bisect.bisect(marks, m.start())
+        far = min((abs(at - k) for k in marks[max(0, i - 1):i + 1]), default=at)
+        first[m.group()] = min(far, first.get(m.group(), far))
+    return sorted(first, key=lambda t: (first[t], t))[:MAX_STRINGS]
+
+
+def find_seed(exe, index, name):
+    """(seed, key length, the index unpacked): the string of the program `exe` (bytes) that opens `index`, the .m file
+    `name` (bytes); None when none does. The seed is never written down or shown."""
+    if len(index) < 10:
+        return None
+    for text in _strings(exe):
+        seed = text.decode("ascii")
+        a, b = _xor(index[8:10], key_for(seed, name, 2))   # (a key's start is the same at any length)
+        if a & 15 != 8 or (a << 8 | b) % 31 or b & 32:   # (not the first two bytes of a zlib stream)
+            continue
+        for length in KEY_LENGTHS:
+            try:
+                return seed, length, unpack_m(index, name, seed, length, MAX_INDEX_OUT)
+            except CollectionError:
+                continue
+    return None
+
+
 # ------------------------------------------------------------------------------------------------ the install
+
+_found = {}   # {(the program's path, size and time, the index): (seed, key length), or None: no string fits}: in memory only
+_found_lock = threading.Lock()
+NOT_OPENED = ("this collection can't be opened with its own game.exe. The Castlevania Advance, Anniversary and Dominus Collections "
+              "from Steam can be read: if it is one of these, let Steam repair it (Properties, Installed Files, Verify "
+              "integrity of game files) and try again")
+
 
 def is_collection(path):
     """True when path is a program with windata/alldata.psb.m and alldata.bin beside it (an M2 collection's game.exe;
@@ -291,16 +336,9 @@ class Collection:
         _need(os.path.getsize(p) <= MAX_INDEX, "alldata.psb.m is too large to be a collection's index")
         with open(p, "rb") as f:
             data = f.read()
-        self.seed = None
-        for seed, n in KEYS:
-            try:
-                index = unpack_m(data, "alldata.psb.m", seed, n, MAX_INDEX_OUT)
-            except CollectionError:
-                continue
-            self.seed, self.key_len = seed, n
-            break
-        _need(self.seed is not None, "alldata.psb.m is not the index of a Castlevania collection this loader reads "
-                                     "(Advance, Anniversary or Dominus)")
+        magic, size = struct.unpack_from("<Ii", data, 0) if len(data) >= 10 else (0, 0)
+        _need(magic == MDF and 0 <= size <= MAX_INDEX_OUT, "alldata.psb.m is not a collection's index, or is damaged")
+        index = self._open(os.path.abspath(exe), p, data)
         root = Psb(index, "alldata.psb.m").root()
         _need(isinstance(root, dict) and root.get("id") == "archive" and isinstance(root.get("file_info"), dict),
               "alldata.psb.m is not an archive index")
@@ -316,6 +354,29 @@ class Collection:
         self.name = ("Castlevania Dominus Collection" if "nds-rom" in kinds else
                      "Castlevania Advance Collection" if "gba-rom" in kinds else
                      "Castlevania Anniversary Collection" if "nes-rom" in kinds else "a Castlevania collection")
+
+    def _open(self, exe, p, data):
+        """The index `data` (of the file p) unpacked with the seed found in the program exe, or in the game.exe beside
+        it (another program of the folder was picked); sets seed and key_len."""
+        beside = os.path.join(os.path.dirname(exe), EXE)
+        for q in (exe,) if os.path.basename(exe).lower() == EXE else (exe, beside):
+            try:
+                s = os.stat(q)
+                key = (q, s.st_size, s.st_mtime_ns, data)
+                with _found_lock:   # (one search at a time: a second reader takes the first one's answer)
+                    if key not in _found and s.st_size <= MAX_EXE:
+                        with open(q, "rb") as f:
+                            got = find_seed(f.read(MAX_EXE), data, os.path.basename(p))
+                        if len(_found) >= 8:   # (three collections: more only when files change)
+                            _found.clear()
+                        _found[key] = got and got[:2]
+                    known = _found.get(key)
+                if known:
+                    self.seed, self.key_len = known
+                    return unpack_m(data, os.path.basename(p), self.seed, self.key_len, MAX_INDEX_OUT)
+            except OSError:   # (gone, or it can't be read)
+                continue
+        raise CollectionError(NOT_OPENED)
 
     def raw(self, name, limit=MAX_MEMBER):
         """An entry's bytes as stored in alldata.bin."""

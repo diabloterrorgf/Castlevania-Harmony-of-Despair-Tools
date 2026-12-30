@@ -229,7 +229,7 @@ const tlChk = (v, path, label, title) => `<label title="${esc(title || '')}"><in
 function tlEventFields(e, path) {   // an instant action's fields (a block of its own or an attack's timed action)
   const d = e.kind || e.do;
   if (d === 'shoot') {
-    const list = cur() && cur().kind === 'own' ? 'ai-own-shots' : 'ai-shots';
+    const list = aiShotList();
     return `<input list="${list}" value="${esc(e.name || '')}" data-path="${path}.name" size="12" placeholder="projectile"> speed ${tlNum(e.speed ?? 3, path + '.speed', 0.1)} angle ${tlNum(e.angle ?? 0, path + '.angle', 5)}` +
       ` from <input type="number" step="1" value="${esc(e.from ? e.from[0] : '')}" data-path="${path}.from.0" data-pair="${path}.from" class="tl-n" placeholder="ahead" title="Where it starts: px ahead (empty: its body's front)">` +
       `<input type="number" step="1" value="${esc(e.from ? e.from[1] : '')}" data-path="${path}.from.1" data-pair="${path}.from" class="tl-n" placeholder="down" title="px below its position (negative: above)">`;
@@ -535,18 +535,8 @@ function tlInsert(kind, l, i) {
 }
 
 // ---------------------------------------------------------------- the switch to the tab, and back from a script
-async function tlOpen() {
-  const ai = aiOf(), who = tlWho();
-  if (ai.level === 'script' && (ai.script || '').trim()) {   // (read back: only when nothing in the script would be lost)
-    let r;
-    const script = ai.script;
-    try { r = await post('/api/enemylib/ai_timeline', { script }); } catch (err) { r = { readonly: 'The script could not be read: ' + err.message }; }
-    if (tlWho() !== who || aiOf() !== ai || ai.script !== script || ai.level !== 'script') return;   // (another enemy picked, or the script changed meanwhile)
-    TL.owner = who;
-    if (r.timeline) { ai.timeline = r.timeline; ai.level = 'timeline'; TL.ro = null; TL.phase = 0; TL.sel = null; return changed(true); }
-    TL.ro = { note: r.readonly || r.error || 'This script can\'t be shown as a timeline.', line: r.line || 0, script };
-    return aiRender();
-  }
+function tlOpen() {   // (from a script: enemies_script.js luaOpen, which reads it back when nothing in it would be lost)
+  const ai = aiOf();
   ai.level = 'timeline'; TL.ro = null; TL.sel = null; tlOf();
   changed(true);
 }

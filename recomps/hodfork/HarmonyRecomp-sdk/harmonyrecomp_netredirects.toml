@@ -1,0 +1,81 @@
+# OpenHoD: wide positions on the wire (HoD Map Editor docs/research/OPENHOD_NETPOS_DESIGN.md §1.4).
+# Included by harmonyrecomp_config_tu2.toml (title update 2 addresses). Each entry makes the listed call instruction
+# inside one game function call a source function of src/hod/net instead: used only where that game function is too
+# big to port whole. Reviewed list: no return-address checks, no register writes but the two named below.
+
+# The local player's position history sample (every 64 ms or more, in the per-frame net update 0x82479998): the
+# packer call 0x8243F648 records the sample in the fork's NetPos ring (src/hod/net/history.cpp) and still writes the
+# stock 16-bit word for the guest code after it.
+[[call_redirect]]
+function = 0x82479998
+callee = 0x8243F648
+target = "HodNetHistory_SampleLocal"
+
+# The queue of the received player records (0x824638F8) copies each one for the replay: the values beside a record (src/hod/net/
+# records_wide.h: the most HP and MP, amounts past an s16) go with the copy (src/hod/net/ports_records.cpp).
+[[call_redirect]]
+function = 0x824638F8
+callee = 0x82656938
+target = "HodNetQueue_CopyRecord"
+
+# Not online: a hit on this PC's player with no enemy behind it writes a record and replays it at once; its damage goes with
+# the record whole (src/hod/net/ports_records.cpp, records_wide.h). The target reads its caller's r29, the damage.
+[[call_redirect]]
+function = 0x82452010
+callee = 0x824626F0
+target = "HodNetReplay_OwnHit"
+
+# Succ (type 15, kind 2, in its state function 0x82356AE0): the box point sub_822400E0 returns (in memory, r3) is
+# what the caller copies into the packer's input. Every call of it in that function is recorded by the wrapper
+# (which returns exactly what the original returns), so the send reads the last one: the one before the packer.
+[[call_redirect]]
+function = 0x82356AE0
+callee = 0x822400E0
+target = "HodNetSucc_BoxPoint"
+
+[[call_redirect]]
+function = 0x82356AE0
+callee = 0x82441518
+target = "HodNetSend_Succ"
+
+# The enemy spawners' respawn points (type 16). The game builds the message in 128 bytes inside the spawner, unchecked:
+# the 14th point of one step (spawner 2: the 10th) overwrites the pointer to the buffer. The packer call keeps each
+# entry in the source (src/hod/net/ports_types11_16.cpp) and is the one target here that writes its caller's registers
+# (the loop's write pointer and length, back to the first entry); the send call sends the kept entries with their wide
+# positions, in as many messages as it takes.
+[[call_redirect]]
+function = 0x82249EF8
+callee = 0x8243F648
+target = "HodNetSpawner_Draw1"
+
+[[call_redirect]]
+function = 0x822C6C00
+callee = 0x8243F648
+target = "HodNetSpawner_Draw2"
+
+[[call_redirect]]
+function = 0x82249EF8
+callee = 0x82441518
+target = "HodNetSend_Spawner1"
+
+[[call_redirect]]
+function = 0x822C6C00
+callee = 0x82441518
+target = "HodNetSend_Spawner2"
+
+# Not online: the common part draws' and the bone figures' (0x823D01A0) call of the sprite draw. Far outside the screen no picture is built and the layer
+# gets a stand-in (src/hod/ports/offscreen.h). HodOffscreen_Clip looks at its caller's r29 and saved return address and writes no register but r3.
+[[call_redirect]]
+function = 0x8225BA80
+callee = 0x823D2648
+target = "HodOffscreen_Part"
+
+[[call_redirect]]
+function = 0x823D01A0
+callee = 0x823D2648
+target = "HodOffscreen_Part"
+
+[[call_redirect]]
+function = 0x823D31C8
+callee = 0x823D2648
+target = "HodOffscreen_Clip"

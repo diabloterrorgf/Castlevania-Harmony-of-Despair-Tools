@@ -1,0 +1,8 @@
+{
+ "name": "the debug draws run each frame, and every 300 ticks it logs",
+ "fields": {"box_left": 90, "box_top": 170, "box_right": 110, "box_bottom": 222},
+ "steps": [
+  {"event": "update", "repeat": 299, "expect": {"no_log": ["still running", "error"]}},
+  {"event": "update", "expect": {"log": ["still running", "position"]}}
+ ]
+}

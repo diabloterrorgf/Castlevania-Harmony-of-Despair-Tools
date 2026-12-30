@@ -100,7 +100,7 @@ EXT = {
     "velocity": (32, 2),     # a movement setting: that velocity (px a frame) every frame, without turning it
     "offset": (33, 2),       # its picture drawn DX, DY px from its body (the body, its hit box, does not move)
     "opacity": (34, 1),      # its picture's opacity, 0 to 100 %
-    "rotate": (35, 1),       # its picture turned DEG degrees (clockwise)
+    "rotate": (35, 1),       # its picture turned DEG degrees (counter-clockwise)
     "scale": (36, 1),        # its picture's size (1 = normal)
     "show": (37, 1),         # 1 shown, 0 hidden (hide)
     "sound": (38, 1),        # the game's sound N at its position
@@ -128,27 +128,19 @@ EXT_VALUES = ("vx", "vy", "frame_time", "hard_mode", "hit", "in_water", "sees_pl
               "room_left", "room_right", "own_running")   # (bare words)
 EXT_ACTIONS = ("velocity", "offset", "opacity", "rotate", "scale", "show", "hide", "sound", "effect", "teleport",
                "harmless", "heal", "form", "hitbox", "voice")
-# `voice "VX_NAME"` (EXT voice): the name's place in the game's sound table (game_sound_ids.txt: 0x1683 names after two
-# comment lines, the table at 0x821091C0, 0x80 bytes a name); only VX_ names (the game swaps VX_ / VXJ_ to the voice
+# `voice "VX_NAME"` (EXT voice): the name's place in the game's sound table (soundnames.py:
+# the table at 0x821091C0, 0x80 bytes a name); only VX_ names (the game swaps VX_ / VXJ_ to the voice
 # language itself; other names are plain sounds: sound N). The engines pass the table entry to the game's play by name.
-SOUND_IDS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "game_sound_ids.txt")
 SOUND_TABLE_COUNT = 0x1683
 VOICE_UNKNOWN = 'voice "%s": the game has no voice of that name (the VX_ names of its sound table)'
 VOICE_NOT_VX = 'voice "%s": voice takes a VX_ name; for other game sounds write sound N'
 VOICE_SYNTAX = 'write voice "VX_NAME" (one game voice, by its name)'
-_sound_ids = None
 
 
 def sound_table_id(name):
-    """The id of `name` in the game's sound table (game_sound_ids.txt), or None."""
-    global _sound_ids
-    if _sound_ids is None:
-        with open(SOUND_IDS_FILE, encoding="ascii") as f:
-            rows = [ln.rstrip("\r\n") for ln in f][2:]
-        _sound_ids = {}
-        for i, n in enumerate(rows[:SOUND_TABLE_COUNT]):
-            _sound_ids.setdefault(n, i)
-    return _sound_ids.get(name)
+    """The id of `name` in the game's sound table, or None."""
+    from . import soundnames
+    return soundnames.number(name)
 # A base's own values, by name (read only, the engine's field read): {base: {name: (offset, kind, what)}}; each a flag,
 # compiled as field(OFFSET, KIND) != 0 (format 2, as every ext). Only on that base (elsewhere: refused)
 OWN_VALUES = {"harpy": {"carrying": (0xF3D8, "u8", "1 while it carries something to throw (its own throw clears it; "
@@ -212,7 +204,7 @@ ACTIONS = {
     "move": "stop | toward player SPEED | away player SPEED | forward SPEED | home SPEED | patrol SPEED | fly toward player SPEED | hover SPEED | path [SPEED]",
     "gravity": "on | off",               # off: it floats (flies) instead of falling
     "walls": "on | off",                 # off: it passes through walls; on: walls, floors and ceilings stop it (flyers get a body box)
-    "leash": "RANGE",                    # it never goes farther than RANGE px from its start (0: no limit)
+    "leash": "RANGE",                    # it never goes farther than RANGE px from its start (0: no limit): patrol turns there, other moves stop
     "face": "player | left | right | away",
     "turn": "",                          # turn around
     "jump": "HEIGHT",                    # jump up to HEIGHT px (when on the ground)
@@ -228,7 +220,7 @@ ACTIONS = {
     "velocity": "VX, VY",                # a movement setting: that velocity (px a frame) every frame; it does not turn
     "offset": "DX, DY",                  # its picture drawn DX, DY px from its body
     "opacity": "PERCENT",                # its picture's opacity (0 invisible .. 100)
-    "rotate": "DEGREES",                 # its picture turned (clockwise)
+    "rotate": "DEGREES",                 # its picture turned (counter-clockwise)
     "scale": "SIZE",                     # its picture's size (1 normal)
     "show": "",                          # its picture shown
     "hide": "",                          # its picture hidden
@@ -250,10 +242,11 @@ VELOCITY_MODE = 8   # (the movement setting `velocity VX, VY` makes: the engines
 # `move path [SPEED]`: along the patrol path its placement is linked to (the level's Paths layer), pausing at each
 # point as the path says; SPEED px a frame (left out: the path's own speed). Format 2 (EXT path_move, the exe engine's
 # move mode 9, which asks the HoD proxy's enemy paths each frame); with no path it stands. Only enemies made from
-# base-game enemies (a DLC base's AI runs in its own module, which has no paths): path_errors
+# base-game enemies, and from DLC enemies but bosses on an OpenHoD that can (enemypaths.MOVE_PATH_WITH): path_errors
 PATH_MODE = 9
-PATH_DLC = ("line %d: move path: only enemies made from base-game enemies can follow a patrol path from their AI (a "
-            "DLC base's AI runs in its own module, which has no paths)")
+PATH_DLC = ("line %d: move path: in this game only enemies made from base-game enemies can follow a patrol path from their "
+            "AI (a newer OpenHoD can move copies of DLC enemies too)")
+PATH_DLC_BOSS = "line %d: move path: this enemy is made from a boss, and bosses don't follow patrol paths"
 # Projectiles a cloned enemy can fire: name -> (shot class type, id, the DLC whose shot DLL it is). The game finds a
 # shot DLL by this pair (registered at boot from every installed package's dllshot*.dll; docs/research/ENEMY_AI.md).
 SHOTS = {
@@ -1356,13 +1349,43 @@ def to_script(ai):
         return graph_to_script(ai.get("graph") or {})
     if level == "script":
         return str(ai.get("script") or "")
+    if level == "lua":
+        return from_lua(ai)[0]
     raise ScriptError("unknown AI kind %r" % level)
+
+
+_from_lua = {}
+
+
+def from_lua(ai, base=None, sounds=None):
+    """An AI in Lua (hodlib/enemyback.py) -> (HoD Script, its lines' Lua lines), as long as the game runs an enemy the old
+    way. ScriptError, with the Lua line, for what that way can't do."""
+    from . import enemyback, enemylua, luaast
+    anims = ai.get("anims") if isinstance(ai.get("anims"), list) else enemylua.base_anims(base)
+    lua = str(ai.get("lua") or "")
+    key = repr((lua, anims, sounds, base))
+    got = _from_lua.pop(key, None)   # (kept: the library asks for each of its enemies whenever it is read)
+    if got is None:
+        try:
+            old = enemyback.to_old(lua, anims, sounds, base)
+            got = old.script, old.lines
+        except enemyback.NotYet as e:
+            line, text = e.problems[0]
+            more = len(e.problems) - 1
+            got = None, (text if text == luaast.TOO_MUCH else "the game can't run this line yet: %s%s" % (text, " (and %d more)" % more if more else ""), line)
+    _from_lua[key] = got
+    while len(_from_lua) > 200:
+        _from_lua.pop(next(iter(_from_lua)), None)
+    if got[0] is None:
+        raise ScriptError(*got[1])
+    return got[0], list(got[1])
 
 
 # ------------------------------------------------------------------------------------------------ an enemy's AI
 MODES = ("original", "extend", "replace")   # its base's own AI / the base's AI plus this one / only this one
-LEVELS = ("rules", "graph", "script", "timeline")
+LEVELS = ("rules", "graph", "script", "timeline", "lua")   # (lua: the Script tab; "script": an AI from before, in this language)
 MAX_SCRIPT = 20000
+MAX_LUA = 200000
 
 # Shoots the engine's caps would cut (SHOTS_PER_FRAME / SHOTS_PER_SECOND): warnings, not refusals. The Enemy Maker's
 # page shows the same ones (enemies_ai.js shotWarnings: the same scan of the script, keep both the same).
@@ -1551,30 +1574,36 @@ BASEGAME_OWN_AIR_LANDING_WARNING = ("%s's own AI waits until it finds a floor un
                                     "state for good once its own AI goes there: keep walls on")
 
 
-def basegame_warnings(script, base=None, mode=None):
+def basegame_warnings(script, base=None, mode=None, uses=None, own=None):
     """Warnings about what a compiled HoD Script uses that the engine on base-game enemy `base` does not do (see
     above), and, beside its own AI (mode "extend"), how target-relative facing meets its own wall / ledge turns; on a
     feet-only class without an own wall check (BASE_GAME_FEET_ONLY_PROBE), that walls stop its moves by a probe only;
     beside its own AI on a class with its own airborne gravity (BASE_GAME_OWN_AIR_GRAVITY), that `walls off` sinks it,
     and on the classes whose own think reads "airborne" on solid ground with walls off and stays in a state for it
-    (BASE_GAME_OWN_AIR_STUCK, BASE_GAME_OWN_AIR_LANDING), that it gets stuck there. Without a base, none."""
+    (BASE_GAME_OWN_AIR_STUCK, BASE_GAME_OWN_AIR_LANDING), that it gets stuck there. Without a base, none.
+    uses, own: what a script in Lua does (hodlib/enemychecks.py), in place of a look at an old script's text: the words
+    "collision" (walls, gravity, jump), "target" (goes for or faces the player or home), "move", "anim", "walls_off",
+    and its own attacks [(N, line)]: one set of rules for both languages."""
     from .customenemies import BASE_GAME_NO_COLLISION, BASE_GAME_TITLES
     text = str(script)
+    if uses is None:
+        uses = {k for k, r in (("collision", _BASEGAME_COLLISION_RE), ("target", _BASEGAME_TARGET_RE), ("move", _BASEGAME_MOVE_RE),
+                               ("anim", _BASEGAME_ANIM_RE), ("walls_off", _BASEGAME_WALLS_OFF_RE)) if r.search(text)}
     out = []
     title = BASE_GAME_TITLES.get(base, base)   # (the name the Enemy Maker shows, not the class's code name)
-    if base in BASE_GAME_NO_COLLISION and _BASEGAME_COLLISION_RE.search(text):
+    if base in BASE_GAME_NO_COLLISION and "collision" in uses:
         out.append(BASEGAME_NO_COLLISION_WARNING % title)
     if mode == "extend" and base in BASE_GAME_OWN_TURN and base not in BASE_GAME_NO_COLLISION and \
-            _BASEGAME_TARGET_RE.search(text):
+            "target" in uses:
         out.append((BASEGAME_OWN_TURN_WALL_WARNING if base in BASE_GAME_OWN_TURN_WALLS else BASEGAME_OWN_TURN_WARNING)
                    % title)
-    if base in BASE_GAME_FEET_ONLY_PROBE and mode in ("extend", "replace") and _BASEGAME_MOVE_RE.search(text):
+    if base in BASE_GAME_FEET_ONLY_PROBE and mode in ("extend", "replace") and "move" in uses:
         out.append(BASEGAME_FEET_ONLY_WARNING % title + BASEGAME_FEET_ONLY_LOST.get(base, ""))
     from .customenemies import BASE_GAME_REPLACE
-    if mode == "extend" and (OWN_WAITS.get(base) or {}).get("cycle") and _BASEGAME_ANIM_RE.search(text):
+    if mode == "extend" and (OWN_WAITS.get(base) or {}).get("cycle") and "anim" in uses:
         out.append(BASEGAME_OWN_CYCLE_WARNING % (title, OWN_WAITS[base]["cycle_where"])
                    + (BASEGAME_OWN_CYCLE_REPLACE if base in BASE_GAME_REPLACE else ""))
-    walls_off = mode == "extend" and base not in BASE_GAME_NO_COLLISION and bool(_BASEGAME_WALLS_OFF_RE.search(text))
+    walls_off = mode == "extend" and base not in BASE_GAME_NO_COLLISION and "walls_off" in uses
     if walls_off and base in BASE_GAME_OWN_AIR_GRAVITY:
         out.append(BASEGAME_OWN_AIR_GRAVITY_WARNING % (title, " (and `attack own`)" if base in ATTACK_OWN else "")
                    + (BASEGAME_OWN_AIR_GRAVITY_REPLACE if base in BASE_GAME_REPLACE else ""))
@@ -1584,7 +1613,7 @@ def basegame_warnings(script, base=None, mode=None):
     if walls_off and base in BASE_GAME_OWN_AIR_LANDING:
         out.append(BASEGAME_OWN_AIR_LANDING_WARNING % title
                    + (BASEGAME_OWN_AIR_GRAVITY_REPLACE if base in BASE_GAME_REPLACE else ""))
-    return out + attack_warnings(text, base, mode)
+    return out + attack_warnings(text, base, mode, own)
 
 
 # `attack own [N]`: a base-game enemy's OWN attack N, its real projectile (hodai_exe.h ExeHost::attack_own, the HoD
@@ -1890,6 +1919,39 @@ OWN_WAITS = {
                "where": "its five attacks",
                "cycle_where": "while it walks (it picks its attacks on some frames of its walk)"},
 }
+# The Witch's ready-made AI until 2026-12-24 ended its own flight only near its spot. Her own code may move her meanwhile
+# (OWN_TRIPS): then she passed it and flew on out of the level. A copy with that text gets the line of today's
+MENDS = {"majo": {
+    "script": ("if sqrt(ox * ox + oy * oy) < 24:", "if sqrt(ox * ox + oy * oy) < 24 or ox * ux + oy * uy <= 0:"),
+    "lua": ("if math.sqrt(ox * ox + oy * oy) < 24 then", "if math.sqrt(ox * ox + oy * oy) < 24 or ox * me.ux + oy * me.uy <= 0 then"),
+}}
+
+
+def mended(ai, base):
+    """`ai` with the known fault of an old ready-made AI taken out of its text (MENDS); else `ai` itself."""
+    for form, (old, new) in MENDS.get(base if isinstance(base, str) else "", {}).items():
+        if isinstance(ai.get(form), str) and old in ai[form]:
+            ai = dict(ai, **{form: ai[form].replace(old, new)})
+    return ai
+
+
+# Beside its own AI (mode "extend"): the states of a class's own attack or leap that end only once it has got somewhere
+# (the proxy's kOwnTrip, hodai_exe.h OwnTrip / ExeHost::own_trip): the AI's moves and jumps wait there, whoever began the
+# state, or a `velocity 0, 0` would keep it there for good. state_off its state field; states; subs only in these
+# sub-states (the u32 at sub_off); at: its state is its handler's address; vertical: only up and down
+# is its own there, sideways the AI's move goes on; where: said in the Enemy Maker. Kept the same
+# as kOwnTrip by tools/enemyai/owntrip_test.py
+OWN_TRIPS = {
+    "maze": {"state_off": 0xF470, "states": [2], "where": "its attack's wind-up"},
+    "majo": {"state_off": 0xF3A4, "states": [1, 3], "where": "her flights and her spell"},
+    "imp": {"state_off": 0xF3B0, "states": [5], "sub_off": 0xF3B4, "subs": [2], "where": "its swoop"},
+    "frdm": {"state_off": 0xF430, "at": [0x8231E478, 0x8231E7B8, 0x8231EB50, 0x8231EE40], "where": "its dive and its strike's way in"},
+    "thdm": {"state_off": 0xF430, "at": [0x82361098, 0x823613D8, 0x82361770, 0x82361A60], "where": "its dive and its strike's way in"},
+    "sedm": {"state_off": 0xF430, "at": [0x8234FA68, 0x8234FD68, 0x82350100, 0x823503F0], "where": "its dive and its strike's way in"},
+    "mimi00": {"state_off": 0xF3A4, "states": [5, 6], "where": "its lunge"},
+    "nirus": {"state_off": 0xF3A4, "states": [2, 4], "sub_off": 0xF3B8, "subs": [2], "vertical": True, "where": "its hops"},
+    "fm68": {"state_off": 0xF3A4, "states": [7], "vertical": True, "where": "its leap out of the water"},
+}
 ATTACK_OWN_NONE = "line %d: attack own: %s: this enemy has no attack of its own the AI can start%s"
 ATTACK_OWN_RANGE = "line %d: attack own %d: %s has %s of its own (attack own%s)"
 ATTACK_OWN_MODE = "line %d: attack own %d: %s's own attack works only beside its own AI (pick \"its base's AI plus mine\")"
@@ -2022,10 +2084,16 @@ def own_state_errors(lines, base, mode=None):
 
 
 def path_errors(lines, base):
-    """The AI check's refusals of `move path` lines (compile_script's meta "path") on base `base`: every one on a base
-    that isn't a base-game enemy (PATH_DLC)."""
+    """The AI check's refusals of `move path` lines (compile_script's meta "path") on base `base`: every one on a DLC
+    enemy that is a boss (PATH_DLC_BOSS), or that the game can't move along a path from its AI (PATH_DLC)."""
+    from . import enemypaths
     from .customenemies import BASE_GAME
-    return [PATH_DLC % ln for ln in lines] if lines and base not in BASE_GAME else []
+    if not lines or base in BASE_GAME:
+        return []
+    boss = enemypaths.WHY_NOT.get(base) == enemypaths._BOSS
+    if not boss and enemypaths.MOVE_PATH_WITH in enemypaths.known()[0]:
+        return []
+    return [(PATH_DLC_BOSS if boss else PATH_DLC) % ln for ln in lines]
 
 
 def attack_own_errors(own, base, mode=None):
@@ -2052,15 +2120,15 @@ def attack_own_errors(own, base, mode=None):
     return out
 
 
-def attack_warnings(script, base=None, mode=None):
+def attack_warnings(script, base=None, mode=None, own=None):
     """What `attack own` does on base-game enemy `base` (said in the Enemy Maker for each attack the script uses, with
     the display names): its own attack, when it may start, and the engine's refusals. None without a base or such a
-    line, or for an attack the AI check refuses."""
+    line, or for an attack the AI check refuses. own: the attacks it uses [(N, line)] (None: read from the script)."""
     if base not in ATTACK_OWN:
         return []
     from .customenemies import BASE_GAME_TITLES
     try:
-        own = compile_script(str(script), base=base)[1]["attack_own"]
+        own = compile_script(str(script), base=base)[1]["attack_own"] if own is None else own
     except ScriptError:
         return []
     out, seen = [], set()
@@ -2130,26 +2198,32 @@ JUMP_GRAVITY_WARNING = ("line %d: jump %s: with gravity x%s its fastest jump ris
                         "than that")
 
 
-def move_warnings(script, base=None, gravity=None, mode=None):
+def move_warnings(script, base=None, gravity=None, mode=None, uses=None):
     """Warnings ("line N: ...") about moves whose speed is a number above 8 (px a frame): the game caps the step there
     (not for a base whose step has no cap: customenemies.BASE_GAME_NO_STEP_CAP, frank); and jumps higher than JUMP_MAX
     px (the engines cut them there), or than the fastest jump reaches under the enemy's gravity (gravity: its own
     multiplier, customenemies.clean_gravity; times its base class's own scale, as customenemies.effective_gravity with
-    the AI's mode). A light scan of the text (a value worked out at run time is not seen)."""
+    the AI's mode). A light scan of the text (a value worked out at run time is not seen). uses: what a script in Lua
+    does (hodlib/enemychecks.py) in place of the text: [(line, "move" or "jump", the number as text)], moves in px a frame."""
     from .customenemies import BASE_GAME_NO_STEP_CAP, effective_gravity
     capped = base not in BASE_GAME_NO_STEP_CAP
     k = gravity_k_of(effective_gravity(base, gravity, mode))
     top = jump_peak(JUMP_SPEED_MAX, k, 0.0, STEP_CAP if capped else None) if k > 1 else math.inf
     out = []
-    for i, raw in enumerate(str(script).replace("\t", "    ").split("\n"), 1):
-        m = _MOVE_SPEED_RE.fullmatch(raw.rstrip())
-        if m and capped and abs(float(m.group(1))) > 8:
-            out.append(MOVE_SPEED_WARNING % (i, m.group(1)))
-        m = _JUMP_RE.fullmatch(raw.rstrip())
-        if m and float(m.group(1)) > JUMP_MAX:
-            out.append(JUMP_HEIGHT_WARNING % (i, m.group(1), JUMP_MAX))
-        elif m and float(m.group(1)) > top:
-            out.append(JUMP_GRAVITY_WARNING % (i, m.group(1), "%g" % round(k, 3), top))
+    if uses is None:
+        uses = []
+        for i, raw in enumerate(str(script).replace("\t", "    ").split("\n"), 1):
+            for what, r in (("move", _MOVE_SPEED_RE), ("jump", _JUMP_RE)):
+                m = r.fullmatch(raw.rstrip())
+                if m:
+                    uses.append((i, what, m.group(1)))
+    for i, what, n in uses:
+        if what == "move" and capped and abs(float(n)) > 8:
+            out.append(MOVE_SPEED_WARNING % (i, n))
+        elif what == "jump" and float(n) > JUMP_MAX:
+            out.append(JUMP_HEIGHT_WARNING % (i, n, JUMP_MAX))
+        elif what == "jump" and float(n) > top:
+            out.append(JUMP_GRAVITY_WARNING % (i, n, "%g" % round(k, 3), top))
     return out
 
 
@@ -2174,26 +2248,30 @@ BASEGAME_TURN_WARNING = ("line %d: %s: %s never turns its picture in its own cod
 BASEGAME_BACKWARDS = {"ent": " (so the Treant can visibly walk backwards)"}
 
 
-def turn_warnings(script, base=None):
+def turn_warnings(script, base=None, uses=None):
     """Warnings ("line N: ...") about `face` / `turn` (and, on Legion, `anim` / `attack`) on a DLC base that can't show
     them (enemyclone.NO_FLIP / NO_PARTS), and about `face` / `turn` on a base-game class whose own code never turns it
-    (BASEGAME_NO_TURN). A light scan of the text, as move_warnings."""
+    (BASEGAME_NO_TURN). A light scan of the text, as move_warnings. uses: what a script in Lua does, in place of the text:
+    [(line, "face", "turn", "anim" or "attack")]."""
     from .enemyclone import NO_FLIP, NO_PARTS
     if base not in NO_FLIP and base not in BASEGAME_NO_TURN:
         return []
     out, seen = [], set()
-    for i, raw in enumerate(str(script).replace("\t", "    ").split("\n"), 1):
-        line = raw.split("#")[0].rstrip()
-        if base in BASEGAME_NO_TURN:
-            m = _TURN_RE.fullmatch(line)
-            if m and m.group(1) not in seen:
-                seen.add(m.group(1))
-                out.append(BASEGAME_TURN_WARNING % (i, m.group(1), BASEGAME_NO_TURN[base]) + BASEGAME_BACKWARDS.get(base, ""))
+    if uses is None:
+        uses = []
+        for i, raw in enumerate(str(script).replace("\t", "    ").split("\n"), 1):
+            line = raw.split("#")[0].rstrip()
+            m = _TURN_RE.fullmatch(line) or _ANIM_RE.fullmatch(line)
+            if m:
+                uses.append((i, m.group(1)))
+    for i, word in uses:
+        if word in seen or (word not in ("face", "turn") and base not in NO_PARTS):   # (each word once: its first line)
             continue
-        m = _TURN_RE.fullmatch(line) or (_ANIM_RE.fullmatch(line) if base in NO_PARTS else None)
-        if m and m.group(1) not in seen:   # (each word once: its first line)
-            seen.add(m.group(1))
-            out.append((NO_PARTS_WARNING if base in NO_PARTS else TURN_WARNING) % (i, m.group(1), NO_FLIP[base]))
+        seen.add(word)
+        if base in BASEGAME_NO_TURN:
+            out.append(BASEGAME_TURN_WARNING % (i, word, BASEGAME_NO_TURN[base]) + BASEGAME_BACKWARDS.get(base, ""))
+        else:
+            out.append((NO_PARTS_WARNING if base in NO_PARTS else TURN_WARNING) % (i, word, NO_FLIP[base]))
     return out
 
 
@@ -2208,7 +2286,7 @@ OWN_SOUND_NONE = 'sound "%s": this enemy has no sounds of its own yet (add them 
 
 def check(ai, base=None, sounds=None, own_shots=None):
     """An enemy's AI description ({"mode", "level", "rules" | "graph" | "script"}) checked -> (clean dict, script,
-    bytecode or None), a Checked tuple whose .warnings lists what compiles but the engine would cut (shot_warnings).
+    bytecode; None: no AI; b"": Lua that only a game with hodlib/clonescript.FEATURE runs), a Checked tuple whose .warnings lists what compiles but the engine would cut (shot_warnings).
     base: the enemy's base (a DLC base's folder name or a base-game class): `attack own` is refused where that base
     has no such attack (attack_own_errors); without a base it is not checked. Raises ScriptError (with the line for a
     script). sounds: the names of its own sounds, in order (its Sounds list: `sound "NAME"`)."""
@@ -2234,11 +2312,15 @@ def _check(ai, base=None, sounds=None, own_shots=None):
         check_depth(ai, MAX_DEPTH - 8)
     except ValueError:
         raise ScriptError("the AI is damaged (nested too deep)")
+    ai = mended(ai, base)
     mode = ai.get("mode", "original")
     if mode not in MODES:
         raise ScriptError("unknown AI mode %r" % mode)
     clean = {"mode": mode}
-    if mode == "original":
+    if mode == "original":   # (the base's own AI runs: what the player wrote is kept, never compiled, for switching back)
+        if ai.get("level") in LEVELS:
+            clean["level"] = ai["level"]
+        _keep_forms(ai, clean)
         return clean, "", None
     level = ai.get("level", "rules")
     if level not in LEVELS:
@@ -2249,6 +2331,29 @@ def _check(ai, base=None, sounds=None, own_shots=None):
         if len(src) > MAX_SCRIPT:
             raise ScriptError("the script is too long (%d characters, at most %d)" % (len(src), MAX_SCRIPT))
         clean["script"] = src
+    elif level == "lua":
+        src = str(ai.get("lua") or "")
+        if len(src) > MAX_LUA:
+            raise ScriptError("the script is too long (%d characters, at most %d)" % (len(src), MAX_LUA))
+        clean["lua"] = src
+        try:
+            script, lines = from_lua(ai, str(base) if base else None, sounds)
+            try:
+                blob, _ = compile_script(script, base=str(base) if base else None, sounds=sounds, own_shots=own_shots)
+            except ScriptError as e:   # (its line is the made script's: said for the Lua)
+                if not e.line:
+                    raise
+                raise ScriptError(re.sub(r"^line \d+: ", "", str(e)), lines[min(e.line, len(lines)) - 1])
+        except ScriptError:
+            from . import clonescript, dlccopies   # (a copy of one of the game's enemies, in a game that runs its Lua as it is)
+            if own_shots or not (clonescript.is_copy(base) and clonescript.supported() or dlccopies.is_copy(base) and dlccopies.supported()):
+                raise
+            bad = clonescript.problems(dict(ai, mode=mode), base, sounds)
+            if bad:
+                raise ScriptError(bad[0][1], bad[0][0] or None)
+            script, blob = "", b""   # (nothing of the old way)
+        _keep_forms(ai, clean)
+        return clean, script, blob
     else:
         try:   # (the editor's own shapes: kept as given once they compile; JSON-able plain data only)
             import json
@@ -2265,18 +2370,28 @@ def _check(ai, base=None, sounds=None, own_shots=None):
             raise
         raise ScriptError("the AI is damaged (%s)" % e)
     blob, _ = compile_script(script, base=str(base) if base else None, sounds=sounds, own_shots=own_shots)
-    # the other forms are kept as they are (the page switches between them and promises to keep them), as plain data
+    _keep_forms(ai, clean)
+    return clean, script, blob
+
+
+def _keep_forms(ai, clean):
+    """The forms of `ai` that are not in use, kept in `clean` as they are (the page switches between them and promises to
+    keep them), as plain data."""
     import json
     for other in LEVELS:
-        if other == level or other not in ai:
+        if other in clean or other not in ai:
             continue
         try:
             v = json.loads(json.dumps(ai[other], allow_nan=False))
         except (TypeError, ValueError):
             continue   # (a damaged form that is not in use: left out)
-        if (isinstance(v, str) if other == "script" else isinstance(v, dict)) and len(json.dumps(v)) <= MAX_SCRIPT * 2:
+        if (isinstance(v, str) if other in ("script", "lua") else isinstance(v, dict)) and len(json.dumps(v)) <= (MAX_LUA if other == "lua" else MAX_SCRIPT) * 2:
             clean[other] = v
-    return clean, script, blob
+    a = ai.get("anims")   # (what the names in the Lua stand for: the animations' names in their order)
+    if isinstance(a, list) and len(a) <= 1024 and all(isinstance(x, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", x) for x in a):
+        clean["anims"] = list(a)
+    if isinstance(ai.get("converted_from"), str) and len(ai["converted_from"]) <= MAX_SCRIPT * 2:   # (the text it was before Lua)
+        clean["converted_from"] = ai["converted_from"]
 
 
 # Ready-made AIs to start from (the Enemy Maker's "Start from"): plain rule lists and state machines.
@@ -2639,6 +2754,7 @@ class Vm:
         self.vars = [0.0] * self.p["nvars"]
         self.time = 0.0
         self.frame = 0
+        self.frames60 = 0.0   # (the 60 FPS frames of those thinks)
         self.shot_frames = []   # (the frames of the last SHOTS_PER_SECOND shots, oldest first; kept across states)
         self.enter(0)
 
@@ -2647,18 +2763,23 @@ class Vm:
         self.entered, self.wait_until = self.time, 0.0
         self.last = [-1e9] * self.p["neverys"]   # (an "every" block is due at once when its state is entered)
 
+    def at60(self):
+        return int(self.frames60 + 1e-6)
+
     def shot_allowed(self, shots):
         """The shot caps, as hodai_vm.h: shots = the ones fired this frame so far. True: this one is fired (counted)."""
         if shots >= SHOTS_PER_FRAME:
             return False
-        if len(self.shot_frames) >= SHOTS_PER_SECOND and self.frame - self.shot_frames[0] < FPS:
+        if len(self.shot_frames) >= SHOTS_PER_SECOND and self.at60() - self.shot_frames[0] < FPS:
             return False
-        self.shot_frames = (self.shot_frames + [self.frame])[-SHOTS_PER_SECOND:]
+        self.shot_frames = (self.shot_frames + [self.at60()])[-SHOTS_PER_SECOND:]
         return True
 
-    def step(self, host):
+    def step(self, host, steps=1.0):
+        """steps: the 60 FPS frames this think is worth (hodai_vm.h frame_steps; 1 at the game's own rate)."""
         self.frame += 1
-        self.time += 1.0 / FPS
+        self.frames60 += steps
+        self.time += steps / FPS
         host.time_in_state = self.time - self.entered
         if self.time < self.wait_until:
             return
@@ -3054,12 +3175,13 @@ class SimHost:
         }
         return values.get(n, 0)
 
-    def _wall_ahead(self):
-        """2 px past the body's side on the side it faces (hodai_game.h: past its wall points)."""
+    def _wall_ahead(self, d=None):
+        """2 px past the body's side on side d, else the side it faces (hodai_game.h: past its wall points)."""
+        d = d or self.face_dir
         if self.room is not None:   # (the room: the engines' probe from the body's wall points)
-            return self.A.wall_ahead(self.room, self.x, self.y, self.face_dir, self.wpts, self.fpts)
+            return self.A.wall_ahead(self.room, self.x, self.y, d, self.wpts, self.fpts)
         reach = self.hw + 2
-        return (self.face_dir < 0 and self.x - reach < 0) or (self.face_dir > 0 and self.x + reach >= self.width)
+        return (d < 0 and self.x - reach < 0) or (d > 0 and self.x + reach >= self.width)
 
     def _grounded(self):
         """The game's on-ground answer: the flat floor, or a feet point with a floor 1 px under it in the room."""
@@ -3078,14 +3200,14 @@ class SimHost:
             return False
         return self._grounded()
 
-    def _ledge_ahead(self):
-        """No floor ahead (the engines' probe): never on the flat floor; in the room hodai_game.h's rule."""
+    def _ledge_ahead(self, d=None):
+        """No floor ahead on side d, else the side it faces (the engines' probe): never on the flat floor; in the room hodai_game.h's rule."""
         if self.room is None:
             return False
         # (with the engine's on_ground, _standing: for walls off its rule, not the floor alone; rising only while not
         # standing, as hodai_exe.h ledge_ahead)
         st = self._standing()
-        return self.A.ledge_ahead(self.room, self.x, self.y, self.face_dir, self.fpts, st, not st and self.vy < 0)
+        return self.A.ledge_ahead(self.room, self.x, self.y, d or self.face_dir, self.fpts, st, not st and self.vy < 0)
 
     def _touch(self):
         """The enemy's body box overlaps the player's (room only; 0 in the flat world)."""
@@ -3383,14 +3505,73 @@ class SimHost:
 
     def shoot(self, name, speed, angle):
         name, frm = split_shot_key(name)   # (`from X, Y`: a fifth item, [X, Y], where the preview starts it)
+        name, _, wait = name.partition("~")   # (me:shoot_later: a sixth item, the seconds it hangs there first)
+        if wait:
+            self.events.append(("shoot", name, _fin(speed), _fin(angle), None if frm is None else list(frm), float(wait)))
+            return
         self.events.append(("shoot", name, _fin(speed), _fin(angle)) + (() if frm is None else (list(frm),)))
+
+    def part_state(self):
+        """[{"x", "y", "turn", "shown", "opacity", "harmless", "hp", "full", "hit", "broken"}] of all its parts, in its data's order (part_rows: the
+        data's rows, set by the caller). hit and broken: since the script's last frame; strike_part sets them."""
+        if not hasattr(self, "_parts"):
+            self._parts = [{"x": 0.0, "y": 0.0, "turn": 0.0, "shown": False, "opacity": 100.0, "harmless": False, "hp": float(r["hp"]), "full": float(r["hp"]),
+                            "hit": False, "broken": False} for r in getattr(self, "part_rows", ()) for _ in range(r["count"])]
+        return self._parts
+
+    def strike_part(self, i, power):
+        """A blow on part i (0 the first), as the game counts it: only one that is there is hit."""
+        p = self.part_state()[i]
+        if p["shown"] and p["hp"] > 0:
+            p["hp"], p["hit"] = max(0.0, p["hp"] - power), True
+            p["broken"] = not p["hp"]
+
+    def _part(self, i, a):
+        """me:part_...: enemy scripts only (bh_enemyscript.h, ext 52 to 64)."""
+        ps, at = self.part_state(), int(a[0])
+        if not 0 <= at < len(ps):
+            return 0.0
+        p = ps[at]
+        if i == 52:
+            p["x"], p["y"] = _fin(a[1]), _fin(a[2])
+            if a[3] == a[3]:   # (left out: not a number)
+                p["turn"] = math.fmod(_fin(a[3]), 360)
+        elif i == 53:
+            p["shown"] = bool(a[1])
+        elif i == 54:
+            p["opacity"] = min(100.0, max(0.0, _fin(a[1])))
+        elif i == 55:
+            p["harmless"] = bool(a[1])
+        elif i == 56:
+            p["hp"] = p["full"]
+        elif i == 57:
+            self.events.append(("part_anim", at, int(a[1])))
+        elif i == 64:
+            return float(sum(1 for q in ps[at:at + int(a[1])] if q["hp"] > 0))
+        elif i in (62, 63):
+            return float(p["hit" if i == 62 else "broken"])
+        else:
+            return p[{58: "hp", 59: "x", 60: "y", 61: "turn"}[i]]
+        return 0.0
 
     def ext(self, i, a):
         """EXT (format 2) in the preview: its velocity, a flat world (one room, no water, the player always seen, on
         Normal unless hard_mode=, placement settings 0, as the level editor's default), the picture's settings kept
         for row(), sounds and effects as events ("sound", N) / ("effect", N)."""
-        name = EXT_NAMES.get(int(i))
         a = list(a) + [0.0] * 4
+        if int(i) in (50, 51):   # (me:let_go, me:let_go_alive: scripts only. The preview shows no other enemy: they come and live on, one of each,
+            # or as many as let_most says: {its number: at_once})
+            out = self.__dict__.setdefault("let_out", {})
+            if int(i) == 51:
+                return float(out.get(a[0], 0))
+            if out.get(a[0], 0) >= getattr(self, "let_most", {}).get(int(a[0]), 1):
+                return 0.0
+            out[a[0]] = out.get(a[0], 0) + 1
+            self.events.append(("let_go", int(a[0])))
+            return 1.0
+        if 52 <= int(i) <= 64:
+            return self._part(int(i), a)
+        name = EXT_NAMES.get(int(i))
         if name == "vx":
             return self.vx
         if name == "vy":
@@ -3400,7 +3581,9 @@ class SimHost:
         if name == "hard_mode":
             return 1.0 if self.hard else 0.0
         if name == "hit":
-            return 0.0
+            return 1.0 if getattr(self, "struck", False) else 0.0       # (enemyimport_compare.py strikes it; the preview doesn't)
+        if name == "in_water" and getattr(self, "wet", False):                    # (only where a check says so)
+            return 1.0
         if name in ("in_water", "field"):
             return 0.0
         if name == "room":
@@ -3454,6 +3637,11 @@ class SimHost:
     def say(self, text):
         self.events.append(("say", text))
 
+    def _past_leash(self, dx):
+        """A step of dx px takes it past its leash and farther off than it is (hodai_game.h past_leash)."""
+        n = abs(self.x + dx - self.home[0])
+        return self.leash_r > 0 and n > self.leash_r and n > abs(self.x - self.home[0])
+
     def physics(self):
         """One frame of movement from the settings (what the engine does each frame in the game)."""
         px, py = self.player
@@ -3486,10 +3674,24 @@ class SimHost:
             toward(2 * self.x - px, self.y, False)
         elif m == MOVES["forward"]:
             self.vx = self.face_dir * sp
-        elif m == MOVES["patrol"]:   # (as the engines: it turns where wall_ahead says, then goes on)
-            if self._wall_ahead():
-                self.face_dir = -self.face_dir
-            self.vx = self.face_dir * sp
+        elif m == MOVES["patrol"]:   # (as the engines: it turns at walls, walking at ledges, and at its leash's end)
+            # (a base-game walker has its feet with gravity off, too: hodai_exe.h on_feet)
+            walks, d = not fly or (self.exe and not self.flyer), self.face_dir
+
+            def blocked(side):
+                return self._wall_ahead(side) or (walks and self._ledge_ahead(side))
+            # (at the leash's end with a wall or ledge right behind it: it stands, the leash below)
+            # (no way to go, with a ledge on one side at least, as on a stair one cell wide: it stands, else it would turn every frame.
+            # Hanging over an edge by an outer foot, it goes to that foot's side first: aiscenarios.foot_side)
+            at = blocked(d)
+            shut = at and blocked(-d) and walks and (self._ledge_ahead(d) or self._ledge_ahead(-d))
+            if shut:
+                foot = self.A.foot_side(self.room, self.x, self.y, self.fpts) if self.room is not None else 0
+                if foot and not self._wall_ahead(foot):
+                    self.face_dir, shut = foot, False
+            elif at or (self._past_leash(d * sp) and not self._past_leash(-d * sp) and not blocked(-d)):
+                self.face_dir = -d
+            self.vx = 0.0 if shut else self.face_dir * sp
         elif m == MOVES["home"]:
             toward(self.home[0], self.home[1], fly)
         elif m == MOVES["fly"]:
@@ -3512,6 +3714,10 @@ class SimHost:
                 bo = a.get("back_off")   # (fm68: it backs off from where it faces, slowing, then stands again)
                 if bo and not self._replace() and bo[0] <= t < bo[0] + bo[1]:
                     self.vx = -self.face_dir * float(bo[2]) * (1.0 - float(bo[3]) / FPS) ** (t - bo[0]) / FPS
+        # (as the engines: no step past its leash, the way back is free; here also while an attack holds the move, whose speed is
+        # the script's last one in the preview, the class's own in the game)
+        if self._past_leash(self.vx):
+            self.vx = 0.0
         jumped = self.jumped > 0
         if jumped:   # (as the engines: the jump's speed with the horizontal speed the move ended with)
             self.vy = -jump_speed(self.jumped, self.k, self.vx * FPS, self.cap) / FPS
@@ -3540,8 +3746,6 @@ class SimHost:
         if n > cap:
             dx, dy = dx * cap / n, dy * cap / n
         nx = self.x + dx
-        if self.leash_r > 0 and abs(nx - self.home[0]) > self.leash_r:
-            nx = self.home[0] + (self.leash_r if nx > self.home[0] else -self.leash_r)
         if self.room is not None:   # (the room's cells, with the game's collision)
             self._room_move(nx, dy, floor, free_fall)
         else:

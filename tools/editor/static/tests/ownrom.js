@@ -15,9 +15,9 @@
   let frame = null;
   try {
     const games = (await post('/api/enemylib/own_rom_games', {})).tables || [];
-    const ready = (id) => (games.find((t) => t.table === id) || {}).ready;
-    ok('the picker lists Circle of the Moon and Order of Ecclesia', games.some((t) => t.table === 'cotm' && t.enemies === 20) &&
-       games.some((t) => t.table === 'ooe' && t.enemies === 12), games);
+    const ready = (id) => (games.find((t) => t.table === id) || {}).ready, count = (id) => (games.find((t) => t.table === id) || {}).enemies;
+    ok('the picker lists Circle of the Moon and Order of Ecclesia', games.some((t) => t.table === 'cotm' && t.enemies === 132) &&
+       games.some((t) => t.table === 'ooe' && t.enemies === 86), games);
     if (!ready('cotm') || !ready('ooe')) {
       ok('skipped: both ROMs must be taken on this PC first (Choose your copy…)', true, games.map((t) => t.table + ':' + t.ready).join(' '));
       return out;
@@ -47,7 +47,7 @@
     ok('From a ROM… opens the dialog with both tables', await until(() => $('own-rom-dlg').open && $('rom-table').options.length >= 2),
        [...$('rom-table').options].map((o) => o.value));
     $('rom-table').value = 'cotm'; fire($('rom-table'), 'change');
-    ok('Circle of the Moon: 20 enemies, each drawn', await until(() => $('rom-enemies').querySelectorAll('figure img').length === 20),
+    ok('Circle of the Moon: every enemy of the list drawn', await until(() => $('rom-enemies').querySelectorAll('figure img').length === count('cotm')),
        $('rom-enemies').querySelectorAll('figure').length + ' figures, ' + $('rom-state').textContent);
     ok('its state says the copy is here', /here/.test($('rom-state').textContent), $('rom-state').textContent);
     ok('sounds: a song number, Add off until it uses this ROM', !$('rom-snd').classList.contains('hidden') &&
@@ -92,7 +92,7 @@
     // the other ROM: an OoE stream by name; then the CotM sound leaves
     await w.ownRomOpen(true);
     $('rom-table').value = 'ooe'; fire($('rom-table'), 'change');
-    ok('Order of Ecclesia: 12 enemies, each drawn', await until(() => $('rom-enemies').querySelectorAll('figure img').length === 12),
+    ok('Order of Ecclesia: every enemy of the list drawn', await until(() => $('rom-enemies').querySelectorAll('figure img').length === count('ooe')),
        $('rom-enemies').querySelectorAll('figure').length);
     ok('its sounds are streams by name', await until(() => !$('rom-snd-strm').classList.contains('hidden') && $('rom-snd-strm').options.length > 100),
        $('rom-snd-strm').options.length);

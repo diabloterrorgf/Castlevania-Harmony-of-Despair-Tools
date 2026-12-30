@@ -73,6 +73,12 @@ def test_file():
     check(raises(ms.StoreError, ms.decode, b"nope"), "no header line")
     newer = json.dumps({"format": 2}).encode() + b"\n???"
     check(ms.decode(newer)["newer"], "a newer format is not read further")
+    whole = json.dumps({"format": 1, "data_version": 2, "data_bytes": 7, "crc32": ms.crc(1, 2, b'{"a":1}')}).encode() + b'\n{"a":1}\n'
+    for digit in (b"3", b"5", b"9"):
+        flip = whole.replace(b'"format": 1', b'"format": ' + digit)
+        got = ms.decode(flip)
+        check(got["value"] == {"a": 1} and not got["newer"] and got["header"]["format"] == 1, "a damaged format digit")
+        check(ms.decode(flip.replace(b'{"a":1}', b'{"a":2}'))["newer"], "not good as format 1: newer")
     arr = b"[1]"
     hd = json.dumps({"format": 1, "data_version": 0, "data_bytes": 3, "crc32": ms.crc(1, 0, arr)}).encode()
     check(raises(ms.StoreError, ms.decode, hd + b"\n" + arr), "the data must be an object")
@@ -114,6 +120,43 @@ def test_lock(root):
     check(os.path.getsize(os.path.join(ms.base(root), ms.LOCK)) == 0, "the lock file stays empty")
 
 
+def test_lock_beside_a_test_copy(tmp, root):
+    """Game-sense's two runs at once: the other run's copy doesn't count, everything else still does."""
+    from hodlib import procs
+    a, b = os.path.join(tmp, "copy", "game"), os.path.join(tmp, "copy_2", "game")
+    save = os.path.join(b, "user")
+    os.makedirs(save)
+    os.makedirs(a)
+    exe = lambda d: os.path.join(d, "harmonyrecomp.exe")  # noqa: E731
+    real, was, up = (procs.processes, procs.image_path), os.environ.pop(ms.TEST_COPIES, None), []
+    procs.processes = lambda: [(i, "harmonyrecomp.exe") for i in range(len(up))] + [(99, "other.exe")]
+    procs.image_path = lambda pid: up[pid] if pid < 99 else None
+
+    def may(where, *exes):
+        up[:] = exes
+        try:
+            with ms.StoreLock(where, wait=0):
+                return True
+        except ms.StoreBusy:
+            return False
+    try:
+        check(not may(save, exe(a)), "not a Game-sense run: any game refuses")
+        os.environ[ms.TEST_COPIES] = os.pathsep.join([a, b])
+        check(may(save, exe(a)) and may(save, exe(a), exe(a)), "the other run's games don't count")
+        check(not may(save, exe(b)), "a game of the own copy refuses")
+        check(not may(save, exe(a), exe(os.path.join(tmp, "mine"))), "a game that is no test copy refuses")
+        check(not may(save, exe(os.path.join(tmp, "copy", "game2"))), "a folder that only starts like it refuses")
+        check(not may(save, None), "a process that can't be read refuses")
+        check(not may(root, exe(a)), "the player's own save folder: any game refuses")
+        with ms.StoreLock(save, running=NO):
+            check(not may(save, exe(a)), "the save folder's own lock still refuses")
+    finally:
+        procs.processes, procs.image_path = real
+        os.environ.pop(ms.TEST_COPIES, None)
+        if was is not None:
+            os.environ[ms.TEST_COPIES] = was
+
+
 def test_root(tmp, root):
     check(ms.check_root(root) == "", "a good root")
     check(ms.check_root("") and ms.check_root("relative\\x"), "empty or relative")
@@ -134,6 +177,16 @@ def test_start(tmp, root):
     with open(txt, "rb") as f:
         t = f.read()
     check(t == ("format 1\nroot %s\ntools 0.5.6-SUPERALPHA\n" % os.path.abspath(root)).encode("utf-8"), "stores.txt")
+    real, os.path.realpath = os.path.realpath, lambda p: p.replace("user", "data")   # (Android: the app's folder has two names, /data/user/0 is a link)
+    try:
+        said = [ms.stores_text(os.path.abspath("/x/user"), "v").split("\n")[1]]
+        sys.getandroidapilevel = lambda: 36
+        said.append(ms.stores_text(os.path.abspath("/x/user"), "v").split("\n")[1])
+    finally:
+        os.path.realpath = real
+        if hasattr(sys, "getandroidapilevel"):
+            del sys.getandroidapilevel
+    check(said == ["root " + os.path.abspath("/x/" + n) for n in ("user", "data")], "stores.txt: as written on a PC, the real name on Android: %s" % said)
     check(not os.path.exists(ms.saves_dir(root, U1)), "no folder made at the start")
     os.makedirs(ms.saves_dir(root, U1))
     ms.start_stores(feat, root, None, mods, "v", proxy_ok=True)
@@ -144,8 +197,8 @@ def test_start(tmp, root):
     check(lines is None and "game's own folder" in note and not os.path.exists(txt), "the game folder: off, file gone")
     check(ms.start_stores(feat, root, root, [], "v", proxy_ok=True) == (None, ""), "no behaviour mods: no note")
     # behaviour.txt lines
-    block = bm.parse_block({"api": 1, "scripts": [{"id": "rod", "lua": "files/behaviour/rod.lua"}], "families": ["wrexxial"],
-                            "store_from": [U2]}, {"files/behaviour/rod.lua"}, ["wrexxial"])
+    block = bm.parse_block({"api": 1, "scripts": [{"id": "rod", "lua": "files/behaviour/rod.lua"}], "families": ["harmonyrecomp"],
+                            "store_from": [U2]}, {"files/behaviour/rod.lua"}, ["harmonyrecomp"])
     check(block["store_from"] == [U2], "block store_from")
     out = os.path.join(tmp, "feat2")
     bm.write_mods(out, [("shield-rod", block, {"files/behaviour/rod.lua": b"-- x"}, True)],
@@ -179,7 +232,7 @@ def test_start(tmp, root):
                 return False
 
             @staticmethod
-            def behaviour_mods(act, installed=None):
+            def behaviour_mods(act, installed=None, cfg=None):
                 return [("shield-rod", block, {"files/behaviour/rod.lua": b"-- x"}, False)]
 
             @classmethod
@@ -208,8 +261,8 @@ def test_version_guard(tmp, root):
     check(lines["shield-rod"]["mod_version"] == 3, "mod_version with hodstores 2: %r" % lines)
     check(raises(ms.StoreError, ms.start_stores, feat, root, None, [mods[0][:5] + (0,)], "v", True, None, True),
           "mod version 0 refused")
-    block = bm.parse_block({"api": 1, "scripts": [{"id": "rod", "lua": "files/behaviour/rod.lua"}], "families": ["wrexxial"]},
-                           {"files/behaviour/rod.lua"}, ["wrexxial"])
+    block = bm.parse_block({"api": 1, "scripts": [{"id": "rod", "lua": "files/behaviour/rod.lua"}], "families": ["harmonyrecomp"]},
+                           {"files/behaviour/rod.lua"}, ["harmonyrecomp"])
     bm.write_mods(feat, [("shield-rod", block, {"files/behaviour/rod.lua": b"-- x"}, False)], lines)
     with open(os.path.join(feat, "behaviour", "shield-rod", "behaviour.txt")) as f:
         man = f.read()
@@ -289,6 +342,8 @@ def test_list_and_actions(tmp, root):
           "owner from the export")
     check("replace" in str(raises(ms.StoreError, ms.import_stores, root2, zp, xuid=X2, running=NO)), "asks before replacing")
     put(os.path.join(ms.store_dir(root2, U1, X2), ms.BAK), b"old bak")
+    for n in os.listdir(ms.store_dir(root2, U1, X2)):   # (files from a CD or a backup)
+        os.chmod(os.path.join(ms.store_dir(root2, U1, X2), n), 0o444)
     r = ms.import_stores(root2, zp, xuid=X2, replace=True, running=NO)
     check(r["backup"] and os.path.isfile(r["backup"]) and not os.path.exists(os.path.join(ms.store_dir(root2, U1, X2), ms.BAK)),
           "replace: a backup first, the old .bak gone")
@@ -324,6 +379,23 @@ def test_list_and_actions(tmp, root):
     check(n == 3 and bk and not os.path.isdir(ms.store_dir(root, U1, X)) and not os.path.isdir(ms.store_dir(root, U2, X)),
           "clear a profile (its stores and test store): %d" % n)
     check(raises(ms.StoreError, ms.clear, root, running=NO), "clear needs a mod or a profile")
+    # Import takes such a copy back
+    r = ms.import_stores(root, bk, xuid=X, running=NO)
+    check(r["imported"] == 2 and ms.load(ms.store_dir(root, U1, X))[1]["value"] == {"old": True} and os.path.isdir(ms.store_dir(root, U2, X)), "a cleared profile: Import takes the backup back %r" % r)
+    good, d1, d2 = ms.encode({"good": 1}), ms.store_dir(root, U1, X), ms.store_dir(root, U2, X)
+    put(os.path.join(d1, ms.STORE), b"damaged")
+    put(os.path.join(d1, ms.BAK), good)
+    put(os.path.join(d2, ms.STORE), b"damaged")
+    n, bk = ms.clear(root, xuid=X, running=NO)
+    r = ms.import_stores(root, bk, xuid=X, running=NO)
+    check(r["imported"] == 1 and ms.load(d1)[1]["value"] == {"good": 1} and not os.path.isdir(d2), "one of them damaged: its .bak, as the game takes it; one without is left out %r" % r)
+    with zipfile.ZipFile(bk) as z:
+        check({"%s-SAVES/%s/%s" % (u, X, ms.STORE) for u in (U1, U2)} <= set(z.namelist()) and z.read("%s-SAVES/%s/%s" % (U2, X, ms.STORE)) == b"damaged", "the backup has every file as it was")
+    old_form = os.path.join(tmp, "old_backup.zip")
+    with zipfile.ZipFile(old_form, "w") as z:
+        z.writestr("%s-SAVES/%s/store.json" % (U1, X), good)
+    check("not a mod save export" in str(raises(ms.StoreError, ms.import_stores, root, old_form, running=NO)), "a backup of older tools: refused as before")
+    ms.clear(root, xuid=X, running=NO)
     # the remove dialog's delete, and that sweeps never reach -SAVES
     store(root, U1, X, {"keep": 1})
     loader_hodmods = os.path.join(tmp, "loader_data", "hodmods")
@@ -355,6 +427,7 @@ def main():
         test_file()
         test_load(root)
         test_lock(root)
+        test_lock_beside_a_test_copy(tmp, root)
         test_root(tmp, root)
         test_start(tmp, root)
         test_list_and_actions(tmp, root)

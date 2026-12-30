@@ -52,6 +52,7 @@ button.danger { color: var(--danger); }
 .mp-tracks td { padding: 3px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .mp-tracks td.n { color: var(--muted); width: 26px; text-align: right; }
 .mp-tracks td input { width: 100%; }
+.mp-tracks td input.ja { margin-top: 2px; font-size: 11px; }
 .mp-tracks td.cue { font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .mp-tracks td.acts { white-space: nowrap; text-align: right; }
 .mp-tracks td.acts button { padding: 1px 6px; }
@@ -66,7 +67,7 @@ button.danger { color: var(--danger); }
 .tag { border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .tag.xma { color: var(--accent); border-color: var(--accent); }
 .tag.pcm { color: var(--l-gimmick); border-color: var(--l-gimmick); }
-.mp-warn { color: var(--l-gimmick); }
+.mp-warn, .mp-missing { color: var(--l-gimmick); }
 .mp-warn div { margin: 2px 0; }
 .mp-box { border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; margin: 12px 0; }
 .mp-box .mp-h { margin-top: 0; }

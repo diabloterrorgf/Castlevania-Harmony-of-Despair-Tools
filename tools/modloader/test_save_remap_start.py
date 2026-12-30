@@ -116,10 +116,10 @@ def main():
             check("the game was not started" in str(e) and "locked" in str(e), "a failed remap refuses the start")
         finally:
             sr._write_atomic = orig
-        check(sr.load_snapshot(snap)["pending"] is not None, "its pending entry is kept for the next start")
+        check(sr.load_snapshot(snap)["pending"] is None, "nothing changed: no pending entry stays")
         ml.remap_saves(cfg, [])
         with open(save, "rb") as f:
-            check(f.read()[sr.INVENTORY + GLYPH + 13] == 0x13, "the next start finishes it")
+            check(f.read()[sr.INVENTORY + GLYPH + 13] == 0x13, "the next start does it")
         # Damaged item registry content can't break the start: an invalid catalog section is skipped with a note.
         with open(os.path.join(data, "identity.json"), "w") as f:
             json.dump({"version": 1, "known": {}, "frozen": {}, "numbers": {"chapter": "x"}}, f)

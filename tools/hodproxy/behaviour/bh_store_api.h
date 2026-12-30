@@ -13,6 +13,11 @@
 // Values are JSON text in the store (bh_store.h's canonical form). Every call is metered (v0.21 C: kStoreNodeCost per
 // key or table entry and per 64 bytes). Lua functions follow the unprotected-raise rule: checks and charges first
 // (they may raise), then plain C with only non-raising Lua calls while C memory is held, then the results.
+// OpenHoD, api 2: an item or a character is a value of the store too. Its text is "hoditem:<uuid>" / "hodchar:<uuid>", so
+// it is the same thing at a start with other numbers; get gives the value back. One that isn't installed this start reads
+// as nil with a second result "not installed" (in a table: that entry is left out, and the same second result); the stored
+// text stays until the key is set again. A mod's own string can't begin with either word. A module stores and reads the
+// text itself: value_str(v, "uuid") and item() / character_value() of the UUID make one from the other.
 #pragma once
 #include <algorithm>
 #include "bh_store.h"
@@ -24,6 +29,17 @@ namespace bh {
 // The rule and hod.is_replay() read the same field (a display handler, or a state's display function: EV_DISPLAY)
 static inline bool lm_is_replay(lua_State* L) { return lm_of(L)->cur_event == EV_DISPLAY || lm_of(L)->replay; }
 static inline bool wm_is_replay(const WasmMod* wm) { return wm->cur_event == EV_DISPLAY || wm->replay; }
+
+#ifdef HOD_FORK_HOST   // (bh_values_api.h, included after this file)
+static inline bool lua_api2(lua_State* L);
+static inline bool wasm_api2(IM3Runtime rt);
+static const size_t kStoreValueText = 45;   // ("hoditem:", a UUID and the end)
+static bool store_value_word(const char* s, size_t n);
+static bool store_value_whole(const char* s, size_t n);
+static bool store_value_text(uint64_t h, char (&out)[kStoreValueText]);
+static uint64_t store_value_of(const Mod& m, const char* s);
+static bool store_values_ok(const char* s, size_t n);
+#endif
 
 // --- shared by both front ends ------------------------------------------------------------------------------------------
 
@@ -194,8 +210,8 @@ static StoreText* store_text_from_json(const char* p, size_t n, uint32_t* nodes,
 // --- Lua ------------------------------------------------------------------------------------------------------------------
 
 // A canonical value text -> a Lua value (one level of table). Trusted input (bh_store.h made it); raising is allowed
-// (only Lua's own memory is in use).
-static const char* sl_push(lua_State* L, const char* s, const char* e);
+// (only Lua's own memory is in use). gone: set when a value's thing isn't installed this start (api 2).
+static const char* sl_push(lua_State* L, const char* s, const char* e, bool* gone);
 static const char* sl_string(lua_State* L, const char* s, const char* e) {
   luaL_Buffer B;
   luaL_buffinit(L, &B);
@@ -227,7 +243,7 @@ static const char* sl_string(lua_State* L, const char* s, const char* e) {
   luaL_pushresult(&B);
   return s < e ? s + 1 : s;
 }
-static const char* sl_push(lua_State* L, const char* s, const char* e) {
+static const char* sl_push(lua_State* L, const char* s, const char* e, bool* gone) {
   if (s >= e) {
     lua_pushnil(L);
     return s;
@@ -235,7 +251,16 @@ static const char* sl_push(lua_State* L, const char* s, const char* e) {
   switch (*s) {
     case 't': lua_pushboolean(L, 1); return s + 4;
     case 'f': lua_pushboolean(L, 0); return s + 5;
-    case '"': return sl_string(L, s, e);
+    case '"':
+#ifdef HOD_FORK_HOST
+      if ((size_t)(e - s) > kStoreValueText && s[kStoreValueText] == '"' && store_value_whole(s + 1, kStoreValueText - 1) && lua_api2(L)) {
+        const uint64_t h = store_value_of(*lm_of(L)->mod, s + 1);
+        lm_push_handle(L, h);
+        if (!h && gone) *gone = true;
+        return s + kStoreValueText + 1;
+      }
+#endif
+      return sl_string(L, s, e);
     case '[':
     case '{': {
       bool obj = *s == '{';
@@ -247,10 +272,10 @@ static const char* sl_push(lua_State* L, const char* s, const char* e) {
         if (obj) {
           s = sl_string(L, s, e);
           s++;   // (':')
-          s = sl_push(L, s, e);
+          s = sl_push(L, s, e, gone);
           lua_rawset(L, -3);
         } else {
-          s = sl_push(L, s, e);
+          s = sl_push(L, s, e, gone);
           lua_rawseti(L, -2, i++);
         }
       }
@@ -268,7 +293,13 @@ static const char* sl_push(lua_State* L, const char* s, const char* e) {
         parse_double(s, (size_t)(q - s), &d);
         lua_pushnumber(L, (lua_Number)d);
       } else {
-        lua_pushinteger(L, (lua_Integer)_strtoi64(s, nullptr, 10));
+        // (the text ends at e without a 0: strtoi64 on it took the digits that happened to follow in memory with it, and
+        //  a script's "get, add one, set" then stored that number)
+        char t[24];
+        size_t n = (size_t)(q - s) < sizeof t - 1 ? (size_t)(q - s) : sizeof t - 1;
+        memcpy(t, s, n);
+        t[n] = 0;
+        lua_pushinteger(L, (lua_Integer)_strtoi64(t, nullptr, 10));
       }
       return q;
     }
@@ -308,8 +339,11 @@ static int api_store_get(lua_State* L) {
     }
     if (got == n) {
       lm_charge(L, (size_t)kStoreNodeCost * (1 + n / 64));
-      sl_push(L, buf, buf + n);
-      return 1;
+      bool gone = false;
+      sl_push(L, buf, buf + n, &gone);
+      if (!gone) return 1;
+      lua_pushliteral(L, "not installed");
+      return 2;
     }
     lua_pop(L, 1);   // (changed size meanwhile, on another thread: again)
   }
@@ -331,7 +365,7 @@ static int api_store_keys(lua_State* L) {
       continue;
     }
     lm_charge(L, (size_t)kStoreNodeCost * (1 + (size_t)nk2));
-    sl_push(L, buf, buf + n);
+    sl_push(L, buf, buf + n, nullptr);
     return 1;
   }
   lua_newtable(L);
@@ -374,9 +408,32 @@ static bool sl_scalar(lua_State* L, int idx, SBuild& b, const char** why) {
         *why = "a string that is not UTF-8";
         return false;
       }
+#ifdef HOD_FORK_HOST
+      if (store_value_word(s, n) && lua_api2(L)) {
+        *why = "a string can't begin with \"hoditem:\" or \"hodchar:\": store the item or character itself";
+        return false;
+      }
+#endif
       sb_jstr(b, s, n);
       return true;
     }
+#ifdef HOD_FORK_HOST
+    case LUA_TLIGHTUSERDATA: {
+      const uint64_t h = lua_api2(L) ? lm_to_handle(L, idx, K_NONE) : 0;
+      char u[kStoreValueText];
+      if (h && (handle_kind(h) == K_ITEM || handle_kind(h) == K_CHARACTER)) {
+        if (!store_value_text(h, u)) {
+          *why = "an item or character without a UUID";
+          return false;
+        }
+        sb_jstr(b, u, kStoreValueText - 1);
+        return true;
+      }
+      *why = lua_api2(L) ? "values are booleans, numbers, strings, items, characters or flat tables"
+                         : "values are booleans, numbers, strings or flat tables";
+      return false;
+    }
+#endif
     case LUA_TTABLE: *why = "a table inside a table (tables are flat)"; return false;
     default: *why = "values are booleans, numbers, strings or flat tables"; return false;
   }
@@ -390,8 +447,8 @@ struct SlKv {
 };
 
 // The value at idx as canonical text into b; *nodes: entries walked. Only non-raising Lua calls (lua_next on an
-// unchanged table, lua_type/to*), C memory only in b and kv (the caller frees both).
-static bool sl_value(lua_State* L, int idx, SBuild& b, SlKv* kv, uint32_t* nodes, const char** why) {
+// unchanged table, lua_type/to*), C memory only in b and kv, which grows to kv_cap (the caller frees both).
+static bool sl_value(lua_State* L, int idx, SBuild& b, SlKv*& kv, int& kv_cap, uint32_t* nodes, const char** why) {
   *nodes = 1;
   if (lua_type(L, idx) != LUA_TTABLE) return sl_scalar(L, idx, b, why);
   SBuild vals = {nullptr, 0, 0, true};
@@ -401,6 +458,12 @@ static bool sl_value(lua_State* L, int idx, SBuild& b, SlKv* kv, uint32_t* nodes
   while (lua_next(L, idx)) {   // (raw: no __pairs or __index)
     if (n >= kStoreTableMax) {
       *why = "a table of more than 256 entries";
+      ok = false;
+      lua_pop(L, 2);
+      break;
+    }
+    if (vals.n > kStoreMaxBytes || !array_room(kv, kv_cap, n + 1)) {   // (no need to walk on: the store can't take it)
+      *why = vals.n > kStoreMaxBytes ? "store full" : "no memory";
       ok = false;
       lua_pop(L, 2);
       break;
@@ -491,9 +554,9 @@ static int api_store_set(lua_State* L) {
     ok = store_put(m, k, kn, nullptr, &why, lm_is_replay(L));
   } else {
     SBuild b = {nullptr, 0, 0, true};
-    SlKv* kv = (SlKv*)malloc(sizeof(SlKv) * kStoreTableMax);
-    ok = kv && sl_value(L, 2, b, kv, &nodes, &why);
-    if (!kv) why = "no memory";
+    SlKv* kv = nullptr;
+    int kv_cap = 0;
+    ok = sl_value(L, 2, b, kv, kv_cap, &nodes, &why);
     free(kv);
     StoreText* t = ok ? stext_new(b.p ? b.p : "", b.n) : nullptr;
     if (ok && !t) why = "no memory", ok = false;
@@ -625,6 +688,12 @@ m3ApiRawFunction(wapi_store_set) {
       m3ApiTrap(wm_pay_trap(runtime));
     }
     if (!t) m3ApiReturn(0);
+#ifdef HOD_FORK_HOST
+    if (wasm_api2(runtime) && !store_values_ok(t->b, t->len)) {
+      stext_drop(t);
+      m3ApiReturn(0);
+    }
+#endif
   }
   m3ApiReturn(store_put(m, k, (size_t)kl, t, &why, wm_is_replay(wm)) ? 1 : 0);
 }

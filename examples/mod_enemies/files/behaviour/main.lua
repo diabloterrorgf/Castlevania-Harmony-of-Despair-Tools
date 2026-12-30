@@ -1,5 +1,5 @@
--- Example mod "example-mod-enemies": the Mist Bat (DLL_ExBat, a clone of the Bat) runs the Bat's own code; this
--- script runs beside it (think "beside" in the manifest's behaviour.enemies) and only says when each one first
+-- Example mod "example-mod-enemies": the Mist Bat (a copy of the Bat) runs the Bat's own code; this
+-- script runs beside it ("script": {"think": "beside"} in the manifest's enemies) and only says when each one first
 -- thinks, so you can see in hodproxy.log that the enemy and its script are hooked up. Replace it with your own.
 local seen = 0
 

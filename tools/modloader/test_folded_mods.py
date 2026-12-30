@@ -37,14 +37,14 @@ def old_time_limit(version=1):   # (the manifest Custom time limit shipped with 
         "format": "hodmod", "format_version": 1, "id": stagetime.LEGACY_ID, "uuid": stagetime.LEGACY_UUID,
         "version": version, "title": "Custom time limit", "author": "HoD Map Editor", "online": "safe",
         "needs": ["stage-time"], "touches": ["stage-time-limit"],
-        "builds": [{"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": False}],
-        "stage_time": {"families": ["wrexxial"]}}, {})
+        "builds": [{"name": "harmonyrecomp-v0.6.0", "family": "harmonyrecomp", "tested": False}],
+        "stage_time": {"families": ["harmonyrecomp"]}}, {})
 
 
 def own(mid, uuid):
     return hodmod.build_patch({"format": "hodmod", "format_version": 1, "id": mid, "uuid": uuid, "version": 1,
                                "title": mid.title(), "author": "x", "needs": ["memory-patch"],
-                               "groups": [{"id": "g", "when": "module:dllCharlotte.dll", "families": ["wrexxial"],
+                               "groups": [{"id": "g", "when": "module:dllCharlotte.dll", "families": ["harmonyrecomp"],
                                            "writes": [{"id": "w", "target": {"kind": "guest-module",
                                                                              "module": "dllCharlotte.dll", "rva": "0x30F8"},
                                                        "expect": "00", "write": "01"}]}]}, {})
@@ -56,8 +56,10 @@ rec = shippedmods.load(mods) or {}
 check(not set(rec) & set(shippedmods.FOLDED), "shipped.json records neither folded mod")
 check(not [f for f in os.listdir(mods) if os.path.splitext(f)[0] in shippedmods.FOLDED],
       "tools/modloader/mods holds neither folded mod")
-check(rec.get("collision-shapes", {}).get("uuid") == levelrefs.ELEF_UUID and rec["collision-shapes"]["version"] >= 11
-      and "needs:stage-time" in rec["collision-shapes"]["privileged"], "Enhanced Level Editor Features v11+ runs stage-time")
+elef_m = hodmod.Patch(os.path.join(mods, "collision-shapes.hodmod")).m   # (format 2 since version 13: levels.time_limit,
+check(rec.get("collision-shapes", {}).get("uuid") == levelrefs.ELEF_UUID and rec["collision-shapes"]["version"] >= 13
+      and elef_m["mod2"].levels.time_limit and elef_m["mod2"].levels.music_zones,   # a switch any format 2 mod may have)
+      "Enhanced Level Editor Features v13+ (format 2) runs the time limit and the music zones")
 check(all(e["into"] == "collision-shapes" and levelrefs.FOLDED_UUIDS[e["uuid"]] == levelrefs.ELEF_UUID
           and levelrefs.FOLDED_IDS[i] == "collision-shapes" and kinds.NEED_ALIASES[i] == "collision-shapes"
           for i, e in shippedmods.FOLDED.items()), "FOLDED, FOLDED_IDS, FOLDED_UUIDS and NEED_ALIASES agree")

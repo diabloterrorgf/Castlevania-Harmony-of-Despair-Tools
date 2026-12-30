@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hodlib import behaviourmod as bt  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 ok = fails = 0
 
@@ -38,21 +39,29 @@ def main():
                 [{"kind": 1, "index": 65536}], [{"kind": True, "index": 1}], [{"kind": 1.0, "index": 1}],
                 [{"kind": 1, "index": "2"}], [{"kind": 1}], [{"kind": 1, "index": 1, "default": "skip"}],
                 [{"kind": 1, "index": 1, "extra": 1}], [{"kind": 1, "index": 1}, {"kind": 1, "index": 1, "default": "native"}],
-                [{"kind": 1, "index": i} for i in range(65)]):
-        check(refused(bt.parse_rows, bad), "parse_rows refuses %r" % (bad if len(str(bad)) < 80 else "65 rows",))
-    check(len(bt.parse_rows([{"kind": 1, "index": i} for i in range(64)])) == 64, "64 rows")
+                [{"kind": 1, "index": 70000}]):
+        check(refused(bt.parse_rows, bad), "parse_rows refuses %r" % (bad,))
+    check(len(bt.parse_rows([{"kind": 1, "index": i} for i in range(500)])) == 500, "500 rows")
 
     t = bt.manifest_text(1, [("rod", "lua"), ("beam", "wasm")], ["spells"], rows, debug=True)
     check(t == "api 1\nlua rod\nwasm beam\ndata spells\ndebug 1\nrow 5 300\nrow 1 0 native\nrow 11 65535\n", repr(t))
     check(bt.manifest_text(1, [("a", "lua")]) == "api 1\nlua a\n", "minimal: no debug line when off")
     check(t.isascii(), "ASCII")
+    # run-time spawn kinds (OpenHoD "spawn-enemy": the block's "spawn" -> spawn lines)
+    u = "01234567-89ab-4def-8123-456789ABCDEF"
+    check(bt.parse_spawn(None) == [] and bt.parse_spawn(["zombi", "DLL_FCzombi", "zombi.011", u]) ==
+          ["zombi", "DLL_FCzombi", "zombi.011", u], "parse_spawn: names and a UUID")
+    for bad in ("zombi", [""], ["x" * 16], ["a b"], [1], ["zombi", "zombi"],
+                ["01234567-89ab-4def-8123-456789abcdeg"]):
+        check(refused(bt.parse_spawn, bad), "parse_spawn refuses %r" % (str(bad)[:60],))
+    check(bt.manifest_text(1, [("a", "lua")], spawns=["zombi", u]) == "api 1\nlua a\nspawn zombi\nspawn %s\n" % u,
+          "manifest_text: spawn lines")
+    check(refused(bt.manifest_text, 1, [("a", "lua")], spawns=["a b"]), "manifest_text refuses a bad spawn kind")
     for args, kw in (((0, [("a", "lua")]), {}), ((1, []), {}), ((1, [("A", "lua")]), {}), ((1, [("a", "js")]), {}),
                      ((1, [("a", "lua"), ("a", "wasm")]), {}), ((1, [("a", "lua")], ["a", "a"]), {}),
-                     ((1, [("a", "lua")], ["bad.name"]), {}), ((1, [("s%d" % i, "lua") for i in range(17)]), {}),
-                     ((1, [("a", "lua")], ["d%d" % i for i in range(33)]), {}),
+                     ((1, [("a", "lua")], ["bad.name"]), {}), ((1, [("s%d" % i, "js") for i in range(17)]), {}),
                      ((1, [("a", "lua")], (), [(1, 1, False), (1, 1, True)]), {}),
-                     ((1, [("a", "lua")], (), [(0, 1, False)]), {}), ((1, [("a", "lua")], (), [(1, 70000, False)]), {}),
-                     ((1, [("a", "lua")], (), [(1, i, False) for i in range(65)]), {})):
+                     ((1, [("a", "lua")], (), [(0, 1, False)]), {}), ((1, [("a", "lua")], (), [(1, 70000, False)]), {})):
         check(refused(bt.manifest_text, *args, **kw), "manifest_text refuses %r" % (str(args)[:70],))
     # (the largest manifest the limits allow still fits the proxy's 4096 bytes)
     big = bt.manifest_text(99999, [("s%02d-" % i + "x" * 36, "wasm") for i in range(16)],
@@ -78,6 +87,7 @@ def main():
     pure_key()
     shot_path_key()
     enemies()
+    by_module()
     fields()
     shots()
     assets_characters()
@@ -95,8 +105,8 @@ FILES = {"files/behaviour/rod.lua": LUA, "files/behaviour/beam.wasm": WASM,
          "files/behaviour/spells.json": b'\xef\xbb\xbf{"a": [1, 2, {"b": null}]}'}
 BLOCK = {"api": 1, "scripts": [{"id": "rod", "lua": "files/behaviour/rod.lua"},
                                {"id": "beam", "wasm": "files/behaviour/beam.wasm"}],
-         "data": {"spells": "files/behaviour/spells.json"}, "rows": [{"kind": 5, "index": 300}], "families": ["wrexxial"]}
-FAMS = ("dojutsu", "wrexxial")
+         "data": {"spells": "files/behaviour/spells.json"}, "rows": [{"kind": 5, "index": 300}], "families": ["harmonyrecomp"]}
+FAMS = ("dojutsu", "harmonyrecomp")
 
 
 def compile_key():
@@ -118,10 +128,11 @@ def compile_key():
         check(refused(bt.parse_block, dict(BLOCK, scripts=bad), set(FILES), FAMS), "compile refused: %s" % what)
     for args in ((1, [("a", "lua", "never")]), (1, [("a", "wasm", "sometimes")])):
         check(refused(bt.manifest_text, *args), "manifest_text refuses compile %r" % (args[1],))
-    # (16 never scripts with the longest ids, the most data files and rows: over 4096 bytes, refused at check time)
+    # (16 never scripts with the longest ids, the most data files and rows: over 4096 bytes)
     big = [("s%02d-" % i + "x" * 36, "wasm", "never") for i in range(16)]
-    check(refused(bt.manifest_text, 99999, big, ["d%02d-" % i + "y" * 36 for i in range(32)],
-                  [(11, 65535 - i, True) for i in range(64)], True), "16 long never scripts at every limit: refused")
+    check(len(bt.manifest_text(99999, big, ["d%02d-" % i + "y" * 36 for i in range(32)],
+                               [(11, 65535 - i, True) for i in range(64)], True)) > bt.MANIFEST_MAX,
+          "16 long never scripts at every limit: written, past an older engine's size")
     check(len(bt.manifest_text(1, big)) <= bt.MANIFEST_MAX, "16 long never scripts alone fit")
 
 
@@ -188,7 +199,7 @@ def pure_key():
                       ([dict(one, default=True)], "a bool"), ([dict(one, export="9x")], "a bad export"),
                       ([dict(one, export="a-b")], "a dash in the export"), ([dict(one, extra=1)], "an unknown key"),
                       ([{"id": "dmg", "script": "beam", "kind": "damage_formula"}], "no export"),
-                      ([dict(one, id="p%d" % i) for i in range(9)], "nine"), ({"dmg": one}, "not a list")):
+                      ({"dmg": one}, "not a list")):
         check(refused(bt.parse_block, dict(BLOCK, pure=bad), set(files), FAMS), "pure refused: %s" % what)
     for args in ([("x", "beam", "damage_formula", "native", "ok")], [("dmg", "rod", "damage_formula", "native", "ok")],
                  [("dmg", "beam", "damage_formula", "2e9", "ok")], [("dmg", "beam", "nosuch", "native", "ok")]):
@@ -236,7 +247,7 @@ def blocks():
     check(b["scripts"] == [{"id": "rod", "kind": "lua", "file": "files/behaviour/rod.lua", "compile": "auto"},
                            {"id": "beam", "kind": "wasm", "file": "files/behaviour/beam.wasm", "compile": "auto"}] and
           b["data"] == [{"name": "spells", "file": "files/behaviour/spells.json"}] and b["rows"] == [(5, 300, False)] and
-          b["api"] == 1 and b["families"] == ["wrexxial"], "parse_block: %r" % b)
+          b["api"] == 1 and b["families"] == ["harmonyrecomp"], "parse_block: %r" % b)
     bad = [("assets", {"textures": [{"id": "a", "png": "files/behaviour/missing.png"}]}), ("api", 2), ("api", 0), ("api", True), ("scripts", []),
            ("scripts", [{"id": "a", "lua": "files/behaviour/rod.lua", "wasm": "files/behaviour/beam.wasm"}]),
            ("scripts", [{"id": "a"}]), ("scripts", [{"id": "A", "lua": "files/behaviour/rod.lua"}]),
@@ -279,7 +290,7 @@ def blocks():
         os.makedirs(os.path.join(tmp, "behaviour", "rods"))
         open(os.path.join(tmp, "behaviour", "rods", "stale.lua"), "w").write("x")
         v = bt.write_mods(tmp, [("rods", b, FILES, True), ("calm", bt.parse_block(
-            {"api": 1, "scripts": [{"id": "rod", "lua": "files/behaviour/rod.lua"}], "families": ["wrexxial"]},
+            {"api": 1, "scripts": [{"id": "rod", "lua": "files/behaviour/rod.lua"}], "families": ["harmonyrecomp"]},
             set(FILES), FAMS), FILES, False)])
         check(v == "rods,calm", "HOD_BEHAVIOUR value: %r" % v)
         d = os.path.join(tmp, "behaviour")
@@ -299,17 +310,17 @@ def blocks():
     # (a whole .hodmod: the block, the Debug option the loader adds, the feature it implies)
     man = {"format": "hodmod", "format_version": 1, "id": "rods", "uuid": "11111111-1111-4111-8111-111111111111", "version": 1, "title": "Rods",
            "needs": ["behaviour"], "behaviour": BLOCK,
-           "builds": [{"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": False}]}
+           "builds": [{"name": "harmonyrecomp-v0.6.0", "family": "harmonyrecomp", "tested": False}]}
     data = hodmod.build_patch(man, FILES)
     p = hodmod.Patch(data)
-    check(p.m["behaviour"]["rows"] == [(5, 300, False)] and {"id": "behaviour", "families": ["wrexxial"]} in p.m["features"],
+    check(p.m["behaviour"]["rows"] == [(5, 300, False)] and {"id": "behaviour", "families": ["harmonyrecomp"]} in p.m["features"],
           "Patch: block and implied feature: %r" % p.m["features"])
     check([o["id"] for o in p.m["options"]] == [bt.DEBUG_OPTION] and p.option_values() == {bt.DEBUG_OPTION: "off"},
           "the Debug option: %r" % p.m["options"])
     check(p.option_values({bt.DEBUG_OPTION: "on"}) == {bt.DEBUG_OPTION: "on"}, "Debug on")
     for change, files in ((dict(man, needs=["memory-patch"]), FILES), ({k: v for k, v in man.items() if k != "behaviour"}, FILES),
                           (dict(man, options=[{"id": bt.DEBUG_OPTION, "choices": [{"value": "x"}], "default": "x"}]), FILES),
-                          (dict(man, features=[{"id": "behaviour", "families": ["wrexxial"]}]), FILES),
+                          (dict(man, features=[{"id": "behaviour", "families": ["harmonyrecomp"]}]), FILES),
                           (man, dict(FILES, **{"files/behaviour/rod.lua": b"\x1bLua"}))):
         try:
             hodmod.build_patch(change, files)
@@ -333,6 +344,77 @@ def blocks():
         check(False, "a row clash refuses the start")
     except hodmod.PatchError as e:
         check("B: its skill row spell 1 is also added by A" in str(e), "clash message: %s" % e)
+
+
+def by_module():
+    """Enemies and shots without a slot (OpenHoD, T-recomp-fork-enemy-slots step 6): module lines, named preloads, no counts."""
+    def msg(fn, *a, **k):
+        try:
+            fn(*a, **k)
+        except bt.BehaviourError as ex:
+            return str(ex)
+        return ""
+    kit = {"enemies": ["mist-bat", "other"], "shots": ["mist-ball"]}
+    bat = {"id": "mistbat", "module": "mist-bat", "think": "beside", "base": "bat", "options": {"poison_touch": True},
+           "preload_shots": [{"shot": "ball"}, {"category": 11, "id": 3}]}
+    ball = {"id": "ball", "module": "mist-ball", "think": "instead", "base": "legion_body"}
+    e = bt.parse_enemies([bat], shots=[ball], kit_modules=kit)
+    check([(x["id"], x["module"], x["shot"], "slot" in x) for x in e] == [("mistbat", "mist-bat", False, False), (
+        "ball", "mist-ball", True, False)] and e[0]["preload"] == [("shot", "ball"), (11, 3)], "parsed without a slot: %r" % e)
+    paths = {"mist-bat": "dll/enemy/dll_qw3rt.dll", "mist-ball": "dll/shot/dllshotqwertyuiop.dll"}
+    t = bt.manifest_text(2, [("w", "lua")], enemies=e, module_paths=paths, mod_uuid="b" * 32)
+    check(t == ("api 2\nmod_uuid " + "b" * 32 + "\nlua w\n"
+                "enemy mistbat module dll/enemy/dll_qw3rt.dll beside\noption mistbat template bat\n"
+                "option mistbat poison_touch\npreload mistbat 11 3\n"
+                "shot ball module dll/shot/dllshotqwertyuiop.dll instead\noption ball template legion_body\n"
+                "preload mistbat shot ball\n"), "module lines, the named preload after the shot's line: %r" % t)
+    check("no file name on this PC yet" in msg(bt.manifest_text, 2, [("w", "lua")], enemies=e), "no line without a path")
+    for bad in ("dll/shot/dll_qw3rt.dll", "dll/enemy/DLL_QW3RT.dll", "dll/enemy/../x.dll", "dll/enemy/a b.dll", 5):
+        check(msg(bt.manifest_text, 2, [("w", "lua")], enemies=e, module_paths=dict(paths, **{"mist-bat": bad})),
+              "the path %r is refused" % (bad,))
+    check(msg(bt.manifest_text, 2, [("w", "lua")], enemies=e, module_paths=dict(
+        paths, **{"mist-ball": "dll/enemy/dll_qw3rt.dll"})), "two modules of one path are refused")
+    check(bt.module_features(e) == ["enemy-by-module", "shots-by-name"] and bt.module_features(e[:1]) == [
+        "enemy-by-module"] and bt.module_features(bt.parse_enemies([{"id": "a", "slot": "0x86000000", "think": "beside"}]))
+        == [], "the features each needs")
+    old = {"id": "old", "slot": "0x86000000", "think": "beside"}
+    m = msg(bt.parse_enemies, [bat, old], shots=[ball], kit_modules=kit)
+    check("behaviour.enemies[1] has a slot and behaviour.enemies[0] has none" in m, "a mix names both places: %s" % m)
+    m = msg(bt.parse_enemies, [old], shots=[ball], kit_modules=kit)
+    check("behaviour.enemies[0] has a slot and behaviour.shots[0] has none" in m, "an enemy with, a shot without: %s" % m)
+    m = msg(bt.parse_enemies, [dict(bat, slot="auto")], kit_modules=kit)
+    check("behaviour.enemies[0] has a slot and the enemy_kit has none" in m, "\"auto\" beside a kit without slots: %s" % m)
+    m = msg(bt.parse_enemies, [dict(bat, module="DLL_Abcde")], kit_slots={"DLL_Abcde": 0x86000000})
+    check("the enemy_kit has a slot and behaviour.enemies[0] has none" in m, "no slot beside a kit with slots: %s" % m)
+    for en, sh, part, what in (([dict(bat, module="mist-ball")], [ball], "one of the enemy_kit's enemies", "a shot as an enemy"),
+                               ([bat, dict(bat, id="b2")], [ball], "listed twice", "a module twice"),
+                               ([bat], [dict(ball, id="mistbat")], "listed twice", "an id twice"),
+                               ([bat], [], "not one of the block's shots", "a preload of no shot"),
+                               ([dict(bat, preload_shots=[{"shot": "ball"}] * 2)], [ball], "listed twice", "a preload twice"),
+                               ([{"id": "x", "think": "beside"}], [], "one of the enemy_kit's enemies", "no module")):
+        m = msg(bt.parse_enemies, en, shots=sh, kit_modules=kit)
+        check(part in m, "%s is refused: %s" % (what, m))
+    check("{category, id}" in msg(bt.parse_enemies, [dict(old, preload_shots=[{"shot": "x"}])]), "a named preload needs the form")
+    names = ["m%d" % i for i in range(100)]
+    big = bt.parse_enemies([dict(bat, id="e%d" % i, module=n, preload_shots=[{"category": 11, "id": k} for k in range(9)])
+                            for i, n in enumerate(names)], kit_modules={"enemies": names, "shots": []})
+    t = bt.manifest_text(1, [("w", "lua")], enemies=big, module_paths={n: "dll/enemy/%s.dll" % n for n in names})
+    check(len(big) == 100 and t.count("\nenemy ") == 100 and t.count("\npreload ") == 900 and len(t) > bt.MANIFEST_MAX,
+          "100 enemies of 9 preloads, a behaviour.txt of %d bytes" % len(t))
+    many = bt.parse_enemies([dict(old, id="o%d" % i, slot=0x86000000 + i * 0x100000) for i in range(16)])
+    more = bt.parse_enemies([dict(old, id="p%d" % i, slot=0x87000000 + i * 0x100000) for i in range(6)])
+    check(bt.enemy_clashes([("a", big), ("b", big), ("c", many), ("d", more)]) == {}, "they never clash and never count")
+    blk = dict(BLOCK, enemies=[bat], shots=[ball])
+    b = bt.parse_block(dict(blk, api=2), set(FILES), FAMS, kit_modules=kit)
+    check(b["api"] == 2 and len(b["enemies"]) == 2, "a format 1 block with such shots says api 2")
+    m = msg(bt.parse_block, dict(blk, api=1), set(FILES), FAMS, kit_modules=kit)
+    check("behaviour.api: 2" in m, "and not api 1: %s" % m)
+    check(msg(bt.parse_block, dict(blk, api=3), set(FILES), FAMS, kit_modules=kit), "nor api 3")
+    only = dict(BLOCK, enemies=[dict(bat, preload_shots=[])])
+    check([bt.parse_block(dict(only, api=n), set(FILES), FAMS, kit_modules=kit)["api"] for n in (1, 2)] == [1, 2],
+          "enemies alone: api 1 or 2")
+    check("API 2" in msg(bt.parse_block, dict(BLOCK, api=2), set(FILES), FAMS) and
+          "API 2" in msg(bt.parse_block, dict(BLOCK, api=2, enemies=[old]), set(FILES), FAMS), "any other format 1 block: api 1")
 
 
 def enemies():
@@ -361,8 +443,8 @@ def enemies():
     check(t == want, "enemy lines, each with its options, before the store lines: %r" % t)
     check(bt.parse_enemies(None) == [] and bt.parse_enemies([]) == [], "no enemies")
     check(bt.manifest_text(1, [("w", "lua")]) == "api 1\nlua w\n", "no enemy lines without enemies")
-    check(len(bt.parse_enemies([dict(plain, id="e%d" % i, slot=0x86000000 + i * 0x100000) for i in range(16)])) == 16,
-          "16 enemies")
+    check(len(bt.parse_enemies([dict(plain, id="e%d" % i, slot=0x89F00000 + i * 0x100000) for i in range(32)])) == 32,
+          "32 enemies: no count of the tools")
     check(bt.parse_enemies([dict(plain, slot="0x89F00000")])[0]["slot"] == 0x89F00000 and
           bt.parse_enemies([dict(plain, slot="0x8BE00000")])[0]["slot"] == 0x8BE00000, "slots 32 and 63 are clone slots")
     bad = [[dict(plain, slot=s)] for s in ("0x85F00000", "0x88000000", "0x86080000", "nope", -1, True, None, "0x1_00",
@@ -378,7 +460,7 @@ def enemies():
         [dict(plain, options={"poison_touch": 1})], [dict(plain, options={"bank": "has space"})],
         [dict(plain, options={"bank": "x" * 32})], [dict(plain, options={"bank": ""})], [dict(plain, options={"poke": 1})],
         [dict(plain, options=[])], [dict(plain, stats={})], [dict(plain, script="w")], [dict(plain, extra=1)], ["x"],
-        [dict(plain, id="e%d" % i, slot=0x86000000 + i * 0x100000) for i in range(17)], {"a": 1}]
+        {"a": 1}]
     for v in bad:
         check(refused(bt.parse_enemies, v), "parse_enemies refuses %s" % repr(v)[:90])
     # spec v0.36: the dropped section 9 keys say where they live; touch is one field line
@@ -419,8 +501,8 @@ def enemies():
     own = ["setup attributes or 0x%X" % (1 << i) for i in range(31)]
     check(not refused(bt.parse_enemies, [dict(plain, fields=own, touch={"status": ["poison"]})]),
           "31 own lines + touch pass")
-    check(refused(bt.parse_enemies, [dict(plain, fields=own + ["setup attributes or 0x1"],
-                                          touch={"status": ["poison"]})]), "32 own lines + touch is refused")
+    check(bt.table_needs({"enemies": bt.parse_enemies([dict(plain, fields=own + ["setup attributes or 0x1"], touch={"status": ["poison"]})])}),
+          "32 own lines + touch: more than an older engine takes")
     t = bt.manifest_text(1, [("w", "lua")], enemies=bt.parse_enemies([dict(plain, touch={"status": ["stone"]})]),
                          fields=True)
     check("field plain setup attributes or 0x8000\n" in t,"touch is written as one field line: %r" % t)
@@ -432,13 +514,20 @@ def enemies():
     big = [dict(worm, id="e%02d-%s" % (i, "x" * 30), slot=0x86000000 + i * 0x100000,
                 options={"poison_touch": True, "floor_walker": 63.123456789, "no_collision_dying": True,
                          "bank": "B" * 31}) for i in range(16)]
-    check(refused(bt.parse_block, dict(copy.deepcopy(BLOCK), enemies=big), set(FILES), FAMS),
-          "parse_block refuses enemies that make behaviour.txt over 4 KB")
+    large = bt.parse_block(dict(copy.deepcopy(BLOCK), enemies=big), set(FILES), FAMS)
+    need = bt.grown_needs(large)
+    check(len(need) == 1 and need[0].startswith("a behaviour.txt of ") and need[0].endswith(" bytes (4096)"),
+          "enemies that make behaviour.txt over 4 KB read, and need a newer engine: %r" % need)
 
     import shutil
     import tempfile
     tmp = tempfile.mkdtemp(prefix="behaviourmod_e_")
     try:
+        check(refused(bt.write_mods, tmp, [("big", large, FILES, False)]) and not os.path.exists(os.path.join(tmp, "behaviour")),
+              "write_mods: over 4 KB refused for an older engine, nothing written")
+        bt.write_mods(tmp, [("big", large, FILES, False)], grown=True)
+        check(os.path.getsize(os.path.join(tmp, "behaviour", "big", "behaviour.txt")) > bt.MANIFEST_MAX,
+              "write_mods: over 4 KB written for an engine whose tables grow")
         bt.write_mods(tmp, [("worms", b, FILES, False)])
         txt = open(os.path.join(tmp, "behaviour", "worms", "behaviour.txt"), "rb").read().decode("ascii")
         check("enemy pworm 87600000 instead\n" in txt and "option cerbs hide_layers 1-30\n" in txt and
@@ -459,7 +548,11 @@ def enemies():
     fake = lambda mid, n: [{"id": "e%d" % i, "slot": 0x80000000 + (ord(mid) & 0x7) * 0x10000000 + i, "instead": False,
                             "options": []} for i in range(n)]   # (distinct slots for the ids a-d, the same every run: only the count matters here)
     c = bt.enemy_clashes([("a", fake("a", 16)), ("b", fake("b", 16)), ("c", fake("c", 16)), ("d", fake("d", 1))])
-    check(c == {"d": "the behaviour mods on would have more than 48 enemies and shots in all"}, "the 49th enemy refuses its mod: %r" % c)
+    check(c == {"d": "the behaviour mods on would have more than 48 enemies and shots in all, the most this game takes"},
+          "the 49th enemy refuses its mod: %r" % c)
+    check(bt.enemy_clashes([(x, fake(x, 16)) for x in "abcd"], grown=True) == {}, "64 enemies in all with an engine whose tables grow")
+    c = bt.enemy_clashes([("a", ew), ("c", ew)], grown=True)
+    check(set(c) == {"c"}, "... two mods at one slot clash there too: %r" % c)
     c = bt.enemy_clashes([("a", fake("a", 16)), ("b", fake("b", 16)), ("c", fake("c", 16)), ("d", fake("d", 1))],
                          refused={"b"})
     check(c == {}, "a refused mod's enemies don't count")
@@ -581,11 +674,12 @@ def fields():
     check(refused(bt.manifest_text, 1, [("w", "lua")], enemies=[dict(ent, fields=["s" * 183])], fields=True) and
           not refused(bt.manifest_text, 1, [("w", "lua")], enemies=[dict(ent, fields=["s" * 182])], fields=True),
           "a field line with its id over 223 characters is refused (bh_loader.h)")
-    check(refused(bt.parse_enemies, [dict(bat, fields=["setup attributes set 1"] * 33)]), "at most 32 lines")
-    check(refused(bt.parse_enemies, [dict(bat, options={"floor_walker": True}, fields=["setup attributes set 1"] * 21)])
-          and not refused(bt.parse_enemies, [dict(bat, options={"floor_walker": True},
-                                                  fields=["setup attributes set 1"] * 20)]),
-          "the translated lines count toward the 32")
+    many = bt.parse_enemies([dict(bat, fields=["setup attributes set 1"] * 500)])
+    check(len(many[0]["fields"]) == 500 and bt.table_needs({"enemies": many}) == ["500 field lines of one enemy (32)"],
+          "500 field lines of one enemy: read, and an engine without script-tables-any is told")
+    def need(n):
+        return bt.table_needs({"enemies": bt.parse_enemies([dict(bat, options={"floor_walker": True}, fields=["setup attributes set 1"] * n)])})
+    check(need(21) and not need(20), "the translated lines count toward an older engine's 32")
     check(refused(bt.parse_enemies, [], what="behaviour.enemies",
                   shots=[{"id": "s", "slot": "0x86200000", "think": "beside", "fields": ["setup vel_x set 1"]}]),
           "no field lines on a shot")
@@ -607,8 +701,8 @@ def fields():
         shutil.rmtree(tmp, ignore_errors=True)
     big = [dict(bat, id="e%02d-%s" % (i, "x" * 30), slot=0x86000000 + i * 0x100000,
                 options={"floor_walker": True}) for i in range(8)]
-    check(refused(bt.parse_block, dict(copy.deepcopy(BLOCK), enemies=big), set(FILES), FAMS),
-          "fits: the field lines' length counts (4 KB)")
+    need = bt.grown_needs(bt.parse_block(dict(copy.deepcopy(BLOCK), enemies=big), set(FILES), FAMS))
+    check(len(need) == 1 and "behaviour.txt" in need[0], "grown_needs: the field lines' length counts (4 KB): %r" % need)
 
 
 def shots():
@@ -638,16 +732,20 @@ def shots():
             ("a shot with preloads", None, sh(preload_shots=[{"category": 1, "id": 1}])),
             ("a shot's id also an enemy's", en(id="s"), sh()),
             ("a shot's slot also an enemy's", en(slot="0x87A00000"), sh()),
-            ("17 enemies and shots", [{"id": "e%d" % i, "slot": 0x86000000 + i * 0x100000, "think": "beside"}
-                                      for i in range(16)], sh()),
             ("an enemy with base legion_body", en(base="legion_body"), None),
             ("an enemy with base zombie_soul", en(base="zombie_soul"), None),
-            ("5 preloads", en(preload_shots=[{"category": 1, "id": i} for i in range(5)]), None),
             ("a preload twice", en(preload_shots=[{"category": 1, "id": 2}] * 2), None),
             ("category 12", en(preload_shots=[{"category": 12, "id": 2}]), None),
             ("a preload id over 0xFFFF", en(preload_shots=[{"category": 1, "id": 0x10000}]), None),
             ("a preload by name", en(preload_shots=["worm-shot"]), None)]:
         check(refused(bt.parse_enemies, ens, shots=s), "refused: " + what)
+    for k, need in ((4, []), (5, ["5 preloaded shots for one enemy (4)"])):
+        got = bt.grown_needs({"enemies": bt.parse_enemies(en(preload_shots=[{"category": 1, "id": i} for i in range(k)]))})
+        check(got == need, "%d preloads: %r" % (k, got))
+    for k, need in ((15, []), (16, ["17 enemies and shots (16 in one mod)"])):
+        got = bt.grown_needs({"enemies": bt.parse_enemies([{"id": "e%d" % i, "slot": 0x89F00000 + i * 0x100000, "think": "beside"}
+                                                           for i in range(k)], shots=sh())})
+        check(got == need, "%d enemies and a shot: %r" % (k, got))
     c = bt.enemy_clashes([("a", e), ("b", [dict(e[1], id="other")])])
     check(c == {"b": "its shot other's clone slot 87A00000 is also an enemy of a"}, "a shot's slot clash: %r" % c)
     b = bt.parse_block(dict(BLOCK, shots=[{"id": "body", "slot": "0x87A00000", "think": "beside"}]), set(FILES), FAMS)
@@ -685,6 +783,9 @@ def assets_characters():
     check(bt.assets_data(got, info)["textures"] == info, "assets_data: the check's textures")
     check(refused(bt.assets_data, got) and refused(bt.assets_data, got, {"glow": info["glow"]}),
           "assets_data: textures without the check's frames are refused")
+    for k, need in ((4, []), (20, ["20 sound banks (4 in one mod)"])):
+        got = bt.parse_assets({"sounds": [{"id": "s%d" % i, "bank": "data/sound/b%d.xsb" % i} for i in range(k)]})
+        check(len(got["sounds"]) == k and bt.grown_needs({"assets": got}) == need, "%d sound banks: %r" % (k, bt.grown_needs({"assets": got})))
     check("textures" not in bt.assets_data(bt.parse_assets({"sprites": []})), "assets_data: no textures key without them")
 
     def tx1(**k):
@@ -692,7 +793,6 @@ def assets_characters():
     for what, v in [("a texture not in the mod", tx1()), ("a texture outside files/", tx1(png="behaviour/a.png")),
                     ("a texture not .png", tx1(png="files/behaviour/a.bmp")), ("a texture with a bad id", tx1(id="A")),
                     ("a texture with another key", tx1(frames=2)), ("a texture without png", {"textures": [{"id": "a"}]}),
-                    ("17 textures", {"textures": [{"id": "t%d" % i, "png": "files/behaviour/a.png"} for i in range(17)]}),
                     ("a texture id twice", {"textures": [{"id": "a", "png": "files/behaviour/a.png"}] * 2}),
                     ("%d sprites and textures" % bt.MAX_SPRITES, dict(tx1(), sprites=[{"id": "s%d" % i, "path": "data/opd/a.opd"}
                                                                      for i in range(bt.MAX_SPRITES)]))]:
@@ -713,7 +813,7 @@ def assets_characters():
                     ("%d sprites" % (bt.MAX_SPRITES + 1),
                      {"sprites": [{"id": "s%d" % i, "path": "data/opd/a.opd"} for i in range(bt.MAX_SPRITES + 1)]}),
                     ("an id twice", {"sprites": [{"id": "a", "path": "data/opd/a.opd"}] * 2}),
-                    ("5 banks", {"sounds": [{"id": "s%d" % i, "bank": "data/sound/a.xsb"} for i in range(5)]}),
+                    ("banks that are no list", {"sounds": {"s": "data/sound/a.xsb"}}),
                     ("a bank not .xsb", so(bank="data/sound/a.xwb")), ("a bank elsewhere", so(bank="data/se/a.xsb")),
                     ("a bank name with -", so(bank="data/sound/a-b.xsb")),
                     ("a 41-character bank", so(bank="data/sound/%s.xsb" % ("a" * 41))),
@@ -724,7 +824,7 @@ def assets_characters():
     check(bt.parse_characters(ch) == ch, "parse_characters keeps the references")
     for what, v in [("a list", []), ("empty", {}), ("a bad name", {"Hero": ch["hero"]}),
                     ("an item reference", {"h": {"character": "x", "item": "y"}}), ("no character", {"h": {"as": "id"}}),
-                    ("17 characters", {"c%d" % i: ch["hero"] for i in range(17)})]:
+                    ("257 characters", {"c%d" % i: ch["hero"] for i in range(257)})]:
         check(refused(bt.parse_characters, v), "characters refused: " + what)
     for n in bt.LOADER_DATA:
         check(refused(bt.parse_block, dict(BLOCK, data={n: "files/behaviour/spells.json"}), set(FILES), FAMS),
@@ -790,11 +890,62 @@ def derived():
     check(bt.derive_rows({}, {}, None, None) == [], "a mod with nothing adds nothing")
     m = bt.merge_rows([(6, 8, True), (5, 300, False)], [(6, 8), (6, 9)])
     check(m == [(6, 8, True), (5, 300, False), (6, 9, False)], "merge_rows: listed first, a listed default kept: %r" % m)
-    check(refused(bt.merge_rows, [(1, i, False) for i in range(60)], [(2, i) for i in range(5)]), "65 rows refused")
+    check(len(bt.merge_rows([(1, i, False) for i in range(60)], [(2, i) for i in range(500)])) == 560, "560 rows")
     b = bt.parse_block(BLOCK, set(FILES), FAMS)
-    check(refused(bt.fits, b, [(1, i, False) for i in range(65)]), "fits: 65 rows")
-    bt.fits(b, [(1, i, False) for i in range(64)])
-    check(True, "fits: 64 rows")
+    check(bt.fits(b, [(1, i, False) for i in range(1000)]) > 1000 * len("row 1 0\n"), "fits: 1,000 rows")
+    # an engine without LISTS_FEATURE: said by list_needs, each list at its count and one past it
+    check(bt.list_needs(b) == [] and bt.list_needs(b, [(1, i, False) for i in range(64)], [(13, i) for i in range(64)]) == [],
+          "list_needs: nothing at 64")
+    check(bt.list_needs(b, [(1, i, False) for i in range(65)], [(13, i) for i in range(70)]) ==
+          ["65 skill rows (64)", "70 consumable items (64)"], "list_needs: rows past 64")
+    many = dict(b, data=[{"name": "d%d" % i} for i in range(33)], spawn=["k%d" % i for i in range(33)],
+                motions=[{"base": "charlotte", "action": i, "anim": 1} for i in range(17)])
+    check(bt.list_needs(many) == ["33 data files (32)", "33 enemies to spawn (32)", "17 changed motions (16)"],
+          "list_needs: data files, spawn and motion lines: %r" % bt.list_needs(many))
+    full = dict(b, data=[{"name": "d%d" % i} for i in range(32)])
+    check(bt.list_needs(full) == [] and bt.list_needs(full, characters=True) == ["33 data files (32)"],
+          "list_needs: the Mod Loader's characters file counts")
+    check(len(bt.parse_spawn(["k%d" % i for i in range(300)])) == 300, "300 spawn kinds")
+    # any number of scripts, binary files and pure functions; an engine without COUNTS_FEATURE: count_needs
+    wide = dict(BLOCK, scripts=[{"id": "s%d" % i, "lua": BLOCK["scripts"][0]["lua"]} for i in range(99)] +
+                [{"id": "w", "wasm": "files/behaviour/w.wasm"}],
+                bins={"b%d" % i: "files/behaviour/t.bin" for i in range(20)},
+                pure=[{"id": "p%d" % i, "script": "w", "kind": "damage_formula", "export": "dmg"} for i in range(9)])
+    wide = bt.parse_block(wide, set(FILES) | {"files/behaviour/w.wasm", "files/behaviour/t.bin"}, FAMS)
+    check(bt.count_needs(wide) == ["100 scripts (16)", "20 binary files (8)", "9 pure functions (8)"] and bt.count_needs(b) == [],
+          "count_needs: %r" % bt.count_needs(wide))
+    # one character's data, and textures: char_needs
+    big = dict(b, assets={"textures": [{}] * 40}, char_counts={"a": {"motions": 311, "commands": 64}, "b": {"motions": 5}},
+               characters={"a": {"host": "simon", "held": [{}] * 4, "hurt": [{}] * 9}, "b": {"host": "soma", "held": [{}] * 5, "borrow": [{}] * 8}})
+    check(bt.char_needs(big) == ["5 held rules of one character (4)", "9 hurt rules of one character (8)", "311 motions of one character (128)",
+                                 "64 commands of one character (32)", "40 textures (16)"] and bt.char_needs(b) == [],
+          "char_needs: %r" % bt.char_needs(big))
+    moves = dict(b, characters={"a": {"host": "simon", "borrow": [
+        {"name": "m", "fields": {str(4 * k): 0 for k in range(40)}, "remap": {str(k): 1 for k in range(1, 54)}}]}, "b": {"host": "soma"}})
+    check(bt.table_needs(moves) == ["40 fields of one borrowed move (8)", "53 remaps of one borrowed move (8)"] and
+          bt.table_needs(b) == [], "table_needs: %r" % bt.table_needs(moves))
+    # held rules past the 16 an engine without HELD_FEATURE takes, and several for one state
+    spin = dict(b, characters={"a": {"host": "simon", "held": [{"state": 2 + i % 5} for i in range(300)]}, "b": {"host": "soma"}})
+    few = dict(b, characters={"a": {"host": "simon", "held": [{"state": 2 + i} for i in range(16)]}})
+    check(bt.held_needs(spin) == ["300 held rules of one character (16)", "60 held rules for one state (1)"] and
+          bt.held_needs(spin, False) == ["60 held rules for one state (1)"] and bt.held_needs(few) == bt.held_needs(b) == [],
+          "held_needs: %r" % bt.held_needs(spin))
+    text = bt.manifest_text(1, [(x["id"], x["kind"]) for x in wide["scripts"]], bins=[x["name"] for x in wide["bins"]],
+                            pure=bt.pure_lines(wide))
+    check(text.count("lua s") == 99 and text.count("bin b") == 20 and text.count("pure p") == 9, "all of them in behaviour.txt")
+    import tempfile
+    from hodlib import levelscript
+    lv = {"id": "level-x", "title": "X", "lua": b"".join(b"--@spawn k%d\n" % i for i in range(40)), "chapter": 40, "uuid": "00000000-0000-4000-8000-0000000000aa"}
+    for lists, n in ((False, 32), (True, 40)):
+        with tempfile.TemporaryDirectory() as d:
+            said = []
+            levelscript.write(d, [lv], "", said.append, spawn_lines=True, lists=lists)
+            with open(os.path.join(d, "behaviour", "level-x", "behaviour.txt"), encoding="ascii") as f:
+                got = [x for x in f if x.startswith("spawn ")]
+            check(len(got) == n and len(said) == (not lists) and all("k32, k33" in x for x in said),
+                  "a level script's 40 kinds, lists=%s: %d (%r)" % (lists, len(got), said))
+    check(len(bt.parse_motions([{"base": "charlotte", "action": i, "anim": 1} for i in range(200)])) == 200 and
+          len(bt.motion_lines([("charlotte", i, 1) for i in range(200)])) == 200, "200 motions")
 
 
 def wasm_files():
@@ -833,7 +984,6 @@ def built_files():
     check(bt.parse_block(BLOCK, set(FILES), FAMS)["bins"] == [], "no bins")
     for k, v in [("bins", {"t": "files/behaviour/spells.json"}), ("bins", {"t": "files/behaviour/x.bin"}),
                  ("bins", {"B": "files/behaviour/t.bin"}), ("bins", []),
-                 ("bins", {"b%d" % i: "files/behaviour/t.bin" for i in range(bt.MAX_BINS + 1)}),
                  ("bins", {"t": {"build": {}, "sha256": "12"}}), ("bins", {"t": {"build": {}}}),
                  ("bins", {"t": {"build": [], "sha256": sha}}), ("data", {"a": dict(art, extra=1)}),
                  ("data", {"items": art})]:
@@ -841,7 +991,7 @@ def built_files():
         check(refused(bt.parse_block, x, set(files), FAMS), "parse_block refuses %s=%r" % (k, v))
     text = bt.manifest_text(1, [("rod", "lua")], ["spells"], bins=["t", "spells"])
     check(text == "api 1\nlua rod\ndata spells\nbin t\nbin spells\n", "bin lines: %r" % text)
-    for bad in (["t", "t"], ["T"], ["b%d" % i for i in range(bt.MAX_BINS + 1)]):
+    for bad in (["t", "t"], ["T"]):
         check(refused(bt.manifest_text, 1, [("rod", "lua")], bins=bad), "manifest_text refuses bins %r" % bad)
     bt.fits(b)
     bt.check_files(b, files)   # (the built ones: at the start)
@@ -949,12 +1099,12 @@ def built_files():
 
 def hodmod_side():
     from hodlib import charseats, hodmod
+    exe = gamefiles.TEST_EXE
     print("-- the .hodmod: derived rows, character references (hodmod)")
     repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    exe = os.path.join(repo, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
     u9 = "00000000-0000-4000-8000-000000000009"
     lua = {"files/behaviour/rod.lua": LUA}
-    bh = {"api": 1, "scripts": [{"id": "rod", "lua": "files/behaviour/rod.lua"}], "families": ["wrexxial"],
+    bh = {"api": 1, "scripts": [{"id": "rod", "lua": "files/behaviour/rod.lua"}], "families": ["harmonyrecomp"],
           "characters": {"hero": {"character": u9, "tested": 14, "name": "Nine"}},
           "rows": [{"kind": 1, "index": 0xA1, "default": "native"}]}
     recipe = {"kind": "table-row", "params": {"from": "data/player/weaponset.dat", "magic": "WEPN", "version": 3,
@@ -964,8 +1114,7 @@ def hodmod_side():
     m = {"format": "hodmod", "format_version": 1, "id": "rods", "uuid": "11111111-1111-4111-8111-111111111111", "version": 1, "title": "Rods",
          "uuid": "00000000-0000-4000-8000-00000000000b", "needs": ["behaviour", "packages"], "behaviour": bh,
          "packages": [pk]}
-    if os.path.isfile(exe):
-        m["builds"] = [{"name": hodmod.identify(exe)["build"], "family": "wrexxial", "sha256": "", "tested": True}]
+    m.update(gamefiles.old_builds())
     p = hodmod.Patch(hodmod.build_patch(m, lua))
     check(p.m["behaviour"]["characters"] == bh["characters"], "the block keeps its character references")
     rows = bt.merge_rows(p.m["behaviour"]["rows"], hodmod.behaviour_rows(p, None, None))
@@ -982,14 +1131,13 @@ def hodmod_side():
     big = {"kind": "table-row", "params": dict(recipe["params"], rows=[{"row": 65}] * 32)}
     sub = {"kind": "table-row", "params": {"from": "data/player/subweaponset.dat", "magic": "SWPN", "version": 3,
                                            "size": 70, "first": 30, "rows": [{"row": 1}] * 32}}
-    try:
-        hodmod.Patch(hodmod.build_patch(dict(m, behaviour=dict(bh, rows=[{"kind": 5, "index": 300}]),   # (+ 64)
+    p65 = hodmod.Patch(hodmod.build_patch(dict(m, behaviour=dict(bh, rows=[{"kind": 5, "index": 300}]),   # (+ 64)
                                              packages=[dict(pk, make={"data/item/weaponset_dlc19.dat": big,
                                                                          "data/item/subweaponset_dlc19.dat": sub})]),
                                         lua))
-        check(False, "a mod whose tables add 65 rows is refused when read")
-    except hodmod.PatchError as e:
-        check("more than the proxy's 64" in str(e), "65 rows: %s" % e)
+    rows = bt.merge_rows(p65.m["behaviour"]["rows"], hodmod.behaviour_rows(p65, None, None))
+    check(len(rows) == 65 and bt.list_needs(p65.m["behaviour"], rows) == ["65 skill rows (64)"],
+          "a mod whose tables add 65 rows is read, and an older engine's need said")
     # hod.modify_item: a .hodmod naming a data file `items` (the Mod Loader's, read as its declared items) is refused
     # when read; a script naming modify_item is found (the Mod Loader's notice and saves backup)
     for name in bt.LOADER_DATA:
@@ -1008,7 +1156,7 @@ def hodmod_side():
     check(po.m["behaviour"]["items"] == {"potion": {"official": 2, "kind": "consumable"}} and
           bt.grants_items(po.m["behaviour"], po.files), "an official item entry reads; the grant notice applies")
     if not os.path.isfile(exe):
-        print("(no dev Wrexxial game here: check() was skipped)")
+        print("(no older PC build here: check() was skipped)")
         return
     caps = set(hodmod.CAPABILITIES)
     r = hodmod.check(p, exe, None, None, caps)

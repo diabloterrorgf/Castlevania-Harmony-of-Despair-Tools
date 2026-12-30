@@ -687,7 +687,7 @@ static void test_cell() {
   } rs[] = {
       {"kinds 2\nshape 1 hc a solid 0 pure:ch\nstage S\nrow 1 11=1\ndefault_row 1\nend\n", "needs \"kinds 3\""},
       {"kinds 3\nshape 1 hc a solid 0 pure:Ch\nstage S\nrow 1 11=1\ndefault_row 1\nend\n", "bad pure function id"},
-      {"kinds 3\nshape 1 hc a hazard 1 pure:ch\nstage S\nrow 1 11=1\ndefault_row 1\nend\n", "water only"},
+      {"kinds 3\nshape 1 hc a hazard 1 pure:ch\nstage S\nrow 1 11=1\ndefault_row 1\nend\n", "water with hazard needs OpenHoD"},
       {"kinds 5\n", "\"kinds 4\""},   // (a version newer than the proxy's; kinds 4 is one-way collision's, valid)
   };
   for (auto& r : rs) {

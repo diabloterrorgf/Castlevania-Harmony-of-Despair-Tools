@@ -235,10 +235,11 @@ static void test_wasm_miss() {
   reset();
 }
 
-// The worked example (examples/lua/thrown_subweapon/main.lua) loads and runs offline: its claim answers the row, a
+// The worked example as an api 1 script (fixtures/thrown_subweapon_api1.lua; examples/lua/thrown_subweapon is its format 2
+// form, with its own offline test) loads and runs offline: its claim answers the row, a
 // cast_fire makes a blade and its after_update runs for 70 frames (no game here: no terrain, no hits) without an error
 static void test_example() {
-  FILE* f = fopen("..\\..\\..\\..\\examples\\lua\\thrown_subweapon\\main.lua", "rb");
+  FILE* f = fopen("fixtures\\thrown_subweapon_api1.lua", "rb");
   std::string src;
   if (f) {
     char buf[4096];
@@ -397,12 +398,12 @@ static void test_fill_stone() {
   CHECK(gint(m, "step") == 1 && lua_getglobal(m->lua->L, "r_set") == LUA_TBOOLEAN && lua_toboolean(m->lua->L, -1),
         "enemy_fill: true for a live enemy");
   lua_pop(m->lua->L, 1);
-  FillLive live[8];
+  Grow<FillLive, kMaxFills> live = {};
   uint64_t now = now_ms();
-  int n = fill_live(live, 8, now);
+  int n = fill_live(live, now);
   CHECK(n == 1 && live[0].guest == 0x7000 && live[0].rgb == 0x00FF00, "enemy_fill: one fill, the latest call's colour");
   if (n != 1 || live[0].rgb != 0x00FF00) printf("--- log (n=%d)\n%s---\n", n, g_log.c_str());
-  CHECK(fill_live(live, 8, now + 1499) == 1 && fill_live(live, 8, now + 1600) == 0, "enemy_fill: the latest call's time");
+  CHECK(fill_live(live, now + 1499) == 1 && fill_live(live, now + 1600) == 0, "enemy_fill: the latest call's time");
   CHECK(gint(m, "e_colour") == 0 && gint(m, "e_neg") == 0 && gint(m, "e_frac") == 0 && gint(m, "e_secs") == 0 &&
             gint(m, "e_nosecs") == 0 && gint(m, "e_player") == 0,
         "enemy_fill: colour past 0xFFFFFF / negative / not an integer, seconds past 3600 / missing, a player: errors");
@@ -430,11 +431,11 @@ static void test_fill_stone() {
   CHECK(made == kFillsPerMod && logged("limit: enemy_fill"), "enemy_fill: 64 per mod, the limit logged");
   CHECK(fill_set(m->mod, obj_get(0x8000, K_ENEMY), 0xABCDEF, 10, now_ms()), "enemy_fill: a filled enemy's colour still changes at the limit");
   m->mod.off.store(true);
-  CHECK(fill_live(live, 8, now_ms()) == 0 && g_fill_n.load() == 0, "enemy_fill: a mod that is off loses its fills");
+  CHECK(fill_live(live, now_ms()) == 0 && g_fill_n.load() == 0, "enemy_fill: a mod that is off loses its fills");
   m->mod.off.store(false);
   fill_set(m->mod, eh, 0x112233, 10, now_ms());
   st_update();   // (step 3: removed with nil, and with 0 seconds)
-  CHECK(fill_live(live, 8, now_ms()) == 0, "enemy_fill: colour nil removes it");
+  CHECK(fill_live(live, now_ms()) == 0, "enemy_fill: colour nil removes it");
   lua_getglobal(m->lua->L, "r_off");
   lua_getglobal(m->lua->L, "r_zero");
   CHECK(lua_toboolean(m->lua->L, -2) && lua_toboolean(m->lua->L, -1), "enemy_fill: removal answers true");
@@ -449,9 +450,9 @@ static void test_fill_stone() {
   CHECK(lua_type(m->lua->L, -1) == LUA_TBOOLEAN && !lua_toboolean(m->lua->L, -1), "enemy_fill: false for a stale enemy");
   lua_pop(m->lua->L, 1);
   eh = obj_get(0x7000, K_ENEMY);
-  CHECK(fill_set(m->mod, eh, 0x445566, 10, now_ms()) && fill_live(live, 8, now_ms()) == 1, "enemy_fill: set again");
+  CHECK(fill_set(m->mod, eh, 0x445566, 10, now_ms()) && fill_live(live, now_ms()) == 1, "enemy_fill: set again");
   handle_release(g_handles, obj_forget(0x7000), now_ms());
-  CHECK(fill_live(live, 8, now_ms()) == 0 && g_fill_n.load() == 0, "enemy_fill: a gone enemy's fill goes at the gather");
+  CHECK(fill_live(live, now_ms()) == 0 && g_fill_n.load() == 0, "enemy_fill: a gone enemy's fill goes at the gather");
   fill_set(m->mod, obj_get(0x7000, K_ENEMY), 0x445566, 10, now_ms());
   reset();   // (the mod record goes for good: its fills too)
   CHECK(g_fill_n.load() == 0, "enemy_fill: a mod freed loses its fills");
@@ -484,9 +485,9 @@ static void test_fill_stone() {
     return r;
   };
   int32_t we = wasm_handle(e2), wp = wasm_handle(ph);
-  CHECK(call3("fill", we, 0x0000FF, 20) == 1 && fill_live(live, 8, now_ms()) == 1 && live[0].rgb == 0xFF,
+  CHECK(call3("fill", we, 0x0000FF, 20) == 1 && fill_live(live, now_ms()) == 1 && live[0].rgb == 0xFF,
         "wasm enemy_fill: set");
-  CHECK(call3("fill", we, -1, 20) == 1 && fill_live(live, 8, now_ms()) == 0, "wasm enemy_fill: colour < 0 removes it");
+  CHECK(call3("fill", we, -1, 20) == 1 && fill_live(live, now_ms()) == 0, "wasm enemy_fill: colour < 0 removes it");
   CHECK(call3("fill", we, 0x1000000, 20) == INT32_MIN && wm->mod.off.load(), "wasm enemy_fill: colour past 0xFFFFFF traps");
   wm->mod.off.store(false);
   CHECK(call3("fill", wp, 0xFF, 20) == INT32_MIN, "wasm enemy_fill: a player traps");

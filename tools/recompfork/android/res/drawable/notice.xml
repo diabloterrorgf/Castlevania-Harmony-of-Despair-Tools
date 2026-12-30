@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The small icon of the notices: white, only its shape counts. The castle of tools/recompfork/icon/openhod_small.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="32" android:viewportHeight="32">
+    <path android:pathData="M16 1L21 10H20V18H22L26 10L31 18H30V31H22V23a6 6 0 0 0 -12 0V31H2V18H1L6 10L10 18H12V10H11Z" android:fillColor="#FFFFFFFF" />
+</vector>

@@ -81,7 +81,13 @@ def unit(tmp):
     put_stage(content, "HoDMod_24", 24, 24, "BGM_U_NEW3")
     check(sm.save_files(content) == [save], "save found from the DLC folder")
     backups = os.path.join(tmp, "backups")
-    changed = sm.refresh(content, [20, 21, 22, 23, 24, 25, 40, "x"], backups)
+    order, sync, put = [], os.fsync, sm.saveio.replace
+    os.fsync, sm.saveio.replace = lambda fd: order.append("sync") or sync(fd), lambda a, b: order.append("put") or put(a, b)
+    try:
+        changed = sm.refresh(content, [20, 21, 22, 23, 24, 25, 40, "x"], backups)
+    finally:
+        os.fsync, sm.saveio.replace = sync, put
+    check(order == ["sync", "put"], "the save is on the disk before it takes its place: %s" % order)
     check(changed == [save], "one save changed")
     d2 = open(save, "rb").read()
     check(key(d2, 20, 0) == (0, 0), "old default stage music cleared")
@@ -106,6 +112,8 @@ def integration(tmp):
     from hodlib import build_package, chapterpack, gamepaths, library, music, sharepack
     from modloader import modloader as ml
     import server
+    from hodlib import toolcaps
+    toolcaps.tool_exe = lambda: None   # (this PC's own game does not matter here; the test's Mod Loader uses a fake exe)
     src = os.path.join(ROOT, "projects", "music", "BGM_U_EX_CASTLE_2F976")
     level = os.path.join(ROOT, "projects", "test_level.json")
     if not (os.path.exists(src + ".xwb") and os.path.exists(level) and library.stages()):

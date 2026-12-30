@@ -3,8 +3,10 @@
 zipfile's ZipFile.read() inflates an entry's whole compressed stream before cutting it to the size the entry declares,
 so a few-MB zip can claim tiny entries and still make Python hold gigabytes. bounded_read() reads through a stream,
 never past the declared size (and an optional limit), and only takes stored and deflated entries (bzip2 and lzma
-chunks have no such bound). BoundedZip is a ZipFile whose read() does exactly that.
+chunks have no such bound). SafeZip is a ZipFile whose read() does exactly that and whose open() streams the same way:
+every reader of a file somebody else made uses it. BoundedZip also keeps what it read and has a budget for all of it.
 """
+import re
 import zipfile
 import zlib
 
@@ -13,8 +15,17 @@ MAX_DIRECTORY = 16 << 20   # (bytes of central directory: about 200,000 short na
 ENTRY_BYTES = 46 + 300     # (one directory entry with a long name and some extra data)
 
 
-class ZipLimitError(ValueError):
-    pass
+DEVICE_RE = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)(\..*)?\Z", re.I)
+
+
+def odd_part(part):
+    """Whether a file or folder name of a path is one Windows makes something else of: a device (CON, nul.png), or a
+    name whose last dot or space it drops."""
+    return part != part.rstrip(" .") or bool(DEVICE_RE.match(part))
+
+
+class ZipLimitError(zipfile.BadZipFile, ValueError):
+    """(A BadZipFile too: readers that say "damaged" for one say it for these.)"""
 
 
 def check_directory(src, max_entries):
@@ -24,6 +35,9 @@ def check_directory(src, max_entries):
     before anything else can look, so a few-MB zip of empty entries costs gigabytes and minutes. A file zipfile would
     not open as a zip: nothing is said (zipfile reports that)."""
     import io
+    import os
+    if isinstance(src, os.PathLike):
+        src = os.fspath(src)
     if isinstance(src, (bytes, bytearray)):
         f, close = io.BytesIO(src), True
     elif isinstance(src, str):
@@ -76,12 +90,53 @@ def bounded_read(z, name, limit=None):
     return bytes(out)
 
 
-class BoundedZip(zipfile.ZipFile):
+class _Stream(zipfile.ZipExtFile):
+    """SafeZip.open's stream: ZipExtFile.read inflates all it was given at once when asked for everything."""
+
+    def read(self, n=-1):
+        out = bytearray()
+        while n is None or n < 0 or len(out) < n:
+            b = super().read(CHUNK if n is None or n < 0 else min(CHUNK, n - len(out)))
+            if not b:
+                break
+            out += b
+        return bytes(out)
+
+
+class SafeZip(zipfile.ZipFile):
+    """A ZipFile (reading only) for files from other people: a file list too long to be real is refused before it is
+    read, read() never inflates past an entry's declared size (bounded_read), nor past `max_read` bytes, and open()
+    gives a stream that inflates at most CHUNK bytes at a time and only takes stored and deflated entries."""
+
+    def __init__(self, file, *, max_entries=20000, max_read=1024 << 20):
+        check_directory(file, max_entries)
+        self._max_read = max_read
+        super().__init__(file)
+
+    def read(self, name, pwd=None):
+        if pwd is not None:
+            raise ZipLimitError("password-protected zips are not read")
+        if isinstance(name, str):
+            self.getinfo(name)   # (KeyError for a missing one, as ZipFile.read)
+        return bounded_read(self, name, self._max_read)
+
+    def open(self, name, mode="r", pwd=None, **kw):
+        if mode != "r":
+            raise ValueError("a SafeZip is only read")
+        info = self.getinfo(name) if isinstance(name, str) else name
+        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise ZipLimitError("%s uses a compression these tools don't read (re-pack the zip)" % info.filename)
+        f = super().open(info, "r", pwd, **kw)
+        f.__class__ = _Stream
+        return f
+
+
+class BoundedZip(SafeZip):
     """A ZipFile whose read() never inflates past an entry's declared size (see bounded_read), inflates each entry
     once (a pack that names one entry many times costs it once), and stops past `budget` bytes in all."""
 
-    def __init__(self, *a, budget=None, **kw):
-        super().__init__(*a, **kw)
+    def __init__(self, file, budget=None, **kw):
+        super().__init__(file, **kw)
         self._cache, self._spent, self._budget = {}, 0, budget
 
     def read(self, name, pwd=None):

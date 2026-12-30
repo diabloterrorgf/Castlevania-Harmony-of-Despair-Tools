@@ -1,207 +1,61 @@
-// An enemy's own sounds (hodlib/enemysounds.py): its voice bank VX_ENEMY_<tag> (and the VXJ_ twin) in its package's
-// data\sound, loaded once a stage with the game's own bank load and played by cue name with the game's own positional
-// play. Shared by the DLC module engine (hodai_engine.cpp: a clone's HAIS record) and the HoD proxy (hodproxy.cpp: a
-// base-game copy's "sound" line); each passes its own readability test and does the two calls itself.
-//
-// The game's side (static reads of TU2's image, 2026-11-29; side-session-notes sound-runtime.md; not game-tested yet):
-// - sub_825912B8(path): the bank load the stand-in's Init makes for a DLC boss's voices (822510C8, 82252200..82252294:
-//   its +0xF3B4 "<mount>:" + "\data\sound\" + the DLL's slot-103 name, no extension). It needs a '\' (strrchr; none:
-//   strlen(NULL)), takes the file name's prefix up to its first '_' (VX: group 2; with the voice-language flag
-//   0x8291CB84 set VX_ becomes VXJ_, except a name ending in "SEL", which goes to group 4, never unloaded: tags never
-//   end so), queues the .xsb and the .xwb in the loader's request ring (0x8291A2A0, 32 x 0x10C: +0 type 1 load / 2
-//   unload, +0xC the path with its extension) and kicks the loader thread. len(path) <= 122 (two 0x80 buffers with
-//   the swap and ".xsb"). Nothing returned; the path is copied.
-// - At load completion the sound-bank list (array at *0x8291CCF8, capacity *0x8291CCF4, 0x10C an entry: +0 the path
-//   as queued, after the swap, with ".xsb"; +0x100 its handle, non-zero in use) and the wave-bank list (*0x8291CCF0,
-//   *0x8291CCEC, the same layout, ".xwb") hold it. At stage end the game unloads every group-2 bank itself (82479998,
-//   825AEEE0), ours too: nothing to unload, and the lists say "not loaded" again in the next stage.
-// - Each bank holds 2 of the ring's 32 requests while queued (*0x82902840 the live count; 825908D0 refuses past 32:
-//   a refused .xwb leaves the .xsb queued and not kicked) and 2 of the 64 jobs (0x8291C420, 0x1C each, +0 -1 free)
-//   until stage end, loaded or not: so one try a stage, and only with room.
-// - sub_82239218(name, int x, int y, force 0): plays the cue of that name from any loaded bank (the first match), the
-//   name copied (a VX_ name swapped to VXJ_ as the bank's); with force 0 only while the stage manager *0x8291D9C8's
-//   flags +8 have 0x1000 (set at the stage's start, cleared at its teardown). An unknown cue plays nothing.
-// - The stage: the stage manager's elapsed seconds (+0x50, float) start at 0 each stage and only grow: a new stage is
-//   another manager or a smaller elapsed time (its address may repeat; *0x8291D918 is no identity).
-#pragma once
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-
-namespace hodsnd {
-
-constexpr uint32_t kLoad = 0x825912B8, kPlay = 0x82239218;
-constexpr uint32_t kVoiceJp = 0x8291CB84, kRing = 0x8291A2A0, kRingN = 32, kRec = 0x10C, kRecPath = 0xC,
-                   kLive = 0x82902840, kJobs = 0x8291C420, kJobsN = 64, kJob = 0x1C, kSbCap = 0x8291CCF4,
-                   kSbPtr = 0x8291CCF8, kWbCap = 0x8291CCEC, kWbPtr = 0x8291CCF0, kEntry = 0x10C, kEntryHandle = 0x100,
-                   kStageMgr = 0x8291D9C8, kMgrFlags = 8, kMgrElapsed = 0x50, kStageRunning = 0x1000;
-constexpr int kMaxSounds = 16;
-constexpr size_t kPathMax = 122, kTagMax = 24;
-
-// guest address -> its offset from base: the SDK maps 0xE0000000 and up 0x1000 further on (REX_PHYS_HOST_OFFSET, as
-// collshapes.h GA): the sound lists' arrays and the stage manager live up there (0 for the last page: never readable)
-inline uint32_t host(uint32_t a) { return a < 0xE0000000u ? a : a < 0xFFFFF000u ? a + 0x1000u : 0u; }
-inline uint32_t be32(const uint8_t* base, uint32_t a) {
-  const uint8_t* p = base + host(a);
-  return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
-}
-
-// the two calls' code as read (fail closed: a word off, no sounds of its own): 825912B8's prologue and buffers,
-// 82239218's prologue and its gate's read of the stage manager's flags (825993B0: +0x18, +0x24, +0x28)
-template <typename CodeIs>
-bool code_ok(CodeIs code_is) {
-  static const uint32_t kLoadW[] = {0x7D8802A6u, 0x481C53F9u, 0x9421FE80u, 0x7C7D1B78u, 0x38A00080u, 0x38800000u};
-  static const uint32_t kPlayW[] = {0x7D8802A6u, 0x9181FFF8u, 0x9421FF80u, 0x7C8B07B4u, 0x7CAA07B4u, 0xF9610050u};
-  static const uint32_t kGateW[] = {0x817FD9C8u, 0x816B0008u, 0x556BA7FEu};
-  for (uint32_t k = 0; k < 6; k++)
-    if (!code_is(kLoad + 4 * k, kLoadW[k]) || !code_is(kPlay + 4 * k, kPlayW[k])) return false;
-  static const uint32_t kGateAt[] = {0x825993C8u, 0x825993D4u, 0x825993D8u};   // (a null test between the first two)
-  for (uint32_t k = 0; k < 3; k++)
-    if (!code_is(kGateAt[k], kGateW[k])) return false;
-  return true;
-}
-
-// `voice "VX_NAME"` (EXT 49, AI_ENGINE_SHARED_RULES.md §9): the game's sound table, 0x1683 names of 0x80 bytes
-// (sub_82591790 builds its address at 0x825917AC / 0x825917B4: lis r11,0x8211; addi r11,r11,-0x6E40). The engines
-// pass an entry's address to kPlay (82239218 -> 825993B0: a 'V' name goes through 825919B0, which copies it with
-// VX_ / VXJ_ swapped to the voice language into its own buffer): the entry is only read.
-constexpr uint32_t kSoundTable = 0x821091C0, kSoundTableN = 0x1683, kSoundTableRec = 0x80;
-template <typename CodeIs>
-bool table_ok(CodeIs code_is) {
-  return code_is(0x825917ACu, 0x3D608211u) && code_is(0x825917B4u, 0x396B91C0u);
-}
-// the entry at a starts "VX_" and ends within its 0x80 bytes (Ok: bool(uint32_t guest address, uint32_t n), readable;
-// the table is below 0xE0000000: no host offset)
-template <typename Ok>
-bool voice_entry_ok(const uint8_t* base, uint32_t a, Ok ok) {
-  if (!ok(a, kSoundTableRec)) return false;
-  const uint8_t* p = base + a;
-  if (p[0] != 'V' || p[1] != 'X' || p[2] != '_') return false;
-  for (uint32_t i = 3; i < kSoundTableRec; i++)
-    if (!p[i]) return i > 3;
-  return false;
-}
-
-inline bool tag_ok(const char* tag) {
-  size_t n = strnlen(tag, kTagMax + 1);
-  if (n == 0 || n > kTagMax) return false;
-  for (size_t i = 0; i < n; i++) {
-    char c = tag[i];
-    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
-  }
-  return !(n >= 3 && !strcmp(tag + n - 3, "SEL"));   // (the game would put it in group 4: never unloaded)
-}
-// "<mount>:\data\sound\VX_ENEMY_<tag>" (mount without its colon); false when it would not fit the game's buffers
-inline bool bank_path(char* out, size_t n, const char* mount, const char* tag) {
-  if (!mount[0] || !tag_ok(tag)) return false;
-  int k = snprintf(out, n, "%s:\\data\\sound\\VX_ENEMY_%s", mount, tag);
-  return k > 0 && size_t(k) < n && size_t(k) <= kPathMax;
-}
-inline bool cue_name(char* out, size_t n, const char* tag, int i) {
-  if (!tag_ok(tag) || i < 0 || i >= kMaxSounds) return false;
-  int k = snprintf(out, n, "VX_%s_S%02d", tag, i);
-  return k > 0 && size_t(k) < n;
-}
-
-// The per-stage state of one bank (one per clone module, one per base-game copy's settings)
-struct Bank {
-  uint32_t mgr = 0;      // (the stage manager and its elapsed time when last seen: a new stage resets the rest)
-  float elapsed = -1;
-  bool tried = false;    // (its load was asked this stage: never again this stage, each try holds 2 jobs)
-  bool ready = false;    // (both its banks are in the game's lists this stage)
-  float asked = 0;       // (the stage's elapsed seconds when it was asked: kGiveUp later, no more looking this stage)
-};
-constexpr float kGiveUp = 10.0f;   // (s: a small bank is ready in a few frames; one that never is costs no more)
-
-// Mem: bool ok(uint32_t a, uint32_t n) (readable guest memory), base (guest memory as stored)
-template <typename Ok>
-struct Game {
-  const uint8_t* base;
-  Ok ok_raw;
-  bool ok(uint32_t a, uint32_t n) { uint32_t h = host(a); return h && ok_raw(h, n); }
-  bool str_is(uint32_t a, const char* s, size_t n) {   // the guest text at a is exactly s (n = strlen(s) < 0x100)
-    return ok(a, uint32_t(n + 1)) && !memcmp(base + host(a), s, n) && base[host(a) + n] == 0;
-  }
-  bool in_list(uint32_t cap_at, uint32_t ptr_at, const char* name) {
-    if (!ok(cap_at, 4) || !ok(ptr_at, 4)) return false;
-    uint32_t cap = be32(base, cap_at), arr = be32(base, ptr_at), n = uint32_t(strlen(name));
-    if (!arr || cap > 64 || !ok(arr, cap * kEntry)) return false;
-    for (uint32_t j = 0; j < cap; j++) {
-      uint32_t e = arr + j * kEntry;
-      if (be32(base, e + kEntryHandle) && str_is(e, name, n)) return true;
-    }
-    return false;
-  }
-  // ring: any request of `type` (0: any live one) naming `name` (null: any name)
-  bool in_ring(uint32_t type, const char* name) {
-    if (!ok(kRing, kRingN * kRec)) return true;   // (unreadable: as if busy, nothing asked)
-    size_t n = name ? strlen(name) : 0;
-    for (uint32_t i = 0; i < kRingN; i++) {
-      uint32_t r = kRing + i * kRec, t = be32(base, r);
-      if (!t || (type && t != type)) continue;
-      if (!name || str_is(r + kRecPath, name, n)) return true;
-    }
-    return false;
-  }
-  bool room_to_queue() {   // (4 requests and 4 jobs to spare: one bank takes 2 of each)
-    if (!ok(kLive, 4) || be32(base, kLive) > kRingN - 4 || !ok(kJobs, kJobsN * kJob)) return false;
-    int free = 0;
-    for (uint32_t j = 0; j < kJobsN && free < 4; j++)
-      if (be32(base, kJobs + j * kJob) == 0xFFFFFFFFu) free++;
-    return free >= 4;
-  }
-  bool stage_running(uint32_t* mgr, float* elapsed) {
-    if (!ok(kStageMgr, 4)) return false;
-    uint32_t m = be32(base, kStageMgr);
-    if (!m || !ok(m + kMgrElapsed, 4) || !ok(m + kMgrFlags, 4)) return false;
-    uint32_t u = be32(base, m + kMgrElapsed);
-    float f;
-    memcpy(&f, &u, 4);
-    *mgr = m;
-    *elapsed = f;
-    return (be32(base, m + kMgrFlags) & kStageRunning) != 0 && f == f;
-  }
-  // the names the lists will hold for path P (after the language swap): X ".xsb", W ".xwb"
-  bool list_names(const char* path, char* x, char* w, size_t n) {
-    const char* slash = strrchr(path, '\\');
-    if (!slash || !ok(kVoiceJp, 4)) return false;
-    char e[0x90];
-    if (be32(base, kVoiceJp)) {   // (VX_ENEMY_.. -> VXJ_ENEMY_..: the file name from its first '_')
-      const char* us = strchr(slash + 1, '_');
-      if (!us) return false;
-      int k = snprintf(e, sizeof e, "%.*s\\VXJ%s", int(slash - path), path, us);
-      if (k <= 0 || size_t(k) >= sizeof e) return false;
-    } else if (snprintf(e, sizeof e, "%s", path) >= int(sizeof e)) {
-      return false;
-    }
-    return snprintf(x, n, "%s.xsb", e) < int(n) && snprintf(w, n, "%s.xwb", e) < int(n);
-  }
-};
-
-// Each think of an enemy with own sounds: true when its bank should be asked for now (the caller then calls kLoad
-// with the path in guest memory; b.tried is set here). Also keeps b.ready.
-template <typename Ok>
-bool want_load(Bank& b, Game<Ok>& g, const char* path) {
-  uint32_t m = 0;
-  float el = 0;
-  bool running = g.stage_running(&m, &el);
-  if (m && (m != b.mgr || el < b.elapsed)) b = Bank();   // (a new stage: the game unloaded last stage's banks)
-  if (m) {
-    b.mgr = m;
-    b.elapsed = el;
-  }
-  if (b.ready || !running || (b.tried && el - b.asked > kGiveUp)) return false;
-  char x[0xA0], w[0xA0];
-  if (!g.list_names(path, x, w, sizeof x)) return false;
-  bool sb = g.in_list(kSbCap, kSbPtr, x), wb = g.in_list(kWbCap, kWbPtr, w);
-  if (sb && wb && !g.in_ring(1, w) && !g.in_ring(2, nullptr)) {
-    b.ready = true;
-    return false;
-  }
-  if (b.tried || sb || g.in_ring(0, x) || g.in_ring(0, w) || g.in_ring(2, nullptr) || !g.room_to_queue()) return false;
-  b.tried = true;
-  b.asked = el;
-  return true;
-}
-
-}  // namespace hodsnd
+//@game-copies e42673588a6244f1e415ddc37b8e04ee592d8ee9db9718a237d9ee144b141cf5
+//@game-file default sub_823F82A0
+// (230 lines that follow the game's function closely: packed, your own game opens them)
+//@game-like 0Kax6KtkiIlvTw2cV2bP/mNNMikR2+2VrTEUAmPov9xOyKllqqL5S69KYEmMxAnnuHSI0zH1buNIAJEH0eD1oETQKCDP5fztUyi2niro5bhHLAjbceMNL4Yo
+//@game-like D49659t6HDfqPTx9dTW2oLDPNPPe9bA5peFtDD/PViZS8MhuYa8exeX9zjjsCg0Au3OxKNX98wrCNm0vGp1HDmB3nv4rTM4//z2ZpGlLwd267t4cidE3zVCE
+//@game-like wfNdd+DdUShNpl7m2G2HAxaaFw7Ck//kAVqjlgZZy6cTSC3ZtNROhxNcg6f2HBLlkC80L+70k5+z5QHwAL5Bt/gorWumYSAyR49sxtX8IKOp0+yDLK1mRMPZ
+//@game-like WxdXRG/7xhT2O4ED5XuyLUTlGiDVkuNRoHl0VHA0kUKMbvsXkjsGtaiOljPQA7nZFNzOKaZUP+VhnZigpPTr28sQj2y1mNwrqeb1jSQ758gjJGbNYWKx9JPM
+//@game-like 7OyFJltf748rLBQMGmy0P+leNS6XyKk5sby1/oPl3K5wllK4ez4Cvy47f06SG36oE5MCONiSkK3dzOgQlAoVFwujJ+85ZEUB782OjKrV+GyM9+lw1GWDeFnk
+//@game-like krwzUCba3MG3HVcKT+20VOW15xRVBj9WV0DH0UXNkER+YcJ0YmoKAcYN1iiAToRjGyWoE/msnW9dUHnYe9pSHs5R6qB1z+Olm0j4iPlS8CqiXId+SjgHy3pq
+//@game-like XrW4yakSymivU5D9xhlN/XQ9jUR7D59YWD5g5C/TNncOeqrgSWUTak7Zu44/VfK/KKUc4ve1515y2o9Jvdu8tQnpUiUccHs4RGkto//dEMdFW0Ldz9qXnS9T
+//@game-like 7fM8qz83ZGMg4c+1CfcbZmQFVxA3qK6jRvccYF9vZmb95ma+Z1qahqERdSlyTArBUhRjN0vSBI7JX5Ix88sEwj+Aau0li47uEn0G5iTSC0TfLHZopc+j6EQ0
+//@game-like xETACZJcqZvvvYFAVpuVSIf7fZAUTmZ/H+/y3iiiZz/uldIrjPkyzjfvYAlTGj8azGZiFWxy71CR3vocbIYrhIJSVc+1vgrkGLEGYgAQ8HWQPDQC7L5V+Ljk
+//@game-like bvqYbqAYqTYTJPE7js9ytEZ+SG31i5FXMkkU5+ma2LiBLZTknzbsuSMDl+4keUVO3XR/NY2j4M0PvS9ujv/u3YRnjUu8IsySaej+ovESCIHZTf5GwOr6BZqG
+//@game-like /3AW4A+N8AmFvSGWWnJ+P76DOObEmxWUZ60hD+BkfnaQ8WCMWX3hGQynUAcaxYsXna8IYOU6kA4PM3IhDmZaQgUbKjRhyBgNYWI2ZKRWl4rz89fPNbOnIncz
+//@game-like JDdgJcjV0cBICO3wWEDjF7CCIexWlY8py8fBSiJ8YG2l26UXqn5gmfs4GTM6Gq3aQoUgZnsdWjd4WlRbmlaDBhplmR6+yYiym/LnUECf6aYCQHQNQDOp6CqW
+//@game-like r0NloL3UWe28GA1yV+sZvN94YQ+DN6TNKMq7gAgUzfcdoDyqkX1fx94CC95A0qJKpXWLPN0daXxvPaz2F3tY2z2C+T8sKSLLH3Rw8gUN0UjT4Sv1TUS2cjRY
+//@game-like mGOzbsFMqv9A1FvPjmujw+3PagpRGDRkg2RRmxmktla5dyLKMn+FTokRwdFp4EyyB0t8MvzUZ4dFHygchqUUmqULXH6l/HIOdGK+xaj0zKN30h6E2/atoTYZ
+//@game-like uc7uCbJJarJzNjK/5rFvnPLFrd76bCOs3AowSIoloGHc24gbZdqXAB5oplibnYCcxEw7yeT1hzy97MdD5bn5tS8744dyKTiZoMKiVq4q0Qb41pTXclFXuNJc
+//@game-like x4mm/fVwLyeqScrd6t35xa/afEi0tUjM3Up+w5REuJ3x2peuwfwGNsjT9usL7sUFAKbL+jZ2o7zQg/VvmrUD6UOKMLxll/+Gr2WuztHTs4jOoHXLfuDpXRlR
+//@game-like 51T782MgWD4K4uDkKoyAtC3jtK4sPL2KXXyUbFsjxGIoBTUb9zF02d83ePNdrc/2wzUGWb9njkIITc1DX9RnIfadh5K8F86bncQ60ub+AI0ln5ssBILE3Gn+
+//@game-like 4MlEp+5O25kOWnJnrEFIn3smXdi/Qkmrg+B7laZDCeT8jdFLleg4/CzBA4askwGVt0t22BQPFlFmPEtsQswWWruA9HpBygE00DSFwB5B414u5tbpIsaAUZX9
+//@game-like FOxYCZ3mXE2EBPOifOUkWOOZomFsFvopXi5mtCOEYTYU0E99CaQwPqynFUF7MEKGVKhSM5eK7RkwBKISkpLHpu41TdNe+IrqHuLbISiFSj78K350qW66yLAU
+//@game-like nkx7oOu1RHHAlHkePkK8UNqELgbF7rCH2fUPkv91BdbLG3J8xgFujA3eCLj/CRV02yn0y7gWa7/zSzaW0q68jHI43a2x/ubAUmte+rUWcQH4FlVY3bPuLz5F
+//@game-like bX4a5sr+mCU7yob+hUmR5docbbw7oTn6wM+dfR4PBUfylUbpMr67mTTAHleHL4kKkURZe1dJNBe/yWMTBIvZeh2M7zhofgmIm40I+QMvSNyaDQsnIl6RP41K
+//@game-like Ntc6Swc7V/r5HgSOpqxhhnr3yr24wkkFMnabdwyLbmYrhHRUBsgCDji4ebGomRJw0fcFTBuCqs9HE7JKg5QTZz3D7VVCzaDa/ofUU/4SKI8lhSglrl4E4o+h
+//@game-like GY5YV0Qg8sNBFhHAbvTxtJoowPD8Rl6pwT97MQmCtE66YGDbAuaTxivVTwSPKO6+MboBIb3eaPUkfJrCu1q90J/8GHE4jO05a1CZ9x7vP1RIUtLVIibuhRd7
+//@game-like 8X4NwxMlRKSOJjtbsY4uhOie5x9ovvFLzfwS6mo17alr9wx+sWxqTL2O3U63d2peJX51qL6E1GnzLT0bVuVcNY+7TWQjM08JsGytZFbHme2FL/pHB0XnyquJ
+//@game-like 6Wa3+uuKilpK4B2aYv/YE2hYSw1Qw8HJ2WoAyKgcynSuL42r5METDP/ABrWxZKZ4zJJ/LprWOBjtTH9TYzSFMnv09PTo4u1LKL5N9CKUSSlUHde/3W3XTpwL
+//@game-like lTPFkg2GOiLD9lz1zz5CNdQA8kiFkEX+CcMDqEs+WCkWP6wH9JdQFl7UaJ7MQDdvp68Bxjm4OCwWLX8X1b98SPezPOzDpdShh5ZJ82xqXpvPF7YoMQok+k7n
+//@game-like ZVBvmsSpYkc1/Ii8+qnOw7TlHmitS+GfOmh4BOz5IHTPcvoh2fje4Z7wOKYaW30FX+B6DNErgMaFBTpjZ1TfOPi+r5jmVuNP5EBz3tih3suXS0N+GnLKf2xY
+//@game-like /XZzSkEXzXOSYJKvyC8EjRrXI58dcu315Iokio22VuUgW83D02/PuwO7bqoJYdFNi+FUNmX332Q/XhtOAnB8Ut2gnEyOEYXEhde6Q6ElGkDYPlJgOtVaBgHt
+//@game-like TowGuTbbTP1CknofVaJ79daKIVAGw9TZEBtlt9/2hS860iMnSJr8NpdS7fwUb2g4ag4NhD31IDe1B32GFg+NlivXWyYpq5Ag+VUx28rRBRlyzD8Gt63WNins
+//@game-like D4l0266pdqaO/agkML57gOjyTEAKTFl9jIVxi5/MWZZs+rmPrFxAe39mtKnzKzuwR43HjCF8ajKW4JHRmYnIhkRfcY2zZIErCj1b9IBdTZIC1Q/RfTugS1vn
+//@game-like jgsN2TeT1wDrKPiKiLXADnFQZjIr9kJH7icd/CCu5JXWog/tAdklJkdeN8b/VV+unR4QDuxCrpF4X1quxm46rprgNvRASshZt5DIsvnrILhPuVBZLQQHsc6l
+//@game-like ky+s3GG5EfFi/zMriBCKEt5ySKCJAfvQMa9EwIh+IG58bTrdrQZYX1FX+73V8d4jWzfRMt18bLw2mJW0+OT42OFG5RgjIM7ivmYxR3pezaQSCtKiALmVJ4k/
+//@game-like sFzObKY4slneVtORnl96HPMdCSU5Vjp7imtzVJIYINDwaUP3JoP5WkZx6qzBWR3hdXhOsos6E/ObAlNBJkxoD7l4qSSZqv1oR6ByCgnzIYJL+Q7TYx+U5Jku
+//@game-like SK1JdV+XzF0YYeoM3JKh0uPcWLgSJeBN3BrhARyqt8oIMSZO2ndQlTWwqueCFv5uH0BF1O4LxmlFkHZzDN5cYn2QOyL4ld0arXMbCXQaaBG51ZuP64EekUV0
+//@game-like W5el5fiXZk8asBeIq1G4VuquC2zq+WWTOFMaEKwPXEqZHAl3LVWWRomgnaOpwNi9RLGwmiIdHwQYb7fwfNdGxpXSxVKIEjrLglKgaYJKHdmAM3wZjKgV58ey
+//@game-like LtYICHXcdqUk/OOK/wPAonRUlVqRONQ1ub7FH3iQHU2xKECTYaHbo74Gg9VT17c9Czfbe5kbBgj7jKWYv4x7LDjCv27dvjZxz/jTzP48s23yLHWYhAkmgwFD
+//@game-like wnqvAVh1Y8fBPaqQxyOc5DeKEBgApPKKx/t17QdeE9KAuAqV/AA1O6TSvPV+IcMvsw0fiTHF0Gg48YNQH1RCCcc+ea2Q+xvREVypvUgJSVYxZXY5ns1S/7IS
+//@game-like PWUyVmijCXDU2FVMpv+pEX1XVJ00lAi/D1Lgl+EmhvpptUyYvFaJOzcbnxllRnZgKLngHad9+9UNK4AE3ST8ovEZ2DuTZHpLS12Zwfq+LnMQdFH+nX70lCKn
+//@game-like CfvCju5nO7KF0i7G8WfgakE+kvaFWHBJ+LLzZW/X4hLdVDAEmkwEHpJ/mI1v1t9drOjOZakawQWqx/Jcj+TYxQSlTQ+8SP68yM7o+dZ5ks/+rn0bU5M2VvJY
+//@game-like 4pkpI4UqlX3yrtfl7Ap05mmn//gTwC8Psn/bBfbi2ncPBEuJxWbZpNLyYINFk/zBWkjoL6Y854vmDZ/qowshQpu+5JGV5Hp5wMKznwlW5bIlWknLpVutE1b2
+//@game-like XCDQVEZFFHbIcoaCkABU9DG0RO382awa4vrUK8YeD2ZcnAjlExnIlFu20YWa/ba+EdGbrF46Z5xAUq+Jht5sah+OmvTZJt5M6hS27DYoM1Vye0e41yz+FD87
+//@game-like fnPUcZY1/J5wD7rIgCdLz9YdOXbEtd3Bw3RZCzjgHeg6Jk48PUM/geSigXWSJ+acGgHlxAXZcVY3ZmD19JoFv9VT2CThMkVSrkxZk7GXVVnKE5ArKnl3c4yQ
+//@game-like +Mx1vN+DFwTFI8Bl5bnsC/2I095J/VkXLaPrDdW01IjqS1FYzgGcCK0fJb+x7Sj0wSVVYISND0+nrfIUgElFqzXK/x8VzSMAJhXKr7wunPlSmfcqZ6myQeCZ
+//@game-like CpI+In4RKazAdGQ8pe6eBDWHkMQWa+grtmYhQ9pqbu/mA8kf9OlWP9Lv2Uo4HazSRn5Tu9l3fSBHjIWpdzJrJSoJnPETv1SsN2qhtNfiPTHTIHzaL2jXzvMk
+//@game-like MPGRQ4y7K4K5aWieQv2EujUrMlp71zQGnvQA3B/jBzHi8Vo3SKsz0mDeF+NVocsvTi4vmzlFvLk39weIJmIs3quwxUbCTWx45YCVrCaUz+8kkBoEsax/AxtU
+//@game-like BszRdh2Gmd27oPXCHbF3GmuKPl+V+Vp+FsZR9e9OOatAFPnKLJl84/+c6CRCMtQTFjfKCOess5brw5TL0se6RNp8fEXXZ0xaYj23zuCACvofRN9vc5aFel9J
+//@game-like Sy9zWjAxBFAbXEsRHd7KrSFGi3cdY9rQfNldLpRMK4z6voO96fzPYHks5kMh4iuUmfnkN3P5p6FTmVXko4685cuByeVXRIbMOHmtgciHnmuUjeqQgI+R+sa7
+//@game-like jPV1U2dBG0lbNZbTrEsP5TL5oWVD7Tbwl6L28F9AfN+XYIkh1ujYjXQaQFvMUFZhrUpJGIPcyY42KwwBM9jT3tAiiF4Lw3FYrmXrc9zyLNMTTmSwlnBjXZLe
+//@game-like /LKTRAc6/7TLukcaBDJO66kcbHEBGOQq7BQV1UQYmrNMUlBGh+fBbdK9wd7Zxkqxv3ygrgKs8tmRHNwG/t63/5GFffK6ELl1EkYPB1gKkpCDGlaP49YBf/eA
+//@game-like TPCDcRFEa59MUq44Z0gCBQfAy/dd1oko9u+DViTR5Zhps1uxvH5RsIbsuL8hmUj6uyMAd/gIJZoFgo/PBRu2ywIVxa0pWBH+lVXD4PZcNboLoyif3ONVT5Gq
+//@game-like yAfPwXED2xhregBJDycZ4IjVw9CuN4MFijHNgkUbY/0XLbMdXYIFSdiqZbfjdf75ZrahOTQoqbUGRDGovoUkEUuC8wIYOt8ahjDeNK/E1mlsQtpbySWfWkab
+//@game-like jzUMwoD7sodm8KZUoqMLZjMpkSezz0EauiwyftKAER/EYzLwJuYzBYhuc9G19PQaguuWT9CgOYrN7WzyKpif2gcdcTOB0USFVw8O27CKpg2G3nbUEUlfa3L/
+//@game-like vlHG6iruN1qUJ8k94vH6PBSNQfiDLNHfPERiOwFpz0/M1sjNY008RfyNj0T96mYb/tj5DQZkX9ptsDW2i7KQYIwZE2+XRKi+XlInCC7ZSKQlWk+cIVCdeOHF
+//@game-like uEMo3sVg19JHdgrZg5KHMm2ckaRHBLpVAVWoVUjNuJSm0fw4mBzXv20EUS2kleYXvyViUO7OROENbaBYCpdXlvgMxD8E8jTTjEiQUrI43bp+wLHwltJRccO2
+//@game-like lvOyohcFl/SR2qZaz/uCQQhdqy5eR63Bs/Si87r72gzUpkuueTSCWX4Su3cGQrkwzIJZ8PcUyRFO1QZw0us12NOWsNKUsL4O3JVrpzdWNFs9vwLjy5TON8r7
+//@game-like nmuoS9RiPeIlzyyXGeyujFoaZ1qkl3EkwwZWLBVLbvn5Hi5hu5FWmndCL5te/nIDzP339oiyhhpkWl0ESxoISXlGfGQ4alNNDPET2g7C5rPlb2WWCtOYPiob
+//@game-like nEGWat1hdbbpd6TG20m0KJuYhPsM6X6UdWH7BynHerX3esMtSiPjx0qop1549CRIRzN2R7PHGHgqDF2lB7sZPkNW1W9S1kQQ489QTqOrIssBrhtdJWZPZ4OZ
+//@game-like rCnlEyvZrt/QbZ8MKiq40bUsavvTelhiWULQ9DG7AfzsYrGzhBpfKw==

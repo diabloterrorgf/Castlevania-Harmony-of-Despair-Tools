@@ -38,6 +38,12 @@
     sanitizeProject(back);
     const be = (back.custom_enemies || []).find((x) => x.id === 'zzshp1');
     ok('reopened (sanitizeProject): own.shots kept', be && be.own && same(be.own.shots, ['spit', 'big rock']), be);
+    // (from a file, whole: pictures, frames and script, hodlib/scriptenemies.py)
+    const whole = JSON.parse(JSON.stringify(sp)), def = { v: 1, own: { v: 1, name: c.own.name, images: ['a.png'], frames: [{ src: 0 }] }, lua: '-- x\nlocal e = hod.enemy("x")\n' };
+    whole.custom_enemies.find((x) => x.id === 'zzshp1').own.def = def;
+    sanitizeProject(whole);
+    ok('an enemy with its whole description keeps it, letter for letter', same(whole.custom_enemies.find((x) => x.id === 'zzshp1').own.def, def));
+    ok('such a level says that older editors are too old', levelFormatOf(whole) === 17 && levelFormatOf(back) < 17, levelFormatOf(whole));
     for (const [bad, what] of [[['Bad!'], 'a name outside a-z, 0-9 and spaces'], [['spit', 'spit'], 'a name twice'],
                                [Array.from({ length: 9 }, (_, i) => 's' + i), 'nine shots'], ['spit', 'not a list']]) {
       const crafted = JSON.parse(JSON.stringify(sp));

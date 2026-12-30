@@ -14,7 +14,8 @@ import tempfile
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hodlib import itemslots, saveremap as sr  # noqa: E402
+from hodlib import identity, itemslots, saveremap as sr  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 FAILS = []
 XUID = "B13EBABEBABEBABE"
@@ -127,6 +128,46 @@ def test_merge():
     m = sr.merge(old, new)
     check(m["glyph"] == {U(1): 8, U(2): 9, U(4): 10}, "off thing kept, the reused number's old owner dropped")
     check(m["character"] == {U(9): 12}, "other kinds kept")
+    pin, n = next(iter(itemslots.pins()["soul"].items()))
+    m = sr.merge({"soul": {U(5): n}}, {"soul": {pin: n, U(6): 40}})
+    check(m["soul"] == {U(5): n, U(6): 40}, "a pinned number stays the item's that the save's record has there (a new tools folder)")
+    check(sr.merge({"soul": {pin: n}}, {"soul": {U(5): n}})["soul"] == {U(5): n}, "an old record's pin goes to the item that took it over")
+    check(sr.merge({"soul": {}}, {"soul": {pin: n}})["soul"] == {pin: n}, "without one the pin stays")
+
+
+def test_known_rows():
+    nathan, rusty = list(itemslots.HOST_ROWS)
+    whip, swap, own = identity.host_item(nathan, 0), identity.host_item(nathan, 1), identity.host_item(rusty, 0)
+    card, chappy = itemslots._NATHAN_CARDS[0][1], "bfa3fa36-9965-4edf-a5b6-6829c666a0b4"
+    check((whip, swap, own) == ("7d47b930-42c2-5981-aafe-91fef5f2b8f6", "92462241-4868-5fb0-ad2e-bd2053477ea6",
+                                "36e442ee-6aea-5806-924e-4c8e3de17329"), "the host rows' UUIDs are the ones in saves")
+    old = {"soul": {card: 90}, "weapon": {U(1): 145}}
+    got = sr.known_rows(old)
+    check(got == {"soul": {card: 90}, "weapon": {U(1): 145, whip: 149, swap: 150}} and old["weapon"] == {U(1): 145},
+          "a record with Nathan's cards: his two weapons; the record itself unchanged")
+    check(sr.known_rows({"subweapon": {chappy: 20}})["weapon"] == {own: 164} and
+          sr.known_rows({"character": {rusty: 14}})["weapon"] == {own: 164}, "Rusty by a sub-weapon or by the seat: the whip")
+    same = {"soul": {U(1): 111}, "weapon": {U(2): 164}}
+    check(sr.known_rows(same) is same and sr.known_rows(None) is None and sr.known_rows({}) == {}, "neither there: nothing")
+    check(sr.known_rows({"soul": {card: 90}, "weapon": {U(2): 149, swap: 200}})["weapon"] == {U(2): 149, swap: 200},
+          "a number that is another item's, and an item the record has elsewhere, stay")
+    pins = {k: dict(v) for k, v in itemslots.pins().items()}
+    got = sr.known_rows(pins)
+    check(sorted(got["soul"].values()) == [116, 117, 118] and all(got[k].get(u) == n for (k, n), (_m, u) in itemslots.PIN_ITEMS.items() if k != "weapon") and
+          got["martial"] == pins["martial"] and got["weapon"] == pins["weapon"], "the CotM enemies' pins: their items; the other pins stay")
+    check(sr.known_rows(got) is got, "again: nothing more")
+    with tempfile.TemporaryDirectory() as tmp:
+        save = os.path.join(tmp, "savedata.dat")
+        data = bytes(sr.SAVE_SIZE)
+        with open(save, "wb") as f:
+            f.write(data)
+        p = sr.snapshot_path(tmp, XUID, save)
+        os.makedirs(os.path.dirname(p))
+        sr.write_snapshot(p, old, sr.sha256(data))
+        sr.remap_profile(save, XUID, sr.current_numbers({}, {}), tmp)
+        kept = sr.load_snapshot(p)["numbers"]
+        check(kept["weapon"].get(whip) == 149, "a remap writes the completed record")
+    check(sr.merge(got, sr.current_numbers({}, {}))["soul"] == got["soul"], "and a new tools folder's pins don't take them back")
 
 
 def test_numbers():
@@ -181,6 +222,51 @@ def test_items():
     check(mastery(out, 6, 11) == 0, "a newcomer's mastery slot cleared")
     check(mastery(out, 2, 8) == 777, "Jonathan's row (another kind in the same slots) untouched")
     check(d[sr.INVENTORY + GLYPH + 8] == 0x13, "the input is not changed")
+
+
+def test_worn_unknown():
+    d = blank()
+    equip(d, 2, 3, GLYPH + 20)   # (an item of a mod that isn't here, at the number U(1) gets now)
+    equip(d, 2, 4, GLYPH + 12)
+    out = sr.apply(d, sr.plan({"glyph": {U(1): 12, U(9): 20}}, {"glyph": {U(1): 20}}))
+    check(equipped(out, 2, 3) == 0 and equipped(out, 2, 4) == GLYPH + 20, "a worn item nobody knows doesn't turn into the one that gets its number")
+
+
+def test_parked(tmp):
+    """An item this PC doesn't know, at a number something else has here (B-tools-old-route-unknown-item-copies)."""
+    first = itemslots.KINDS["glyph"].official
+    save = os.path.join(tmp, "parked", XUID, "58410A7A", "00000001", "dchd_savedata", "savedata.dat")
+    data_dir = os.path.join(tmp, "parked_loader")
+    d = blank()
+    base = itemslots.KINDS["glyph"].base
+    d[sr.INVENTORY + base + first] = 0x53
+    equip(d, 6, 13, base + first)
+    set_mastery(d, 6, first, 700)
+    d[sr.INVENTORY + base + 49] = 0x23   # (something no record names: no free place)
+    set_mastery(d, 6, 48, 33)   # (a word that may be another kind's)
+    write(save, bytes(d))
+    path = sr.snapshot_path(data_dir, XUID, save)
+    sr.write_snapshot(path, {"glyph": {U(1): first, U(3): first + 1}}, sr.sha256(d))
+    here = sr.current_numbers({"glyph": {U(2): first}}, {})
+    r = sr.remap_profile(save, XUID, here, data_dir)
+    o, nums = read(save), sr.load_snapshot(path)["numbers"]["glyph"]
+    at = nums.get(U(1))
+    check(at == 47 and mastery(o, 6, 48) == 33 and nums[U(2)] == first and nums[U(3)] == first + 1, "an unknown item whose number is taken gets a free one in the record: %s" % nums)
+    check(at and o[sr.INVENTORY + base + at] == 0x53 and equipped(o, 6, 13) == base + at and mastery(o, 6, at) == 700, "with its copies, worn, with its mastery")
+    check(o[sr.INVENTORY + base + first] == 0 and mastery(o, 6, first) == 0 and o[sr.INVENTORY + base + 49] == 0x23 and r["state"] == "remapped",
+          "the new item starts with nothing, and what no record names stays")
+    sr.remap_profile(save, XUID, here, data_dir)
+    check(read(save) == o and sr.load_snapshot(path)["numbers"]["glyph"] == nums, "the next start moves nothing")
+    sr.remap_profile(save, XUID, sr.current_numbers({"glyph": {U(1): first + 5, U(2): first}}, {}), data_dir)
+    o = read(save)
+    check(o[sr.INVENTORY + base + first + 5] == 0x53 and mastery(o, 6, first + 5) == 700, "a PC that knows it has it at its own number again")
+    beast = itemslots.KINDS["beast"]
+    full = {U(20 + i): i for i in range(beast.official, beast.count)}
+    d[sr.INVENTORY + beast.base + beast.official] = 0x13
+    p = sr.parked({"beast": {U(1): beast.official}}, {"beast": full}, d)
+    check(p == {"beast": full}, "with no number free: as before")
+    n = {"glyph": {U(2): first + 1}}
+    check(sr.parked({"glyph": {U(1): first + 1}}, n, blank()) is n, "one the save has nothing of takes no number")
 
 
 def test_mastery_users():
@@ -307,11 +393,11 @@ def test_start(tmp):
     finally:
         sr._write_atomic = real
     s = sr.load_snapshot(snap)
-    check(s["pending"] and read(save) == before, "interrupted before the replace: pending kept, save unchanged")
+    check(not s["pending"] and read(save) == before, "refused before the replace: nothing pending (the player may go on without the tools), save unchanged")
     r = sr.remap_profile(save, XUID, n4, data_dir)
     out = read(save)
     check(r["state"] == "remapped" and out[sr.INVENTORY + GLYPH + 14] == 0x13 and out[sr.INVENTORY + GLYPH + 12] == 0,
-          "next start: the save's sha says B, remapped from it")
+          "next start: remapped from the numbers before")
     # (interrupted after the replace: the save holds N already; the pending entry says so)
     n5 = sr.current_numbers({"glyph": {U(1): 15}}, {"chapter": {U(2): 12}})
     p = sr.plan(sr.load_snapshot(snap)["numbers"], n5)
@@ -409,6 +495,256 @@ def test_import(tmp):
     raises(lambda: sr.read_bundle(short), "a file of another size", "bytes")
 
 
+def test_import_openhod(tmp):
+    """T-modloader-fork-import-save: import is OpenHoD-aware (OPENHOD_UUID_CONTENT §4.6)."""
+    from hodlib import saveconvert as sc
+    data_dir = os.path.join(tmp, "loader")
+    root = os.path.join(tmp, "content")
+
+    def save_at(folder):
+        return os.path.join(root, XUID, sr.TITLE_ID, "00000001", folder, "savedata.dat")
+    # PC A: a stock save with a mod glyph at 8, its numbers.json
+    a_save = save_at("a")
+    da = blank()
+    da[sr.INVENTORY + GLYPH + 8] = 0x13
+    write(a_save, da)
+    na = sr.current_numbers({"glyph": {U(1): 8}}, {})
+    sr.remap_profile(a_save, XUID, na, data_dir)
+    stock_bundle = os.path.join(tmp, "stock" + sr.BUNDLE_EXT)
+    sr.export_save(a_save, XUID, data_dir, stock_bundle)
+    # this profile holds an OpenHoD save (the stock block plus an area)
+    b_save = save_at("b")
+    ohsave = bytes(blank()) + sc.build_area([(b"NEWR", 1, 0, b"\1\2")])
+    write(b_save, ohsave)
+    ident = os.path.join(tmp, "identity.txt")
+    write(ident, b"# none\n")
+    snap_b = sr.snapshot_path(data_dir, XUID, b_save)
+    ext = sc.paths(sr.content_root_of(b_save, XUID), XUID)[0]
+    os.makedirs(os.path.dirname(ext), exist_ok=True)
+    write(ext, sc.chunks_bytes([(b"NEWR", 1, 0, b"other")]))
+    i = sr.import_save(stock_bundle, b_save, XUID, data_dir, ident, True)
+    check(not os.path.exists(ext) and any(".replaced-" in n for n in os.listdir(os.path.dirname(ext))),
+          "what the replaced save had kept aside is not the imported one's")
+    # a stock save with something kept aside: exported, replaced, and taken back from the backup, it is there again
+    d_save = save_at("d")
+    d_ext, mine = sc.paths(sr.content_root_of(d_save, XUID), XUID)[0], sc.chunks_bytes([(b"NEWR", 1, 0, b"mine")])
+    write(d_save, bytes(blank()))
+    os.makedirs(os.path.dirname(d_ext), exist_ok=True)
+    write(d_ext, mine)
+    own = os.path.join(tmp, "own" + sr.BUNDLE_EXT)
+    sr.export_save(d_save, XUID, data_dir, own)
+    j = sr.import_save(stock_bundle, d_save, XUID, data_dir, ident, True)
+    check(not os.path.exists(d_ext) and read(j["backup"] + sr.CHUNKS_EXT) == mine, "another save in its place: kept beside the backup")
+    k = sr.import_save(j["backup"], d_save, XUID, data_dir, ident, True)
+    check(read(d_ext) == mine and any("came along" in t for t in k["notes"]), "taken back from the backup: with what was kept aside")
+    os.remove(d_ext)
+    sr.import_save(own, d_save, XUID, data_dir, ident, True)
+    check(read(d_ext) == mine, "and from a .hodsave of it")
+    # the same with mod items found since, taken back onto a profile whose save is OpenHoD's by then
+    glyph = sr.INVENTORY + itemslots.KINDS["glyph"].base + 20
+    late = bytearray(blank())
+    late[glyph] = 0x51
+    write(d_save, bytes(late))
+    write(d_ext, sc.chunks_bytes([(sc.OHMT, 1, 1, sc.encode_ohmt({"numbers": sc.numbers_to_ohmt({"glyph": {U(1): 20}})})), (sc.OHIT, 1, 1, sc.encode_ohit_entry(U(1), 0x21, []))]))
+    kept_at = os.path.getmtime(d_ext) - 5000
+    os.utime(d_ext, (kept_at, kept_at))
+    sr.write_snapshot(sr.snapshot_path(data_dir, XUID, d_save), {"glyph": {U(1): 20}}, sr.sha256(bytes(late)))
+    copies = {}
+    folder = os.path.join(tmp, "save_backups", "20261224-120000_start_ab12")   # (a start's backup of this state)
+    for a, b in ((d_save, os.path.relpath(d_save, sr.content_root_of(d_save, XUID))), (d_ext, os.path.join("_mod_save_data", "_save_ext", XUID, "chunks.bin")),
+                 (sr.snapshot_path(data_dir, XUID, d_save), os.path.join("_mod_save_data", "_profiles", XUID, "numbers.json"))):
+        copies[b] = os.path.join(folder, b)
+        os.makedirs(os.path.dirname(copies[b]), exist_ok=True)
+        shutil.copy2(a, copies[b])
+    whole, out = os.path.join(tmp, "whole.dat"), read(b_save)
+    write(whole, out)
+    n = sr.import_save(whole, d_save, XUID, data_dir, ident, True)
+    check(n["openhod"] and not os.path.exists(d_ext), "an OpenHoD save in its place")
+    for what, src in (("the import's backup", n["backup"]), ("a start's backup", copies[os.path.relpath(d_save, sr.content_root_of(d_save, XUID))])):
+        write(d_save, out)
+        m = sr.import_save(src, d_save, XUID, data_dir, ident, True)
+        got = {t: d for t, _v, _f, d in sc.split_save(read(d_save))[1] or []}
+        check(m["openhod"] and {e["uuid"]: e["byte"] for e in sc.decode_ohit(got[sc.OHIT])} == {U(1): 0x51}, "%s, onto an OpenHoD save: what was found since is there" % what)
+    write(d_save, bytes(blank()))
+    m = sr.import_save(n["backup"], d_save, XUID, data_dir, ident, True)
+    check(not m["openhod"] and m["numbers"] and abs(os.path.getmtime(d_ext) - kept_at) < 3, "onto a stock one: with its record, and the time it was kept at")
+    os.remove(n["backup"] + sr.NUMBERS_EXT)
+    write(d_save, out)
+    m = sr.import_save(n["backup"], d_save, XUID, data_dir, ident, True)
+    check(not m["openhod"] and read(d_save) == bytes(late) and os.path.exists(d_ext), "without its record: left for the next start, nothing dropped")
+    # characters: seats swapped in the last session, one on the bench, one off (its rows in its mod's folder)
+    from hodlib import charsave, identity, saveparts
+    mod, (a, b, c, d) = U(0xE1), (U(n) for n in (0xA1, 0xA2, 0xA3, 0xA4))
+
+    def rows(seconds):
+        return bytes(60) + struct.pack(">I", seconds) + bytes(charsave.ROW_SIZE - 64)
+    e_save = save_at("e")
+    e_root = sr.content_root_of(e_save, XUID)
+    last = bytearray(blank())
+    charsave.write_rows(last, 13, rows(2000))   # (b's: it sits there since the swap; the record says a)
+    charsave.write_rows(last, 14, rows(4000))
+    write(e_save, bytes(last))
+    sr.write_snapshot(sr.snapshot_path(data_dir, XUID, e_save), {"character": {a: 13, d: 14}, "chapter": {U(0xB4): 40}}, "0" * 64)
+    levels = sc.paths(e_root, XUID)[1]
+    os.makedirs(os.path.dirname(levels), exist_ok=True)
+    write(levels, json.dumps({"format": 1, "xuid": XUID, "chapters": {"40": {"normal": {"cleared": True, "high_score": 7000, "best_time": 3000}, "hard": {}}}}).encode())
+    with open(charsave.characters_path(e_save, XUID), "w", encoding="utf-8") as f:
+        json.dump({"format": 1, "save_sha256": sr.sha256(bytes(last)), "seats": {"13": {"character": b, "mod": mod}, "14": {"character": d, "mod": mod}},
+                   "bench": {a: {"mod": mod, "rows": rows(1000).hex()}}}, f)
+    p = charsave.rows_path(e_root, mod, XUID)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    charsave.write_file(p, {c: {"rows": rows(3000), "items": {}, "seat": 13, "name": "C", "written": "2026-12-01 10:00:00"}})
+    whole_backup = os.path.join(tmp, "save_backups", "20261224-130000_start_cd34")
+    shutil.copytree(os.path.join(e_root, XUID), os.path.join(whole_backup, XUID))
+    shutil.copytree(os.path.join(e_root, "hodmods"), os.path.join(whole_backup, "_mod_save_data"))
+    away = os.path.join(tmp, "away" + sr.BUNDLE_EXT)
+    sr.export_save(e_save, XUID, data_dir, away)
+    older = os.path.join(os.path.dirname(os.path.join(whole_backup, os.path.relpath(e_save, e_root))), "savedata.dat.bak-20261201-000000")
+    write(older, bytes(blank()))
+    n = sr.import_save(whole, e_save, XUID, data_dir, ident, True)
+    for f in (p, charsave.characters_path(e_save, XUID)):   # (nothing of them is taken from the profile)
+        os.remove(f)
+    # (another level is at 40 on this PC, and has records there)
+    write(ident, ("chapter 40 %s\nchapter 41 %s\n" % (U(0xB5), U(0xB4))).encode())
+    others = json.dumps({"format": 1, "xuid": XUID, "chapters": {"40": {"normal": {"cleared": True, "high_score": 5, "best_time": 6}, "hard": {}}}}).encode()
+    for what, src in (("the import's backup", n["backup"]), ("a start's backup", os.path.join(whole_backup, os.path.relpath(e_save, e_root))), ("a .hodsave", away)):
+        for onto, now in (("an OpenHoD", out), ("a stock", bytes(blank()))):
+            write(e_save, now)
+            write(levels, others)
+            m = sr.import_save(src, e_save, XUID, data_dir, ident, True)
+            got = {t: x for t, _v, _f, x in sc.split_save(read(e_save))[1] or []}
+            who = {x["char"]: struct.unpack_from(">I", x["rows"], 60)[0] for x in saveparts._dec_ohcr(got[saveparts.OHCR], 1)} if saveparts.OHCR in got else {}
+            check(m["openhod"] and who == {a: 1000, b: 2000, c: 3000, d: 4000}, "%s onto %s save: every character has its own records (%s)" % (
+                what, onto, sorted(who.values())))
+            scores = {x["uuid"]: x["high_score"][0] for x in sc.decode_chuu(got[sc.CHUU])} if sc.CHUU in got else {}
+            check(scores == {U(0xB4): 7000}, "  the records of levels 33 to 99 beside it come along under their own level's UUID, the replaced save's don't (%s)" % scores)
+    rows_file, real_open = n["backup"] + sr.ROWS_EXT, charsave._readable
+
+    def busy(path, tries=10):
+        if path == rows_file:
+            raise PermissionError(13, "held")
+        return real_open(path, tries)
+    write(e_save, out)
+    charsave._readable = busy
+    try:
+        raises(lambda: sr.import_save(n["backup"], e_save, XUID, data_dir, ident, True), "the characters' file is held by another program: nothing is imported without it", "try again")
+    finally:
+        charsave._readable = real_open
+    check(read(e_save) == out, "and the save is untouched")
+    write(ident, b"# none\n")
+    write(e_save, bytes(blank()))
+    check(not sr.import_save(older, e_save, XUID, data_dir, ident, True)["numbers"], "an older save beside it in the backup doesn't get its record")
+    real, held = os.replace, []
+
+    def refused(x, y):
+        if ".replaced-" in str(y):
+            held.append(x)
+            raise PermissionError(13, "held")
+        return real(x, y)
+    write(d_save, bytes(late))
+    write(d_ext, mine)
+    os.replace = refused
+    try:
+        raises(lambda: sr.import_save(whole, d_save, XUID, data_dir, ident, True), "what is kept aside can't be moved: the import fails", "held")
+    finally:
+        os.replace = real
+    check(held and read(d_save) == bytes(late) and read(d_ext) == mine, "and the save is the one before")
+    write(d_save, bytes(blank()))
+    write(j["backup"] + sr.CHUNKS_EXT, b"damaged")
+    k = sr.import_save(j["backup"], d_save, XUID, data_dir, ident, True)
+    check(not os.path.exists(d_ext) and any("damaged" in t for t in k["notes"]), "a damaged one is left out, with a note")
+    out = read(b_save)
+    ch = {t: d for t, _v, _f, d in sc.split_save(out)[1]}
+    check(i["openhod"] and out[:sr.SAVE_SIZE] == bytes(da) and sc.OHMT in ch and sc.OHIT in ch,
+          "stock save onto an OpenHoD profile: converted (OHMT + OHIT from its numbers.json)")
+    check(sc.decode_ohit(ch[sc.OHIT])[0]["uuid"] == U(1), "the glyph by UUID")
+    check(not os.path.exists(snap_b) and not i["numbers"], "no numbers.json for the OpenHoD save")
+    # an import cut off right after the save, both in the old format: what is beside it is the replaced save's
+    d_snap = sr.snapshot_path(data_dir, XUID, d_save)
+    write(d_save, bytes(late))
+    write(d_ext, mine)
+    before = sr.sha256(bytes(late))
+    write(d_save, bytes(blank()))
+    sr.write_snapshot(d_snap, {}, before, pending={"to": {"glyph": {U(1): 12}}, "save_sha256_before": before, "import": True, "beside": {d_ext: sr.sha256(mine)}})
+    sr.settle_levels(d_snap, sc.paths(sr.content_root_of(d_save, XUID), XUID)[1], sr.sha256(bytes(blank())))
+    check(not os.path.exists(d_ext) and sr.load_snapshot(d_snap)["pending"] is None and sr.load_snapshot(d_snap)["numbers"] == {"glyph": {U(1): 12}},
+          "an import cut off after the save: the replaced save's kept chunks don't go into it")
+    # the same through a conversion for OpenHoD: they aren't merged in memory either
+    write(d_ext, sc.chunks_bytes([(b"NEWR", 1, 0, b"\7\7")]))
+    sr.write_snapshot(d_snap, {}, before, pending={"to": {"glyph": {U(1): 12}}, "save_sha256_before": before, "import": True, "beside": {d_ext: sr.sha256(read(d_ext))}})
+    stock = bytearray(blank())
+    stock[sr.INVENTORY + sr._item_id("glyph", 12)] = 0x13
+    write(d_save, bytes(stock))
+    sc.to_openhod(d_save, sr.content_root_of(d_save, XUID), XUID, ident)
+    tags = {t for t, _v, _f, _d in sc.split_save(read(d_save))[1]}
+    check(sc.OHIT in tags and b"NEWR" not in tags and not os.path.exists(d_ext), "nor at the next start of OpenHoD, which converts it")
+    # an import refused because its backup can't be made leaves no word of a change
+    write(d_save, bytes(late))
+    write(d_ext, mine)
+    sr.write_snapshot(d_snap, {"glyph": {U(1): 12}}, before)
+    real_backup = sr._backup
+
+    def full(*_a):
+        raise OSError("disk full")
+    sr._backup = full
+    try:
+        raises(lambda: sr.import_save(whole, d_save, XUID, data_dir, ident, True), "an import whose backup can't be made is refused", "disk full")
+    finally:
+        sr._backup = real_backup
+    check(sr.load_snapshot(d_snap)["pending"] is None and read(d_save) == bytes(late) and read(d_ext) == mine, "and nothing is changed or pending")
+    os.remove(d_snap)
+    kept, folder = sc.split_save(read(i["backup"])), os.path.dirname(i["backup"])
+    check(kept[0] == ohsave[:sr.SAVE_SIZE] and (b"NEWR", 1, 0, b"\1\2") in kept[1] and any(
+        read(os.path.join(folder, n)) == ohsave for n in os.listdir(folder) if "as-it-was" in n), "the OpenHoD save replaced is kept whole, and as it was")
+    check(sr.remap_profile(b_save, XUID, na, data_dir)["state"] == "openhod", "the start leaves it to the game")
+    # export of an OpenHoD save: whole, no numbers.json
+    oh_bundle = os.path.join(tmp, "openhod" + sr.BUNDLE_EXT)
+    e = sr.export_save(b_save, XUID, data_dir, oh_bundle)
+    check(e["openhod"] and not e["numbers"], "an OpenHoD save exports whole, without numbers.json")
+    data, nums = sr.read_bundle(oh_bundle)
+    check(data == out and nums is None, "and reads back whole")
+    # an OpenHoD save onto a stock profile of an OpenHoD copy: whole, no numbers.json (even with an old one there)
+    c_save = save_at("c")
+    write(c_save, bytes(blank()))
+    sr.remap_profile(c_save, XUID, na, data_dir)
+    i = sr.import_save(oh_bundle, c_save, XUID, data_dir, ident, True)
+    check(i["openhod"] and read(c_save) == out and not os.path.exists(sr.snapshot_path(data_dir, XUID, c_save)),
+          "OpenHoD save onto a stock profile: whole, the stock numbers.json not kept")
+    # the same onto a copy that is not OpenHoD: converted to stock, numbers.json from its OHMT, the area kept aside
+    write(c_save, bytes(blank()))
+    i = sr.import_save(oh_bundle, c_save, XUID, data_dir, ident, False)
+    snap = sr.load_snapshot(sr.snapshot_path(data_dir, XUID, c_save))
+    check(not i["openhod"] and read(c_save) == bytes(da) and snap and snap["numbers"]["glyph"] == {U(1): 8},
+          "OpenHoD save onto a stock copy: converted to stock, numbers.json from OHMT")
+    check(os.path.isfile(os.path.join(root, "hodmods", "_save_ext", XUID, "chunks.bin")), "its area kept aside")
+    # a damaged chapters.json of the profile: it goes aside with the replaced save, and stops nothing
+    cj = os.path.join(root, "hodmods", "_chapters", XUID, "chapters.json")
+    write(cj, b"{damaged")
+    sr.import_save(oh_bundle, c_save, XUID, data_dir, ident, False)
+    check(read(c_save) == bytes(da) and [n for n in os.listdir(os.path.dirname(cj)) if ".replaced-" in n] and
+          (not os.path.exists(cj) or sc.read_chapters_json(cj) is not None), "a damaged chapters.json beside the replaced save is set aside")
+    # a damaged characters' file of a mod: left alone and told; the imported characters are filed all the same
+    root2 = os.path.join(tmp, "dam", "content")
+    save2 = os.path.join(root2, os.path.relpath(c_save, root))
+    write(save2, bytes(blank()))
+    broken = charsave.rows_path(root2, mod, XUID)
+    write(broken, b"{damaged")
+    m = sr.import_save(away, save2, XUID, data_dir, None, False)
+    there = charsave.load_file(charsave.rows_path(root2, None, XUID))
+    check({a, c} <= set(there) and read(broken) == b"{damaged" and any("left as it is" in t for t in m["notes"]),
+          "a damaged characters' file of a mod: the imported characters without a seat are kept, the file is named")
+    # a bare stock save with no numbering onto an OpenHoD profile: nothing to convert, imported as it is
+    write(b_save, ohsave)
+    i = sr.import_save(a_save, b_save, XUID, data_dir, None, True)
+    check(not i["openhod"] and read(b_save) == bytes(da), "bare stock save, nothing to add: imported as it is")
+    # a damaged OpenHoD bundle is refused, nothing written
+    bad = os.path.join(tmp, "bad.dat")
+    write(bad, bytes(blank()) + b"OHSV" + bytes(20))
+    before = read(b_save)
+    raises(lambda: sr.import_save(bad, b_save, XUID, data_dir, ident, True), "a damaged extension area refused")
+    check(read(b_save) == before, "nothing written")
+
+
 def test_record_place(tmp):
     """The record sits next to the save (<root>/hodmods/_profiles/<XUID>/numbers.json, MOD_SAVE_DATA §6.1); a loader
     data copy moves there once; two installs' copies: the first moved wins, the other is set aside."""
@@ -432,11 +768,9 @@ def test_record_place(tmp):
 
 
 def test_real_save(tmp):
-    """A real Wrexxial save (a copy; never game_fresh_v060): an empty plan leaves it byte for byte; a glyph move
+    """A real save (gamefiles.SAVE, a copy): an empty plan leaves it byte for byte; a glyph move
     touches only the bytes it should."""
-    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    src = os.path.join(root, "recomps", "wrexxial", "game", "user", XUID, "58410A7A", "00000001", "dchd_savedata",
-                       "savedata.dat")
+    src = gamefiles.SAVE
     if not os.path.isfile(src):
         print("skip real save (not here)")
         return
@@ -566,12 +900,16 @@ def main():
         test_offsets()
         test_plan()
         test_merge()
+        test_known_rows()
         test_numbers()
         test_items()
+        test_worn_unknown()
         test_mastery_users()
         test_chapters_and_kills()
         test_start(os.path.join(tmp, "s"))
+        test_parked(os.path.join(tmp, "s"))
         test_import(os.path.join(tmp, "i"))
+        test_import_openhod(os.path.join(tmp, "o"))
         test_record_place(os.path.join(tmp, "p"))
         test_real_save(tmp)
         test_former_numbers(os.path.join(tmp, "f"))

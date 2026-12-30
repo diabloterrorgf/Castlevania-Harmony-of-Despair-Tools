@@ -92,6 +92,8 @@ static int api_add_status(lua_State* L) {
     return luaL_error(L, "%s: status must be \"poison\", \"curse\", \"stone\" or 0-%d", fn, kStatusMax);
   int t = lua_type(L, 3);
   if (t == LUA_TTABLE) {
+    static const char* const kOk[] = {"seconds", nullptr};
+    rl_keys(L, 3, fn, kOk, nullptr);
     lua_getfield(L, 3, "seconds");
     lua_replace(L, 3);
     t = lua_type(L, 3);
@@ -178,6 +180,9 @@ static uint64_t new_object_handle(uint32_t o) {
   return obj_kind_ok((Kind)k) ? obj_get_early(o, (Kind)k) : obj_get(o, K_ACTOR, -1, 2);
 }
 static int api_cast_skill(lua_State* L) {
+#ifdef HOD_FORK_HOST
+  if (lua_api2(L)) lua_item_table(L, 1, "hod.cast_skill", "kind", "index", false);   // (api 2: item = ...)
+#endif
   const char* fn = "hod.cast_skill";
   luaL_checktype(L, 1, LUA_TTABLE);
   lua_pushnil(L);
@@ -276,6 +281,9 @@ static int api_soul_orb(lua_State* L) {
 // remove event (an actor handle of an object of no event kind) is dropped here
 static bool exists_now(uint64_t h) {
   HandleSlot hs;
+#ifdef HOD_FORK_HOST   // (an item or character value: nothing that can go away)
+  if (h && value_kind(handle_kind(h))) return true;
+#endif
   if (!h || !handle_get(g_handles, h, K_NONE, &hs)) return false;
   if (!obj_kind_ok(handle_kind(h))) return true;
   uint32_t g = (uint32_t)hs.ref;
@@ -351,6 +359,9 @@ m3ApiRawFunction(wapi_cast_skill) {
   m3ApiGetArg(double, x);
   m3ApiGetArg(double, y);
   m3ApiGetArg(int32_t, dir);
+#ifdef HOD_FORK_HOST
+  if (wasm_api2(runtime)) BH_WITEM_CAST("hod.cast_skill", kind, index, false);   // (api 2: (item value, 0))
+#endif
   int gk = kind >= 1 && kind <= kCastKindMax ? game_skill_kind(kind) : -1;
   if (kind == 10 && index >= 0 && index <= (int32_t)kMaxShotId) {   // (martial arts: 1 requested / 0; the rest unused)
     if (!wh) m3ApiTrap("hod.cast_skill: the first argument must be a player");
@@ -389,5 +400,8 @@ m3ApiRawFunction(wapi_exists) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, wh);
   if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
+#ifdef HOD_FORK_HOST
+  if (wasm_api2(runtime) && value_of_wasm(wh)) m3ApiReturn(1);
+#endif
   m3ApiReturn(exists_now(wh ? handle_of_wasm(wh) : 0) ? 1 : 0);
 }

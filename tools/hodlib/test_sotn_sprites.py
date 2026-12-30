@@ -4,7 +4,7 @@
 
 Synthetic tests of the decode / pack / write logic always run. If the player's own
 "Castlevania - Symphony of the Night (USA).chd" is in the repository root and the dev game's data folder exists
-(recomps/wrexxial/game/assets/data, or HOD_GAME_DATA), the disc tests also build every Shield Rod and Familiars sprite
+(recomps/gamefiles/assets/data, or HOD_GAME_DATA), the disc tests also build every Shield Rod and Familiars sprite
 output and compare it with Dana's sha256s (when the game's input files are the TU2 ones Dana's were made from), rebuild
 HoD's native club sprites from SotN, and read every output back with hodlib's readers. HOD_SOTN_TRACES (Dana's
 traces.zip or its folder) additionally compares our traces with theirs, file for file. Nothing is written anywhere.
@@ -18,11 +18,12 @@ TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import opd as hopd  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from hodlib import sotn_sprites as ss  # noqa: E402
 from hodlib import sotn_trace as st  # noqa: E402
 
 DISC = os.path.join(REPO, "Castlevania - Symphony of the Night (USA).chd")
-GAME_DATA = os.environ.get("HOD_GAME_DATA") or os.path.join(REPO, "recomps", "wrexxial", "game", "assets", "data")
+GAME_DATA = os.environ.get("HOD_GAME_DATA") or gamefiles.DATA
 FAILS = []
 
 

@@ -22,18 +22,21 @@
   <button id="btn-profiles" class="ghost" type="button" title="Named sets of game mods (with their order and options): save the ones on now, switch in one click, export and import">Profiles…</button>
   <button id="btn-export" class="ghost" title="Save the chapters (with their package and chapter numbers) and the game mods that are on, so others can set up the same">Export list…</button>
   <button id="btn-import" class="ghost" title="Set up the chapters and game mods of someone else's mod list (.hodlist)">Import list…</button>
-  <button id="btn-online" class="ghost" title="Play online with a room code over Steam (nobody sees anyone's IP)">Online…</button>
+  <button id="btn-online" class="ghost" title="Play together with others over the internet or on your own network: open a room or join one">Online…</button>
   <a id="btn-hodmods" class="small" href="/hodmods" target="_blank" title="Look inside any game mod (.hodmod), read-only: files, code, pictures, sounds">HoD Mods</a>
   <a id="btn-characters" class="small" href="/characters" target="_blank" title="Every state of a player character with its animation, hit and hurt boxes and sounds, read from your game files (the 12 characters and custom ones from installed mods)">Characters</a>
-  <button id="btn-romchar" class="ghost" title="Make a playable character from your own Dawn of Sorrow, Portrait of Ruin or Order of Ecclesia ROM: its poses on a host character's moves, in one click">Character from a ROM…</button>
   <a id="btn-artbrowser" class="small" href="/artbrowser" target="_blank" title="Browse the sprites, animations, icons and sounds of your own copies of the games the art and sound recipes read (ROMs, discs, PC installs), hear and see them, and get a ready recipe snippet for a mod">Art &amp; Sounds</a>
   <button id="btn-saves" class="ghost" title="Choose what to reset of what the save keeps for mods: custom chapters, music choices, new characters, mod items, kill counts, mod save data">Clear Save Data Options…</button>
   <button id="btn-log" class="ghost" title="The game's log while it runs: what script mods print, their warnings and errors (the last 5 starts are kept)">Mod log…</button>
-  <button id="btn-settings" class="ghost" title="Game location">Settings…</button>
+  <button id="btn-settings" class="ghost" title="OpenHoD's place, the game window, backups and more">Settings…</button>
 </header>
 <div id="snd-banner" role="status" class="hidden"></div>
 <div id="tl-banner" role="status" class="hidden"></div>
 <div id="gf-banner" role="status" class="hidden"></div>
+<div id="ln-banner" role="status" class="hidden"></div>
+<div id="sm-banner" role="status" class="hidden"></div>
+<div id="yg-banner" role="status" class="hidden"><span class="t"><b>New: link your other games once.</b> The Enemy Maker, the character builder, art and music then find your ROMs, discs and PC games by themselves, and a mod offers them in its settings. You can do it later, too: Settings, Your games.</span>
+  <button type="button" id="yg-open" class="primary">Open Your games</button><button type="button" id="yg-later" class="ghost">Not now</button></div>
 
 <main class="panes">
   <section id="pkgs-pane" class="pane">
@@ -54,7 +57,7 @@
   </div>
 
   <section id="mods-pane" class="pane">
-    <div class="pane-head"><h2>Mods</h2><span class="muted small">game mods (.hodmod) and chapters made with the level editor (.hodchapter)</span><span class="grow"></span><button id="btn-updates" class="ghost" type="button" title="Ask GitHub, now and only now, for newer versions of the game mods that say where they are published (no login, nothing about you is sent)">Check for updates</button><button id="btn-add" class="ghost">Add…</button></div>
+    <div class="pane-head"><h2>Mods</h2><span class="muted small">game mods (.hodmod) and chapters made with the level editor (.hodchapter)</span><span class="grow"></span><button id="btn-updates" class="ghost" type="button" title="Ask GitHub, now and only now, for newer versions of the game mods that say where they are published (no login; GitHub sees your internet address and which mods are asked for)">Check for updates</button><button id="btn-newmod" class="ghost" type="button" title="Make a working mod to start from in a folder you choose (a script, item, enemy, character or level feature mod), as hodtools new does">New mod…</button><button id="btn-add" class="ghost">Add…</button></div>
     <ul id="mods" class="list"></ul>
     <div id="drop-hint">Drop <b>.hodchapter</b> or <b>.hodmod</b> files here, a <b>.hodlist</b> mod list, or a <b>.hodmusic</b> music pack</div>
   </section>
@@ -80,13 +83,21 @@
 <div id="ctx" class="menu hidden"></div>
 
 <dialog id="dlg-setup">
-  <form method="dialog" onsubmit="return false">
-    <h3>Where is the game?</h3>
-    <p class="muted small">Choose the game's program (harmonyrecomp.exe, or Harmony of Despair.exe). The loader then finds the
-      folder where the game keeps its DLC and saves.</p>
-    <div class="row"><input id="su-exe" placeholder="C:\...\harmonyrecomp.exe"><button id="su-browse" type="button" class="ghost">Browse…</button></div>
-    <div id="su-cands"></div>
-    <div class="row"><input id="su-root" placeholder="folder with your DLC and saves (Wrexxial: the game's user folder)" title="The folder that holds a 0000000000000000 folder. On the Xbox 360 content layout, 0000000000000000 means 'all profiles': DLC lives under 0000000000000000\58410A7A\00000002 (58410A7A is the game's title ID, 00000002 is marketplace content), and each profile's saves live under its own ID folder."><button id="su-browse-root" type="button" class="ghost">Browse…</button></div>
+  <form method="dialog">
+    <div id="su-tabs" class="on-tabs" role="tablist"><button type="button" id="su-tab-openhod" role="tab" data-su="openhod">OpenHoD</button><button type="button" id="su-tab-games" role="tab" data-su="games">Your games</button></div>
+    <div id="su-pane-games" class="hidden" role="tabpanel" aria-labelledby="su-tab-games">
+      <p>Some parts of HoD Tools use enemies, art, music and characters from other games. Link your own copies here once, and every part finds them.</p>
+      <p class="muted small">Your files are only read. They stay where they are, and nothing leaves this PC.</p>
+      <div class="row"><button type="button" id="yg-search" class="primary">Search a folder…</button><button type="button" id="yg-add" class="ghost">Choose a file…</button></div>
+      <p id="yg-msg" class="small" role="status"></p>
+      <div id="yg-run" class="hidden row"><progress></progress><span id="yg-now" class="small muted"></span><button type="button" id="yg-stop" class="ghost">Stop</button></div>
+      <div id="yg-result"></div>
+      <div id="yg-folders"></div>
+      <div id="yg-list"></div>
+    </div>
+    <div id="su-pane-openhod" role="tabpanel" aria-labelledby="su-tab-openhod">
+    <h3>OpenHoD</h3>
+    <div class="row"><span id="su-place" class="small"></span><button id="su-change" type="button" class="ghost" title="Use another OpenHoD on this PC, or install a new one">Change…</button></div>
     <p id="su-msg" class="small warn"></p>
     <h3>Game window</h3>
     <div class="row"><select id="su-window" title="How the game's window opens">
@@ -95,6 +106,17 @@
       <option value="fullscreen">Fullscreen (borderless: covers the screen)</option>
     </select><span id="su-window-msg" class="small"></span></div>
     <p id="su-window-note" class="muted small"></p>
+    <h3>OpenHoD install</h3>
+    <div class="row"><button type="button" id="btn-fork-install" class="ghost">Install or update OpenHoD…</button><span class="muted small">copy a build and your own game files into a new folder; update with backup</span></div>
+    <div id="su-fork" class="hidden">
+      <h3>Game settings (OpenHoD)</h3>
+      <div class="row"><button type="button" id="btn-game-settings" class="ghost">Game settings…</button><span class="muted small">window, graphics, controls, sound, save folder</span></div>
+      <h3>Started without HoD Tools (OpenHoD)</h3>
+      <label class="small opt"><input type="checkbox" id="su-last-mods"> Start with the last mods: OpenHoD started by its own file, a shortcut, Steam or Discord has the game mods of its last start from here</label>
+      <p class="muted small">If something has changed since then, it says so and offers to open HoD Tools. To start once without them, hold Shift while the game starts (Windows), or add --hod.mods=off to a shortcut. <span id="su-last-mods-msg"></span></p>
+      <h3>Character select order (OpenHoD)</h3>
+      <div class="row"><button type="button" id="btn-char-order" class="ghost">Character order…</button><span class="muted small">which characters the select list shows first</span></div>
+    </div>
     <h3>Save backups</h3>
     <div class="row"><label for="su-keep">Keep the last</label><input id="su-keep" type="number" min="1" max="100" step="1" style="width:5em" title="How many save backups made before starts are kept (1-100)"><span>backups made before starts</span><span id="su-keep-msg" class="small"></span></div>
     <p id="su-keep-note" class="muted small"></p>
@@ -121,12 +143,121 @@
       <button type="button" class="ghost" data-reveal="tools-logs" title="HoD Tools' logs (the level editor's Play log and others)">HoD Tools logs</button>
     </div>
     <p id="su-reveal-msg" class="muted small">Opens the folders of the game as saved here.</p>
-    <menu><button id="su-save" type="button" class="primary">Save</button><button id="su-cancel" type="button" class="ghost">Cancel</button></menu>
+    <h3>Android</h3>
+    <div class="row"><button type="button" id="su-android-zip" class="ghost" title="Your own game's files in one zip for OpenHoD's Android app: copy it to the phone and choose it there with Bring saves in (OpenHoD Settings)">Make the Android game zip</button><label><input type="checkbox" id="su-android-saves" checked> with my saves and DLC</label></div>
+    <p id="su-android-msg" class="muted small">For your own phone only: the zip holds your own copy of the game.</p>
+    </div>
+    <menu><button id="su-close" type="button" class="ghost">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-openhod">
+  <form method="dialog">
+    <h3 id="oh-title">Set up OpenHoD</h3>
+    <div id="oh-runtime" class="hidden"></div>
+    <div id="oh-rest">
+    <p id="oh-why" class="small warn hidden"></p>
+    <p id="oh-looking" class="muted small hidden">Looking for an OpenHoD on this PC…</p>
+    <div id="oh-found" class="hidden"></div>
+    <div id="oh-first">
+      <div class="oh-choice"><button type="button" id="oh-install" class="primary">Install OpenHoD</button>
+        <span class="muted small">Makes a new OpenHoD from your own game files.</span></div>
+      <div class="oh-choice"><button type="button" id="oh-have" class="ghost">I already have OpenHoD</button>
+        <span id="oh-have-note" class="muted small">Choose the folder it is in.</span></div>
+    </div>
+    <div id="oh-pick" class="hidden">
+      <div class="row"><input id="oh-path" placeholder="OpenHoD's folder" aria-label="OpenHoD's folder or its program"><button type="button" id="oh-folder" class="ghost">Choose folder…</button><button type="button" id="oh-program" class="ghost" title="Choose OpenHoD's program (OpenHoD.exe) instead of its folder">Program…</button></div>
+      <div id="oh-root-row" class="hidden">
+        <p class="small">HoD Tools can't tell where this OpenHoD keeps your saves and DLC. Choose that folder:</p>
+        <div class="row"><input id="oh-root" placeholder="folder with your saves and DLC" aria-label="Folder with your saves and DLC"><button type="button" id="oh-root-browse" class="ghost">Choose folder…</button></div>
+      </div>
+      <div class="row"><button type="button" id="oh-use" class="primary">Use this OpenHoD</button></div>
+    </div>
+    <p id="oh-msg" class="small warn" role="status"></p>
+    </div>
+    <menu><button type="button" id="oh-later" class="ghost hidden" title="Look around in HoD Tools first. OpenHoD can't be made or started before that">Later</button><button type="button" id="oh-cancel" class="ghost">Cancel</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-forkinstall" class="wide">
+  <form method="dialog">
+    <h3>Install or update OpenHoD</h3>
+    <p class="muted small">Your own game files are only read. OpenHoD gets its own copy in the new folder.</p>
+    <div id="mg" class="hidden">
+      <h3>Make OpenHoD from your Xbox 360 files</h3>
+      <div class="row"><label for="mg-what">What</label><select id="mg-what"><option value="new">A new copy</option><option value="update">Update the current copy</option></select></div>
+      <div class="row"><label for="mg-files">Your files</label><input id="mg-files" type="text" placeholder="folder with the game, title update 2 and DLC" style="width:28em"><button type="button" class="ghost" data-mg="mg-files" data-kind="make-files">Browse…</button></div>
+      <div class="row" id="mg-dest-row"><label for="mg-dest">New folder</label><input id="mg-dest" type="text" placeholder="e.g. D:\Games\OpenHoD (empty or new)" style="width:28em"><button type="button" class="ghost" data-mg="mg-dest" data-kind="fork-dest">Browse…</button></div>
+      <div class="row" id="mg-save-row"><label for="mg-save-loc">Saves</label><select id="mg-save-loc"><option value="install">Beside the game</option><option value="documents">Documents (one folder for every OpenHoD)</option></select></div>
+      <div class="row"><button id="mg-look" type="button" class="ghost">Check</button><button id="mg-go" type="button" class="primary" disabled>Make OpenHoD</button><button id="mg-stop" type="button" class="ghost hidden">Stop</button></div>
+      <div id="mg-run" class="hidden"><progress id="mg-bar" max="1000" value="0" style="width:28em"></progress> <span id="mg-step" class="small"></span></div>
+      <p id="mg-msg" class="small" aria-live="polite"></p>
+      <ul id="mg-lines" class="small"></ul>
+      <div class="row hidden" id="mg-kept"><button id="mg-remove" type="button" class="ghost">Delete the kept parts</button> <span id="mg-size" class="muted small"></span></div>
+      <h3>Install a finished OpenHoD build</h3>
+    </div>
+    <div class="row"><label for="fi-target">Install to</label><select id="fi-target"></select> <span id="fi-target-note" class="muted small"></span></div>
+    <div class="row"><label for="fi-build">Build</label><select id="fi-build"></select> <input id="fi-build-text" type="text" placeholder="or a build folder" style="width:18em"><button type="button" class="ghost" data-fi="fi-build-text" data-kind="fork-build">Browse…</button></div>
+    <div class="row"><label for="fi-dest">New folder</label><input id="fi-dest" type="text" placeholder="e.g. D:\Games\OpenHoD (empty or new)" style="width:28em"><button type="button" class="ghost" data-fi="fi-dest" data-kind="fork-dest">Browse…</button></div>
+    <div class="row"><label for="fi-gd">Game data</label><input id="fi-gd" type="text" placeholder="folder with data\stage" style="width:28em"><button type="button" class="ghost" data-fi="fi-gd" data-kind="fork-data">Browse…</button><select id="fi-gd-list"></select></div>
+    <div class="row"><label for="fi-upd">Title update</label><input id="fi-upd" type="text" placeholder="optional folder" style="width:28em"><button type="button" class="ghost" data-fi="fi-upd" data-kind="fork-update">Browse…</button></div>
+    <div class="row"><label for="fi-dlc">DLC folders</label><input id="fi-dlc" type="text" placeholder="folders with package files, separated by ;" style="width:28em"><button type="button" class="ghost" data-fi="fi-dlc" data-kind="fork-dlc" title="Adds a folder to the ones in the box">Browse…</button></div>
+    <div class="row"><label for="fi-save-loc">Saves</label><select id="fi-save-loc"><option value="install">Beside the game</option><option value="documents">Documents (one folder for every OpenHoD)</option></select>
+      <label for="fi-saves">copy old saves</label><input id="fi-saves" type="text" placeholder="optional: a folder with your old saves" style="width:18em"><select id="fi-saves-list"></select><input id="fi-old-exe" type="hidden"></div>
+    <p class="muted small">Beside the game: saves, DLC and levels are in the folder <b>user</b> inside the new folder. Updating keeps them. If you ever delete the new folder, your saves go with it. Documents: they are in <b>Documents\OpenHoD Saves</b>, one folder for every OpenHoD on this PC, and stay there when you delete a copy. Old saves are copied; the old ones stay as they are.</p>
+    <div class="row"><button id="fi-go" type="button" class="primary">Install</button></div>
+    <div id="fi-update" class="hidden">
+      <h3>Update the current copy</h3>
+      <p id="fi-state" class="small"></p>
+      <div class="row"><label for="fi-new">Newer version</label><input id="fi-new" type="text" placeholder="folder of the newer OpenHoD, unzipped" style="width:28em"><button type="button" class="ghost" data-fi="fi-new" data-kind="fork-build">Browse…</button></div>
+      <div class="row"><button id="fi-apply" type="button" class="primary">Update (backs up first)</button><button id="fi-rollback" type="button" class="ghost">Roll back</button></div>
+    </div>
+    <div id="fi-saveconv" class="hidden">
+      <h3>Save format</h3>
+      <p class="muted small">OpenHoD saves hold chapters 33-99 after the stock block. Convert before giving a save to the stock game; the original is kept as a .bak file.</p>
+      <div id="fi-savelist"></div>
+      <div id="fi-savepreview" class="hidden">
+        <pre id="fi-savereport" class="small"></pre>
+        <div class="row"><button id="fi-saveconfirm" type="button" class="primary">Convert</button><button id="fi-savecancel" type="button" class="ghost">Cancel</button></div>
+      </div>
+    </div>
+    <p id="fi-msg" class="small"></p>
+    <menu><button id="fi-close" type="button" class="ghost">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-charorder">
+  <form method="dialog">
+    <h3>Character select order</h3>
+    <p class="muted small">The select list shows the characters in this order, then any others as the game orders them. It applies to OpenHoD only, from the next start. Reset puts the game's own order back.</p>
+    <ol id="co-list" class="co-list"></ol>
+    <p id="co-msg" class="small"></p>
+    <menu>
+      <button id="co-reset" type="button" class="ghost">Reset</button>
+      <button id="co-close" type="button" class="ghost">Close</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-gamesettings" class="wide">
+  <form method="dialog">
+    <h3>Game settings (OpenHoD)</h3>
+    <p id="gs-file" class="muted small"></p>
+    <p id="gs-run" class="small warn hidden">The game is running: change these in the game (the Mod Loader does not write the file while it runs: the game saves its own values into it when it closes).</p>
+    <p id="gs-live" class="small hidden">The game started from here is running: saving puts the changed settings into it now too (those marked "next start" stay locked until it closes).</p>
+    <p id="gs-exit" class="small hidden"></p>
+    <div id="gs-groups"></div>
+    <p id="gs-msg" class="small"></p>
+    <menu>
+      <button id="gs-backup" type="button" class="ghost" title="Copies the save folder to loader_data\game_save_copies">Back up saves</button>
+      <button id="gs-save" type="button" class="primary">Save</button>
+      <button id="gs-close" type="button" class="ghost">Close</button>
+    </menu>
   </form>
 </dialog>
 
 <dialog id="dlg-remove">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <h3 id="rm-title">Remove mod</h3>
     <p id="rm-text" class="small"></p>
     <menu>
@@ -137,23 +268,22 @@
   </form>
 </dialog>
 
-<dialog id="dlg-romchar">
-  <form method="dialog" onsubmit="return false">
-    <h3>Character from a ROM</h3>
-    <p class="muted small">Pick your own copy of a DS Castlevania (a .nds ROM or a .zip of one), a character in it and the host whose moves it plays. The Mod Loader makes a game mod that holds only recipes: the character's poses are drawn from your ROM on this PC, on every animation of the host (its timing and hit boxes kept). Then turn it on under Game mods and press Install.</p>
-    <p><button id="rc-pick" type="button" class="ghost">Choose the ROM…</button> <span id="rc-rom" class="small muted">no ROM chosen</span></p>
-    <p><label>Character <select id="rc-char" disabled></select></label></p>
-    <p><label>Host <select id="rc-host" disabled></select></label> <span class="muted small">(its own host matches it pose for pose)</span></p>
-    <p id="rc-note" class="small"></p>
+<dialog id="dlg-needs">
+  <form method="dialog">
+    <h3 id="ne-title"></h3>
+    <p id="ne-text" class="small"></p>
+    <ul id="ne-list" class="small"></ul>
+    <p id="ne-note" class="muted small"></p>
     <menu>
-      <button id="rc-build" type="button" class="primary" disabled>Make the character</button>
-      <button id="rc-close" type="button" class="ghost">Close</button>
+      <button id="ne-build" type="button" class="primary">Build and start</button>
+      <button id="ne-without" type="button" class="ghost"></button>
+      <button id="ne-cancel" type="button" class="ghost">Cancel</button>
     </menu>
   </form>
 </dialog>
 
 <dialog id="dlg-hmopts">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <h3 id="ho-title">Game mod settings</h3>
     <p id="ho-summary" class="muted small"></p>
     <p id="ho-note" class="small ho-note" hidden></p>
@@ -161,31 +291,33 @@
     <div id="ho-options"></div>
     <menu>
       <button id="ho-ok" type="button" class="primary">OK</button>
-      <button id="ho-lack" type="button" class="ghost hidden" title="The mod stays off; the rest of the list is set up. In an online room the host is told you can't use it.">I don't have it</button>
+      <button id="ho-lack" type="button" class="ghost hidden" title="The mod stays off; the rest of the list is set up.">I don't have it</button>
       <button id="ho-cancel" type="button" class="ghost">Cancel</button>
     </menu>
   </form>
 </dialog>
 
 <dialog id="dlg-saves">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <h3>Clear Save Data Options</h3>
     <p class="muted small">Tick what to reset of what the save keeps for mods' content. Each line says what it
       changes; the list under the groups shows everything ticked before you confirm. A copy of the save (and of any mod
       save files) is kept first. Close the game before clearing.</p>
     <div class="row"><label class="small">Save</label><select id="sv-file"></select></div>
     <p id="sv-notes" class="small muted"></p>
+    <div id="sv-old"></div>
     <div id="sv-groups"></div>
     <div id="sv-preview" class="small"></div>
     <p id="sv-msg" class="small"></p>
     <p class="muted small">Moving a save to another PC: Export it here, then Import it there (it brings the item, chapter
-      and enemy numbers it was played with, so the next Start updates it to that PC's numbers and nothing is lost).</p>
-    <menu><button id="sv-stores" type="button" class="ghost" title="Game mods' own progress, kept next to this save">Mod save data…</button><button id="sv-export" type="button" class="ghost">Export save</button><button id="sv-import" type="button" class="ghost">Import a save</button><button id="sv-clear" type="button" class="danger" disabled>Clear ticked…</button><button id="sv-close" type="button" class="ghost">Close</button></menu>
+      and enemy numbers it was played with, so the next Start updates it to that PC's numbers and nothing is lost).
+      A save from the Android app: press Export saves there, copy the zip to this PC and choose it with Import a save.</p>
+    <menu><button id="sv-stores" type="button" class="ghost" title="Game mods' own progress, kept next to this save">Mod save data…</button><button id="sv-export" type="button" class="ghost">Export save</button><button id="sv-phone" type="button" class="ghost" title="This save and the mods' own saves as a zip for OpenHoD's Android app: choose it there with Bring saves in">Export for a phone</button><button id="sv-import" type="button" class="ghost">Import a save</button><button id="sv-clear" type="button" class="danger" disabled>Clear ticked…</button><button id="sv-close" type="button" class="ghost">Close</button></menu>
   </form>
 </dialog>
 
 <dialog id="dlg-log">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <h3>Mod log</h3>
     <p class="muted small">What script mods print (hod.log, print) and what the engine says about them, live while the
       game runs. Turn a mod's <b>Debug</b> option on for its debug lines, the hod.debug calls and a 1 MB log.</p>
@@ -196,7 +328,7 @@
       <input id="lg-find" type="search" placeholder="find" size="12">
       <label class="small"><input id="lg-follow" type="checkbox" checked> follow</label>
     </div>
-    <div class="row" id="lg-reload-row" hidden>
+    <div class="row hidden" id="lg-reload-row">
       <select id="lg-reload-mod" title="A script mod with Debug on, in the running game"></select>
       <button id="lg-reload" type="button" class="ghost" title="Takes the mod's scripts and data from its .hodmod as it is now (rebuild or add it again first), without restarting the game: at the next stage start, or at once for a mod whose behaviour block says &quot;reload&quot;: &quot;now&quot;. Changes to anything else need a new start.">Reload</button>
     </div>
@@ -207,7 +339,7 @@
 </dialog>
 
 <dialog id="dlg-stores">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <h3>Mod save data</h3>
     <p class="muted small">Game mods with scripts keep their own progress here, next to your game save, so every HoD
       Tools install that plays this save sees it. Nothing here is deleted without a copy in its _backups folder
@@ -222,7 +354,7 @@
 </dialog>
 
 <dialog id="dlg-export">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <h3>Export the mod list</h3>
     <p class="muted small">The chapters in your game, with their package and chapter numbers, and the game mods that are
       on, with their order and options, each with a SHA-256 hash of its files. Others import it with
@@ -236,8 +368,27 @@
   </form>
 </dialog>
 
+<dialog id="dlg-newmod">
+  <form method="dialog">
+    <h3>New mod</h3>
+    <p class="muted small">Makes a working mod to start from: hodmod.json with notes, its script and data, a README with
+      the next steps, and autocomplete for hod.* scripts (open the folder in VS Code with the Lua extension). Nothing in
+      your game changes. When it is ready, press <b>Pack and add</b>.</p>
+    <p><label class="small">Kind<br><select id="nm-kind"></select></label></p>
+    <p><label class="small">Name (the mod's id: lower case letters, digits and dashes)<br><input id="nm-name" type="text"
+      maxlength="40" spellcheck="false" placeholder="my-first-mod"></label></p>
+    <p><label class="small">Title shown in the Mod Loader (empty: the name in words)<br><input id="nm-title" type="text"
+      maxlength="80"></label></p>
+    <p><label class="small">Make it in this folder (it gets a folder named after the mod)<br><input id="nm-folder" class="path"
+      type="text" spellcheck="false"></label> <button id="nm-browse" type="button" class="ghost">Browse…</button></p>
+    <p><label class="small">Your mod's folder (after you change its files, press Pack and add again)<br><input id="nm-mod" class="path"
+      type="text" spellcheck="false" placeholder="filled in by Make"></label> <button id="nm-mod-browse" type="button" class="ghost">Browse…</button></p>
+    <p id="nm-msg" class="small"></p>
+    <menu><button id="nm-make" type="button" class="primary">Make</button><button id="nm-pack" type="button" class="ghost" title="Checks the mod, packs it into a .hodmod in its folder and adds it to the Mods list, turned off">Pack and add</button><button id="nm-close" type="button" class="ghost">Close</button></menu>
+  </form>
+</dialog>
 <dialog id="dlg-import">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <h3>Import a mod list</h3>
     <div id="im-head" class="small"></div>
     <ul id="im-items" class="items"></ul>
@@ -252,48 +403,77 @@
 </dialog>
 
 <dialog id="dlg-online">
-  <form method="dialog" onsubmit="return false">
-    <h3>Online</h3>
-    <p class="muted small">Play together with a room code. The game's traffic goes through Steam's relay servers
-      only, so nobody sees anyone's IP address (unless you and another player both allow a direct connection below). Everyone needs Steam running and signed in, and the same game
-      version and mods (<b>Export list…</b> / <b>Import list…</b>). From your first Host or Join until the Mod Loader
-      closes, Steam shows you as "Playing Spacewar". No firewall rule or port forwarding is needed.</p>
-    <p id="on-steam" class="small"></p>
-    <label class="small opt" title="While you play online, the Mod Loader compares the stage's enemies (which ones, alive or dead, HP) with the other players who have this on, and warns when they stay different. It only reads the game's memory: it changes nothing in the game and blocks nothing. Item drops and the stage timer are each player's own in HoD, so they are not compared.">
-      <input type="checkbox" id="on-desync"> Check for desyncs <span class="muted">(warns and logs; changes nothing in the game)</span></label>
-    <div id="on-desync-box" class="small hidden"></div>
-    <label class="small opt" title="On: the Mod Loaders in a room send each other a small heartbeat once a second, so Steam's relay route is ready before the game starts and the Route column can say how each connection is doing; game packets wait a moment when Steam can't send them at once instead of being dropped. Off: as before (no heartbeat, packets that can't go at once are dropped).">
-      <input type="checkbox" id="on-steady"> Steadier connection <span class="muted">(heartbeat and gentler sending; on by default)</span></label>
-    <label class="small opt" title="Off (the default): everything goes through Steam's relay servers, so no player sees another's IP address. On: Steam may connect you straight to a player who has this on too, which is usually faster (as the game's own online is) but shows each of you the other's IP address. While it is on, Steam may pass your IP address to the other players in the room as it tries, even to one who has it off (with them the relay is still used). Takes effect for the next room you host or join.">
-      <input type="checkbox" id="on-direct"> Allow direct connection <span class="muted">(shows your IP to other players; off by default)</span></label>
-    <div id="on-net" class="small muted hidden"></div>
-    <div id="on-idle">
-      <div class="row"><button id="on-host" type="button" class="primary" title="Make a room and get its code">Host a room</button></div>
-      <div class="row"><input id="on-code" placeholder="room code, e.g. 0Z8KG-1234-ABCD" maxlength="20" spellcheck="false" autocomplete="off">
-        <button id="on-join" type="button" class="ghost">Join</button></div>
-    </div>
-    <div id="on-room" class="hidden">
-      <div class="row"><span class="small">Room code</span><span id="on-code-show" class="code-line on-code"></span>
-        <button id="on-copy" type="button" class="ghost" title="Copy the code to send to the others">Copy</button></div>
-      <label id="on-share-row" class="small opt hidden" title="Players in this room can then get the chapters and game mods they are missing from you, through Steam (your Mod Loader sends them a mod list with its files, as Export list… with files would). Only for this room; off again in the next one.">
-        <input type="checkbox" id="on-share"> Let players download my chapters and game mods</label>
-      <div id="on-match" class="small hidden"></div>
-      <table class="on-players"><thead><tr><th>Player</th><th title="Your stand-in address in the game (on your own PC; nobody's real IP)">Your address in the game</th><th>Ping</th><th>Route</th></tr></thead>
-        <tbody id="on-players"></tbody></table>
-      <p class="muted small">Start the game from here, then use Search in the game's online menu: the host's team shows up there.
-        Players who join later get a place too.</p>
-      <div id="on-guest-row" class="row hidden"><button id="on-guest" type="button" class="ghost" title="Starts another copy of the game on this PC (an instance, as Play's arrow does) with its own place in this room, its own window, saves and pad (Settings &gt; Instances). It uses Search in its online menu like any player.">+ Add a local guest</button>
-        <span id="on-guest-note" class="muted small"></span></div>
-    </div>
+  <form method="dialog">
+    <h3>Online play needs OpenHoD</h3>
+    <p class="small">The game chosen in Settings is another build, and the Mod Loader can't set up online play for it.
+      OpenHoD gets its own copy in a new folder: your game and its saves stay as they are.</p>
     <p id="on-msg" class="small"></p>
-    <menu><button id="on-launch" type="button" class="primary hidden" title="Write the online settings, start the Steam bridge, then start the game">▶ Start the game online</button>
-      <button id="on-leave" type="button" class="danger hidden">Leave the room</button>
+    <menu><button id="on-install" type="button" class="primary">Install OpenHoD…</button>
       <button id="on-close" type="button" class="ghost">Close</button></menu>
   </form>
 </dialog>
 
+<dialog id="dlg-forkonline">
+  <form method="dialog">
+    <h3>Online <span class="muted small">(OpenHoD)</span></h3>
+    <p class="muted small">Choose how this start plays online; the game does the rest by itself. The choice is for this
+      start only. Everyone needs OpenHoD in the same version, the chapters you want to play together,
+      and the same game mods where they affect others (named below; <b>Export list…</b> / <b>Import list…</b>).</p>
+    <p id="fo-saved" class="small muted hidden"></p>
+    <div id="fo-tabs" class="on-tabs" role="tablist"><button type="button" id="fo-tab-host" role="tab">Open a room</button><button type="button" id="fo-tab-join" role="tab">Join a room</button></div>
+    <div id="fo-down" class="on-box hidden"><b class="warn" id="fo-down-what"></b><div id="fo-down-do"></div>
+      <div class="row"><button type="button" id="fo-use-steam" class="primary">Use Steam</button><button type="button" id="fo-use-ip">Use Direct (the others see your IP)</button></div></div>
+    <fieldset id="fo-modes">
+      <label class="opt" id="fo-way-code"><input type="radio" name="fo-way" value="code"> <b>Room code</b> <span id="fo-code-soon" class="on-soon warn small hidden">not ready yet</span><span class="muted small">You get a short code to send to the others. No player sees another's IP. Works without Steam, on a phone too.</span></label>
+      <label class="opt"><input type="radio" name="fo-way" value="steam"> <b>Steam</b><span class="muted small">You get a Steam room number to send to the others. They don't see your IP, unless you set the Steam route to Direct too.</span></label>
+      <label class="opt"><input type="radio" name="fo-way" value="ip"> <b>Direct</b><span class="muted small">You get a direct code to send to the others, without Steam. They see your IP, and your router has to let them in.</span></label>
+    </fieldset>
+    <label id="fo-lobby-row" class="small opt hidden" title="Who gets into your Steam room. For this start only; every other start goes by Game settings, under Online.">Who can join <select id="fo-lobby"><option value="friends">Friends</option><option value="private">Whoever has the room number</option><option value="public">Everyone, strangers too</option></select></label>
+    <label id="fo-ipj-row" class="small opt hidden" title="Players without Steam, on a phone too, can then join your Steam room with your direct code. It is shown here once the game runs. It holds your IP address, so send it to friends only. Steam players still join through Steam."><input type="checkbox" id="fo-ipj"> Direct <span class="muted">(players without Steam can join with your direct code; it holds your IP)</span></label>
+    <div id="fo-join-row" class="hidden"><label for="fo-join">What the host sent you</label><div class="row"><input id="fo-join" placeholder="a room code, a Steam room number or a direct code" spellcheck="false" autocomplete="off" maxlength="120"></div>
+      <p id="fo-kind" class="small muted"></p></div>
+    <div id="fo-steam-row" class="row small hidden">
+      <label title="Relay only: everything goes through Steam's servers, so no player in the Steam room sees your IP. Direct too: can be faster, but players who allow it too can see your IP. Kept for every start.">Steam route <select id="fo-route"><option value="false">Relay only</option><option value="true">Direct too</option></select></label>
+      <label title="The name the others see in a Steam room. By direct code it is always your own. Kept for every start.">Name shown <select id="fo-name-from"><option value="steam">Steam name</option><option value="own">My own</option></select></label>
+    </div>
+    <div id="fo-ip-row" class="row small hidden">
+      <label id="fo-name-label" title="Your name in rooms by direct code: at most 15 letters, digits and signs, without accents. In a Steam room the others see your Steam name, or this one with Name shown on My own.">Name <input id="fo-name" maxlength="15" spellcheck="false" autocomplete="off"></label>
+      <label title="The UDP port your game listens on. Leave it unless something else uses it. A host's router must let it through. Instances 2-6 on this PC take other ports by themselves.">Port <input id="fo-port" type="number" min="1024" max="65535" style="width:6em"></label>
+      <label class="opt" title="Asks your router to let direct joiners in from the internet. If the router doesn't do it, this window says so once the game runs, and what to do."><input type="checkbox" id="fo-upnp"> Open router port</label>
+    </div>
+    <p id="fo-steam" class="small warn hidden"></p>
+    <p id="fo-nofiles" class="small muted hidden">With a room code, chapters and game mods are not sent between players. If somebody lacks one, this window names it.</p>
+    <div id="fo-game" class="hidden">
+      <div id="fo-code-show-row" class="row hidden"><span class="small">Room code</span><span id="fo-code-show" class="code-line on-code"></span>
+        <button id="fo-code-see" type="button" class="ghost" title="Hidden, so that nobody who watches your screen can read it. Copy works all the same">Show</button>
+        <button id="fo-code-copy" type="button" class="ghost" title="Copy the room code to send to the players you want in your room">Copy</button></div>
+      <div id="fo-lobby-show-row" class="row hidden"><span class="small">Room number</span><span id="fo-lobby-show" class="code-line on-code"></span>
+        <button id="fo-lobby-see" type="button" class="ghost" title="Hidden, so that nobody who watches your screen can read it. Copy works all the same">Show</button>
+        <button id="fo-lobby-copy" type="button" class="ghost" title="Copy the Steam room's number for players who join over Steam (Join over Steam in their Online window)">Copy</button></div>
+      <div id="fo-join-show-row" class="row hidden"><span class="small">Direct code</span><span id="fo-join-show" class="code-line on-code"></span>
+        <button id="fo-see" type="button" class="ghost" title="Hidden, so that nobody who watches your screen can read it. Copy works all the same">Show</button>
+        <button id="fo-copy" type="button" class="ghost" title="Copy your direct code to send to the others (friends only: it holds your IP address and the key to your room)">Copy</button></div>
+      <p id="fo-lan" class="small warn hidden"></p>
+      <label id="fo-who-row" class="small opt hidden" title="Who gets into your room from now on. Players who are in it stay. Only for this room: every start goes by what you choose before it.">Who can join <select id="fo-who"><option value="friends">Friends</option><option value="private">Whoever has the room number</option><option value="public">Everyone, strangers too</option></select></label>
+      <table class="on-players"><thead><tr><th>Player</th><th>Ping</th><th title="Good: under 80 ms and under 1 % lost. Fair: under 150 ms and under 3 %. Poor: more">Connection</th><th>Way</th></tr></thead><tbody id="fo-players"></tbody></table>
+      <div id="fo-room" class="hidden">
+        <p id="fo-room-diff" class="small"></p>
+        <label id="fo-share-row" class="small opt hidden" title="Players in your game can ask your Mod Loader for the chapters and game mods you use. They only get the files; nothing changes for them until they install and restart the game."><input type="checkbox" id="fo-share"> Let players download my chapters and game mods</label>
+        <div id="fo-match" class="small"></div>
+      </div>
+      <div id="fo-notices" class="small"></div>
+    </div>
+    <p id="fo-rules" class="small"></p>
+    <div id="fo-differ" class="small hidden"></div>
+    <p id="fo-msg" class="small"></p>
+    <menu><button id="fo-start" type="button" class="primary" title="Start the game online this way (the Mod Loader checks the installed chapters first, as Start does)">▶ Start the game online</button>
+      <button id="fo-leave" type="button" class="danger hidden" title="Leave the room. The game keeps running, offline">Leave</button>
+      <button id="fo-close" type="button" class="ghost">Close</button></menu>
+  </form>
+</dialog>
+
 <dialog id="dlg-overlaps">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <h3>Overlaps between your mods</h3>
     <p class="muted small">The game mods that are on (as installed: planned changes count after Install) and the
       installed music packs that change the same things, pair by pair, with who wins where the Mod Loader decides it.
@@ -307,7 +487,7 @@
 </dialog>
 
 <dialog id="dlg-profiles">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <h3>Mod profiles</h3>
     <p class="muted small">A profile is a named set of game mods with their order and options. Switching turns its mods
       on, in its order with its options, and the other game mods off, as Install would. Chapters stay as they are
@@ -323,14 +503,22 @@
 </dialog>
 
 <dialog id="dlg-credits">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog">
     <h3>Credits &amp; License</h3>
     <div id="cr-body" class="cr-body"><p class="muted small">Loading…</p></div>
     <menu><button id="cr-close" type="button" class="primary">Close</button></menu>
   </form>
 </dialog>
 
+<script src="/msruntime.js"></script>
 <script src="/loader.js"></script>
 <script src="/instances.js"></script>
+<script src="/gamesettings.js"></script>
+<script src="/charorder.js"></script>
+<script src="/openhodplace.js"></script>
+<script src="/yourgames.js"></script>
+<script src="/forkinstall.js"></script>
+<script src="/makegame.js"></script>
+<script src="/forkonline.js"></script>
 </body>
 </html>

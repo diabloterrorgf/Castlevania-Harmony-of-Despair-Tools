@@ -1,296 +1,82 @@
-"""Writes tools/hodproxy/charhost_templates.h: the character host templates (tools/charhost/templates/*.json, H2) as the
-proxy's tables (charhost.h, spec v0.23, CHARACTER_HOST_DESIGN.md H5).
-
-The JSON is the source; this script adds only what H5 needs that H2 did not record, each fingerprinted here against
-the template's own module image (the engine checks the same fingerprints in each seat's clone at the host player's
-first update, so a wrong rva fails closed, never runs):
-  - ctor:    the state-object constructor (r3 the object, r4 ctrl: +0 the base state vtable, +4 ctrl, +8 ctrl+88,
-             +12 ctrl entry 271, +16 0.0), the call init makes for every state (SIMON_TEMPLATE_RE §2.1);
-  - tryhurt: TryHurt (r3 a state object -> r3 low byte: it changed the state), the first call of every state update
-             (R7, spec question Q1);
-  - nofloor: the no-floor check (the same shape: setState 15), every state update's second call (Q1);
-  - startmotion (optional): an attack state's own start-motion function, its state vtable's entry 5 (r3 the state
-             object, r4 the motion, r5 -> obj+28: ctrl+584 = r4, ctrl+7 = ctrl+8 = 1, the motion timers reset), which
-             `held` rules call to start their motion (Simon 0x1BEF8, states 23-25; Soma's states have none: a bare
-             write);
-  - free_motions: the motion ids named motions take (spec v0.23 D, Q7), in order: ids whose stock entry has no
-             animation (word 0 = 0xFF, checked here) and that neither the module nor the exe sets (read in the module's
-             motion writes, ctrl+584; the exe's per-motion overrides stop at 0x49). Read from the template's motions
-             table "free" (template.free_motions, as the Mod Loader does): Simon 193-235, Soma 45 ids (SOMA_TEMPLATE_RE
-             §4.5).
-The motion entry (8 bytes, the table at the template's `motions` rva, each player's copy at entity+0x74): word 0 the
-animation index in the character's .opd animation list (0xFF: keep the current one; the exe reads it in 8244A250 and
-gives it to 823D4098), word 1 flags (0 or 2; no reader found in the exe or the module: kept).
-usage: python -I tools/hodproxy/gen_charhost.py [--check]   (--check: exit 1 when the header is out of date)
-"""
-import os
-import struct
-import sys
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(ROOT, "tools"))
-from charhost import template as T   # noqa: E402
-
-OUT = os.path.join(HERE, "charhost_templates.h")
-TEMPLATES = ("simon", "soma", "maria", "charlotte", "shanoa", "julius", "jonathan", "richter", "alucard", "axearmor",
-             "fuma", "yoko")
-
-# (name -> {fact: (rva, words)}): read in each module's recompiled code (generated/dllsimon, dllsoma, ...) and the RE docs
-EXTRA = {
-    "simon": {"ctor": (0x1C6F8, 26), "tryhurt": (0x1C760, 84), "nofloor": (0x1C8B0, 30), "startmotion": (0x1BEF8, 29)},
-    "soma": {"ctor": (0x1B020, 26), "tryhurt": (0x1B088, 84), "nofloor": (0x1B1D8, 30)},
-    "maria": {"ctor": (0x1A230, 26), "tryhurt": (0x1A298, 84), "nofloor": (0x1A3E8, 30)},
-    "charlotte": {"ctor": (0x1A978, 26), "tryhurt": (0x1A9E0, 84), "nofloor": (0x1AB30, 30), "startmotion": (0x1A120, 31)},
-    # (slotaccept: her slot donor, state 38, has the shared accept-attack answer 1 (li r3,1); the copy points its accept
-    #  word at the shared answer 0 (SHANOA_TEMPLATE_RE.md 4.4), as the other templates' donors answer)
-    "shanoa": {"ctor": (0x1A6E0, 26), "tryhurt": (0x1A748, 84), "nofloor": (0x1A898, 30), "startmotion": (0x19E88, 31),
-               "slotaccept": (0x1CC48, 2)},
-    # (no slotaccept: his slot donor, state 10, already answers 0; startmotion is states' vt[5] at 0x32C0/0x32D8/0x32F0;
-    #  all four match Simon's code word for word but the addresses: JULIUS_TEMPLATE_RE.md 11)
-    "julius": {"ctor": (0x1E5E8, 26), "tryhurt": (0x1E650, 84), "nofloor": (0x1E7A0, 30), "startmotion": (0x1DDE8, 29)},
-    # (the six below: no slotaccept, each slot vtable's accept is `li r3,0`; ctor/tryhurt/nofloor are Simon's code but the
-    #  module-relative words, startmotion stores what Simon's does (31-word ones: another register allocation) and is
-    #  vt[5] of three state vtables; jonathan, alucard and axearmor read in the plain images, not the TU2 recompiles)
-    "jonathan": {"ctor": (0x1BC68, 26), "tryhurt": (0x1BCD0, 84), "nofloor": (0x1BE20, 30), "startmotion": (0x1B468, 29)},
-    "richter": {"ctor": (0x1B998, 26), "tryhurt": (0x1BA00, 84), "nofloor": (0x1BB50, 30), "startmotion": (0x1B130, 31)},
-    "alucard": {"ctor": (0x1C468, 26), "tryhurt": (0x1C4D0, 84), "nofloor": (0x1C620, 30), "startmotion": (0x1BD18, 31)},
-    "axearmor": {"ctor": (0x1C638, 26), "tryhurt": (0x1C6A0, 84), "nofloor": (0x1C7F0, 30), "startmotion": (0x1BDD0, 31)},
-    "fuma": {"ctor": (0x1C6F8, 26), "tryhurt": (0x1C760, 84), "nofloor": (0x1C8B0, 30), "startmotion": (0x1BEF8, 29)},
-    "yoko": {"ctor": (0x1C800, 26), "tryhurt": (0x1C868, 84), "nofloor": (0x1C9B8, 30), "startmotion": (0x1BFA8, 31)},
-}
-MAX_FREE = 64
-# The six base-game modules the title update patches (data/player_dll/<module>.dllp, applied by the SDK at load): the
-# game runs the TU2 code, whose functions sit at other rvas (same code, re-aimed branches; TryHurt's word 65 is a code
-# address). A base player of these six is recognised by these TU2 starts and fingerprints (charhost.h base_template,
-# FAIL EM2 2026-12-03); the plain ones (EXTRA) stay for the host clones, made from the plain module. Read by
-# tools/hodproxy/find_tu2_sigs.py (`--check` re-derives them from the plain image and the TU2 recompile).
-# (name -> {fact: (rva, words, code_sig)})
-TU2 = {
-    "soma": {"ctor": (0x1B148, 26, 0xA8964A3CEC390C3A), "tryhurt": (0x1B1B0, 84, 0x6FD6A67FFE1429AB)},
-    "charlotte": {"ctor": (0x1A9D8, 26, 0xB7E95CB12D5E5D3B), "tryhurt": (0x1AA40, 84, 0xA27898CCAB462E8D)},
-    "shanoa": {"ctor": (0x1A788, 26, 0xE42BA7A95C10A186), "tryhurt": (0x1A7F0, 84, 0x7CC04AE70F68DB77)},
-    "jonathan": {"ctor": (0x1BCA0, 26, 0x5C3498725A29BC08), "tryhurt": (0x1BD08, 84, 0x5B45B48015DB6C27)},
-    "alucard": {"ctor": (0x1C610, 26, 0x01D8F801B8D478F1), "tryhurt": (0x1C678, 84, 0x766305B1EFCDA3ED)},
-    "axearmor": {"ctor": (0x1C5F8, 26, 0x33E564E646E7E029), "tryhurt": (0x1C660, 84, 0x6CE66DCB13116D2B)},
-}
-# Every template's base class keeps these at the same ctrl offsets (both base updates are the same code: Soma RE §4.1)
-DT_AT = 564      # ctrl+564: the frame's seconds, the base update's own dt (no state update gets an f1)
-STATES_AT = 92   # ctrl+92: the 54 state-object pointers
-OBJECTS = {"entity": 0, "ctrl": 1, "body": 2, "jump_state": 3}
-TYPES = {"i32": 0, "u32": 1, "u8": 2, "f32": 3}
-ACCESS = {"read": 0, "owner_write": 1}
-
-
-# TryHurt's setState call (ctrl vtable entry 86, vt+344): the words at TryHurt + these offsets, in every template's
-# plain image (and the TU2 recompiles: the same code); the call returns to TryHurt + TRYHURT_RET (charhost.h kTryHurtRet)
-TRYHURT_CALL_WORDS = {0x4C: 0x816B0158, 0x50: 0x7D6903A6, 0x54: 0x4E800421}
-TRYHURT_RET = 0x58
-# hod.reset_attack (spec v0.61): ctrl vtable entry 122, the module's attack reset, is in every template's plain image
-# `li r11,6; li r10,3; stw r11,attack_kind(r3); stw r10,attack_phase(r3); stw r11,attack_request(r3); blr` (Simon
-# 0x14750; the state objects' reset vt[4], Simon 0x1CB18, stores the same through obj+4). The engine copies those three
-# stores, so the field offsets are checked against the code here.
-RESET_ATTACK_ENTRY = 122
-RESET_ATTACK = (("attack_kind", 6), ("attack_phase", 3), ("attack_request", 6))   # (the store order)
-
-
-def num(v):
-    return T.num(v)
-
-
-def u32(image, rva):
-    return struct.unpack_from(">I", image, rva)[0]
-
-
-def c_str(s):
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-def one(name):
-    t = T.load(name)
-    errs = T.validate(t)
-    if errs:
-        raise SystemExit("%s: %s" % (name, errs[0]))
-    path = T.default_module(t)
-    if not path:
-        raise SystemExit("%s: the template's module is not in the checkout (%s)" % (name, t["module"]["path"]))
-    with open(path, "rb") as f:
-        image = T.unpack(f.read())
-    sigs = {k: (rva, w, T.code_sig(image, rva, w)) for k, (rva, w) in EXTRA[name].items()}
-    m, st = t["module"], t["states"]
-    objs = t["objects"]
-    for o, want in (("ctrl", 0x924), ("body", 0x58), ("jump_state", 0x88)):
-        if num(objs[o]["at"]) != want:
-            raise SystemExit("%s: object %s at %s, the engine's %#x" % (name, o, objs[o]["at"], want))
-    hooks = {h["name"]: h for h in t["hooks"]}
-    ss, cmd = hooks["script_states"], hooks["martial_query"]
-    mo, vc = hooks["motions"], hooks["voice_cue"]
-    if mo["entry_size"] != 8 or num(mo["player_copy"]) != 0x74:
-        raise SystemExit("%s: the motion table is not 8-byte entries copied to entity+0x74" % name)
-    free = T.free_motions(t)   # (the template's motions table "free": the one list the Mod Loader reads too)
-    if any(not isinstance(i, int) for i in free) or len(free) > MAX_FREE or len(set(free)) != len(free):
-        raise SystemExit("%s: free_motions: more than %d, or repeated" % (name, MAX_FREE))
-    for i in free:
-        if not 0 <= i < mo["count"] or u32(image, num(mo["rva"]) + 8 * i) != 0xFF:
-            raise SystemExit("%s: free motion %d has an animation in the module's table" % (name, i))
-    silent = vc["answers"]["silent"]
-    if T.code_sig(image, num(silent["rva"]), silent["words"]) != num(silent["sig"]):
-        raise SystemExit("%s: voice_cue's silent answer differs from its fingerprint" % name)
-    if num(vc["vtable_rva"]) != num(m["vtable_rva"]) or             u32(image, num(m["vtable_rva"]) + 4 * vc["entry"]) != num(m["image_base"]) + num(vc["stock_rva"]):
-        raise SystemExit("%s: voice_cue's vtable word is not its stock function" % name)
-    so = st["slot_object"]
-    if not set(so["states"]) <= set(st["slots"]) or len(st["slots"]) > 16:
-        raise SystemExit("%s: the slot objects' states are not among its (at most 16) slots" % name)
-    fields = []
-    for fname, f in t["fields"].items():
-        if "object" not in f:
-            continue
-        lo, hi = f.get("range", [0, 0])
-        fields.append("    {%s, %d, %d, %d, %d, %r, %r, %r}" % (
-            c_str(fname), OBJECTS[f["object"]], num(f["offset"]), TYPES[f["type"]], ACCESS[f["access"]], float(lo),
-            float(hi), float(f.get("default", 0))))
-    offs = []
-    for g in t["native_off"]:
-        kind, mask, at, frm, to = 0, 0, 0, 0, 0
-        stops = g.get("also_stops", [])
-        if "suppress_pressed" in g:
-            kind, mask = 1, num(g["suppress_pressed"])
-        elif "redirect_state" in g:
-            kind, frm, to = 2, g["redirect_state"]["from"], g["redirect_state"]["to"]
-        elif "clear_bits" in g:
-            cb = g["clear_bits"]
-            if cb["object"] != "ctrl" or cb["type"] != "u32":
-                raise SystemExit("%s: native_off %s: clear_bits on %s %s" % (name, g["group"], cb["object"], cb["type"]))
-            kind, mask, at = 3, num(cb["bits"]), num(cb["offset"])
-        else:
-            raise SystemExit("%s: native_off %s: an unknown kind" % (name, g["group"]))
-        if len(stops) > 1:
-            raise SystemExit("%s: native_off %s: more than one also_stops" % (name, g["group"]))
-        offs.append("    {%s, %d, 0x%X, %d, %d, %d, %d, %d}" % (c_str(g["group"]), kind, mask, at, frm, to,
-                                                              stops[0] if stops else 0, 1 if g.get("required") else 0))
-    der = {k: f["derived"] for k, f in t["fields"].items() if "derived" in f and "in" in f["derived"]}
-    g_in, c_in = der["grounded"]["in"], der["crouching"]["in"]
-    if der["grounded"]["field"] != "air_mode" or der["crouching"]["field"] != "state" or len(g_in) > 4 or len(c_in) > 4:
-        raise SystemExit("%s: grounded/crouching are not the shapes the engine reads" % name)
-    mv = t["move"]
-    for k in ("walk_speed", "jump_velocity", "gravity_scale"):
-        if mv[k]["kind"] != "scale":
-            raise SystemExit("%s: move.%s is not a scale" % (name, k))
-    aj = mv["air_jumps_max"]
-    slots = st["slots"]
-    rows = [
-        "  {%s, %s, 0x%X, %d," % (c_str(name), c_str(t["base"]), num(m["vtable_rva"]), m["vtable_entries"]),
-        "   %d, {%s}," % (len(slots), ", ".join(str(s) for s in slots)),
-        "   %d, {%s}, // slots made by the engine (no native object)" % (
-            len(so["states"]), ", ".join(str(s) for s in so["states"])),
-        "   0x%X, %d, 0x%X, // the slot vtable (words 3-4 copied), the slot object's size, the allocator word" % (
-            num(ss["vtable_rva"]), so["size"], num(so["alloc_word_rva"])),
-    ]
-    for k in ("ctor", "tryhurt", "nofloor"):
-        rva, w, sig = sigs[k]
-        rows.append("   {0x%X, %d, 0x%016XULL}, // %s" % (rva, w, sig, k))
-    f = cmd["function"]
-    rows.append("   %d, {0x%X, %d, 0x%016XULL}, // martial_query: ctrl vtable entry, its stock function" % (
-        cmd["entry"], num(f["rva"]), f["words"], num(f["sig"])))
-    rows.append("   %d, %d, %d, %d, {%s}, %d, {%s}, // states: count, idle, fall, death, landing, hurt" % (
-        st["count"], st["idle"], st["fall"], st["death"], ", ".join(str(s) for s in st["landing"][:2]),
-        len(st["hurt"][:6]), ", ".join(str(s) for s in st["hurt"][:6])))
-    rows.append("   %d, {%s}, %d, {%s}, // grounded (air_mode in), crouching (state in)" % (
-        len(g_in), ", ".join(str(x) for x in g_in), len(c_in), ", ".join(str(x) for x in c_in)))
-    rows.append("   %r, %r, %d, %d, %d, {%s}, {%s}, // move scales; air jumps: native, max, the air-jump state, "
-                "take-offs, resets" % (
-                    float(mv["walk_speed"]["range"][0]), float(mv["walk_speed"]["range"][1]), aj["native"],
-                    aj["range"][1], aj["air_jump_state"], ", ".join(str(s) for s in aj["take_off_states"][:2]),
-                    ", ".join(str(s) for s in aj["reset_states"][:2])))
-    rows.append("   %d, kFields_%s, %d, kOff_%s," % (len(fields), name, len(offs), name))
-    rows.append("   %d, %d, %s, // motions: count, free ids (named motions take them in order)" % (
-        mo["count"], len(free), "kFreeMotions_%s" % name if free else "nullptr"))
-    rows.append("   %d, 0x%X, {0x%X, %d, 0x%016XULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer" % (
-        vc["entry"], num(vc["stock_rva"]), num(silent["rva"]), silent["words"], num(silent["sig"])))
-    sm = sigs.get("startmotion")
-    rows.append("   {0x%X, %d, 0x%016XULL}, // startmotion: an attack state's vt[5] (0: none)" % (sm if sm else (0, 0, 0)))
-    sa = sigs.get("slotaccept")
-    if sa and [struct.unpack_from(">I", image, sa[0] + 4 * k)[0] for k in range(2)] != [0x38600000, 0x4E800020]:
-        raise SystemExit("%s: slotaccept 0x%X is not `li r3,0; blr`" % (name, sa[0]))
-    rows.append("   {0x%X, %d, 0x%016XULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)" % (
-        sa if sa else (0, 0, 0)))
-    sites = [num(x["lr"]) for x in t.get("base_id_sites", [])]   # (template.validate checked them: <= 16, exe code)
-    rows.append("   %d, %d, {%s}, // base_id_sites: the module's id, answered at these exe return addresses" % (
-        num(m["character_id"]), len(sites), ", ".join("0x%08X" % a for a in sites) or "0"))
-    # (hurt_react: TryHurt's one setState call, ctrl vtable entry 86 at TryHurt+0x54, returns to TryHurt+0x58; the
-    #  recompiled bctrl sets ctx.lr to the module's own address, so the thunk also matches recomp_base + that rva)
-    th = sigs["tryhurt"][0]
-    if [u32(image, th + o) for o in TRYHURT_CALL_WORDS] != list(TRYHURT_CALL_WORDS.values()):
-        raise SystemExit("%s: TryHurt's setState call is not `lwz r11,344(r11); mtctr r11; bctrl` at +0x4C" % name)
-    ra = u32(image, num(m["vtable_rva"]) + 4 * RESET_ATTACK_ENTRY) - num(m["image_base"])
-    fa = [t["fields"].get(k, {}) for k, _ in RESET_ATTACK]
-    if any(f.get("object") != "ctrl" or f.get("type") != "i32" for f in fa):
-        raise SystemExit("%s: attack_kind / attack_phase / attack_request are not ctrl i32 fields" % name)
-    reg = {6: 11, 3: 10}   # (li r11,6; li r10,3)
-    want = [0x39600006, 0x39400003] + [0x90030000 | reg[v] << 21 | num(f["offset"]) for f, (_, v) in
-                                       zip(fa, RESET_ATTACK)] + [0x4E800020]
-    if not 0 <= ra < len(image) - 4 * len(want) or [u32(image, ra + 4 * k) for k in range(len(want))] != want:
-        raise SystemExit("%s: ctrl vtable entry %d is not the attack reset over its attack fields" % (
-            name, RESET_ATTACK_ENTRY))
-    rows.append("   0x%08X}, // recomp_base: the module's image base (TryHurt's setState call returns to %s+0x%X)" % (
-        num(m["image_base"]), "TryHurt", TRYHURT_RET))
-    return name, fields, offs, rows, free
-
-
-def render():
-    out = ["// charhost_templates.h: generated by tools/hodproxy/gen_charhost.py from tools/charhost/templates/*.json and the",
-           "// fingerprints it reads in each template's module (DO NOT EDIT; re-run the script after a template changes).",
-           "#pragma once", "#include <cstdint>", "", "namespace charhost {", "",
-           "static const uint32_t kDtAt = %d, kStatesAt = %d;   // (ctrl offsets every template's base class shares)" % (
-               DT_AT, STATES_AT), ""]
-    tmpl_rows = []
-    for name in TEMPLATES:
-        n, fields, offs, rows, free = one(name)
-        if free:
-            out.append("static const uint16_t kFreeMotions_%s[] = {%s};" % (n, ", ".join(str(i) for i in free)))
-        out.append("static const Field kFields_%s[] = {" % n)
-        out += [x + "," for x in fields]
-        out.append("};")
-        out.append("static const NativeOffGroup kOff_%s[] = {" % n)
-        out += [x + "," for x in offs]
-        out.append("};")
-        tmpl_rows += rows
-    out.append("static const Template kTemplates[] = {")
-    out += tmpl_rows
-    out.append("};")
-    out.append("static const int kNumTemplates = %d;" % len(TEMPLATES))
-    out += ["// The TU2 starts of a base player's state-object constructor and TryHurt in the modules the title update",
-            "// patches (base_template accepts these or the template's own plain ones; gen_charhost.TU2)",
-            "struct BaseTu2 {", "  int tmpl;   // kTemplates index", "  Sig ctor, tryhurt;", "};",
-            "static const BaseTu2 kBaseTu2[] = {"]
-    for name in TEMPLATES:
-        if name in TU2:
-            c, h = TU2[name]["ctor"], TU2[name]["tryhurt"]
-            out.append("    {%d, {0x%X, %d, 0x%016XULL}, {0x%X, %d, 0x%016XULL}},   // %s" % (
-                TEMPLATES.index(name), c[0], c[1], c[2], h[0], h[1], h[2], name))
-    out.append("};")
-    missing = sorted(set(TU2) - set(TEMPLATES))
-    if missing:
-        raise SystemExit("TU2 names no template: %s" % missing)
-    out.append("static const int kNumBaseTu2 = %d;" % len(TU2))
-    out += ["", "}  // namespace charhost", ""]
-    return "\n".join(out)
-
-
-def main(argv):
-    text = render()
-    if "--check" in argv:
-        cur = open(OUT, encoding="utf-8").read() if os.path.isfile(OUT) else ""
-        if cur != text:
-            print("charhost_templates.h is out of date: run python -I tools/hodproxy/gen_charhost.py")
-            return 1
-        print("charhost_templates.h is up to date")
-        return 0
-    with open(OUT, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    print("wrote %s (%d templates)" % (OUT, len(TEMPLATES)))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+#//@game-copies ef2a1ba4db8fd6fe96e342a42e00befabee61fa23ebbbd450ec6b89b7a2341a5
+#//@game-file default sub_823F82A0
+#// (297 lines that follow the game's function closely: packed, your own game opens them)
+#//@game-like Vj9Q0vmoK4YIPPrxQ9g7TotrQ5c0aGNAYz6bmcb1uXpinnT5d5T7J1HpgUm110EBuanCqjI6S+qeiwDEYFlIcypRmyTLx4sYVhiy9yl+8HKnvFJhip+P7F0U
+#//@game-like 2Kc39KPjrOyYw1M5Mfgs67ybf5odbJqquhZbZg0gV6/U4HyxWIm2DvEFdXHZOlQxNJroGLzJ0FzlE/1eOaO/DVppj/FD8QL/UvtsiQT46nRyzdMXXvYYsB1f
+#//@game-like ZZ7uYj9rhY4EKbtoqDARTAMsBMxLGCvkXWE23rQTTzklRfI+ZUdJjlAxfsxaddkLUFEq4EWQAc9VaLBm8D0sivmCnwKo3igPIdi30GKf4IGNmYGFb6Uktw7B
+#//@game-like OA9pCJFNBYK9XezwKYANsuTk2HPZ6mqgVKvRkqx72iBwXx+JHeygX9X1gYabUuqPA5ACtABzP0lMg3VfbkpT9IWJltxs7VX04twtolVuAh4PqD4E/NeyPoYe
+#//@game-like 2vVWLpZbTNmKg9SpqnoJpMCTjRYFPpzFS7eK9zOSsubJ+gW6evNlrxilAE1zBfT2ZJqWqs/mYieWxJXoUQcyL34O5cF9aTnWBxbiigxdWObsg35Kx2DfYFtK
+#//@game-like ZIGVROHBMnT1yuW8aClsAPAvcFPArRw9MUzwiB6jI6N8kcJ0IqFQAi3Goitt/f7CMvXxW0SfeF8CLJQC6RugGl3HKQ3ICwlM+CPQA2TSXbo6nYpxQpp8FR9k
+#//@game-like 3YJXsw1+SaQS/TFkA0m2irh4YuxAepet75ii+5b3j1lSirOTcuseHBuDUP75hCSQGFn9Yamdrwhfkyr/QgqpMU1pdqBNQCY5XZTTDgWPhncCib8eTxTxMw85
+#//@game-like c+nPYpVkG40YuucfOllCSPSSzE6gtk+oxrLmnse//ZYNgyqAMgNM9jMkDixRkt+evYnU3feBqLb4byJoxu1vrANVELn4HxZmeBYwucrLPILWpMtPOolZrKY5
+#//@game-like 6anmpFjE5X9k/xgXcE1e8xH9KZ1I/kLmGocfZMOgmxHTBKYNjyXgPlbtZ9AjsXbZTaagIhpBMvqEVQCBH08R44LhuKLfY0dnkubAs4zKz3bBTG/6MyfmMMxb
+#//@game-like NlTgygBsmzuClef4JI1l+X5lKnTBAU7n/uuBTrKrBl/xLujelsbjj84YWQUqg4ZX49eEkIOmfx1ME5XSRbNDadAHtkS/1+g8l2y8OKElHhtWsM5dIFZ3MPOq
+#//@game-like U2Jhp7Epjcnni3opLGLW31NgA1r+SUSpv4zwXhn99T0Us36cOUIIJ3dUtIkFVWd3+U4FGrW3ei82tdc2i3k2qFnMjmV5E7OeHU5DpQR7zfw48VzyYaA4L+tW
+#//@game-like PKbDAGlNCriiIpK+gKLHUNUKEnloOxgyhtlWEKzhS8AI5b7wAMWOLJ4J8zPxemLB4A2w2JFMtBCLqeef0X71Ph5ko2ztRS0pJnYqoQxSICG3VEfDWUJUu8TO
+#//@game-like y+ZqAY+3joayDYOc6c66E+g5SxMx5nBBsARy5ECNgww3Xixl4J7HqG74Yq23d+6NuKLBeG6Te5N6YD2RcnlrUO1Y6XmOUBaltY/b3uohUjxv3YzcGwZSKtek
+#//@game-like wFHPI4e9husK/oqpHw0hZkzQdxo4Os9NZ+W5z95GKLNAaWwfEI9iPhk7NXRIuFPnJjAXdbIAKdKx8AOdU93JuHRAyGdcMF+QA+qxfhSEjhoVXOkyjI4GhD0d
+#//@game-like BqucTN7Lt6IuxNz7iazebaLCsytFWJK20McD4iDiFYd9h203Ku0zcsNuXuvm6Og+YlmyrmtRMv75BMkBwyFNnF/JOs2MvUcAPEQTi4/1MJSszub4Tj0zcB29
+#//@game-like ttX9yi4Ooe8R3wX5a6cNeMd4FYZMUP/C9MVo2bEtIEEjaoyIB+p0/CYf6jRaGcZyX2GNXhpQ+Gln1+wC/lDis6Zt09jxLqKLBLOGVb1SoHtHzDecDX8LHLu9
+#//@game-like vPht8aClIEg1gcFKHXHm3IQqPxEqoF19nsDfsC3S/7aXnSdnrA+riJEtcsXX0NpOko7mT60/QAmgAnz68WFyyMUclqvtwAgr8TrrTw/Lf8QnSUSn7n0/vXa5
+#//@game-like XH5vr8RUEyj2LP0gxzKNsVhL0cQ/hGAWcFAZk+Alh6iQTDxmH6Lv4cyADSabESTPdaQytlYpjeG0U28x1EJRMQGUnHVNo0Rup4PeF5nUD7JuWQusFpTsVCaq
+#//@game-like +78R7FryjhRHcGm8v8XVhjMpb8BbMPprPXB3KWsFhE8/klmfa9l2km3vChxxI8B6iNt1QX7ynl0/4pz+cB9kx0029WQYHICFgY8CCAz86Aonm/ZCRD17D74P
+#//@game-like 2FDY+7Ehx9fSOdtFfCdoohqkLyohFXabbxG59byirv8n8n2aqWqbZU0Iuwdo72syT2IM89LTGz4AWlbDYuxKdHgIEalcT8xtHS5QeiRi1KWPzLhXAvQLKwTg
+#//@game-like 7/Wpuhtr/taG6+sJzn/TkCRW7JE7Tk/aXh2pVy2XLvLNsIVthfKTkTPEAEXNarfXf0DD+8TDHwEVv6rQozLTGixYeZ/V2K98LkzqrZAu3Lf3KQFqBJGuYyhZ
+#//@game-like VNSijJ7B8Tdjx4695ZprimZPlMTfPZmjsJpBt2JLEsWghYNpZn8n2+555UhT83tj+FOYMtxwdDf56kMIX0BRHSTA4yWjDW6kL0ceonGM8gBgE4x98T8ebDsY
+#//@game-like Yv/UWtFiy80AM7KSj/JoKK5JXjpQrdHq7h2jWaYzoUJ7tz/qAw9GuFJwLr6xa4UldvGvY9ctXiXmlAnIs6UM4ny/B+0I7GauIMqWp9nFt9lOTEK/Yi2EWAwJ
+#//@game-like mvbGufdaTPsDOY/SWBQAm4nYapjhINsewC1QdxXByuamvLEa90oAbkL5AEw7zb73arUs7s2wzJND/gpbgXUFccQ07TtzSTqdlC8XAfKpMUt0m7CR858hY2Dy
+#//@game-like WoEWiYnlQXpot/IPb+FOXulGuHbvuil3lliqLiWh0gTi/kCR4y6lvXDrpYlI0ExWVSvFSyhx2mS2FZJCqM+Qi38Q4yNtV2PPSKaFYGPWLNhsyl/uRLswve/7
+#//@game-like vCd70iVk45PcTynNQqZDsmNqbSL+4RfiFdSRPd4TiOFNajBo4XO8ILIz5eK+pOrJLFmC1TwltdVWlSeMY0808b+IwaS9V5cMZsk4dtvxtbLbsHiwrSaPXBFs
+#//@game-like oYV/kAaSHKOGFgozw19kzZEaDVJmNHBUMdej69St8qqiAjp20eFRw8yrgzBZPNsDbLSadRLO9vOc4qSxl6iyWRik5shWPSoBcLf4G9YTXsanBVzzvw7gL0dq
+#//@game-like QwCvISkYyCxnd7qxtPmzYB/5eXPg8XvLsJx4FUqLfxtBLCdXVE0NEHIrySfJJgcLEZ+N3rH0eXwUPSH/lFkRR7dy6qmquHJ8Dxh5wQ3FWyTKIdT2+AR/IAOk
+#//@game-like oVJuV+CD208JOB7GZWvCUOvgH//H9URbhXuxPUGVawhZ77kkMl52clEduU0UmNWY+vxsjPMTnpD+Y791no4b+6cYPgH+ryhYRpj31vdGUaGlfcaLYMdfoPbE
+#//@game-like I9ZlE/AbYeEaDluZ/idZSu82GisCNcF4aCfLTSHE8tcRXVGoj/cYUmQu8/v0X4fhh2ETA8opsmoW7HFo99sbEU1C5AhrclZYVk6myHC11U0lu7VyZHlbZV1o
+#//@game-like EyDfra9Vbgj/xn/NsMFq3pXNnSMR4B1oPaJTn6Dmo2mhpgOJspiyxsTEAOOxDtNEORISWMvSc8m+ShteRQVzUINcn0EvV+BoqH0DPMIcm7eEt1sj2o2mB3y6
+#//@game-like uwPtolsYbRn+NUC8hxAwWC55Y7bMOU/coEEsC9aaa8yJzSgoqdE1FpGdD1nEuGsPgyUNDfYg/5uTBsCu7WG0cNGl4iS8VEnkR5WYM18kh70tA9SCisOtbl/C
+#//@game-like jG4wTQ6rM2elSdmjbw5/3f+YU/39VU6g015OzbnUV8zOWZ2ngyhixkH2wWWJDV8pVczaBtntsZT+dVRP24H6AONKBXpe0lF947rP4YD35LlBgRYMb0YXL56W
+#//@game-like /5vtOI2hxQGjv90H42sz7ifSAgyORKwZ82oc/BITMlp3nXoZGgpQi+V8jcOqxxNTAYpgwGcKI1BClwrhWNll3Kg7c8olIf7g1lZikC8bhuaps44Xvds9dXtq
+#//@game-like A29A/Z0TrhgdiPYERocDkKemVV0s51gWSnPvChNc42851LBQu0CKUgqZeQ3kLOBQScHfs6cMVyHjfYrlrjGqDjhR1YPOZDslcUtvf7C5Manmu/c2MAe6pFpy
+#//@game-like oNx5BF+cmIF1Facn3MFcVrzaNcrIHbQ0kV3e7DgFiLAeVpsADQRGyeoz6osvHpjgAzS2GzpChNUPT7ltPRQ+gzsXYfz2eGVRn23e2eI2NJLFh4oMMBMsBwEL
+#//@game-like MX5ZZaz9c+a7sodi1AkOLAMleEMKaAZznXfZSPmE2ZtWVIXN6JPJLGs9qbRyo5GLrjxDaHtczB3QpOHKzB6N9vr6U+bNVI1Mm6J5gy+xVCRcK4x5m+lNUfsH
+#//@game-like uvSxJQtL22N6SwuNzSpk2ax5xazoutxdmzX9zI9wL7xNNpMxt36j0IVWppSSB1ZQvtJJPFtlsLhf6MiRlj/dOV3BTvqhCfQRDv4MT6FbDUCjgFZ7eUtTl4L/
+#//@game-like iboYI4yWMlvaZ+9g+1aVMO/PIwaggK83iqAAXx60HXsoeOlMzuYiQpQC9Bpd9+kB/pow+zMDgibxB0Uy5Y2jAyXIrWYKXJGPy/CVgrkxU1eKDpU9tuxJfSfk
+#//@game-like Flfi5TOBGrAp5uTMdRf5/unMRZ9coNCXxMB2FPiV6nJk640PYFnxlihB3zXV+w+c9DBF5ocCZ3//RJbXpz4jMb+bwXfmBdlZQ7kBXYB5MBDnYcK3hmvtnauN
+#//@game-like yWcUEo7UvsrCo389/0Hx6saJ2Qs/pa9xo4oUjPSUPheDfjUFkiD7Ncr1vStVUFZR9QYIU/lI4BOYDVDcUm0sei6FouavJbtCGtJOoo9sk8ny7BUpanIdKO+x
+#//@game-like X2zX+zpI9mJxgA2IWQvxM5EL2DnOwr+Tf+rLJvELfJN3+Vfmh1lou3h696t0hLAwVjipncBl4HTzChCKkAaW4E8jeIna4FsRfe2douz/ZkrtiPH3ym18sYW0
+#//@game-like 8Rz/S3Y5v10LurUuiYifqwbgBkibMaxUnLShjY7N9hCBdGFhSeHydaG8+XhN1dwzNP8lmB+IdMchpBRKmGToRwNDBfgvlM9MBRvBWKo/1uNDzwPSjvF737wb
+#//@game-like Mw2+lMJ4fadbhbAERNTCOjNV+JKlk17x9fvvHLQ+1PKJngGPTGdtPeKpYhUIZbVkOSAz6zYpzVP0cT0rQjw+sglZcsnjiOwkmPbJBBzOwa99uNuxg/nzCiIH
+#//@game-like AGAWnrj3LGo4Gqrq308C7lfp28vwA19dYcCN/HgDtjSR2H7CUjV8gQullexDREy4EpdxxsifHiHoQfeFtelLlwSPvuy43xO5P8zXjV2WAxLhppMVaIa1YVvb
+#//@game-like PmQUIaeqqhevf1uXD+xq+Y7A/fxQhglfyNBILKURrnI1Dk/36LoTdQ0gv+2oFhJcPY+Ug2w1A7xBXCF2LxFlTk9/L2GK9YPHsSg656Sl8D9NQBOj9Cfj+jLb
+#//@game-like naKgLzZBzFYqllcALQM6vm6tkNVb5jSBFwNsJHOTJavDu9Cez8UDdGdcKBq2Sv6UjCPsis1nYUSBBIJzDER+sGo4DB+ptquTP3/lABVvoROcD9ZqtrGQXA2H
+#//@game-like AaKsqFFh1qWr/6BuMhGew0CLsTUnk62R4wRG5hmYQgcFUCK85ng/gLyF5hyTIOesur7gMeuls3c3zT6O1m9S3FbiMn/as4BYFRqoL0BX6nFMOAjsMF+6ceEE
+#//@game-like 6uUPcWwB4ueTKSjGTn1BxTPwMEcT1vO3yzr55ZM1yzTAYy2vDpOdZn+ECw3rlRpHcUfT1gIIX8A9qJaUGQBxqsXb8uR40rvrLmAVycCCUl02HhEpTHGYQWgG
+#//@game-like IOeym3QbUpbjH23frAMO51PbRPf5a9Ix7mDm45wGAwsYRuY1Yh6qtjRWZ2/LbCaB464RJXjz+2EucOTxeycSXTcS/EXR91wTTW1jp8CciuVj7J+blEHF8ZLD
+#//@game-like P8nE5LVk3ka7QgZgTGnnX8hPB6PUU8/Z7GucGBq8OOhmT1TlOvwOKofcZkarxtU8LVpr/kCgu8GdLR2xlt7bFoC76u0iY5tYZ0YmFAK+oeX9EUCNKCTrKKcZ
+#//@game-like Uvsl9eRYLh15jzWy8qbVzhf4jrNwN893eqSp/LdySYwzv2/RnUnuLdUAiupRl/ZlgL9wmSOJl+cKrp5yffEK3m+ifYg39uyEy6sKPwJ5647ikWWq/UJN7kJs
+#//@game-like 90PDuBaxekw+kcofIS0dcRbK/a7LTKWnPdfmMIDPO4Z3+lrKuwXoPGuyla8RNmF/hs3qza347EcTlkQCvTMnHR7bgH24BUP55rG9i17u/gjSDTJkL0IZMl+V
+#//@game-like KTC6tdjxZ1dRrTXdkJD0MajOUtPkqBHrY9iSWl37VzerbjtRkihHxEpbU0AkJLt7zOxFOAPD5AZGZy6Yr176aRXzRsf1cs15Izrzxu6/gGFRmN/cDTkbNOqt
+#//@game-like z8f/vee9RQ5nq7vyZfyicbNaQRYyqZsHbulG1X9w/wwEkn+74YOkvTx/v0JxRF/aKuf4SgOE/gTSwKpphjQrl1hqznaJDzXLGK90qY/Z26Zbdk5/7AxHEZeJ
+#//@game-like 8TroCXSYzXikPsMsghg91LDSS7v64z2PaQ2Tglg6yvFtJ93EIf9Yjq477qcxSHWaiz05Y0IwZHAdsnWmiYt/T8/q8dCObEpZZ8DPncvb2fwCAL+qJ4lCNsQP
+#//@game-like xdc6gySeZq7ElNG8AeBrspEQmQfWzgP+ZYBviG6Xf7FZ4lUVnwM8KIbsShlixROOWG8UL401txZkz4BCtH4Ojk07aAwxC06Z6e4dUo8g1l3ciyz+V/TugJYY
+#//@game-like 2HUYpsOndMKijthEC9EjI7RnqzCGmo4Gin4T7VsJQAPMzvoWISrJF2r2p+gOyvT2JUtt1419HKUpqcwGzX0/UBDZY/vvkpL+vaXWrFe01xdU4cs3huOdJSHW
+#//@game-like YxnmdKbUIFXzBBsZwetOQ6n7Kw2tkNDNWTjidylNyIQN1qZ91keaXyAtMaKD9+brFDrs+lhy4UmGSj9TE9BKE6BHgB+9EUEv/Sd0aXXgwstr/hJDnyUvWvBF
+#//@game-like r8Yv0LJobmEDhNNU4oKc4RijOW7l92IBFz9l+MB3B5PkaxBhbBDpOnHAOi1uX3bdIeXcbhbjhoVrPHlUTCWvx0QfvrzuZ4isTWNYfLI6I/+ojD3czsbPm0aq
+#//@game-like LykeYejC3wBM7EOPvrLxDkAil/a3GPSM/9AL5MOnmUpKzL8GWj4dSU0c4cNyjkSFv2KyGiZjWq4nPi0OfHRrKmgx5jkeO5SzvggDkGXjFNTdMMscfd5to65a
+#//@game-like T4vkr+RLwC3Rea4jL5wuZ8egnFLIGGBGWEILHJMf+mojG/ZuNalYY0t7HURoS917m1bQEkbASF1MakZ9rLF5IhDrrgitaUSSO3C3t/8pqSm2+IWGOL+W5I5a
+#//@game-like ONYvRftyEL8VcxEj+sr8ZQKq2omHGd0OhbOn/EBA/lhTvMx1Q5beUV5O+mcrcf6yColmRkAGbBVggw5i0yLvx745wSRMGA57b6DtpZVmLEhC4pOd07oksKq4
+#//@game-like X/ugY0lxf6YP3Ya0PvmSxM823kS5atN0jWwu0ZqJLr1OVi4ur/wz3yl2eetA9sOxJB6gRbCkFidiITQ0MEX4Z3XA5/7yv/iS0h8SbqcFNZGBFLRVrw/H8y8n
+#//@game-like pSGdDbupULLFWdcBOCLy30m4ul8J7kaHf9Iiicuy5cKc/UON345kCbUlN61GXyu0Col+ECgV4jrlzsggx+EV92FIB0GnKw7bmYIx87XZkzBrG2U/rWrxxJjf
+#//@game-like +uuvEKZ5+QCAqlMaeNjGCetlOEvHMfXZoiLE6EKKd7Foo2VCZi4us7k+31avn839CtJH7iQ3d6Y4BIyV8Nu7eNp+YW+gWD/G16ZHRDtaTe/Vt37DGyGD8dJB
+#//@game-like WEKsATC5ambO70Q6K/PSRaBAbBHDV0Ld/UrTwJsElerW72FxBz7SHrPtEC+MMAb2vkQTF9RfD5HVrV9twO+0Oi5MKUaHF1zZvgX/Jz9PEHKNZrqKGMKwthoy
+#//@game-like Qjl8AEJIX3bTFUrc2z3Y54CKDmDAaJvwOkdz7/ZKzO+McKtyPkjg9Kruf0tqDKlRb3nTbgyx8kfl67IwGWXKelmFQ4KVx0Ja7wxw7iSh//gn8yV4zWZ+eWhG
+#//@game-like hW3aGUfE6//Hwq0E8Jd6w4KHgh+R0Gxvq0uNaTDq/AEEWcc/qWJheYf5HuHzj52ELZfORr67to5xgKJWkbhrVuOhLf1BvpYgv88F1byU4R5BW37upSRMFlbA
+#//@game-like swrsTwvm7zP9IZllnwT8CQVWRQWGfsB2/Cp6DYyH0IMNiH3983WghetQCxvg8fRybfhOI2EvVFwtgFYVWf1ykiOYfnFm7k/TmdflNbvrPZl6NNPLrEMOK6Pi
+#//@game-like w7AO3Vg39CKd4C1JskR09aoFGtjN83CC8pPLCHysJlSXsN05y/PxW3A6OfBEtWf8GJMpQsrSQAwEDb1x3iZyTz5BW5QzS/8itvm3OcVhjy9DjXHRviAdXs1j
+#//@game-like mXyT1ww89TYu6k20GO/ixwQD8U/aXPI/9didpxoC8YBJUkqCXBhqyvp9pdI1iinkd04OmN6cthGkL3rfjaHlO71ikMsQSqXLexHrQlGfWYU7YQ4gjCz5SJ2c
+#//@game-like VWfg4wj0K3s4OROwg/GEhX8VNa1hJagHq7/dWiRDd2jyiIv+fHBHxT+DlSmMa+r5/0dYYTu6EqgPhcupfupmTbNu/nfaj5KT23GdnB3HBsR/LHTmXDaCdUdL
+#//@game-like 8+S4alxLuzawCdjZ3I4bQwX0qgRLR9Gp+Eq7fIcPCj1Sz1yXkMA5tvpaq5RfxSnxwWPnwPoCbyE9lH5qcLkUmy38cJg6sJHN+XwqFZaHgBsWWdEkGIdMbv72
+#//@game-like 1nRFgcAclKTv/g36xXbdfRK6CgCbe7RYKWD1YHOieAZokYPMZylzL7gn5ZI43DmcrJLU8FMjxDaNjmUnNGiCOvQOJ0ZZZ9PPAOy3/EGlqIAg9EPxgqm7DXV3
+#//@game-like llo9DSXyXUJJddxQy4WGFLLt5W6jldxap4+u6JNr/53Dr/CpRnthUNdFRjCwpcxZUhY7QlcmvrIGDnPLOIX88zxI7FxJiWiuy3dcJ+wfvzzQucNkwZ/nW9fG
+#//@game-like /ogAuWgHxAb5Ifs3IGuYQrZDB2uL7aA7uxAjuTN2uxuZhSOxSkF6exGgKmeJ6HlvNyWRHB0Rwy+G07rlxOx96V1g1uNK62qS9CUfWLRgZmorDamojfwC2wJg
+#//@game-like 572CylJpzX/41H+itkxylOP0AyoUFpErUdlZv0MXhmlFS6+Tn31WN+6ans4SVbEdW9+/pIMUeqmiwjKeq9OLLYfLfh/OUDTtoT9KqkZeaSCV4uHS86lnnMG0
+#//@game-like qp18ZW7NInZOAipnns4y1GrjOn+hI9dt

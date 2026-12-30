@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The settings icon in one colour: icon_single.xml's castle with a gap at the right, and the gear in it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="1676" android:viewportHeight="1676">
+    <group android:translateX="326" android:translateY="326">
+        <group>
+            <clip-path android:pathData="M-326 -326V1350H1350V-326ZM955 750V1350H750V955A205 205 0 0 1 750 545A205 205 0 0 1 955 750Z" />
+            <path android:pathData="M512 34L522 118L596 330H584V594H610V560H643V462H622L686 300L750 462H736V690H764V722H794V690H802V602H788L852 452L916 602H902V980H122V602H108L172 452L236 602H222V690H230V722H260V690H288V462H274L338 300L402 462H381V560H414V594H440V330H428L502 118ZM396 980V750a116 116 0 0 1 232 0V980ZM494 452v-34a18 18 0 0 1 36 0v34zM325 540v-26a13 13 0 0 1 26 0v26zM673 540v-26a13 13 0 0 1 26 0v26zM160 672v-22a12 12 0 0 1 24 0v22zM840 672v-22a12 12 0 0 1 24 0v22z" android:fillColor="#FFFFFFFF" android:fillType="evenOdd" />
+        </group>
+        <path android:pathData="M722 631L725 582L775 582L778 631L815 646L851 613L887 649L854 685L869 722L918 725L918 775L869 778L854 815L887 851L851 887L815 854L778 869L775 918L725 918L722 869L685 854L649 887L613 851L646 815L631 778L582 775L582 725L631 722L646 685L613 649L649 613L685 646ZM696 750a54 54 0 1 0 108 0a54 54 0 1 0 -108 0Z" android:fillColor="#FFFFFFFF" android:fillType="evenOdd" />
+    </group>
+</vector>

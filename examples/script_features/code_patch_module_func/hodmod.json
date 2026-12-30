@@ -13,7 +13,7 @@
   {
    "id": "shanoa-weapon-glyphs",
    "when": "early",
-   "families": ["wrexxial"],
+   "families": ["harmonyrecomp"],
    "writes": [
     {
      "id": "w83251310",

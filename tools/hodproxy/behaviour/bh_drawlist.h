@@ -11,10 +11,15 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include "bh_grow.h"
 
 namespace bh {
 
+#ifdef HOD_FORK_HOST   // (OpenHoD: as many as the script budget pays for; the buffers grow)
+static const uint32_t kMaxDraws = INT32_MAX, kMaxQuadVerts = INT32_MAX;
+#else
 static const uint32_t kMaxDraws = 512, kMaxQuadVerts = 2048;   // per frame per (mod, owner), spec §5.11
+#endif
 static const int kDrawOwners = 16;   // a list per player (its own handlers' draws, drawn in its owner draw)
 
 struct DrawCmd {
@@ -44,8 +49,9 @@ struct DrawBuf {
   std::atomic<int> readers;
   uint32_t ncmd, nvert;
   uint64_t frame;           // the owner frame it was written in
-  DrawCmd cmd[kMaxDraws];
-  QuadVert vert[kMaxQuadVerts];
+  DrawCmd* cmd;             // [cmd_cap], [vert_cap]: they grow (and move) in the buffer being written, which no reader holds;
+  QuadVert* vert;           //  kept for the mod's life (drawbuf_free)
+  int cmd_cap, vert_cap;
 };
 
 struct DrawList {
@@ -53,13 +59,26 @@ struct DrawList {
   std::atomic<int> cur;     // published buffer, -1 none
   int writing;              // buffer being filled, -1 none (writer only)
   uint32_t dropped;         // frames dropped for want of a free buffer
+  std::atomic<uint32_t> room;   // pictures (drawbuf_pictures) a frame may queue: kAnyRoom, or what the last draw pass got out before the game's
+                            //  memory ran low (drawlist_low); it grows again with each frame (drawlist_publish)
 };
 
+// The pictures b holds: a sprite is one, a quads command one for each quad and one for itself (the draw pass counts the same)
+static uint32_t drawbuf_pictures(const DrawBuf* b) {
+  uint64_t n = (uint64_t)b->ncmd + b->nvert / 4;
+  return n < UINT32_MAX - 1 ? (uint32_t)n : UINT32_MAX - 1;
+}
+static uint32_t drawcmd_pictures(const DrawCmd& c) { return c.kind == 1 ? 1 + c.quad_count / 4 : 1; }
+
+static const uint32_t kAnyRoom = UINT32_MAX;
+// (the mod's line in the log, bh_mod.h mod_limit)
+static const char* const kDrawsLow = "draws: the game's memory is nearly full: the later draws of a frame are left out";
 static void drawlist_init(DrawList& d) {
   d.buf[0] = d.buf[1] = d.buf[2] = nullptr;
   d.cur.store(-1);
   d.writing = -1;
   d.dropped = 0;
+  d.room.store(kAnyRoom);
 }
 
 static bool drawlist_alloc(DrawList& d) {
@@ -120,13 +139,21 @@ static void drawlist_cut(DrawList& d, const DrawMark& m) {
   b->nvert = m.nvert;
 }
 
+static void drawbuf_free(DrawBuf* b) {   // (the mod's close: no reader left)
+  if (!b) return;
+  free(b->cmd), free(b->vert);
+  HeapFree(GetProcessHeap(), 0, b);
+}
+
 static bool drawlist_add(DrawBuf* b, const DrawCmd& c) {
-  if (!b || b->ncmd >= kMaxDraws) return false;
+  if (!b || b->ncmd >= kMaxDraws || !array_room(b->cmd, b->cmd_cap, (int)b->ncmd + 1)) return false;
   b->cmd[b->ncmd++] = c;
   return true;
 }
 static bool drawlist_add_quads(DrawBuf* b, DrawCmd c, const QuadVert* v, uint32_t n) {
-  if (!b || b->ncmd >= kMaxDraws || n > kMaxQuadVerts - b->nvert) return false;
+  if (!b || b->ncmd >= kMaxDraws || n > kMaxQuadVerts - b->nvert || !array_room(b->cmd, b->cmd_cap, (int)b->ncmd + 1) ||
+      !array_room(b->vert, b->vert_cap, (int)(b->nvert + n)))
+    return false;
   memcpy(&b->vert[b->nvert], v, sizeof(QuadVert) * n);
   c.kind = 1;
   c.quad_first = b->nvert;
@@ -139,6 +166,11 @@ static bool drawlist_add_quads(DrawBuf* b, DrawCmd c, const QuadVert* v, uint32_
 // Writer, at the end of the owner's update: the filled buffer becomes the one drawn
 static void drawlist_publish(DrawList& d) {
   if (d.writing < 0) return;
+  uint32_t room = d.room.load(std::memory_order_relaxed);
+  if (room != kAnyRoom) {   // (a frame that stayed below it: free again; one that filled it: a little more next time)
+    uint64_t more = drawbuf_pictures(d.buf[d.writing]) < room ? kAnyRoom : (uint64_t)room + room / 4 + 64;
+    d.room.compare_exchange_strong(room, more < kAnyRoom ? (uint32_t)more : kAnyRoom);   // (a reader's newer word stays)
+  }
   d.cur.store(d.writing);
   d.writing = -1;
 }
@@ -147,6 +179,7 @@ static void drawlist_publish(DrawList& d) {
 static void drawlist_clear(DrawList& d) {
   d.cur.store(-1);
   d.writing = -1;
+  d.room.store(kAnyRoom);
 }
 
 // Reader (the draw path, any worker): the published buffer, or null; pair with drawlist_read_end
@@ -161,6 +194,8 @@ static const DrawBuf* drawlist_read_begin(DrawList& d) {
   }
   return nullptr;   // (the writer kept publishing under us: skip this draw)
 }
+// Reader: the game's memory ran low after `drawn` pictures of this list; the next frames queue no more than that at first
+static void drawlist_low(DrawList& d, uint32_t drawn) { d.room.store(drawn); }
 static void drawlist_read_end(const DrawBuf* b) {
   if (b) const_cast<DrawBuf*>(b)->readers.fetch_sub(1);
 }

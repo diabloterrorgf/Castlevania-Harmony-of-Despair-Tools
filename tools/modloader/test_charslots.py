@@ -16,9 +16,10 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import charseats, hodmod, identity  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from modloader import hodmods  # noqa: E402
 
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.OLD_EXE   # (card-icon, the setting tried here, is a part of the HoD proxy: nothing for OpenHoD)
 FAILS = []
 
 
@@ -98,7 +99,7 @@ def hosted(m):
             c["package"] = "c%d" % i
         names["hero%d" % i] = {"character": c["uuid"], "host": "simon", "scripts": ["hero"]}
     m["needs"] = sorted(set(m["needs"]) | {"behaviour"})
-    m["behaviour"] = {"api": 1, "scripts": [{"id": "hero", "lua": HOST_LUA}], "families": ["wrexxial"],
+    m["behaviour"] = {"api": 1, "scripts": [{"id": "hero", "lua": HOST_LUA}], "families": ["harmonyrecomp"],
                       "characters": names}
     return m, {HOST_LUA: b"-- a host character\n"}
 
@@ -146,7 +147,7 @@ def fan(ref, builds=None):
     """A mod whose card-icon setting is a character reference."""
     m = {"format": "hodmod", "format_version": 1, "id": "fan", "version": 1, "title": "Fan", "uuid": U(0x3000),
          "needs": ["card-icon"],
-         "features": [{"id": "card-icon", "families": ["wrexxial"], "settings": {"character": ref}}]}
+         "features": [{"id": "card-icon", "families": ["harmonyrecomp"], "settings": {"character": ref}}]}
     if builds:
         m["builds"] = builds
     return m
@@ -174,9 +175,9 @@ def test_refs():
 def test_check():
     print("-- check(seats=): this start's seats")
     if not os.path.isfile(EXE):
-        print("(no dev Wrexxial game here: the check test was skipped)")
+        print("(no older PC build here: the check test was skipped)")
         return
-    builds = [{"name": hodmod.identify(EXE)["build"], "family": "wrexxial", "sha256": "", "tested": True}]
+    builds = gamefiles.old_builds().get("builds")
     caps = set(hodmod.CAPABILITIES)
     p = patch(fan({"character": U(9), "tested": 14}, builds))
     r = hodmod.check(p, EXE, None, None, caps)
@@ -199,7 +200,7 @@ def test_check():
 def fake_check(p, exe, gd=None, chosen=None, allowed=None, packages=None, stack=None, res=None, slots=None,
                seats=None):
     CALLS.setdefault(p.id, []).append(seats)
-    base = {"build": "b", "family": "wrexxial"}
+    base = {"build": "b", "family": "harmonyrecomp"}
     if p.m["title"].startswith("Broken"):
         return dict(base, status="incompatible", reason="broken on purpose", plan=None)
     plan = {"early": [], "early_lib": [], "modules": {}, "overlays": [], "files": {}, "features": []}

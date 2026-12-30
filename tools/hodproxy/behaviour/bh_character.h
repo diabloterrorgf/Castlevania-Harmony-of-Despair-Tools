@@ -53,8 +53,11 @@ namespace bh {
 
 // The seat's host character (nullptr: no mod's) and its mod
 static HostChar* char_of_seat(int seat, LoadedMod** out = nullptr) {
-  if (seat < kFirstHostSeat || seat >= kFirstHostSeat + kMaxHostChars) return nullptr;
-  int mi = g_seat_mod[seat - kFirstHostSeat];
+#ifdef HOD_FORK_HOST
+  char_uuid_sync();   // (OpenHoD: UUID characters sit on their run ids; bh_loader.h)
+#endif
+  if (!seat_ok(seat)) return nullptr;
+  int mi = g_seat_mod[seat_ix(seat)];
   if (mi < 0 || mi >= g_nmods || !g_mods[mi]) return nullptr;
   LoadedMod* m = g_mods[mi];
   for (int i = 0; i < m->mod.nchars; i++)
@@ -85,6 +88,33 @@ static bool char_select_voice_cue(int seat, int lang, char* out) {
   const char* cue = lang == 1 && c->select_voice[1][0] ? c->select_voice[1] : c->select_voice[0];
   memcpy(out, cue, strlen(cue) + 1);
   return true;
+}
+
+// The language of a host character's voices: hod.voice_language's for its cue tag (the host template's cues are
+// VX_C<seat>_..., a UUID character's VX_C<TAG>_..., the tag hod.mod_characters gives), else game (the game's switch)
+static int char_voice_lang(const HostChar& c, int game) {
+  char tag[16];
+  snprintf(tag, sizeof tag, "C%d", c.seat);
+#ifdef HOD_FORK_HOST
+  if (c.uuid[0]) bhfork::voice_tag(c.uuid, tag);
+#endif
+  int lang = voice_lang_of(tag, strlen(tag), false);
+  return lang < 0 ? game : lang;
+}
+// The languages bank k's select voices are asked in (bit 0 English, bit 1 Japanese; 0: no select voice's). They go by
+// the character's tag, the bank's other cues by the bank's own, so the two can differ
+static unsigned bank_select_langs(int k, int game) {
+  unsigned langs = 0;
+  if (!g_banks[k].select) return 0;
+#ifdef HOD_FORK_HOST
+  char_uuid_sync();   // (OpenHoD: a UUID character has no seat before the first sync: bh_loader.h)
+#endif
+  for (int i = 0; i < g_nmods; i++)
+    for (int j = 0; g_mods[i] && j < g_mods[i]->mod.nchars; j++) {
+      const HostChar& c = g_mods[i]->mod.chars[j];
+      if (c.select_bank == k && seat_ok(c.seat)) langs |= char_voice_lang(c, game) == 1 ? 2u : 1u;
+    }
+  return langs;
 }
 
 // The seat's menu_column.as_character (features.h behaviour_menu_column): the base character's number, 0: no host
@@ -153,14 +183,13 @@ static int char_motion_writes(int seat, CharMotionWrite* out, int max) {
   for (int i = 0; c && i < c->nmotions && n < max; i++) out[n++] = {c->motions[i].id, c->motions[i].anim, c->motions[i].remap, c->motions[i].loop};
   return n;
 }
-// The seat's `held` rules (0: none, or the mod off)
-static int char_held(int seat, CharHeld* out, int max) {
+// The seat's `held` rules (0: none, or the mod off), *out the first one: made at load, kept as long as the mod's record is
+static int char_held(int seat, const CharHeld** out = nullptr) {
   LoadedMod* m = nullptr;
   HostChar* c = char_of_seat(seat, &m);
   if (!c || m->mod.off.load() || char_seat_off(seat)) return 0;
-  int n = 0;
-  for (int i = 0; i < c->nheld && n < max; i++) out[n++] = c->held[i];
-  return n;
+  if (out) *out = c->held.begin();
+  return c->nheld;
 }
 // The rules the seat's character declares, whether or not they apply now (for the set-up's log line)
 static int char_held_declared(int seat) {
@@ -203,6 +232,13 @@ static int char_borrow_remaps(int seat) {
   for (int i = 0; c && i < c->nborrow; i++) n += c->borrow[i].nremap;
   return n;
 }
+// The seat's mechanic groups (charhost_groups.h kGroups indexes; data, kept after a fall as the borrowed moves are)
+static int char_mechanics(int seat, uint8_t* out, int max) {
+  HostChar* c = char_of_seat(seat);
+  int n = 0;
+  for (int i = 0; c && i < c->nmech && n < max; i++) out[n++] = c->mech[i];
+  return n;
+}
 // The motion a script state's enter requests (-1: none, or the mod off)
 static int char_state_motion(int seat, int base) {
   HostChar* c = char_of_seat(seat);
@@ -234,25 +270,45 @@ static bool char_voice_muted(int seat, uint32_t guest = 0) {
 // One Lua call of a registry reference with args, under the owner's scope and the mod's lock (busy: not run). With
 // rec (an enter): its two results are the state record's args (rec[0], rec[1]: 0-255, -1 none given)
 enum CharRun : int { CRUN_NONE = 0, CRUN_RAN, CRUN_BUSY };
-static int char_tramp_enter(lua_State* L) {   // (the timer trampoline's shape, with two results)
+struct CharRecArgs {
+  NetVal v[2];
+  bool bad;
+};
+static NetVal char_rec_arg(lua_State* L, int idx, bool* bad);
+static int char_tramp_enter(lua_State* L) {   // (the timer trampoline's shape; its two results into lm->emit_ctx's place)
   LuaMod* lm = lm_of(L);
   int ref = lm->call_ref;
   lm->call_ref = LUA_NOREF;
   if (ref == LUA_NOREF) return luaL_error(L, "hod: no state handler");
   lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
   lua_insert(L, 1);
+  CharRecArgs* out = (CharRecArgs*)lm->rec_out;
+  lm->rec_out = nullptr;
   lua_call(L, lua_gettop(L) - 1, 2);
-  return 2;
-}
-static int char_rec_arg(lua_State* L, int idx, bool* bad) {
-  if (lua_isnil(L, idx)) return -1;
-  int isint = 0;
-  lua_Integer v = lua_tointegerx(L, idx, &isint);
-  if (isint && v >= 0 && v <= 255) return (int)v;
-  *bad = true;
+  if (out) {   // (both read before either is written: an error in the second keeps none)
+    bool bad = false;
+    const NetVal a = char_rec_arg(L, 1, &bad), b = char_rec_arg(L, 2, &bad);
+    out->v[0] = a, out->v[1] = b, out->bad = bad;
+  }
   return 0;
 }
-static CharRun char_call(LoadedMod* m, uint8_t ev, int ref, const EmitArg* a, int n, int32_t index, int* rec = nullptr) {
+// (runs in the enter's protected call: a value that can't be sent is that handler's error on OpenHoD)
+static NetVal char_rec_arg(lua_State* L, int idx, bool* bad) {
+#ifdef HOD_FORK_HOST
+  const int t = lua_type(L, idx);   // (a function, a player ...: said once, and sent as 0, as ever)
+  if (t == LUA_TFUNCTION || t == LUA_TUSERDATA || t == LUA_TTHREAD || (t == LUA_TLIGHTUSERDATA && !nv_thing(L, idx)))
+    return *bad = true, nv_int(0);
+  return nv_from_lua(L, idx, "a state's enter");
+#else
+  if (lua_isnil(L, idx)) return NetVal{};
+  int isint = 0;
+  const NetVal v = nv_int(lua_tointegerx(L, idx, &isint));
+  if (isint && nv_byte(v)) return v;
+  *bad = true;
+  return nv_int(0);
+#endif
+}
+static CharRun char_call(LoadedMod* m, uint8_t ev, int ref, const EmitArg* a, int n, int32_t index, NetVal* rec = nullptr) {
   if (ref == LUA_NOREF || !m->lua || m->mod.off.load()) return CRUN_NONE;
   OwnerScope scope(index, 1, true);
   if (!ev_lock(m, ev, WAIT_OWNER_UPDATE)) return CRUN_BUSY;
@@ -263,14 +319,24 @@ static CharRun char_call(LoadedMod* m, uint8_t ev, int ref, const EmitArg* a, in
   uint8_t prev = lm->cur_event;
   lm->cur_event = ev;
   lm->call_ref = ref;
-  EntryResult r = lm_call(lm, n, rec ? 2 : 0, kHandlerBudget, kHandlerCpuMs);
+  CharRecArgs got = {};
+  const void *prev_args = lm->val_args, *prev_out = lm->rec_out;
+  const int prev_n = lm->val_nargs;
+  lm->rec_out = rec ? &got : nullptr;
+  lm->val_args = rec ? nullptr : a, lm->val_nargs = n;   // (a display's texts and tables)
+  EntryResult r = lm_call(lm, n, 0, kHandlerBudget, kHandlerCpuMs);
+  lm->val_args = prev_args, lm->val_nargs = prev_n, lm->rec_out = (void*)prev_out;
   if (rec && r == ENTRY_OK) {
-    bool bad = false;
-    rec[0] = char_rec_arg(lm->L, -2, &bad), rec[1] = char_rec_arg(lm->L, -1, &bad);
-    lua_pop(lm->L, 2);
-    if (bad && !m->mod.rec_args_said) {   // (once per start)
+    rec[0] = got.v[0], rec[1] = got.v[1];
+    if (got.bad && !m->mod.rec_args_said) {   // (once per start)
       m->mod.rec_args_said = true;
-      mod_log(m->mod, "a script state's enter returned record args other than integers 0-255 (sent as 0)");
+      mod_log(m->mod, 
+#ifdef HOD_FORK_HOST
+              "a script state's enter returned values that can't be sent, as a function or a player (sent as 0)"
+#else
+              "a script state's enter returned record args other than integers 0-255 (sent as 0)"
+#endif
+              );
     }
   }
   lm->call_ref = LUA_NOREF;
@@ -280,7 +346,7 @@ static CharRun char_call(LoadedMod* m, uint8_t ev, int ref, const EmitArg* a, in
 }
 // The same for a WASM callback (f: IM3Function of module wm); ret: its i32 result, when it has one
 static CharRun char_call_wasm(LoadedMod* m, uint8_t ev, void* wmod, void* fn, const void** av, int n, int32_t index,
-                              int32_t* ret = nullptr) {
+                              int32_t* ret = nullptr, const EmitArg* vals = nullptr, int first = 0, int nvals = 0) {
   WasmMod* wm = (WasmMod*)wmod;
   IM3Function f = (IM3Function)fn;
   if (!wm || !f || m->mod.off.load()) return CRUN_NONE;
@@ -289,7 +355,11 @@ static CharRun char_call_wasm(LoadedMod* m, uint8_t ev, void* wmod, void* fn, co
   ev_note(ev);
   uint8_t prev = wm->cur_event;
   wm->cur_event = ev;
+  const void* prev_vals = wm->val_args;
+  const int prev_first = wm->val_first, prev_n = wm->val_nargs;
+  wm->val_args = vals, wm->val_first = first, wm->val_nargs = nvals;   // (arg_type, arg_num, arg_str)
   WasmCallResult r = wm_call_fn(wm, f, kEventNames[ev], (uint32_t)n, av, kWasmHandlerUnits, kHandlerCpuMs);
+  wm->val_args = prev_vals, wm->val_first = prev_first, wm->val_nargs = prev_n;
   wm->cur_event = prev;
   if (r == WCALL_OK && ret && m3_GetRetCount(f) == 1) {
     int32_t v = 0;
@@ -312,7 +382,7 @@ static void char_emit(LoadedMod* m, uint8_t ev, uint64_t h, int32_t index, const
   if (!ev_lock(m, ev, WAIT_OWNER_UPDATE)) return;   // (busy: this notification is lost, as a lossy one)
   ev_note(ev);
   if (lua) lm_emit(m->lua, ev, a, n, player_match, nullptr, &h);
-  ChainEntry* chain = wasm && !m->mod.off.load() ? ev_chain_buf() : nullptr;
+  ChainScope chain(wasm && !m->mod.off.load());
   int k = chain ? ev_decl_chain(m, m->mod.index, ev, -1, chain) : 0;
   for (int i = 0; i < k && !m->mod.off.load(); i++)
     if (chain[i].wasm >= 0 && chain[i].wasm < m->nwasm)
@@ -346,18 +416,50 @@ static void char_spawn(uint32_t guest, int32_t index, int seat) {
 // mod's tag, r10 = 0 (never a mod message's: their name tags are 1-65535), f1 = motion + 1 (0 none; an integer below
 // 2^24 survives the float). Not counted against the mod's `net` rate; at most 8 a second per character (the channel
 // loses whole packets past 31 records). A remote copy takes it only from the same mod with the same layout tag.
+// OpenHoD (online protocol 21): any values. Two whole numbers 0-255 go as above; anything else goes ahead on the side channel
+// under a number (bh_net.h nv_send, both packed one after the other) and the record names it: f1 + kRecByNumber, r7 and r8
+// the number's low and high byte. No fixed count a second: a record goes while the game's packet has room for it (kNetRoom).
 static const int kRecPerSecond = 8;
-static bool char_record_send(LoadedMod* m, HostChar& c, uint32_t guest, int slot, int a, int b) {
+static const uint32_t kRecByNumber = 0x10000;
+static bool char_record_send(LoadedMod* m, HostChar& c, uint32_t guest, int slot, const NetVal& a, const NetVal& b) {
+  uint32_t r7 = (uint32_t)nv_whole(a), r8 = (uint32_t)nv_whole(b), by_number = 0;
+#ifdef HOD_FORK_HOST
+  if (g_net_waiting && g_net_waiting(guest) >= kNetRoom) return false;
+  if (!nv_byte(a) || !nv_byte(b)) {
+    NvBytes data;
+    uint32_t number = 0;
+    AcquireSRWLockExclusive(&g_mirror_lk);   // (the same two within a second: under the number they
+    //  went by. Not later: who came since, or dropped them for newer ones, doesn't have them)
+    CharMirror& e = char_mirror_at_locked(guest);
+    if (e.sent_no && now_ms() - e.sent_no_ms < 1000 && nv_same(e.sent_a, a) && nv_same(e.sent_b, b)) number = e.sent_no;
+    ReleaseSRWLockExclusive(&g_mirror_lk);
+    if (!number) {
+      nv_pack(data, a), nv_pack(data, b);
+      uint32_t again = 0;
+      if (!nv_send(net_mod_tag(m->mod), data, &number, &again)) return false;
+      AcquireSRWLockExclusive(&g_mirror_lk);
+      CharMirror& s = char_mirror_at_locked(guest);
+      nv_hold(s.sent_a, a), nv_hold(s.sent_b, b), s.sent_no = number, s.sent_no_ms = now_ms(), s.sent_again = again;
+      ReleaseSRWLockExclusive(&g_mirror_lk);
+    }
+    r7 = number & 0xFF, r8 = number >> 8, by_number = kRecByNumber;
+  } else {   // (what went by a number is over)
+    AcquireSRWLockExclusive(&g_mirror_lk);
+    char_mirror_at_locked(guest).sent_again = 0;
+    ReleaseSRWLockExclusive(&g_mirror_lk);
+  }
+#endif
   uint64_t now = now_ms();
   int k = 0;
   for (int i = 1; i < kRecPerSecond; i++)
     if (c.rec_times[i] < c.rec_times[k]) k = i;
+#ifndef HOD_FORK_HOST
   if (c.rec_times[k] && now - c.rec_times[k] < 1000) return false;
+#endif
   double mo = -1;
   if (!game_host_rd(guest, charhost::FO_CTRL, charhost::kMotionAt, charhost::FT_U32, &mo)) mo = -1;
-  uint64_t args[8] = {guest, (uint64_t)(slot & 15) | (uint64_t)c.layout << 4, 11, 1, (uint64_t)(a < 0 ? 0 : a),
-                      (uint64_t)(b < 0 ? 0 : b), net_mod_tag(m->mod), 0};
-  double f1 = mo >= 0 && mo < 65535 ? mo + 1 : 0;
+  uint64_t args[8] = {guest, (uint64_t)(slot & 15) | (uint64_t)c.layout << 4, 11, 1, r7, r8, net_mod_tag(m->mod), 0};
+  double f1 = (mo >= 0 && mo < 65535 ? mo + 1 : 0) + by_number;
   if (!game_call(GF_SPAWN_EVENT, args, 8, &f1)) return false;
   c.rec_times[k] = now ? now : 1;
   return true;
@@ -366,17 +468,29 @@ static bool char_record_send(LoadedMod* m, HostChar& c, uint32_t guest, int slot
 struct CharRecord {
   int base;         // the script state's base id
   int motion;       // the motion to request (-1: keep the slot's default)
-  int a, b;         // the args (0-255)
+  NetVal a, b;      // the args (0-255 on the older proxy)
+  bool late;        // OpenHoD: the args it names by number are not here yet (nothing else of it is good)
 };
+// Whether remote copy guest's player has the same version of the character (OpenHoD: by its whole hash; the records' own
+// few bits of it stay a second check)
+static bool char_same_layout(const LoadedMod* m, const HostChar& c, uint32_t guest) {
+#ifdef HOD_FORK_HOST
+  return !guest || !g_net_same_layout || g_net_same_layout(guest, net_mod_tag(m->mod), c.layout_full);
+#else
+  (void)m, (void)c, (void)guest;
+  return true;
+#endif
+}
 // A record the spawn-event hook saw on a remote copy of seat's character (r4, r7-r9, f1 as sent). False: not this
 // seat's mod's, another layout (logged once), or a slot or motion this character doesn't have (payloads are untrusted)
-static bool char_record_check(int seat, uint32_t r4, uint32_t r7, uint32_t r8, uint32_t r9, double f1, CharRecord* out) {
+static bool char_record_check(int seat, uint32_t r4, uint32_t r7, uint32_t r8, uint32_t r9, double f1, CharRecord* out,
+                              uint32_t guest = 0) {
   LoadedMod* m = nullptr;
   HostChar* c = char_of_seat(seat, &m);
   if (!c || char_seat_off(seat) || (r9 & 0xFFFF) != net_mod_tag(m->mod)) return false;
-  if (((r4 >> 4) & 0xFFF) != c->layout) {
-    static std::atomic<uint32_t> s_said{0};
-    if (!(s_said.fetch_or(1u << (seat & 31)) & (1u << (seat & 31))))
+  if (((r4 >> 4) & 0xFFF) != c->layout || !char_same_layout(m, *c, guest)) {
+    static std::atomic<bool> s_said[kHostSeats];
+    if (!s_said[seat_ix(seat)].exchange(true))
       mod_log(m->mod, "a state record from another version of this mod (character %s): its remote copies show the slots' "
                       "default motions", c->name);
     return false;
@@ -388,8 +502,18 @@ static bool char_record_check(int seat, uint32_t r4, uint32_t r7, uint32_t r8, u
     if (c->states[i].slot == slot) d = &c->states[i];
   if (!d) return false;
   out->base = t->slots[slot];
-  out->a = (int)(r7 & 0xFF), out->b = (int)(r8 & 0xFF);
+  out->a = nv_int(r7 & 0xFF), out->b = nv_int(r8 & 0xFF);
+  out->late = false;
   out->motion = -1;
+#ifdef HOD_FORK_HOST
+  if (f1 >= kRecByNumber) {
+    f1 -= kRecByNumber;
+    const std::shared_ptr<const NvGot> got = g_net_value_get ? g_net_value_get(guest, (r7 & 0xFF) | (r8 & 0xFF) << 8) : nullptr;
+    if (!got) return out->late = true;
+    if (got->n != 2) return false;   // (damaged, or not a state's two)
+    out->a = got->v[0], out->b = got->v[1];
+  }
+#endif
   if (f1 >= 1 && f1 < 65536 && f1 == std::floor(f1)) {   // (only the state's own motion or a named one)
     int mo = (int)f1 - 1;
     bool known = mo == d->motion;
@@ -494,28 +618,59 @@ static int char_hurt_react(uint32_t guest, int32_t index, int seat, int kind, in
 // owner's machine. charhost.h sends (rule, held) for this machine's host player: held 1 while it is in a rule's state
 // with the button down and the swing or the rule's motion playing (again every 0.5 s while that lasts), held 0 when it
 // ends. On the same channel as the state record, kind 11 / sub 1 (any other sub runs the game's spawn block:
-// RESEARCH_BEHAVIOUR_FACTS.md Q3), told apart by r9: r4 = rule | layout tag << 4, r7 = held (0/1), r8 = a sequence
-// number (u8), r9 = 0 (a mod message's and a state record's r9 is the mod tag, bit 15 set; the compiled ports' are
-// ASCII pairs), r10 = the mod's tag, f1 = 0. The game call needs a GameScope. False: not sent (no rule k, the mod off).
+// RESEARCH_BEHAVIOUR_FACTS.md Q3), told apart by r9: r8 = a sequence number (u8), r9 = 0 (a mod message's and a state
+// record's r9 is the mod tag, bit 15 set; the compiled ports' are ASCII pairs), r10 = the mod's tag. The rest:
+//   OpenHoD (online protocol 20): r4 = the rule's bits 0-15, f1 = the layout tag | its bits 16-27 << 12 (an integer below
+//   2^24: it survives the float), r7 = held (0/1) | its bits 28-30 << 1: every rule an int counts
+//   the older proxy: r4 = rule | layout tag << 4, r7 = held (0/1), f1 = 0 (its 4 rules)
+struct HeldWire {
+  uint32_t r4, r7;
+  double f1;
+};
+static HeldWire held_pack(int rule, bool held, uint16_t layout) {
+  const uint32_t k = (uint32_t)rule;
+#ifdef HOD_FORK_HOST
+  return {k & 0xFFFF, (held ? 1u : 0u) | (k >> 28 & 7) << 1, (double)((layout & 0xFFFu) | (k >> 16 & 0xFFF) << 12)};
+#else
+  return {(k & 15) | (uint32_t)layout << 4, held ? 1u : 0u, 0};
+#endif
+}
+// False: no record held_pack makes (another shape: damaged, or another version's)
+static bool held_unpack(uint32_t r4, uint32_t r7, double f1, int* rule, uint16_t* layout) {
+#ifdef HOD_FORK_HOST
+  if (r4 > 0xFFFF || r7 > 15 || !(f1 >= 0 && f1 < 16777216.0) || f1 != std::floor(f1)) return false;
+  const uint32_t w = (uint32_t)f1;
+  *layout = (uint16_t)(w & 0xFFF);
+  *rule = (int)(r4 | (w >> 12) << 16 | (r7 >> 1) << 28);
+#else
+  (void)r7, (void)f1;
+  *layout = (uint16_t)(r4 >> 4 & 0xFFF);
+  *rule = (int)(r4 & 15);
+#endif
+  return true;
+}
+// The game call needs a GameScope. False: not sent (no such rule, the mod off).
 static bool char_held_send(int seat, uint32_t guest, int rule, bool held, uint8_t seq) {
   LoadedMod* m = nullptr;
   HostChar* c = char_of_seat(seat, &m);
   if (!c || m->mod.off.load() || char_seat_off(seat) || rule < 0 || rule >= c->nheld) return false;
-  uint64_t args[8] = {guest, (uint64_t)(rule & 15) | (uint64_t)c->layout << 4, 11, 1, held ? 1u : 0u, seq, 0,
-                      net_mod_tag(m->mod)};
-  double f1 = 0;
+  const HeldWire w = held_pack(rule, held, c->layout);
+  uint64_t args[8] = {guest, w.r4, 11, 1, w.r7, seq, 0, net_mod_tag(m->mod)};
+  double f1 = w.f1;
   return game_call(GF_SPAWN_EVENT, args, 8, &f1);
 }
-// A held record the spawn-event hook saw on a remote copy of seat's character (r4, r10 as sent): its rule index.
+// A held record the spawn-event hook saw on a remote copy of seat's character (r4, r7, r10, f1 as sent): its rule index.
 // False: not this seat's mod's, another layout (another version of the mod: its copies keep today's behaviour), or a
 // rule this character doesn't have (payloads are untrusted)
-static bool char_held_check(int seat, uint32_t r4, uint32_t r10, int* rule) {
+static bool char_held_check(int seat, uint32_t r4, uint32_t r7, uint32_t r10, double f1, int* rule, uint32_t guest = 0) {
   LoadedMod* m = nullptr;
   HostChar* c = char_of_seat(seat, &m);
   if (!c || m->mod.off.load() || char_seat_off(seat) || (r10 & 0xFFFF) != net_mod_tag(m->mod)) return false;
-  if (((r4 >> 4) & 0xFFF) != c->layout) return false;
-  int k = (int)(r4 & 15);
-  if (k >= c->nheld) return false;
+  int k = -1;
+  uint16_t layout = 0;
+  if (!held_unpack(r4, r7, f1, &k, &layout) || layout != c->layout || k < 0 || k >= c->nheld ||
+      !char_same_layout(m, *c, guest))
+    return false;
   *rule = k;
   return true;
 }
@@ -529,14 +684,43 @@ static bool char_held_check(int seat, uint32_t r4, uint32_t r10, int* rule) {
 // << 15 (an integer below 2^24: it survives the float). Not counted against the mod's `net` rate or the 8 a second
 // record pacing: C-online-remote-mirror-rate measured one record a frame each way on two instances (loss <= 1 %, no
 // reordering, no queue drops). "stream" sends nothing until the state's first hod.stream; then every frame.
+// OpenHoD: r8 bit 6 set: r4 is the number of a value of any kind (bh_net.h nv_send).
 static const uint32_t kStreamTag = 0x0E02;
+#ifdef HOD_FORK_HOST
+// The number under which v is on its way to the other PCs, sent now unless it is the last one's. False: the link is behind
+static bool char_stream_number(uint32_t mod_tag, uint32_t guest, const NetVal& v, uint32_t* number) {
+  NvBytes data, last;
+  nv_pack(data, v);
+  AcquireSRWLockExclusive(&g_stream_lk);
+  CharStream& e = char_stream_at_locked(guest);
+  if (e.sent_no) nv_pack(last, e.sent);
+  const uint32_t no = e.sent_no, uses = e.sent_uses++;
+  const uint32_t before = e.sent_again;
+  ReleaseSRWLockExclusive(&g_stream_lk);
+  if (no && uses < 120 && last == data && !nv_again(mod_tag, before)) return *number = no, true;   // (again now and then: for who came since)
+  uint32_t again = 0;
+  if (!nv_send(mod_tag, data, number, &again)) return false;
+  AcquireSRWLockExclusive(&g_stream_lk);
+  CharStream& s = char_stream_at_locked(guest);
+  nv_hold(s.sent, v), s.sent_no = *number, s.sent_uses = 0, s.sent_again = again;
+  ReleaseSRWLockExclusive(&g_stream_lk);
+  return true;
+}
+#endif
 static bool char_stream_send(LoadedMod* m, HostChar& c, uint32_t guest, int slot, uint8_t mode) {
-  uint16_t w = 0;
-  if (!char_stream_word(guest, mode, &w)) return false;
+  NetVal v = {};
+  if (!char_stream_word(guest, mode, &v)) return false;
+  uint32_t w = (uint32_t)v.i & 0xFFFF, by_number = 0;
+#ifdef HOD_FORK_HOST
+  if (v.t != NV_INT || v.i < 0 || v.i > 0xFFFF) {   // (any other value: ahead on the side channel, once while it stays the same)
+    if (!char_stream_number(net_mod_tag(m->mod), guest, v, &w)) return false;
+    by_number = 1;
+  }
+#endif
   uint32_t frame = g_frame_no.load(std::memory_order_relaxed);
   uint8_t seq = 0;
   if (!char_stream_turn(guest, frame, &seq)) return false;   // (one a frame)
-  uint64_t args[8] = {guest, w, 11, 1, seq, (uint64_t)(slot & 15) | (uint64_t)(mode & 3) << 4, 0, kStreamTag};
+  uint64_t args[8] = {guest, w, 11, 1, seq, (uint64_t)(slot & 15) | (uint64_t)(mode & 3) << 4 | by_number << 6, 0, kStreamTag};
   double f1 = (double)((net_mod_tag(m->mod) & 0x7FFF) | ((uint32_t)c.layout & 0x1FF) << 15);
   if (!game_call(GF_SPAWN_EVENT, args, 8, &f1)) return false;
   char_stream_sent(guest, seq, frame);
@@ -558,8 +742,12 @@ static bool char_stream_check(int seat, uint32_t guest, uint32_t r4, uint32_t r7
   const ScriptStateDecl* d = nullptr;
   for (int i = 0; i < c->nstates; i++)
     if (c->states[i].slot == slot) d = &c->states[i];
-  if (!d || !mode || d->stream != mode) return false;
-  char_stream_push(guest, slot, mode, (uint8_t)r7, (uint16_t)r4, now_ms());
+  if (!d || !mode || d->stream != mode || !char_same_layout(m, *c, guest)) return false;
+  NetVal v = nv_int(r4 & 0xFFFF);
+#ifdef HOD_FORK_HOST
+  if (r8 & 0x40) v.t = NV_LATE;   // (its value is looked up when its turn comes)
+#endif
+  char_stream_push(guest, slot, mode, (uint8_t)r7, v, now_ms());
   return true;
 }
 // A remote copy's `input` replay (a "buttons" state, before its update replay): the character's own mod's input
@@ -625,7 +813,9 @@ static int32_t char_wasm_state(const HostChar& c, int base) {
 // replays (display's event: hod.is_replay() true, the same refusals)). CRUN_NONE: no script
 // state there, or the mod off (the proxy sends the player to the template's idle state); CRUN_BUSY: the mod's lock was
 // busy (enter: the proxy retries it). An enter on this machine's player sends the state record.
-static CharRun char_state(uint32_t guest, int32_t index, int seat, int phase, int base, int other, double dt) {
+// in: a display's record with values of any kind (then other is not used)
+static CharRun char_state(uint32_t guest, int32_t index, int seat, int phase, int base, int other, double dt,
+                          const CharRecord* in = nullptr) {
   LoadedMod* m = nullptr;
   HostChar* c = char_of_seat(seat, &m);
   if (!c || !ev_ready() || char_seat_off(seat)) return CRUN_NONE;
@@ -633,12 +823,13 @@ static CharRun char_state(uint32_t guest, int32_t index, int seat, int phase, in
   if (!d) return CRUN_NONE;
   PlayerSlot* ps = ev_player(guest, index);
   if (!ps) return CRUN_NONE;
-  int rec[2] = {-1, -1};
-  if (phase == 3 && other >= 0) rec[0] = other & 0xFF, rec[1] = (other >> 8) & 0xFF;
+  NetVal rec[2] = {};   // (nil: none given)
+  if (phase == 3 && in) rec[0] = in->a, rec[1] = in->b;
+  else if (phase == 3 && other >= 0) rec[0] = nv_int(other & 0xFF), rec[1] = nv_int((other >> 8) & 0xFF);
   if ((phase == 5 || phase == 6) && !d->mirror) return CRUN_RAN;   // (not a mirror state: nothing runs on the copy)
-  if (phase == 3) char_mirror_put(guest, rec[0] >= 0, rec[0], rec[1], false);   // (the copy: the record's bytes)
+  if (phase == 3) char_mirror_put(guest, in || other >= 0, rec[0], rec[1], false);   // (the copy: the record's values)
   bool owner_enter = phase == 0 && char_owner(guest);
-  if (owner_enter) char_mirror_put(guest, false, 0, 0, false);   // (a new state: hod.mirror starts empty)
+  if (owner_enter) char_mirror_put(guest, false, {}, {}, false);   // (a new state: hod.mirror starts empty)
   if (owner_enter && d->stream) char_stream_reset(guest);   // (v0.68: and hod.stream)
   bool replay = phase >= 5;   // (5 / 6: the copy's update / exit)
   int core = phase == 5 ? 1 : phase == 6 ? 2 : phase;   // (the handler they run)
@@ -655,13 +846,17 @@ static CharRun char_state(uint32_t guest, int32_t index, int seat, int phase, in
     int n = 2;
     if (k == 0 || k == 2) iv[1] = other > 0 ? char_wasm_state(*c, other) : 0;
     else if (k == 1) av[1] = &dv;
-    else iv[1] = rec[0], iv[2] = rec[1], n = 3;
+    else {   // (display: -1 for a nil arg; the whole values: arg_type and the rest)
+      for (int i = 0; i < 2; i++) iv[1 + i] = rec[i].t ? (int32_t)nv_whole(rec[i]) : -1;
+      n = 3;
+    }
+    const EmitArg vals[2] = {nv_arg(rec[0]), nv_arg(rec[1])};
     has = d->wfn[k] != nullptr;
     r = char_call_wasm(m, replay ? (uint8_t)EV_DISPLAY : kEv[k], d->wmod, d->wfn[k], av, n, index,
-                       k == 0 && d->wenter_args ? &ret : nullptr);
+                       k == 0 && d->wenter_args ? &ret : nullptr, k == 3 ? vals : nullptr, 1, k == 3 ? 2 : 0);
     if (k == 0 && d->wenter_args && r == CRUN_RAN && ret != INT32_MIN) {
       int a = ret & 0xFFFF;   // (a | b << 8: bits 16 and up ignored)
-      rec[0] = a & 0xFF, rec[1] = a >> 8;
+      rec[0] = nv_int(a & 0xFF), rec[1] = nv_int(a >> 8);
     }
   } else {
     int* refs = m->lua ? m->lua->char_id_refs[c - m->mod.chars] : nullptr;
@@ -680,10 +875,7 @@ static CharRun char_state(uint32_t guest, int32_t index, int seat, int phase, in
       case 4: ref = d->motion_end, ev = EV_AFTER_UPDATE, n = 1; break;   // (motion_end(p): set_state/play_motion allowed)
       default:   // (display(p, a, b): the record's args, nil without one)
         ref = d->display, ev = EV_DISPLAY, n = 3;
-        for (int i = 0; i < 2; i++) {
-          if (rec[i] >= 0) a[1 + i].t = EmitArg::INT, a[1 + i].i = rec[i];
-          else a[1 + i].t = EmitArg::NIL;
-        }
+        for (int i = 0; i < 2; i++) a[1 + i] = nv_arg(rec[i]);
         break;
     }
     has = ref != LUA_NOREF;
@@ -692,15 +884,18 @@ static CharRun char_state(uint32_t guest, int32_t index, int seat, int phase, in
   }
   if (r == CRUN_NONE && !has) r = CRUN_RAN;   // (a state without that handler is still handled)
   if (owner_enter && r == CRUN_RAN && !m->mod.off.load()) {
-    int ma = 0, mb = 0;
+    NetVal ma = {}, mb = {};
     bool dirty = false;
     if (char_mirror_get(guest, &ma, &mb, &dirty) && dirty) rec[0] = ma, rec[1] = mb;   // (hod.mirror in enter wins)
     bool sent = char_record_send(m, *c, guest, d->slot, rec[0], rec[1]);
-    if (rec[0] >= 0 || rec[1] >= 0)   // (paced out in a mirror state: its update sends it when it may)
-      char_mirror_put(guest, true, rec[0] < 0 ? 0 : rec[0], rec[1] < 0 ? 0 : rec[1], !sent && d->mirror);
+    if (rec[0].t || rec[1].t)   // (paced out in a mirror state: its update sends it when it may)
+      char_mirror_put(guest, true, rec[0].t ? rec[0] : nv_int(0), rec[1].t ? rec[1] : nv_int(0), !sent && d->mirror);
   }
   if (phase == 1 && r == CRUN_RAN && d->mirror && !m->mod.off.load() && char_owner(guest)) {
-    int ma = 0, mb = 0;
+    NetVal ma = {}, mb = {};
+#ifdef HOD_FORK_HOST
+    char_mirror_again(guest, net_mod_tag(m->mod));
+#endif
     bool dirty = false;   // (a hod.mirror since the last record: sent when the pacing lets it)
     if (char_mirror_get(guest, &ma, &mb, &dirty) && dirty && char_record_send(m, *c, guest, d->slot, ma, mb))
       char_mirror_sent(guest, ma, mb);
@@ -712,9 +907,9 @@ static CharRun char_state(uint32_t guest, int32_t index, int seat, int phase, in
     if (m->lua) char_state_arg(m->lua, *c, base, &e[1], m->lua->char_id_refs[c - m->mod.chars]);
     else e[1].t = EmitArg::NIL;
     for (int i = 0; i < 2; i++) {
-      if (rec[i] >= 0) e[2 + i].t = EmitArg::INT, e[2 + i].i = rec[i];
-      else e[2 + i].t = EmitArg::NIL;
-      we[2 + i].t = EmitArg::INT, we[2 + i].i = rec[i];
+      e[2 + i] = nv_arg(rec[i]);
+      we[2 + i] = e[2 + i];
+      if (!rec[i].t) we[2 + i].t = EmitArg::INT, we[2 + i].i = -1;
     }
     we[0] = e[0];
     we[1].t = EmitArg::INT, we[1].i = char_wasm_state(*c, base);

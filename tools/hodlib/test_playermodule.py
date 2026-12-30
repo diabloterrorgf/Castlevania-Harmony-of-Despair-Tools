@@ -19,6 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
+from hodlib import modulelib  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from hodlib import playermodule as pm  # noqa: E402
 
 FAILS = []
@@ -50,7 +52,7 @@ def manifest():
           "manifest: the function list, no enemy path, no table region")
     check("function_table_region_base = 0x8A000000" in pm.manifest_text("0.10.0", region="function_table_region_base"
                                                                          " = 0x8A000000\n"), "manifest: a region line")
-    check(pm.MODULES_LINE == "module data/player/dlltest12.dll|dlltest12.dll|modules\\harmonyrecomp_dlltest12.dll",
+    check(pm.MODULES_LINE == "module data/player/dlltest12.dll|dlltest12.dll|" + modulelib.list_path(modulelib.module_file("dlltest12")),
           "the modules.txt line the proxy accepts")
     f = pm.functions_text()
     check(f.startswith("[functions]\n") and all("0x%08X = {}" % a in f for a in
@@ -120,10 +122,10 @@ def checkout():
               "checkout: code ranges (code + the thunk reserve)")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    co = os.path.join(REPO, "recomps", "wrexxial", "HarmonyRecomp")
+    co = gamefiles.CHECKOUT
     r = pm.checkout_ranges(co)
     if not r:
-        print("(no Wrexxial checkout with generated sources: the checkout placement check was skipped)")
+        print("(no older PC build checkout with generated sources: the checkout placement check was skipped)")
         return
     names = {w for _, _, w in r}
     check("dllsimon image" in names and "dllsimon call table" in names and "dllfuma image" in names,
@@ -193,7 +195,7 @@ def sections():
 def refusals():
     raises(lambda: pm.build("dojutsu", "x.dll", "out"), "the dojutsu profile refused", "not supported")
     from hodlib import enemymodule
-    if enemymodule.available("wrexxial"):
+    if enemymodule.available("harmonyrecomp"):
         print("(no clone tools here: the build refusals were skipped)")
         return
     tmp = tempfile.mkdtemp()
@@ -203,14 +205,14 @@ def refusals():
         dll = os.path.join(tmp, "m.dll")
         with open(dll, "wb") as f:
             f.write(fake_xex())
-        raises(lambda: pm.build("wrexxial", dll, os.path.join(tmp, "out"), work=os.path.join(tmp, "w"), log=len),
+        raises(lambda: pm.build("harmonyrecomp", dll, os.path.join(tmp, "out"), work=os.path.join(tmp, "w"), log=len),
                "no game runtime: refused without allow_unchecked_runtime", "allow_unchecked_runtime")
         work = os.path.join(tmp, "w")
         write(os.path.join(work, enemymodule.BUSY), "building")
-        raises(lambda: pm.build("wrexxial", dll, os.path.join(tmp, "out"), work=work, allow_unchecked_runtime=True,
+        raises(lambda: pm.build("harmonyrecomp", dll, os.path.join(tmp, "out"), work=work, allow_unchecked_runtime=True,
                                 log=len), "a build folder with a fresh busy mark refused", "another build")
         check(os.path.isfile(os.path.join(work, enemymodule.BUSY)), "the busy build folder was left alone")
-        raises(lambda: pm.build("wrexxial", dll, os.path.join(work, "out"), work=work, allow_unchecked_runtime=True,
+        raises(lambda: pm.build("harmonyrecomp", dll, os.path.join(work, "out"), work=work, allow_unchecked_runtime=True,
                                 log=len), "an output folder inside the build folder refused", "inside the build")
     finally:
         pm._game_runtime = real
@@ -285,7 +287,7 @@ def busy_marks():
 
 def build():
     from hodlib import enemymodule, library, xexclone
-    why = enemymodule.available("wrexxial")
+    why = enemymodule.available("harmonyrecomp")
     src = os.path.join(library.CONTENT, "2DFBA40020122B64483033DAAF9ABDCA3D88E1CB58", "data", "player", "dllSimon.dll")
     if why or not os.path.isfile(src) or not os.path.isfile(xexclone.enemyclone.HODXEX):
         print("(no clone tools, package 15 or hodxex.exe here (%s): the build was skipped)" % (why or "files"))
@@ -299,7 +301,7 @@ def build():
         dll = os.path.join(out, "dllTest12.in.dll")
         with open(dll, "wb") as f:
             f.write(data)
-        info = pm.build("wrexxial", dll, out, work=work, log=lambda s: None)
+        info = pm.build("harmonyrecomp", dll, out, work=work, log=lambda s: None)
         check(info["table_base"] == "0x83740000" and info["table_alloc_end"] == "0x837A0000"
               and info["guest_path"] == pm.GUEST_PATH and os.path.isfile(os.path.join(out, pm.LIBRARY)),
               "build: library, guest path, table 0x83740000 (allocated to 0x837A0000)")
@@ -308,7 +310,7 @@ def build():
         check(list(info["runtime_imports"]) == ["rexruntime.dll"] and info["runtime_checked"]
               and info["runtime_check"] == "checked", "build: its rexruntime imports are all exported by the game's "
               "runtime")
-        check(os.path.isfile(os.path.join(out, "dllTest12.wrexxial.json")) and not os.path.exists(work),
+        check(os.path.isfile(os.path.join(out, "dllTest12.harmonyrecomp.json")) and not os.path.exists(work),
               "build: the description written, the build folder removed")
     except (enemymodule.ModuleBuildError, xexclone.XexCloneError, OSError) as e:
         check(False, "build: %s" % e)

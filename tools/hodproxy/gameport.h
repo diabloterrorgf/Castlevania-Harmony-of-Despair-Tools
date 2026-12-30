@@ -1,7 +1,7 @@
 // Game port option (2026-12-05; design: docs/research/LOCAL_COOP.md section 5). Lets two copies of the game run on
 // one PC and join each other's online room.
 //
-// Wrexxial's game socket (HarmonyRecomp src/netplay/gamesock.cpp, v0.6.0) binds the game's VDP port 1000 as host port
+// the older PC build socket (HarmonyRecomp src/netplay/gamesock.cpp, v0.6.0) binds the game's VDP port 1000 as host port
 // 1000 + kHostPortOffset (48000) = 49000, a constant. A second copy on the same PC can't bind it, and a failed bind
 // fails session creation, so it can't host or join. In online mode (netplay_server set) the game's packets don't use
 // that socket's real port: they travel inside the online client's own packets (online.cpp, its own socket on an
@@ -14,7 +14,7 @@
 //   - bind of an IPv4 address on a game socket port (48001-49023, game ports 1-1023) binds port n + (game port - 1000)
 //     instead (n = 0: any free port); every other bind (the lobby's netplay_port, the online client's port 0, the
 //     runtime's own sockets in rexruntime.dll, which keeps its own import slots) is passed on unchanged;
-//   - getsockname on such a socket reports the port the game asked for, so Wrexxial still listens on game port 1000;
+//   - getsockname on such a socket reports the port the game asked for, so the older PC build still listens on game port 1000;
 //   - closesocket forgets the socket (Windows reuses socket numbers).
 // Nothing else changes. LAN play without a server can't reach a copy with the option on (LAN peers send to port 49000
 // itself); online rooms through a server (also a local hrnp_server.py) work. The second copy also needs its own

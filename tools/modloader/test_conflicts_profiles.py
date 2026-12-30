@@ -103,7 +103,7 @@ def test_conflicts():
           "behaviour: row, enemy slot and motion, upper keeps them (%s)" % kinds)
 
     # features: same settings one copy, other settings refused, shared merged
-    f = lambda fid, st: {"id": fid, "families": ["wrexxial"], "settings": st}  # noqa: E731
+    f = lambda fid, st: {"id": fid, "families": ["harmonyrecomp"], "settings": st}  # noqa: E731
     a = mod("alpha", features=[f("nathan-dss", {"a": 1}), f("card-icon", {"x": 1})],
             plan={"features": ["nathan-dss", "card-icon"]})
     b = mod("beta", features=[f("nathan-dss", {"a": 2}), f("card-icon", {"x": 2})],

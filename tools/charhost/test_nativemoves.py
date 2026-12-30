@@ -21,6 +21,7 @@ from charhost import charbuild as CB    # noqa: E402
 from charhost import movelib as L       # noqa: E402
 from charhost import nativemoves as N   # noqa: E402
 from hodlib import behaviourmod         # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 FAILS = []
 HEADER = os.path.join(TOOLS, "hodproxy", "charhost_borrow.h")
@@ -176,11 +177,11 @@ def test_make():
         check("picked twice" in str(e), "two different picks for motion 73 are refused (%s)" % e)
     host = {"character": "11111111-2222-4333-8444-555555555502", "host": "soma", "scripts": ["borrow-test",
             "borrow-test-moves"], "borrow": mv["borrow"]}
-    block = {"api": 1, "families": ["wrexxial"], "scripts": [{"id": "borrow-test", "lua": "files/behaviour/borrow-test/main.lua"}] + mv["scripts"],
+    block = {"api": 1, "families": ["harmonyrecomp"], "scripts": [{"id": "borrow-test", "lua": "files/behaviour/borrow-test/main.lua"}] + mv["scripts"],
              "characters": {"borrow-test": host}, "data": mv["data"]}
     files = dict(mv["files"], **{"files/behaviour/borrow-test/main.lua": b"-- x\n"})
     try:
-        parsed = behaviourmod.parse_block(block, set(files), ["wrexxial"])
+        parsed = behaviourmod.parse_block(block, set(files), ["harmonyrecomp"])
         behaviourmod.check_files(parsed, files)
         check(parsed["characters"]["borrow-test"]["borrow"] == mv["borrow"], "the Mod Loader's check keeps the borrow list")
     except behaviourmod.BehaviourError as e:
@@ -202,8 +203,125 @@ def test_make():
             ([{"name": "b", "from": "simon", "state": 23, "attack": 2}], "attack", "\"attack\" 2"),
             ([{"name": "b", "from": "simon", "state": 23, "attack": 0.5}], "attack", "\"attack\" 0.5"),
             ([{"name": "b", "from": "simon", "state": 23, "attack": True}], "attack", "\"attack\" true"),
-            ([{"name": "b%d" % i, "from": "simon", "state": 23} for i in range(5)], "at most 4", "five borrows")):
+            ([{"name": "b%d" % i, "from": "simon", "state": 23} for i in range(14)], "at most 13", "a move more than Soma's 13 slots")):
         refused(lambda: behaviourmod.check_borrow(bad, t, "soma", ["x"]), has, "check_borrow refuses " + what)
+    check(len(behaviourmod.check_borrow([{"name": "b%d" % i, "from": "simon", "state": 23} for i in range(13)], t,
+                                        "soma")) == 13, "check_borrow: 13 borrows, all of Soma's slots")
+
+
+def group_borrow(host, picks):
+    """The "borrow" entries template.place_groups gives for picks, its slots as names (as a mod writes them)."""
+    T = behaviourmod.charhost_template()
+    got = T.place_groups(T.load(host), [(T.load(d), g) for d, g in picks])
+    name = {b["slot"]: "mech-%s-%d" % (b["from"], b["state"]) for b in got}
+    return [dict({"name": name[b["slot"]], "from": b["from"], "state": b["state"]},
+                 **({"remap": {str(a): name[s] for a, s in b["remap"].items()}} if b["remap"] else {})) for b in got]
+
+
+def mech_list(picks):
+    return [{"from": d, "group": g} for d, g in picks]
+
+
+def test_mechanics():
+    print("-- mechanic groups in a host entry (check_mechanics)")
+    T = behaviourmod.charhost_template()
+    BE = behaviourmod.BehaviourError
+
+    def mech(host, v, borrow):
+        t = T.load(host)
+        return behaviourmod.check_mechanics(v, t, behaviourmod.check_borrow(borrow, t, host))
+
+    # every group of every template, on a host of another one: its own place_groups entries pass; a group that casts
+    # needs no borrow (the cast router runs its states, CAST_ROUTER_PLAN.md 8.1 step 5)
+    for d in T.names():
+        host = "simon" if d != "simon" else "soma"
+        for g, x in T.groups(T.load(d)).items():
+            v, bo = mech_list([(d, g)]), group_borrow(host, [(d, g)])
+            if "casts" in x:
+                check(bo == [] and mech(host, v, []) == v and behaviourmod.casts_used(v),
+                      "%s %s on %s: taken without a borrow, and it casts" % (d, g, host))
+                continue
+            check(mech(host, v, bo) == v and not behaviourmod.casts_used(v) and behaviourmod.arts_used(v) == (
+                x.get("trigger", {}).get("kind") == "command"), "%s %s on %s: taken" % (d, g, host))
+            for i, s in enumerate(x["states"]):
+                refused(lambda: mech(host, v, bo[:i] + [dict(bo[i], state=1)] + bo[i + 1:]),
+                        "needs its state %d" % s["state"], "%s %s without state %d" % (d, g, s["state"]))
+                for a in s["remap"]:
+                    for rm, what in ({}, "no remap"), ({str(a): 1}, "another state"):
+                        refused(lambda: mech(host, v, bo[:i] + [dict(bo[i], remap=rm)] + bo[i + 1:]), '"remap": {"%d"' % a,
+                                "%s %s state %d: %s of %d" % (d, g, s["state"], what, a))
+    mg = [("shanoa", "magnes")]
+    bo = group_borrow("soma", mg)
+    by_id = [dict(b, **{"from": T.num(T.load("shanoa")["def"]["fields"]["id"]["stock"])}) for b in bo]
+    check(mech("soma", mech_list(mg), by_id) == mech_list(mg), "the borrows name their donor by its character id")
+    whip = {"name": "whip", "from": "simon", "state": 23, "fields": {"0x260": 0}}
+    check(mech("soma", mech_list(mg), [whip] + bo) == mech_list(mg), "a native move beside the group's states")
+    refused(lambda: mech("soma", mech_list(mg), [dict(bo[0], name="plain", remap={})] + bo), "borrow 'plain' needs",
+            "the same state borrowed twice: the first one runs, so it needs the remap")
+    check(mech("soma", [], []) == [], "an empty list")
+    casts = mech_list([("shanoa", "glyphs"), ("charlotte", "spells"), ("alucard", "dark_magic"), ("maria", "skills"),
+                       ("yoko", "spirits"), ("simon", "subweapons")])
+    check(mech("soma", casts + mech_list(mg), bo) == casts + mech_list(mg), "six cast groups and Magnes on Soma: only "
+          "Magnes' states in borrow")
+    check(not behaviourmod.casts_used(mech_list(mg)) and not behaviourmod.casts_used([{"from": "nobody", "group": "x"}]),
+          "casts_used: no cast group, or an unknown one: no")
+    for host, v, has, what in (
+            ("soma", {}, "a list of mechanic groups", "no list"),
+            ("soma", mech_list(mg) * 9, "picked twice", "one group nine times"),
+            ("soma", ["magnes"], "template's name", "a bare name"),
+            ("soma", [dict(mech_list(mg)[0], slot=1)], "template's name", "an unknown key"),
+            ("soma", [{"from": "dracula", "group": "magnes"}], "template's name", "an unknown donor"),
+            ("soma", [{"from": ["shanoa"], "group": "magnes"}], "template's name", "a donor that is no string"),
+            ("soma", [{"from": "shanoa", "group": "mist"}], "no mechanic group", "another donor's group"),
+            ("soma", [{"from": "shanoa", "group": ["magnes"]}], "no mechanic group", "a group that is no string"),
+            ("soma", mech_list(mg) * 2, "picked twice", "a group twice"),
+            ("shanoa", mech_list(mg), "shanoa's own", "the host's own group"),
+            ("simon", mech_list(mg + [("alucard", "mist")]), "share button 0x100", "two groups on one button"),
+            ("simon", mech_list([("charlotte", "charge"), ("soma", "guardian")]), "same character", "a conflict"),
+            ("soma", mech_list([("soma", "souls")]), "soma's own", "a cast group of the host's own"),
+            ("jonathan", mech_list([("simon", "subweapons")]), "jonathan casts subweapons", "subweapons on a frame "
+             "that casts its own (not_on)")):
+        refused(lambda: mech(host, v, []), has, "check_mechanics refuses " + what)
+    # through a whole block, to the engine's data
+    entry = {"character": "11111111-2222-4333-8444-555555555502", "host": "soma", "scripts": ["m"], "borrow": bo,
+             "mechanics": mech_list(mg)}
+
+    def block(e):
+        return behaviourmod.parse_block({"api": 1, "families": ["harmonyrecomp"],
+                                         "scripts": [{"id": "m", "lua": "files/behaviour/m/main.lua"}],
+                                         "characters": {"m": e}}, {"files/behaviour/m/main.lua"}, ["harmonyrecomp"])
+    try:
+        b = block(entry)
+        ref = b["characters"]["m"]
+        check(ref["mechanics"] == mech_list(mg), "the Mod Loader's check keeps the mechanics")
+        b["characters_data"] = {"m": dict({"uuid": entry["character"], "name": None, "id": 13, "bit": 1 << 12, "index": 12,
+                                           "base": 0}, **dict(behaviourmod.host_keys(ref)))}
+        cd = behaviourmod.loader_data(b)[behaviourmod.CHARACTERS_DATA]["m"]
+        check(cd["mechanics"] == mech_list(mg) and cd["borrow"] == bo, "the engine's characters data has both lists")
+        b["characters_data"]["m"]["mechanics"] = []
+        check("mechanics" not in behaviourmod.loader_data(b)[behaviourmod.CHARACTERS_DATA]["m"], "an empty list is left out")
+    except BE as e:
+        check(False, "a block with mechanics: %s" % e)
+    refused(lambda: block(dict(entry, borrow=bo[:1])), "m.mechanics", "a block whose borrow lacks a state, naming the entry")
+    from hodlib import hodmod
+    files = {"files/behaviour/m/main.lua": b"-- x\n"}
+    arts = group_borrow("simon", [("jonathan", "danger_knee")])
+    for feats, more, want in ((["char-mechanics"], None, None), (["char-mechanics"], ("alucard", "dark_magic"), "char-casts"),
+                              (["char-casts", "char-mechanics"], ("alucard", "dark_magic"), None),
+                              (["char-mechanics"], ("jonathan", "danger_knee"), "char-arts"),
+                              (["char-arts", "char-mechanics"], ("jonathan", "danger_knee"), None)):
+        m = {"format": "hodmod", "format_version": hodmod.FORMAT_VERSION, "id": "casts-test", "version": 1, "title": "t",
+             "uuid": "11111111-2222-4333-8444-555555555509", "needs": ["behaviour"], "needs_features": feats,
+             "behaviour": {"api": 1, "families": ["harmonyrecomp"], "scripts": [{"id": "m", "lua": "files/behaviour/m/main.lua"}],
+                           "characters": {"m": dict(entry, mechanics=mech_list(mg + ([more] if more else [])),
+                                                       borrow=bo + (arts if more and more[0] == "jonathan" else []))}}}
+        try:
+            hodmod.parse_manifest(m, set(files))
+            err = ""
+        except hodmod.PatchError as e:
+            err = str(e)
+        check(want in err if want else "needs_features" not in err, "a format 1 mod, a further group %s, needs_features %s: %s"
+              % (more, feats, err or "taken"))
 
 
 NATHAN = [os.path.join(ROOT, "work", d, "hodmods", "nathan") for d in ("dana_pr_1205", "cvhdmods_pr",
@@ -213,17 +331,18 @@ NATHAN = [os.path.join(ROOT, "work", d, "hodmods", "nathan") for d in ("dana_pr_
 def test_no_borrow():
     print("-- host entries without \"borrow\" behave as before v0.31")
     host = {"character": "11111111-2222-4333-8444-555555555502", "host": "soma", "scripts": ["plain"]}
-    block = {"api": 1, "families": ["wrexxial"], "scripts": [{"id": "plain", "lua": "files/behaviour/plain/main.lua"}],
+    block = {"api": 1, "families": ["harmonyrecomp"], "scripts": [{"id": "plain", "lua": "files/behaviour/plain/main.lua"}],
              "characters": {"plain": host}}
     files = {"files/behaviour/plain/main.lua": b"-- x\n"}
     try:
-        parsed = behaviourmod.parse_block(block, set(files), ["wrexxial"])
+        parsed = behaviourmod.parse_block(block, set(files), ["harmonyrecomp"])
         behaviourmod.check_files(parsed, files)
         ref = parsed["characters"]["plain"]
         keys = dict(behaviourmod.host_keys(ref))
         check("borrow" not in keys and
-              set(keys) == set(behaviourmod.HOST_KEYS) - {"borrow", "menu_palettes", "hurt", "menu_column"},
-              "a host entry without borrow, menu_palettes, hurt or menu_column passes; its engine keys are the "
+              set(keys) == set(behaviourmod.HOST_KEYS) - set(behaviourmod.OPTIONAL_HOST_KEYS) and
+              set(behaviourmod.OPTIONAL_HOST_KEYS) == {"borrow", "menu_palettes", "hurt", "menu_column", "mechanics"},
+              "a host entry without borrow, menu_palettes, hurt, menu_column or mechanics passes; its engine keys are the "
               "pre-v0.31 ones")
         check("borrow" not in dict(behaviourmod.host_keys({k: v for k, v in ref.items() if k != "borrow"})),
               "host_keys on an entry with no borrow key at all (no KeyError)")
@@ -255,7 +374,7 @@ def test_no_borrow():
     except Exception as e:  # noqa: BLE001
         check(False, "the Nathan mod: %r" % e)
     hodtools = os.path.join(TOOLS, "hodtools.py")
-    game = os.path.join(ROOT, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+    game = gamefiles.EXE
     if os.path.exists(game):
         with tempfile.TemporaryDirectory() as d:
             f = os.path.join(d, "nathan.hodmod")
@@ -369,6 +488,7 @@ def main():
     test_table()
     test_checks()
     test_make()
+    test_mechanics()
     test_no_borrow()
     test_lua()
     print("%d failed" % len(FAILS) if FAILS else "all passed")

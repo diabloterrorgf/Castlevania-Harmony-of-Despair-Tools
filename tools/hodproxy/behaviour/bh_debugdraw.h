@@ -31,7 +31,7 @@ static const char kDebugArtPath[] = "data/opd/skill/dbg/p_dbg00.opd";
 static const int kDebugDrawsPerFrame = 256, kDebugTextMax = 128, kWatchMax = 32, kWatchValueMax = 48;
 static const int kDebugDrawCost = 16;   // instructions per debug draw (text: + 4 a character)
 
-// Where a debug draw's coordinates live: world = o + k * v (screen space: the camera's 1280-wide view)
+// Where a debug draw's coordinates live: world = o + k * v (screen space: 1280x720 in the view, bh_screenfit.h)
 struct DdSpace {
   double ox, oy, k;
 };
@@ -40,7 +40,8 @@ static bool dd_space(bool screen, DdSpace& s) {
   if (!screen) return true;
   double r[4];
   if (!game_camera(r) || !(r[2] > r[0])) return false;
-  s = {r[0], r[1], (r[2] - r[0]) / 1280.0};
+  const ScreenArea a = screen_area(r[2] - r[0], r[3] - r[1]);
+  s = {r[0] + a.ox, r[1] + a.oy, a.k};
   return std::isfinite(s.k) && s.k > 0;
 }
 static uint32_t dd_color(int64_t c) { return c > 0xFFFFFF ? (uint32_t)c : 0xFF000000u | (uint32_t)c; }

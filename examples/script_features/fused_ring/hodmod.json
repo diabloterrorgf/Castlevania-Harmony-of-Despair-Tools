@@ -1,37 +1,36 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "example-fused-ring",
  "uuid": "fab4b461-fe38-403e-b229-ba9d79914486",
- "version": 1,
+ "version": 2,
  "title": "Example: fused ring (Thief Ring + Master Ring)",
- "summary": "Example for mod makers: one ring that grants two of the game's own ring abilities by script (the Thief Ring's drop boost and the Master Ring's mastery boost), stacking with what is worn. Sold in the lobby shop for 1 gold. Needs a HoD proxy newer than 0.7.0 (modifier stat ability.<name>). Not a finished mod.",
+ "summary": "Example for mod makers: one ring that grants two of the game's own ring abilities by script (the Thief Ring's drop boost and the Master Ring's mastery boost), stacking with what is worn. Sold in the lobby shop for 1 gold. It uses the modifier stat ability.<name>. Not a finished mod.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": ["item-slots", "behaviour"],
- "builds": [
-  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
-  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
- ],
- "item_slots": [
+ "items": [
   {
+   "id": "ring",
    "uuid": "4b1572a6-2ecc-4db3-b70e-77ba7ad6c7fe",
-   "id": "fused-ring",
    "kind": "armor",
-   "tested_index": 250,
-   "from": "data/player/guardset.dat",
-   "from_sha256": "e00ba6c3ec5caa1380858296be9e2baa33a43014d3d1d1a98611df8d6c6a9050",
-   "row": 104,
-   "check": [[14, "u16", 14], [44, "u16", 1]],
-   "set": [[14, "u16", 0], [44, "u16", 0]],
-   "shop": {"price": 1, "unlock": "always"},
-   "text": {"en": ["Fused Ring", "A Thief Ring and a Master Ring\nforged into one band."]}
+   "copy_of": "game:armor/thief-ring",
+   "name": "Fused Ring",
+   "description": "A Thief Ring and a Master Ring\nforged into one band.",
+   "set": {"ability": 0, "ability_value": 0},
+   "shop": {"price": 1, "unlock": "always"}
   }
  ],
- "behaviour": {
-  "api": 1,
-  "families": ["wrexxial"],
-  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
-  "items": {"ring": {"item": "4b1572a6-2ecc-4db3-b70e-77ba7ad6c7fe"}}
- }
+ "characters": [
+  {"id": "game:character/soma", "equips": {"items": ["ring"]}},
+  {"id": "game:character/alucard", "equips": {"items": ["ring"]}},
+  {"id": "game:character/jonathan", "equips": {"items": ["ring"]}},
+  {"id": "game:character/julius", "equips": {"items": ["ring"]}},
+  {"id": "game:character/richter", "equips": {"items": ["ring"]}},
+  {"id": "game:character/shanoa", "equips": {"items": ["ring"]}},
+  {"id": "game:character/charlotte", "equips": {"items": ["ring"]}},
+  {"id": "game:character/yoko", "equips": {"items": ["ring"]}},
+  {"id": "game:character/maria", "equips": {"items": ["ring"]}},
+  {"id": "game:character/simon", "equips": {"items": ["ring"]}},
+  {"id": "game:character/fuma", "equips": {"items": ["ring"]}}
+ ],
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
 }

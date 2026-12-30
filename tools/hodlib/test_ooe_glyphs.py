@@ -13,7 +13,7 @@ at the offsets the mod pins, so the two read the ROM independently. Dana's insta
 (the Shield Rod installer's resources_refectio.json carries only config), so this is the reference.
 
   .venv/Scripts/python.exe -I tools/hodlib/test_ooe_glyphs.py
-Synthetic checks always; with the game's rbc08 files (recomps/wrexxial/game) the generated Refectio art; with the
+Synthetic checks always; with the game's rbc08 files (recomps/gamefiles) the generated Refectio art; with the
 player's Order of Ecclesia (USA) zip in the checkout's root, both glyphs from the ROM. Nothing is written but a temp
 folder; the ROM is only read.
 """
@@ -34,9 +34,10 @@ REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
 from hodlib import dumps, ooe_glyphs as og, resrecipes, sotn_sprites as ss  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from test_sotn_sprites import frame_head, make_opd  # noqa: E402
 
-GAME_DATA = os.path.join(REPO, "recomps", "wrexxial", "game", "assets", "data")
+GAME_DATA = gamefiles.DATA
 OOE_ZIP = os.path.join(REPO, "Castlevania - Order of Ecclesia (USA) (En,Fr).zip")
 FAILS = []
 

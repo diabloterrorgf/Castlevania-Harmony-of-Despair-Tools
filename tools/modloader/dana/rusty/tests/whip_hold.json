@@ -1,0 +1,51 @@
+{
+ "name": "whip_hold",
+ "fields": {
+  "hp": 100,
+  "is_local": true,
+  "alive": true,
+  "x": 500,
+  "y": 300,
+  "facing": 1,
+  "state": 1,
+  "skill_power": 20,
+  "handle": 7,
+  "motion": 0,
+  "body.frame": 0,
+  "air_mode": 0
+ },
+ "steps": [
+  {
+   "event": "input",
+   "held": 32,
+   "pressed": 32,
+   "expect": {
+    "held": 32
+   }
+  },
+  {
+   "event": "input",
+   "held": 32,
+   "pressed": 0,
+   "expect": {
+    "held": 0
+   }
+  },
+  {
+   "event": "update",
+   "repeat": 1,
+   "expect": {
+    "no_log": [
+     "warn",
+     "ERROR"
+    ],
+    "calls": [
+     "set next_state=1"
+    ]
+   },
+   "fields": {
+    "state": 39
+   }
+  }
+ ]
+}

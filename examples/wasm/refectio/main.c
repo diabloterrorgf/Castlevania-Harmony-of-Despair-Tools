@@ -1,6 +1,8 @@
 // Example: the glyph Refectio written in C and compiled to WebAssembly (the HoD Map Editor's proof "proof-refectio-wasm").
-// A cast of the glyph (cast kind 6, its index from the data file "items": the Mod Loader's number for this start, item
-// slots) by this machine's live player heals the game's own spell power of the glyph at the cast's level (negative = a
+// The glyph and its cast art come from DanaCrysalis's CVHDmods (MIT License, NOTICE.md).
+// A format 2 mod, so the module runs as api 2 (OpenHoD): the glyph is an item value from the import item("refectio")
+// (the item's "id" in hodmod.json), passed where api 1 passed (kind, index) as (item, 0), never a number. A cast of the
+// glyph by this machine's live player heals the game's own spell power of the glyph at the cast's level (negative = a
 // heal) in `ticks` whole-HP ticks, one every `tick_seconds` of that player's own frames (after_update: WASM handlers
 // get every player's update), through the game's recovery, clipped to the room left. Each tick that paid HP gives a
 // mastery point (16 a frame at most). A recast restarts it; death and the stage's end end it.
@@ -20,23 +22,23 @@ IMP("log") void hod_log(int level, const char* p, int len);
 IMP("data_num") double hod_data_num(const char* name, int nl, const char* path, int pl);
 IMP("get_num") double hod_get_num(int p, const char* name, int len);
 IMP("heal") int hod_heal(int p, double hp);
-IMP("add_mastery") int hod_add_mastery(int p, int kind, int index, int points);
-IMP("skill_power") double hod_skill_power(int p, int kind, int index, int level);
+IMP("item") int hod_item(const char* name, int len);   // (an item value by name; 0: nothing installed has it)
+IMP("add_mastery") int hod_add_mastery(int p, int item, int zero, int points);
+IMP("skill_power") double hod_skill_power(int p, int item, int zero, int level);
 IMP("sprite") int hod_sprite(const char* p, int len);
 IMP("sprite_ready") int hod_sprite_ready(int id);
 IMP("draw") int hod_draw(int id, int frame, double x, double y, double sx, double sy, double angle, double opacity, int flags,
                          int tint);
 IMP("rand") double hod_rand(void);
-IMP("claim_skill") int hod_claim_skill(int kind, int index, int result, double mp_cost, int player, int order);
+IMP("claim_skill") int hod_claim_skill(int item, int zero, int result, double mp_cost, int player, int order);
 
-#define GLYPH_KIND 6
 #define MAXP 8
 #define FLECKS 16
 static const double kFleckLife = 32, kRingStep = 2, kRingDelay = 2, kRingOffsetY = -6, kWispEvery = 4, kWispOffsetY = 4,
                     kSpreadX = 8, kSpreadY = 4, kRiseMin = 2, kRiseMax = 3, kDrift = 0.5;
 static const int kRingFrames = 6, kRingA0 = 0, kRingB0 = 6, kFleck0 = 20, kFleckFrames = 6;
 
-static int g_glyph = -1, g_ticks, g_sprite, g_art;
+static int g_glyph, g_ticks, g_sprite, g_art;
 static double g_tick_s;
 
 struct Fleck { double x, y, sx, sy, drift, rise, age; int pose; };
@@ -105,8 +107,9 @@ static void slot_check(struct Slot* s) {
   if (!s->regen && !s->fx) s->player = 0;
 }
 
-static int on_cast(int p, int kind, int index, int level) {
-  if (kind != GLYPH_KIND || index != g_glyph) return 0;   // (another skill: the game's own)
+static int on_cast(int p, int item, int kind, int level) {
+  (void)kind;
+  if (!g_glyph || item != g_glyph) return 0;   // (another skill: the game's own)
   if (get(p, "alive") != 1) return 1;
   struct Slot* s = slot_of(p, 1);
   if (!s) {
@@ -115,7 +118,7 @@ static int on_cast(int p, int kind, int index, int level) {
   }
   s->fx = 1, s->ring = 0, s->ring_started = 0, s->smoke = g_ticks * g_tick_s * 60, s->spawn = 0;   // (flecks kept)
   if (get(p, "is_local") != 1) return 1;   // (only the caster's machine heals)
-  double power = hod_skill_power(p, GLYPH_KIND, g_glyph, level);
+  double power = hod_skill_power(p, g_glyph, 0, level);
   if (isnan_(power)) {
     logs("refectio-wasm: the game's spell power could not be read: nothing to do");
     return 1;
@@ -225,7 +228,7 @@ static void on_update(int p, double dt) {
           int points = paid;
           if (points > (int)__builtin_ceil(heal)) points = (int)__builtin_ceil(heal);
           if (points > 16) points = 16;
-          if (points > 0) hod_add_mastery(p, GLYPH_KIND, g_glyph, points);
+          if (points > 0) hod_add_mastery(p, g_glyph, 0, points);
         }
       }
     }
@@ -242,20 +245,19 @@ static double setting(const char* key) {
 }
 
 EXP("hod_init") void hod_init(void) {
-  double glyph = hod_data_num("items", 5, "/refectio/index", 15), ticks = setting("/ticks"),
-         tick_s = setting("/tick_seconds");
-  if (!(glyph >= 0 && glyph <= 99 && glyph == floor_(glyph)) || !(ticks >= 1 && ticks <= 600 && ticks == floor_(ticks)) ||
-      !(tick_s >= 0.05 && tick_s <= 60)) {
-    logs("refectio-wasm: items or settings refused (refectio's glyph index 0..99, ticks 1..600, tick_seconds "
-         "0.05..60): nothing to do");
+  int glyph = hod_item("refectio", 8);
+  double ticks = setting("/ticks"), tick_s = setting("/tick_seconds");
+  if (!glyph || !(ticks >= 1 && ticks <= 600 && ticks == floor_(ticks)) || !(tick_s >= 0.05 && tick_s <= 60)) {
+    logs("refectio-wasm: item or settings refused (the item refectio, ticks 1..600, tick_seconds 0.05..60): "
+         "nothing to do");
     return;
   }
-  g_glyph = (int)glyph, g_ticks = (int)ticks, g_tick_s = tick_s;
+  g_glyph = glyph, g_ticks = (int)ticks, g_tick_s = tick_s;
   g_art = setting("/art") == 1;
   if (g_art) g_sprite = hod_sprite("data/opd/skill/rfx/p_rfx00.opd", 30);
   // (claimed "handled" (1), any player, no MP cost: as a package the Mod Loader adds the glyph's row pre-claimed
   //  "refuse" and only the mod's own claim upgrades it; the cast handler alone never sees the cast. K7 C1, 2026-12-01)
-  hod_claim_skill(GLYPH_KIND, g_glyph, 1, 0, 0, 0);
+  hod_claim_skill(g_glyph, 0, 1, 0, 0, 0);
   hod_on("cast", 4, (int)(unsigned long)on_cast, 0);
   hod_on("after_update", 12, (int)(unsigned long)on_update, 0);
   hod_on("stage_end", 9, (int)(unsigned long)on_stage_end, 0);

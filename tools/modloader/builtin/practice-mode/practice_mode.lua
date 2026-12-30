@@ -194,7 +194,21 @@ local function mine(h)   -- (one of this machine's players this stage: the handl
   return false
 end
 
-hod.on("hurt", function(target, source, amount)
+-- A weapon's hit reaches `hit` with the weapon's collider as its attacker; only the `hurt` before it names the player
+-- behind it (`by`). The hits come later, at the frame's drain, in the hurts' order: each takes its target's oldest hurt.
+local hurts = {}            -- {target, mine, frame}: the hurts of others this frame, for their hits
+local function hurt_was_mine(target)
+  for i = 1, #hurts do
+    if hurts[i].target == target then return table.remove(hurts, i).mine end
+  end
+  return false
+end
+
+hod.on("hurt", function(target, source, amount, _, _, by)
+  if offline and not mine(target) then
+    while hurts[1] and (hurts[1].frame < frame_no - 2 or #hurts >= 64) do table.remove(hurts, 1) end   -- (no hit came)
+    hurts[#hurts + 1] = {target = target, mine = mine(by) or mine(source), frame = frame_no}
+  end
   if not offline or not on.invincible or not mine(target) then return end
   taken = amount   -- (reached only when the damage rule was missed: the rule cancels first, then hit's hp_lost is 0)
   return {cancel = true}   -- (the fallback for a missed rule: the damage rule cancels first)
@@ -202,7 +216,11 @@ end)
 
 hod.on("hit", function(attacker, target, hp_lost)
   if not offline or not hp_lost then return end
-  if mine(attacker) then dealt = hp_lost end
+  local from_me = hurt_was_mine(target) or mine(attacker)
+  if from_me and not mine(target) then
+    dealt = hp_lost
+    hod.log("debug", "dealt", hp_lost)
+  end
   if mine(target) and hp_lost > 0 then taken = hp_lost end   -- (a cancelled hit lands 0: the hurt's amount stays)
 end)
 

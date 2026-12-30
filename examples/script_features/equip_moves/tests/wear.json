@@ -1,0 +1,11 @@
+{
+ "name": "the boots put on, taken off, and worn again in the next stage",
+ "steps": [
+  {"event": "update", "fields": {"equip.3": "boots"}, "expect": {"no_log": ["warn", "error"]}},
+  {"event": "update", "fields": {"equip.3": 0}, "expect": {"no_log": ["warn", "error"]}},
+  {"event": "update", "fields": {"equip.3": "boots"}},
+  {"event": "stage_end"},
+  {"event": "stage_start"},
+  {"event": "update", "repeat": 2, "expect": {"no_log": ["warn", "error"]}}
+ ]
+}

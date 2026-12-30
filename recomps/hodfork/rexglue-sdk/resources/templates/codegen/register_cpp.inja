@@ -1,0 +1,100 @@
+// ReXGlue Generated - {{ project }} Function Registration
+
+#include "{{ init_include }}"
+#include <rex/kernel/function_dispatcher.h>
+#include <rex/kernel/module.h>
+
+{% for fn in functions %}{% if fn.is_module_import %}
+DEFINE_REX_FUNC({{ fn.name }}) {
+  static rex::kernel::ModuleImport target{"{{ fn.import_library }}", {{ fn.import_ordinal }}};
+  rex::kernel::ResolveModuleImport(target)(ctx, base);
+}
+{% endif %}{% endfor %}
+{% if is_dll %}
+#ifdef _WIN32
+#define REX_MODULE_EXPORT __declspec(dllexport)
+#else
+#define REX_MODULE_EXPORT __attribute__((visibility("default")))
+#endif
+
+extern "C" REX_MODULE_EXPORT
+void ReXRegisterModule(rex::kernel::IFunctionRegistrar* registrar) {
+{% else %}
+void {{ register_function }}(rex::kernel::IFunctionRegistrar* registrar) {
+{% endif %}
+{% for fn in functions %}{% if not fn.below_code_base or fn.is_import %}  registrar->SetFunction({{ fn.address }}{% if movable %}u + rex_moved_by{% endif %}, {{ fn.name }});
+{% endif %}{% endfor %}}
+
+{% if is_dll %}
+{% if movable %}
+extern "C" unsigned int rex_moved_by = 0;
+extern "C" unsigned int rex_moved_table = static_cast<unsigned int>(REX_FUNCTION_TABLE_BASE_BUILT);
+
+namespace {
+
+// Offsets of the big-endian halfwords in the image that hold the high half of an address in it.
+constexpr u32 kMovingHalves[] = { {{- moving_halves }}
+};
+
+bool MoveImage(u8* image, u64 size, u32 image_base) {
+  constexpr u32 kFirst = static_cast<u32>(REX_IMAGE_BASE_BUILT >> 16);
+  constexpr u32 kLast = static_cast<u32>((REX_IMAGE_BASE_BUILT + REX_IMAGE_SIZE + 0x8000) >> 16);
+  const u32 by = (image_base >> 16) - kFirst;
+  if (size < REX_IMAGE_SIZE || image_base & 0xFFFF) {
+    return false;
+  }
+  for (const u32 at : kMovingHalves) {
+    const u32 high = u32{image[at]} << 8 | image[at + 1];
+    if (high < kFirst || high > kLast) {
+      return false;
+    }
+  }
+  for (const u32 at : kMovingHalves) {
+    const u32 high = (u32{image[at]} << 8 | image[at + 1]) + by;
+    image[at] = static_cast<u8>(high >> 8);
+    image[at + 1] = static_cast<u8>(high);
+  }
+  return true;
+}
+
+bool Place(u32 image_base, u32 table_base) {
+  rex_moved_by = image_base - static_cast<u32>(REX_IMAGE_BASE_BUILT);
+  rex_moved_table = table_base;
+  return !(image_base & 0xFFFF);
+}
+
+constexpr rex::ppc::PPCMovableImage kMovable = {
+    .image_bytes = static_cast<u32>(REX_IMAGE_SIZE),
+    .image_base = static_cast<u32>(REX_IMAGE_BASE_BUILT),
+    .table_base = static_cast<u32>(REX_FUNCTION_TABLE_BASE_BUILT),
+    .move_image = MoveImage,
+    .place = Place,
+};
+
+}  // namespace
+
+extern "C" REX_MODULE_EXPORT const rex::ppc::PPCMovableImage* ReXGetMovableImage() {
+  return &kMovable;
+}
+
+extern "C" REX_MODULE_EXPORT const rex::ppc::PPCImage* ReXGetModuleImage() {
+  static rex::ppc::PPCImage image;
+  image = {{ image_name }};
+  image.code_base += rex_moved_by;
+  image.image_base += rex_moved_by;
+  image.function_table_base = rex_moved_table;
+  if (rex_moved_by) {  // The two lists hold the addresses of the module's own base.
+    image.func_mappings = nullptr;
+    image.call_usage = nullptr;
+  }
+  return &image;
+}
+{% else %}
+// The runtime uses this baked layout for the dispatch table. It must match the
+// constants used by this module's REX_LOOKUP_FUNC macro.
+extern "C" REX_MODULE_EXPORT
+const rex::ppc::PPCImage* ReXGetModuleImage() {
+  return &{{ image_name }};
+}
+{% endif %}
+{% endif %}

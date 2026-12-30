@@ -178,6 +178,22 @@ try:
     rb = read(sharepack.import_any(open(sharepack.export("zz_ident_bad"), "rb").read())["project"])
     ok("a damaged uuid in a pack is replaced, a damaged forked_from dropped", identity.is_uuid(rb["uuid"]) and "forked_from" not in rb)
 
+    # a damaged level file: said so, no half-written pack, and the last good one stays (T-tools-small-gaps-1225)
+    kept = open(sharepack.export("zz_ident_a"), "rb").read()
+    for what, text in (("cut off", json.dumps(a)[:-40]), ("no level in it", "[1, 2]"), ("nested without end", "[" * 200000),
+                       ("not text", b"\xff\xfe{"), ("tilesets of the wrong kind", json.dumps(dict(a, tilesets=[5]))),
+                       ("enemies of the wrong kind", json.dumps(dict(a, custom_enemies=5)))):
+        with open(os.path.join(sharepack.PROJECTS, "zz_ident_a.json"), "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode())
+        try:
+            said = "exported: " + sharepack.export("zz_ident_a")
+        except ValueError as e:
+            said = str(e)
+        ok("a level file that is damaged (%s): the export says so" % what, "zz_ident_a is damaged" in said, said)
+        with open(os.path.join(sharepack.EXPORTS, "zz_ident_a.hodlevel.zip"), "rb") as f:
+            ok("... and the last good pack is kept, no part left", f.read() == kept and
+               not [n for n in os.listdir(sharepack.EXPORTS) if n.endswith(".part")], os.listdir(sharepack.EXPORTS))
+
     # .hodchapter: its editor copy's uuid; one without: the manifest's; neither: v5 hodchapter/<pack hash>
     ch = chapter_of(pack)
     ok(".hodchapter import: the editor copy's uuid", read(sharepack.import_any(ch)["project"])["uuid"] == U)

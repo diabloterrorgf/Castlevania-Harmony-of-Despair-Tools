@@ -7,10 +7,7 @@ interface differs: PPCImageInfo changed). So each clone is built once per recomp
   dojutsu   Dojutsu's Harmony-of-Despair (external/Harmony-of-Despair, SDK external/rexglue-sdk; build tree
             build/runtime made by build-runtime.cmd). Players run the release runtime (runtime/release/...), whose
             rexruntimerd.dll comes from the same SDK baseline.
-  wrexxial  Wrexxial's HarmonyRecomp (recomps/wrexxial/HarmonyRecomp, SDK recomps/wrexxial/rexglue-sdk; build tree
-            out/build/win-amd64-release made by its scripts/build.py). Without that checkout (the tools placed next to
-            an install made by Wrexxial's setup), everything comes from the clone kit made for the game's release
-            (hodlib/clonekit.py: the release's prebuilt SDK and toolchain, and its build.ninja): profile() resolves it.
+  hodfork   OpenHoD, in its development checkout (HODFORK below); on a phone with the app's own kit (hodlib/phonekit.py).
 
 Steps: rexglue codegen of the clone (a manifest with the game's default.xex as entrypoint, which codegen requires and
 whose output is thrown away), the call table placed after the clone's image and its AI area (slot + 0xA0000), then the compile
@@ -18,10 +15,11 @@ and link commands of the profile's own R. Zombie module replayed from its build.
 the library is built exactly like the recomp's own enemy modules. Last, its imports from rexruntime are checked against
 the exports of the game's rexruntime.dll.
 
-The libraries are shared (.hodenemy, .hodlevel, .hodchapter), so no path of this machine may stay in them: source
+The libraries stay on this PC (no shared file carries one: levelmodules.py), but they once were shared, and a bug report may
+hold one, so no path of this machine stays in them: source
 paths are mapped to "." (-ffile-prefix-map: __FILE__ in the SDK's asserts and log lines) and the debug directory names
 the PDB by its file name alone (/PDBALTPATH:%_PDB%). Each build is scanned for the user folder and the user name
-(private_hits) and fails when one is left; the exports refuse a module that holds one (check_shareable).
+(private_hits) and fails when one is left.
 """
 import concurrent.futures
 import glob
@@ -29,11 +27,10 @@ import json
 import os
 import re
 import shutil
-import struct
 import subprocess
 import unicodedata
 
-from . import clonekit, enemyclone, gamepaths, library
+from . import enemyclone, framesteps, gamepaths, library, modulelib, moduletarget, pckit, relocmodule
 
 ROOT = library.ROOT
 VS_DEFAULT = r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools"
@@ -81,48 +78,80 @@ PROFILES = {
         "table": "pch",   # codegen packs tables itself: the define in <name>_pch.h is set after codegen
         "runtime_dll": "rexruntimerd.dll",
     },
-    "wrexxial": {
-        "title": "Wrexxial's HarmonyRecomp",
-        "codegen": os.path.join(ROOT, "recomps", "wrexxial", "rexglue-sdk", "out", "win-amd64", "Release", "rexglue.exe"),
-        "build_dir": os.path.join(ROOT, "recomps", "wrexxial", "HarmonyRecomp", "out", "build", "win-amd64-release"),
-        "config": "Release",
-        "entrypoint": os.path.join(ROOT, "recomps", "wrexxial", "HarmonyRecomp", "assets", "default.xex"),
-        "entry_config": os.path.join(ROOT, "recomps", "wrexxial", "HarmonyRecomp", "harmonyrecomp_config_tu2.toml"),
-        "sdk_version": "0.8.0.0",
-        "table": "define",   # REX_FUNC_TABLE_BASE is #ifndef-guarded: a compile definition sets it
-        "runtime_dll": "rexruntime.dll",
-    },
 }
+# OpenHoD, our HarmonyRecomp fork on ReXGlue v0.15 (recomps/hodfork/HarmonyRecomp-sdk, branch sdk-newest;
+# its prebuilt SDK recomps/hodfork/sdk-gfx, which must be the SDK the fork pins; docs/research/FORK_SDK_NEWEST.md §7 P6). Since v0.14 there is no rexruntime.dll:
+# a module links rexkernel, rexppc and rexbase (and the rest of the SDK's libraries the reference names), and
+# rexkernel.dll loads it, so its PE stamp names the build in modules.txt. Its development checkout only (no kit).
+
+
+def fork_root(root=ROOT):
+    """The folder holding recomps/hodfork/HarmonyRecomp-sdk: the tools' own root, else (a Game-sense kit's tools,
+    work/.../<kit>/ inside the development checkout: hodsense kit_tools) the enclosing git checkout's; None without."""
+    d = os.path.abspath(root)
+    for i in range(8):
+        if os.path.isdir(os.path.join(d, "recomps", "hodfork", "HarmonyRecomp-sdk")) and (
+                i == 0 or os.path.exists(os.path.join(d, ".git"))):   # (a worktree's .git is a file)
+            return d
+        up = os.path.dirname(d)
+        if up == d:
+            break
+        d = up
+    return None
+
+
+_FORK = fork_root() or ROOT
+# (the SDK of this PC's own system, for its rexglue program: tools/recompfork/fork_env.py's folder names)
+_SDK, _EXE = ("win-amd64", ".exe") if moduletarget.HOST == moduletarget.DEFAULT else (
+    {"linux-x64": "linux-amd64"}.get(moduletarget.HOST, moduletarget.HOST), "")
+HODFORK = {
+    "title": "OpenHoD (ReXGlue v0.15)",
+    "codegen": os.path.join(_FORK, "recomps", "hodfork", "sdk-gfx", _SDK, "bin", "rexglue" + _EXE),
+    "build_dir": os.path.join(_FORK, "recomps", "hodfork", "HarmonyRecomp-sdk", "out", "build", "win-amd64-release"),
+    "config": "Release",
+    "entrypoint": os.path.join(_FORK, "recomps", "hodfork", "HarmonyRecomp-sdk", "assets", "default.xex"),
+    "entry_config": os.path.join(_FORK, "recomps", "hodfork", "HarmonyRecomp-sdk", "harmonyrecomp_config_tu2.toml"),
+    # Title update 2's patch beside the xex: codegen applies a default.xexp found next to default.xex, as the fork's
+    # own build does. Without it codegen reads the base 0.0.1.4 image, and the TU2 config's source hooks
+    # (harmonyrecomp_hodhooks/hodcollision/netredirects) land on other code ("Write failed for 'default'").
+    "entry_patch": os.path.join(_FORK, "recomps", "hodfork", "HarmonyRecomp-sdk", "assets", "default.xexp"),
+    "sdk_version": "0.15.0",
+    "table": "manifest",   # the manifest's function_table_base per module (codegen writes it into <name>_pch.h)
+    "runtime_dll": "rexkernel.dll",
+    "runtime_prefix": "rex",   # (its imports from the SDK: rexkernel.dll, rexppc.dll, rexbase.dll, ...)
+    "ref_extra_sources": True,   # (the reference's sources outside generated/: the SDK's host allocation stub)
+    "module_exports": ("ReXGetModuleImage", "ReXRegisterModule"),   # (what a v0.14 module library exports)
+    "relocatable": True,   # (its SDK can load a module at the slot the fork picks: build's `reloc`)
+}
+# (registered only where its checkout is: the released tools have no fork, and their profile list stays as it was)
+# (or where the compiler HoD Tools brings is: a player's Windows PC, hodlib/pckit.py)
+if pckit.folder() and (os.environ.get("HOD_PC_KIT") or not fork_root()):
+    PROFILES["hodfork"] = pckit.profile(HODFORK, pckit.folder())
+elif fork_root():
+    PROFILES["hodfork"] = HODFORK
 
 
 class ModuleBuildError(RuntimeError):
     pass
 
 
-def profile(name):
-    """PROFILES[name] with its paths for this PC ("source": "root" or "kit"; "missing": why it can't build here, when
-    known before looking at the files). The wrexxial profile uses the recomp's checkout under ROOT when its build tree
-    is there (the development checkout, as before), else the clone kit set up for the game in use, when that kit
-    matches the game (clonekit.for_game). HOD_CLONEKIT=1 uses the kit even when the checkout is there."""
-    p = dict(PROFILES[name], source="root", kit=None)
-    if name != "wrexxial":
-        return p
-    has_tree = os.path.exists(os.path.join(p["build_dir"], "build.ninja"))
-    if has_tree and os.environ.get("HOD_CLONEKIT") != "1":
-        return p
-    kit, game, why = clonekit.for_game()
-    if not kit:
-        p["missing"] = why
-        return p
-    d = kit["dir"]
-
-    def j(rel):
-        return os.path.join(d, *rel.split("/"))
-    p.update(source="kit", kit=d, tag=kit["tag"], codegen=j(kit["codegen"]), build_dir=j(kit["build_dir"]),
-             entrypoint=os.path.join(game["game_data"], "default.xex"), entry_config=j(kit["entry_config"]),
-             compiler=j(kit["compiler"]), toolchain=j(kit["toolchain"]), made_in=kit.get("made_in") or [],
-             game_runtime=game["runtime"], game=game,
-             sdk_version=clonekit.sdk_version(kit) or p["sdk_version"])   # (the release's manifest names it)
+def profile(name, target=moduletarget.HOST):
+    """PROFILES[name] with its paths for this PC ("source": "root", or "app" on a phone; "missing": why it can't build here, when
+    known before looking at the files).
+    target: the system the modules are for (buildtarget.PLATFORMS; this PC's own by default); OpenHoD only, but for Windows:
+    moduletarget.use. A recomp that has no builds for this PC's own system is "missing", never an error."""
+    p = dict(PROFILES[name], source="root")
+    if p.get("recipe"):   # (on a phone: hodlib/phonekit.py)
+        p.update(source="app", tag=p["recipe"]["stamp"])
+    if p.get("pc_kit"):
+        p = pckit.with_game(p)
+    if target != moduletarget.DEFAULT:
+        try:
+            return moduletarget.use(p, target)
+        except moduletarget.TargetError as e:
+            if target == moduletarget.HOST:
+                return dict(p, missing=str(e))
+            raise ModuleBuildError(str(e)) from None
     return p
 
 
@@ -131,22 +160,12 @@ _ENV = None
 
 
 def msvc_env(p=None):
-    """The environment vcvars64.bat sets up (MSVC headers and libraries for clang targeting msvc). For a profile from the
-    clone kit without a Visual Studio whose C++ tools link with its SDK: the INCLUDE and LIB of the Microsoft components
-    portable_msvc.py downloaded (clonekit.msvc_vars: read from where they are now, also after a move), with the kit's
-    compiler first on PATH. vcvars64.bat's environment is kept between builds only while Visual Studio's folder and
-    default toolset stay the same and its folders still hold the C runtime and kernel32.lib (_vs_key)."""
+    """The environment vcvars64.bat sets up (MSVC headers and libraries for clang targeting msvc). It is kept between builds only while Visual Studio's folder and
+    default toolset stay the same and its folders still hold the C runtime and kernel32.lib (_vs_key).
+    For another target: this process's environment (its compiler finds its own sysroot)."""
     global _ENV
-    if p and p.get("source") == "kit" and not clonekit.vs_ok()[0]:
-        j = clonekit.msvc_vars(p.get("game"))
-        if not j:
-            raise ModuleBuildError("Microsoft's C++ headers and libraries are missing (no Visual Studio 2022 or newer with C++ "
-                                   "tools 14.44 or newer and a Windows SDK, and none downloaded, or they were moved or "
-                                   "deleted): %s" % clonekit.REPAIR_HINT)
-        env = dict(os.environ)
-        env["INCLUDE"], env["LIB"] = j["INCLUDE"], j["LIB"]
-        env["PATH"] = p["toolchain"] + ";" + env.get("PATH", "")
-        return env
+    if p and (p.get("recipe") or moduletarget.of(p) != moduletarget.DEFAULT):
+        return dict(os.environ)
     vs = find_vs()
     bat = os.path.join(vs, "VC", "Auxiliary", "Build", "vcvars64.bat")
     key = _vs_key(vs)
@@ -186,14 +205,23 @@ def _vs_key(vs):
     return os.path.normcase(vs), ver, os.path.isdir(os.path.join(vs, "VC", "Tools", "MSVC", ver)) if ver else False
 
 
-def available(profile):
-    """'' when the profile can build modules here, else what is missing."""
-    p = globals()["profile"](profile)
-    if p.get("missing"):   # (for the kit: it fits the game and Microsoft's components are there: clonekit.health)
+def available(profile, target=moduletarget.HOST):
+    """'' when the profile can build modules (for `target`) here, else what is missing."""
+    if profile not in PROFILES:   # (OpenHoD's: only where its development checkout or the kit is)
+        return "nothing here builds libraries for this game"
+    try:
+        p = globals()["profile"](profile, target)
+    except ModuleBuildError as e:
+        return str(e)
+    if p.get("missing"):
         return p["missing"]
-    for k in ("codegen", "entrypoint", "entry_config") + (("compiler",) if p["source"] == "kit" else ()):
+    for k in ("codegen", "entrypoint", "entry_config") + (
+            ("entry_patch",) if p.get("entry_patch") else ()):
         if not os.path.exists(p[k]):
             return "%s is missing (%s)" % (k, p[k])
+    if p.get("recipe"):
+        from . import phonekit
+        return (pckit if p.get("pc_kit") else phonekit).missing(p)
     if not os.path.exists(os.path.join(p["build_dir"], "build.ninja")):
         return "the build tree %s is missing (build that recomp from source once)" % p["build_dir"]
     return ""
@@ -233,20 +261,27 @@ def reference_commands(profile):
     """The compile variables (DEFINES, INCLUDES, FLAGS) and link variables of the profile's R. Zombie module, and the
     compiler / link command templates."""
     p = globals()["profile"](profile) if isinstance(profile, str) else profile
-    return reference_commands_in(p["build_dir"], p["config"])
+    if p.get("recipe"):
+        from . import phonekit
+        return (pckit if p.get("pc_kit") else phonekit).reference(p)
+    return reference_commands_in(p["build_dir"], p["config"], moduletarget.of(p))
 
 
-def reference_commands_in(bd, config):
+def reference_commands_in(bd, config, target=moduletarget.DEFAULT):
     """reference_commands of the build tree bd: R. Zombie's module when it is there, else the first other DLL module
     (every DLL module of a recomp gets the same compile and link commands, apart from its name, its generated folder
-    and its call table: the clone kit's tree, made without DLC, has the base game's modules only). Also "module" and
-    "gen_dir" (the reference's folder under generated/)."""
+    and its call table: a tree made without DLC has the base game's modules only). Also "module" and
+    "gen_dir" (the reference's folder under generated/). Off Windows "compiler" has the rule's target options too."""
     comps, links = {}, {}
-    for line, vars_ in _ninja_blocks(os.path.join(bd, "build.ninja")):
-        m = re.match(r"build CMakeFiles/(harmonyrecomp_\w+)\.dir/generated/([^/ ]+)/[^ ]+_recomp\.0\.cpp\.obj:", line)
+    windows = target == moduletarget.DEFAULT
+    obj, lib = (r"\.obj", r"build (harmonyrecomp_\w+)\.dll ") if windows else (
+        r"\.o", r"build (?:[^ :]*/)?lib(harmonyrecomp_\w+)\.so: ")
+    blocks = _ninja_blocks(os.path.join(bd, "build.ninja"))
+    for line, vars_ in blocks:
+        m = re.match(r"build CMakeFiles/(harmonyrecomp_\w+)\.dir/generated/([^/ ]+)/[^ ]+_recomp\.0\.cpp%s:" % obj, line)
         if m and m.group(1) not in comps:
             comps[m.group(1)] = (m.group(2), vars_)
-        m = re.match(r"build (harmonyrecomp_\w+)\.dll ", line)
+        m = re.match(lib, line)
         if m and m.group(1) not in links:
             links[m.group(1)] = vars_
     module = next((n for n in [REFERENCE] + list(comps) if n in comps and n in links), None)
@@ -255,15 +290,28 @@ def reference_commands_in(bd, config):
     rules = os.path.join(bd, "CMakeFiles", "rules.ninja")
     cc = _rule_command(rules, "CXX_COMPILER__%s_unscanned_%s" % (module, config))
     ld = _rule_command(rules, "CXX_SHARED_LIBRARY_LINKER__%s_%s" % (module, config))
-    return {"compiler": rule_compiler(cc), "comp": comps[module][1], "link": links[module], "link_rule": ld,
-            "module": module, "gen_dir": comps[module][0], "compile_rule": cc}
+    # (its sources outside generated/: on v0.14 the SDK's host allocation stub, which rexglue_project adds to every
+    # module library; used by profiles with "ref_extra_sources". Not a source of the fork's own for just this module, under its
+    # src/: R. Zombie's calls his module's code by address (src/hod/ports/fs_fall_fczombi.cpp, train-22) and links nowhere else)
+    extra, own = [], os.path.normcase(os.path.realpath(os.path.join(bd, "..", "..", "..", "src"))) + os.sep   # (realpath: the tree may be a link)
+    rx = re.compile(r"build CMakeFiles/%s\.dir/(?:\S|\$ )+%s: CXX_COMPILER__\S+ ((?:[^ $]|\$.)+)" % (re.escape(module), obj))
+    for line, _ in blocks:
+        m = rx.match(line)
+        if m:
+            src = _ninja_unescape(m.group(1))
+            if not re.search(r"[\\/]generated[\\/]", src) and src.lower().endswith((".cpp", ".cc", ".cxx")) \
+                    and not os.path.normcase(os.path.realpath(src)).startswith(own):
+                extra.append(src)
+    return {"compiler": rule_compiler(cc) if windows else moduletarget.compiler(cc),
+            "comp": comps[module][1], "link": links[module], "link_rule": ld,
+            "module": module, "gen_dir": comps[module][0], "compile_rule": cc, "extra_sources": extra}
 
 
 def rule_compiler(cc):
     """The compiler at the start of a compile rule's command, as the command names it (None when there is none):
     unquoted when CMake could shorten its path to an 8.3 one without spaces (...\\HODMAP~1\\...\\CLANG_~1.EXE), quoted
     when it could not ("...\\HoD Editor Files\\...\\clang++.exe": a volume without 8.3 names, which is every non-system
-    NTFS volume by default, and exFAT). A kit build doesn't read it (the kit names its compiler)."""
+    NTFS volume by default, and exFAT)."""
     m = re.match(r'(?:\$\{\w+\})*(?:"([^"]+\.exe)"|(\S+\.exe))(?=\s|$)', cc, re.I)
     if not m:
         return None
@@ -271,28 +319,8 @@ def rule_compiler(cc):
 
 
 def _remap(text, p):
-    """A path of build.ninja with the kit's folder at the time it was made swapped for where it is now (the kit, or the
-    game folder with the tools, was moved since). A path CMake wrote unquoted (made in a folder without spaces:
-    -IC:/Kit/package/src, C:/Kit/package/sdk/lib/fmt.lib) gets quotes when the folder it is in now has a space
-    (-I"D:/HoD Editor Files/.../src", "D:/HoD Editor Files/.../fmt.lib"); a quoted one keeps its quotes."""
-    if p.get("source") != "kit":
-        return text
-    now = os.path.realpath(p["kit"]).replace("\\", "/")
-    quote = any(c.isspace() for c in now)
-    for old in p.get("made_in") or []:
-        if not old or os.path.normcase(os.path.normpath(old)) == os.path.normcase(os.path.normpath(now)):
-            continue
-        rx = r"[\\/]+".join(re.escape(x) for x in re.split(r"[\\/]+", old) if x)
-        # (a whole unquoted token: an option such as -I before the path, the rest of the path after it; else the path
-        # anywhere, as inside quotes)
-        tok = r'(?:^|(?<=\s))(?P<pre>[^\s"]*?)%s(?P<rest>[\\/][^\s"]*)?(?=\s|$)' % rx
-
-        def sub(m):
-            if m.group("pre") is None:
-                return now
-            body = now + (m.group("rest") or "")
-            return m.group("pre") + ('"%s"' % body if quote else body)
-        text = re.sub(r"%s|%s(?=[\\/\"\s]|$)" % (tok, rx), sub, text, flags=re.I)
+    """A path of build.ninja for where its tree is now: the same (a checkout's tree is built where it lies). A place for every
+    path that comes out of a build tree."""
     return text
 
 
@@ -311,7 +339,7 @@ def _strip_pch(flags):
 # ------------------------------------------------------------------------------------------------ build
 # <module>_overrides.toml per DLC module, from Dojutsu's checkout (external/Harmony-of-Despair). They are not shipped
 # with the tools (that repository has no license file), and a package doesn't need them: only Dojutsu's codegen misses
-# these functions; Wrexxial's codegen finds every one of them by itself (all 66 entries of the 47 enemy modules' lists
+# these functions; the older PC build's codegen finds every one of them by itself (all 66 entries of the 47 enemy modules' lists
 # are in its own generated code), and Dojutsu's clones are built from its checkout only.
 OVERRIDES = os.path.join(ROOT, "external", "Harmony-of-Despair")
 
@@ -332,7 +360,7 @@ def shifted_overrides(base, base_image, image_base):
 
 def module_defines(ref_defines, ref_module, target, table=None):
     """The reference module's compile definitions for the clone's module: its own export define (cmake's
-    -D<target>_EXPORTS: R. Zombie's in a checkout, a base-game module's such as dllAlucard's in the kit) renamed to the
+    -D<target>_EXPORTS: R. Zombie's in a checkout, a base-game module's such as dllAlucard's in a tree without DLC) renamed to the
     clone's, and its call table base swapped for the clone's (`table`, when the profile sets it by a define)."""
     defines = re.sub(r"-D%s_EXPORTS(?=\s|$)" % re.escape(ref_module), lambda m: "-D%s_EXPORTS" % target,
                      _ninja_unescape(ref_defines))
@@ -461,8 +489,48 @@ def check_extra(extra, guest_dir, name, image_base):
     return {"sources": sources, "includes": includes, "header_define": hd, "functions": functions}
 
 
+def _config_includes(path, seen=None):
+    """The files a codegen config's includes = [...] name, with theirs (beside it; missing ones are left to codegen's
+    own message)."""
+    seen = {os.path.normcase(os.path.abspath(path))} if seen is None else seen
+    out = []
+    try:
+        text = open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return out
+    for m in re.finditer(r"^includes\s*=\s*\[([^\]]*)\]", text, re.M):
+        for name in re.findall(r'"([^"]+)"', m.group(1)):
+            f = os.path.join(os.path.dirname(path), name)
+            if os.path.basename(name) == name and os.path.isfile(f) and os.path.normcase(os.path.abspath(f)) not in seen:
+                seen.add(os.path.normcase(os.path.abspath(f)))
+                out += [f] + _config_includes(f, seen)
+    return out
+
+
+def copy_entrypoint(p, work):
+    """Copy the profile's default.xex into the codegen folder `work`, with its title update patch (default.xexp,
+    the profile's "entry_patch") beside it where the profile names one: the fork's TU2 hooks need the patched image."""
+    shutil.copyfile(p["entrypoint"], os.path.join(work, "default.xex"))
+    patch = p.get("entry_patch")
+    if patch:
+        if not os.path.isfile(patch):
+            raise ModuleBuildError("%s: the title update patch %s is missing (run the fork's scripts/build.py once)"
+                                   % (p["title"], patch))
+        shutil.copyfile(patch, os.path.join(work, "default.xexp"))
+
+
+def box_defines(base, scale=1.0):
+    """The engine's built-in body boxes of a clone of `base` as compiler defines: the body box the engine asks for when
+    a flyer gets "walls on" (enemyclone.FLY_BOX: HODAI_BOX_*), and a walker's box for when the engine can't read the one
+    its base sent (enemyclone.WALK_BOX: HODAI_WALK_*); both at the clone's size `scale` (hodlib/spritescale)."""
+    out = " -DHODAI_BOX_L=%d -DHODAI_BOX_T=%d -DHODAI_BOX_R=%d -DHODAI_BOX_B=%d" % enemyclone.fly_box(base, scale)
+    if enemyclone.walk_box(base):
+        out += " -DHODAI_WALK_L=%d -DHODAI_WALK_T=%d -DHODAI_WALK_R=%d -DHODAI_WALK_B=%d" % enemyclone.walk_box(base, scale)
+    return out
+
+
 def build(profile, xex_path, name, image_base, out_dir, base=None, base_image=None, log=print, extra=None,
-          guest_dir="dll/enemy", boss=None):
+          guest_dir="dll/enemy", boss=None, scale=1.0, reloc=None, target=moduletarget.HOST):
     """Build harmonyrecomp_<name>.dll for `profile` from the clone `xex_path` (whose image is at `image_base`) into
     out_dir; `base` / `base_image`: the DLC module it was cloned from and its image base (its function overrides move
     along). Returns the module description (written to out_dir/<name>.<profile>.json too).
@@ -471,25 +539,48 @@ def build(profile, xex_path, name, image_base, out_dir, base=None, base_image=No
     flags), "includes" (folders added for them), "header_define" (the macro naming the module's generated header, as
     -D<name>="<header>") and "functions" ((address in the clone, what) pairs codegen must make too: listed in its
     function list and checked in its output). `guest_dir`: "dll/enemy" (the default) or "dll/shot" (a shot, soul or
-    spell module, named dllshot...: hodlib/moduleclone.py). Without both the build is as before."""
+    spell module, named dllshot...: hodlib/moduleclone.py). Without both the build is as before. `scale`: a scaled
+    clone's size (art.scale, hodlib/spritescale): the engine's built-in body boxes (HODAI_BOX_*, HODAI_WALK_*) are
+    scaled with it, as its opd is at install; recorded in the description when not 1.
+    `reloc`: the bytes of the same module made at another image base: the library then runs at any clone slot
+    (hodlib/relocmodule.py; OpenHoD only: the Enemy Maker's OpenHoD builds all are).
+    `target`: the system it is built for (buildtarget.PLATFORMS; OpenHoD only, hodlib/moduletarget.py). Off Windows the
+    library is libharmonyrecomp_<name>.so; for another system than this PC's own the description, its file and "profile"
+    are named <profile>-<target>."""
     if profile not in PROFILES:
         raise ModuleBuildError("unknown recomp profile %s" % profile)
     ex_ = check_extra(extra, guest_dir, name, image_base)
-    missing = available(profile)
+    missing = available(profile, target)
     if missing:
         raise ModuleBuildError("%s: %s" % (PROFILES[profile]["title"], missing))
-    p = globals()["profile"](profile)
+    p = globals()["profile"](profile, target)
+    key = moduletarget.tag(profile, target)
+    sites = None
+    if reloc is not None:
+        if not p.get("relocatable"):
+            raise ModuleBuildError("%s can't run a module at any slot" % p["title"])
+        if ex_["sources"] or ex_["functions"]:
+            raise ModuleBuildError("a module with extra sources can't be built for any slot yet")
+        try:
+            with open(xex_path, "rb") as f:
+                sites = relocmodule.reloc(f.read(), bytes(reloc))
+        except relocmodule.RelocError as ex:
+            raise ModuleBuildError("the module can't be built for any slot: %s" % ex)
+        if sites.base != image_base:
+            raise ModuleBuildError("the module's image is at 0x%08X, not 0x%08X" % (sites.base, image_base))
     lname = name.lower()
-    target = "harmonyrecomp_" + name
+    host = "harmonyrecomp_" + name   # (the library's name, without what its system puts around it)
     table = image_base + TABLE_OFFSET
-    work = os.path.join(ROOT, "work", "enemy_modules", profile, name)
+    work = os.path.join(ROOT, "work", "enemy_modules", key, name)
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     with open(os.path.join(work, BUSY), "w") as f:   # (enemylib.leftover_work spares a build running in any process)
         f.write("building")
     shutil.copyfile(xex_path, os.path.join(work, name + ".dll"))
-    shutil.copyfile(p["entrypoint"], os.path.join(work, "default.xex"))
+    copy_entrypoint(p, work)
     shutil.copyfile(p["entry_config"], os.path.join(work, "entry_config.toml"))
+    for inc in _config_includes(p["entry_config"]):   # (OpenHoD's includes its hooks file: codegen needs it beside it)
+        shutil.copyfile(inc, os.path.join(work, os.path.basename(inc)))
     region = "function_table_region_base = 0x8A000000\n" if p["table"] == "pch" else ""
     funcs = shifted_overrides(base, base_image, image_base) if base and base_image else ""
     if ex_["functions"]:   # (the extra code's functions, reached only through data tables as the overrides)
@@ -503,15 +594,16 @@ def build(profile, xex_path, name, image_base, out_dir, base=None, base_image=No
                 '[entrypoint]\nfile_path = "default.xex"\nout_directory_path = "generated/default"\n'
                 'includes = ["entry_config.toml"]\n\n'
                 '[[modules]]\nguest_path = "%s/%s.dll"\nfile_path = "%s.dll"\nout_directory_path = "generated/%s"\n'
-                'includes = [%s]\n'
-                % (p["sdk_version"], region, guest_dir, name, name, lname, '"module_functions.toml"' if funcs else ""))
-    log("codegen (%s%s)…" % (p["title"], ", clone kit %s" % p["tag"] if p["source"] == "kit" else ""))
-    r = subprocess.run([p["codegen"], "-f", "codegen", "manifest.toml"], cwd=work, capture_output=True, text=True)
+                'includes = [%s]\n%s'
+                % (p["sdk_version"], region, guest_dir, name, name, lname, '"module_functions.toml"' if funcs else "",
+                   "function_table_base = 0x%08x\n" % table if p["table"] == "manifest" else ""))
+    log("codegen (%s)…" % p["title"])
+    r = subprocess.run([p["codegen"], "-f", "codegen", "manifest.toml"], cwd=work, capture_output=True, text=True, encoding="utf-8", errors="replace")
     open(os.path.join(work, "codegen.log"), "w").write(r.stdout + r.stderr)
     gen = os.path.join(work, "generated", lname)
     if r.returncode or not os.path.exists(os.path.join(gen, "sources.cmake")):
         raise ModuleBuildError("codegen failed: %s" % (r.stdout + r.stderr).strip().splitlines()[-1:])
-    init_h = glob.glob(os.path.join(gen, "*_pch.h")) + glob.glob(os.path.join(gen, "*_init.h"))
+    init_h = glob.glob(os.path.join(glob.escape(gen), "*_pch.h")) + glob.glob(os.path.join(glob.escape(gen), "*_init.h"))
     text = "".join(open(h).read() for h in init_h)
     m = re.search(r"#define REX_IMAGE_BASE (0x[0-9A-Fa-f]+)", text)
     if not m or int(m.group(1), 16) != image_base:
@@ -519,23 +611,48 @@ def build(profile, xex_path, name, image_base, out_dir, base=None, base_image=No
     code = int(re.search(r"#define REX_CODE_SIZE (0x[0-9A-Fa-f]+)", text).group(1), 16)
     if (code + 0x10000) * 2 > 0x100000 - TABLE_OFFSET:
         raise ModuleBuildError("the module's code is too large for a clone slot")
+    if p["table"] == "manifest":   # (codegen put the manifest's base into <name>_pch.h: it must be the clone's)
+        m = re.search(r"#define REX_FUNCTION_TABLE_BASE (0x[0-9A-Fa-f]+)", text)
+        if not m or int(m.group(1), 16) != table:
+            raise ModuleBuildError("codegen placed the call table elsewhere (%s)" % (m and m.group(1)))
     if p["table"] == "pch":
-        h = glob.glob(os.path.join(gen, "*_pch.h"))[0]
+        h = glob.glob(os.path.join(glob.escape(gen), "*_pch.h"))[0]
         t = open(h).read()
         t2 = re.sub(r"#define REX_FUNCTION_TABLE_BASE 0x[0-9A-Fa-f]+ull", "#define REX_FUNCTION_TABLE_BASE 0x%Xull" % table, t)
         if t2 == t:
             raise ModuleBuildError("no REX_FUNCTION_TABLE_BASE in %s" % os.path.basename(h))
         open(h, "w").write(t2)
     sources = re.findall(r"\$\{CMAKE_CURRENT_LIST_DIR\}/(\S+\.cpp)", open(os.path.join(gen, "sources.cmake")).read())
+    sdk_image = None   # (OpenHoD: what its SDK asks of a library, fixed ones too: they hold the same PPCImage)
+    if profile == "hodfork":
+        try:
+            sdk_image = relocmodule.headers_sdk_image(p.get("sdk_include") or os.path.join(os.path.dirname(os.path.dirname(p["codegen"])), "include"))
+        except relocmodule.RelocError as ex:
+            raise ModuleBuildError("the module can't be built: %s" % ex)
+    if sites:
+        try:
+            sources = relocmodule.patch_generated(gen, sources, sites, sdk_image or 1)
+        except relocmodule.RelocError as ex:
+            raise ModuleBuildError("the module can't be built for any slot: %s" % ex)
+    steps = []   # (what a base's own per-call steps need for other frame rates than 60: framesteps.py)
+    if base and base_image and profile == "hodfork":
+        try:
+            steps = framesteps.apply(gen, sources, base, base_image, image_base, ENGINE_DIR)
+        except framesteps.StepError as ex:
+            raise ModuleBuildError("the clone's own steps can't follow the frame rate: %s" % ex)
     ref = reference_commands(p)
+    if p.get("ref_extra_sources"):
+        if not ref["extra_sources"]:
+            raise ModuleBuildError("the reference module %s has no SDK sources of its own (its host allocation stub)"
+                                   % ref["module"])
+        sources = sources + ref["extra_sources"]
+    sources = sources + steps
     env = dict(msvc_env(p))
     compiler = ref["compiler"]
-    if p["source"] == "kit":   # (the rule names it by the path where the kit was made, 8.3 or quoted: not read)
-        compiler = '"%s"' % p["compiler"]
-    elif not compiler:
+    if not compiler:
         raise ModuleBuildError("no compiler in the rule %s" % ref["compile_rule"][:120])
     comp = ref["comp"]
-    defines = module_defines(comp["DEFINES"], ref["module"], target, table if p["table"] == "define" else None)
+    defines = module_defines(comp["DEFINES"], ref["module"], host, table if p["table"] == "define" else None)
     includes = _remap(_ninja_unescape(comp["INCLUDES"]), p)
     includes = replace_gen_include(includes, ref["gen_dir"], gen)
     if gen.replace("\\", "/") not in includes:
@@ -550,17 +667,17 @@ def build(profile, xex_path, name, image_base, out_dir, base=None, base_image=No
         think = enemyclone.THINK[base] - base_image + image_base
         if not re.search(r"DEFINE_REX_FUNC\(sub_%08X\)" % think, "".join(open(os.path.join(gen, s)).read() for s in sources)):
             raise ModuleBuildError("the clone's think function sub_%08X is not in its generated code" % think)
-        header = os.path.basename(glob.glob(os.path.join(gen, "*_init.h"))[0])
+        header = os.path.basename(glob.glob(os.path.join(glob.escape(gen), "*_init.h"))[0])
         engine_defs = (' -DHODAI_HEADER=\\"%s\\" -DHODAI_THINK=sub_%08X -DHODAI_THINK_IMP=__imp__sub_%08X '
                        '-DHODAI_AI_AREA=0x%08Xu -DHODAI_BASE_BOX=%d -DHODAI_BOX_IN_THINK=%d -I"%s"'
                        % (header, think, think, image_base + enemyclone.AI_OFFSET, enemyclone.COLLISION.get(base, 0),
                           int(base in enemyclone.COLLISION_IN_THINK),
                           ENGINE_DIR.replace("\\", "/")))
-        # the body box the engine asks for when a flyer gets "walls on" (enemyclone.FLY_BOX)
-        engine_defs += " -DHODAI_BOX_L=%d -DHODAI_BOX_T=%d -DHODAI_BOX_R=%d -DHODAI_BOX_B=%d" % enemyclone.fly_box(base)
-        # a walker's box when the engine can't read the one its base sent (enemyclone.WALK_BOX)
-        if enemyclone.walk_box(base):
-            engine_defs += " -DHODAI_WALK_L=%d -DHODAI_WALK_T=%d -DHODAI_WALK_R=%d -DHODAI_WALK_B=%d" % enemyclone.walk_box(base)
+        engine_defs += box_defines(base, scale)
+        # its AI's times (waits, limits) follow the game's frame time: hodai_fs_frames, framesteps.SOURCE
+        engine_defs += " -DHODAI_FRAMES=1"
+        if not steps:
+            sources = sources + [os.path.join(ENGINE_DIR, framesteps.SOURCE)]
         # its flip convention (enemyclone.FLIP: six bases' art faces right)
         engine_defs += " -DHODAI_FLIP_LEFT=%d -DHODAI_FLIP_RIGHT=%d" % enemyclone.flip_of(base)
         # its own code never turns its body (enemyclone.NO_FLIP): the engine flips nothing, keeps the AI's side
@@ -577,13 +694,22 @@ def build(profile, xex_path, name, image_base, out_dir, base=None, base_image=No
         # the AI can start its own states (enemyclone.OWN_STATE: `own state N`, the engine's kind for this base)
         if base in enemyclone.OWN_STATE:
             engine_defs += " -DHODAI_OWN_STATE=%d" % enemyclone.OWN_STATE[base]
-        engine_defs += hit_record_defines(base)
+        # its states that end only where it gets to: the AI's moves wait there (enemyclone.OWN_TRIPS)
+        if base in enemyclone.OWN_TRIPS:
+            engine_defs += " -DHODAI_OWN_TRIPS=%d" % enemyclone.OWN_TRIPS[base][0]
+        engine_defs += hit_record_defines(base) + touch_flags_define(base)
         engine_defs += own_function_defines(base, base_image, image_base, gen, sources)
         # a clone made a boss (its getter answers 1, enemyclone.clone_fixes): the engine sends the boss events its own
         # code never does (HODAI_MADE_BOSS: boss start, and defeat, which clears the stage)
         if boss is True and base not in _boss_bases():
             engine_defs += " -DHODAI_MADE_BOSS=1"
+        if sites:
+            engine_defs = relocmodule.patch_defines(engine_defs, image_base)
         sources = sources + [os.path.join(ENGINE_DIR, "hodai_engine.cpp")]
+        try:
+            engine_defs += moduletarget.engine_flags(p)
+        except moduletarget.TargetError as ex:
+            raise ModuleBuildError(str(ex)) from None
     extra_flags = ""
     if ex_["functions"]:   # (each must be in the generated code: the extra code's table entries need them)
         code_text = "".join(open(os.path.join(gen, s), encoding="utf-8", errors="replace").read()
@@ -594,7 +720,7 @@ def build(profile, xex_path, name, image_base, out_dir, base=None, base_image=No
         if lost:
             raise ModuleBuildError("codegen did not make %s" % ", ".join(lost))
     if ex_["sources"]:
-        header = os.path.basename((glob.glob(os.path.join(gen, "*_init.h")) or [""])[0])
+        header = os.path.basename((glob.glob(os.path.join(glob.escape(gen), "*_init.h")) or [""])[0])
         if not header:
             raise ModuleBuildError("codegen made no *_init.h for the extra sources")
         extra_flags = "".join(' -I"%s"' % d.replace("\\", "/") for d in ex_["includes"])
@@ -607,7 +733,7 @@ def build(profile, xex_path, name, image_base, out_dir, base=None, base_image=No
         obj = os.path.join(objdir, os.path.basename(src) + ".obj")
         extra = engine_defs if src.endswith("hodai_engine.cpp") else extra_flags if src in ex_["sources"] else ""
         cmd = '%s %s%s %s %s -o "%s" -c "%s"' % (compiler, defines, extra, includes, flags, obj, os.path.join(gen, src))
-        rr = subprocess.run(cmd, env=env, capture_output=True, text=True, cwd=work)
+        rr = moduletarget.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=work)
         if rr.returncode:
             raise ModuleBuildError("compile of %s failed:\n%s" % (src, (rr.stderr or rr.stdout)[-2000:]))
         return obj
@@ -615,14 +741,11 @@ def build(profile, xex_path, name, image_base, out_dir, base=None, base_image=No
     with concurrent.futures.ThreadPoolExecutor(max(2, min(8, (os.cpu_count() or 4) // 2))) as ex:
         objs = list(ex.map(compile_one, sources))
     link = ref["link"]
-    dll = os.path.join(work, target + ".dll")
-    cmd = '%s -nostartfiles -nostdlib %s %s -shared -o "%s" -Xlinker /MANIFEST:EMBED -Xlinker /implib:"%s" ' \
-          '-Xlinker /version:0.0 %s%s %s' % (
-              compiler, _ninja_unescape(link.get("LANGUAGE_COMPILE_FLAGS", "")), _ninja_unescape(link.get("LINK_FLAGS", "")),
-              dll, os.path.join(work, target + ".lib"), PDB_NAME_ONLY, " ".join('"%s"' % o for o in objs),
-              _remap(_ninja_unescape(link.get("LINK_LIBRARIES", "")), p))
+    library_ = modulelib.library_file(host, target)
+    dll = os.path.join(work, library_)
+    cmd = moduletarget.link_command(p, compiler, link, dll, objs, work, host, _ninja_unescape, _remap, PDB_NAME_ONLY)
     log("linking…")
-    rr = subprocess.run(cmd, env=env, capture_output=True, text=True, cwd=work)
+    rr = moduletarget.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=moduletarget.link_folder(p, work))
     if rr.returncode or not os.path.exists(dll):
         raise ModuleBuildError("link failed:\n%s" % (rr.stderr or rr.stdout)[-2000:])
     with open(dll, "rb") as f:   # (it is shared with other people: nothing of this machine may be left in it)
@@ -630,28 +753,41 @@ def build(profile, xex_path, name, image_base, out_dir, base=None, base_image=No
     left = private_hits(blob)
     if left:
         raise ModuleBuildError(leak_message(blob, left))
-    if p["source"] == "kit":   # (the kit matched the game's runtime; each module's own imports are checked too)
-        lost = missing_exports({"runtime_imports": runtime_imports(dll)}, p["game_runtime"])
-        if lost:
-            raise ModuleBuildError("the built module needs %d functions the game's rexruntime.dll lacks (%s…), so it was "
-                                   "not kept: the game's runtime is not the release's; reinstall the game with Wrexxial's "
-                                   "setup" % (len(lost), lost[0][:60]))
+    if target == moduletarget.DEFAULT:
+        imports = runtime_imports(dll, p.get("runtime_prefix", "rexruntime"))
+    else:
+        try:
+            imports = moduletarget.imports(dll, p, compiler, link, _ninja_unescape)
+        except ValueError as ex:
+            raise ModuleBuildError(str(ex)) from None
     os.makedirs(out_dir, exist_ok=True)
-    jp = os.path.join(out_dir, name + "." + profile + ".json")
+    jp = os.path.join(out_dir, name + "." + key + ".json")
     if os.path.exists(jp):   # (the description goes first, so an interrupted rebuild never pairs a new DLL with it)
         os.remove(jp)
-    shutil.copyfile(dll, os.path.join(out_dir, target + ".dll"))
-    info = {"name": name, "profile": profile, "guest_path": "%s/%s.dll" % (guest_dir, lname), "pe_name": lname + ".dll",
-            "library": target + ".dll", "image_base": "0x%08X" % image_base, "table_base": "0x%08X" % table,
-            "code_size": "0x%X" % code, "runtime_imports": runtime_imports(dll), "layout": enemyclone.LAYOUT,
-            "engine": engine_version()}   # (which AI engine sources it was built from)
+    shutil.copyfile(dll, os.path.join(out_dir, library_))
+    info = {"name": name, "profile": key, "guest_path": "%s/%s.dll" % (guest_dir, lname), "pe_name": lname + ".dll",
+            "library": library_, "image_base": "0x%08X" % image_base, "table_base": "0x%08X" % table,
+            "code_size": "0x%X" % code, "runtime_imports": imports,
+            "layout": enemyclone.LAYOUT,
+            "engine": engine_version(),   # (which AI engine sources it was built from)
+            "built_here": True}   # (not out of a shared file: customenemies.module_profiles)
+    if base:   # (the enemy it was cloned from: levelmodules.misfit)
+        info["base"] = base
+    if target != moduletarget.DEFAULT:
+        info["target"] = target
+    if sites:   # (its image_base is only the base its file is stored at)
+        info.update(relocatable=True, layout=relocmodule.LAYOUT)
+    if sdk_image is not None:
+        info[relocmodule.INFO_KEY] = sdk_image
     if boss is not None:   # (the stage's boss or not, unlike its base: customenemies checks it matches the level's)
         info["boss"] = bool(boss)
+    if float(scale) != 1:   # (its body boxes were built scaled: customenemies checks it matches the level's art.scale)
+        info["scale"] = float(scale)
     if ex_["sources"] or ex_["functions"]:   # (only then: other modules' descriptions stay as before)
         info["extra_sources"] = [os.path.basename(s) for s in ex_["sources"]]
         info["extra_functions"] = ["0x%08X" % a for a, _ in ex_["functions"]]
         info["ai_engine_built_in"] = bool(engine_defs)
-    with open(os.path.join(out_dir, name + "." + profile + ".json"), "w") as f:
+    with open(os.path.join(out_dir, name + "." + key + ".json"), "w") as f:
         json.dump(info, f, indent=1)
     try:
         os.remove(os.path.join(work, BUSY))
@@ -662,20 +798,19 @@ def build(profile, xex_path, name, image_base, out_dir, base=None, base_image=No
 
 # ------------------------------------------------------------------------------------------------ privacy
 # (lld-link names the PDB in the debug directory by its full path; %_PDB% is its file name alone. Without /DEBUG
-# (Wrexxial's flags have no -g) there is no debug directory and the option changes nothing.)
+# (the older PC build's flags have no -g) there is no debug directory and the option changes nothing.)
 PDB_NAME_ONLY = "-Xlinker /PDBALTPATH:%_PDB% "
 
 
 def _prefix_maps(p=None):
     """Compile flags that write "." for this machine's folders wherever a path lands in the library (__FILE__ in
-    asserts and log lines, debug info): the user folder first, the repository (the tools' folder) after it, then a
-    clone kit's folder and its compiler's folder (the SDK's headers, clang's own headers), so the files inside each use
+    asserts and log lines, debug info): the user folder first, the repository (the tools' folder) after it, so the files inside each use
     the longest one (clang takes the last map that matches). Each folder in its long form, its 8.3 form and as given:
     cmake names the compiler by the 8.3 form, and the compiled program can see its own folder under 8.3 names
     (C:\\Users\\NAME~1\\...\\HODEDI~1\\tools\\cotmmodule\\src: a player's CotM module kept that path whole, 0.5.4)."""
+    if p and p.get("recipe") and not p.get("pc_kit"):   # (on a phone, whose files are never shared and name nobody)
+        return ""
     dirs = [os.path.expanduser("~"), ROOT]
-    if p and p.get("source") == "kit":
-        dirs += [p["kit"], os.path.dirname(p["toolchain"])]   # (the kit, then its toolchain\llvm)
     out = []
     for d in dirs:
         d = os.path.normpath(d)
@@ -683,10 +818,6 @@ def _prefix_maps(p=None):
             for form in (base, base.replace("\\", "/")):
                 out.append(' "-ffile-prefix-map=%s=."' % form)
     return "".join(dict.fromkeys(out))
-
-
-class PrivatePathError(ValueError):
-    pass
 
 
 def _short_path(p):
@@ -781,7 +912,7 @@ def private_needles():
 # - guest paths: data/enemy/DLL_xxxxx/p_FCzombi.opd (the clone's sprite folder) and dll/enemy/dll_xxxxx.dll (a module's
 #   JSON);
 # - the build's work folder (work\enemy_modules\<profile>\DLL_xxxxx\generated\dll_xxxxx\hodmod_init.h: __FILE__),
-#   the Wrexxial tree (recomps\wrexxial\...) and paths the prefix maps made relative to "." (.\work\..., ./tools/...),
+#   the older trees (recomps\<name>\...) and paths the prefix maps made relative to "." (.\work\..., ./tools/...),
 #   the last only at the start of a string (not D:\x\.\April\).
 # Any number of separators between folders (enemy_modules\\<name> in a JSON or C string). The blanking stops at a "."
 # or ".." folder (work\enemy_modules\x\..\..\April, .\..\April, data/enemy/../April): what follows may not be the tools'.
@@ -792,7 +923,7 @@ OWN_PATHS = re.compile(
      r"|data[\\/]+enemy(?:[\\/]+SEG){1,2}"
      r"|dll[\\/]+enemy[\\/]+SEG"
      r"|work[\\/]+enemy_modules(?:[\\/]+SEG)+"
-     r"|recomps[\\/]+(?:wrexxial|dojutsu)(?:[\\/]+SEG)*"
+     r"|recomps[\\/]+\w+(?:[\\/]+SEG)*"
      r")"
      r"|(?<![^\x00\"' \r\n=(;,<])\.[\\/]+SEG(?:[\\/]+SEG)*").replace("SEG", _SEG), re.I)
 
@@ -895,26 +1026,7 @@ def leak_message(blob, left):
                              "<user name> in place of yours)" % "; ".join(found)) if found else ""))
 
 
-def check_shareable(files, fix="build its modules again in the Enemy Maker (Build modules)"):
-    """Raise PrivatePathError when a module file about to be shared holds this machine's user folder or user name
-    (built before the tools mapped paths away). Files that can't be read are left to the export to report."""
-    for p in files:
-        try:
-            with open(p, "rb") as f:
-                left = private_hits(f.read())
-        except OSError:
-            continue
-        if left:
-            raise PrivatePathError("enemy module %s was built by older tools and holds %s: %s"
-                                   % (os.path.basename(p), " and ".join(left), fix))
-
-
 # ------------------------------------------------------------------------------------------------ checks
-def _pe(path):
-    import pefile
-    return pefile.PE(path, fast_load=True)
-
-
 def hit_record_defines(base):
     """The engine's defines for the attack-rectangle record of `hitbox` on base `base` (enemyclone.HIT_RECORD): its
     flags (HODAI_HIT_FLAGS; left out: the engine copies +476) and its point (HODAI_HIT_PT; left out: -1)."""
@@ -926,10 +1038,17 @@ def hit_record_defines(base):
     return out + " -DHODAI_HIT_PT=%d" % pt
 
 
+def touch_flags_define(base):
+    """The engine's define for the attack flags "Only my AI" starts base `base` with (enemyclone.TOUCH_FLAGS), or ""."""
+    flags = enemyclone.TOUCH_FLAGS.get(base)
+    return " -DHODAI_TOUCH_FLAGS=0x%08Xu" % flags if flags else ""
+
+
 def engine_version():
     """A short hash of the AI engine's sources (hodai_engine.cpp, hodai_game.h, hodai_vm.h, hodai_sound.h), the tables built into
     it (enemyclone.COLLISION, COLLISION_IN_THINK, FLY_BOX, WALK_BOX, TURN, TURN_PROBE, TURN_S178, TURN_FLIP0,
-    PUSH_EFFECT, FLIP, NO_FLIP, THINK, PART_BREAK, FUMA_TRIO, ROOM_X, START_HIDDEN, OWN_STATE, HIT_RECORD) and the code
+    PUSH_EFFECT, FLIP, NO_FLIP, THINK, PART_BREAK, FUMA_TRIO, ROOM_X, START_HIDDEN, OWN_STATE, HIT_RECORD), its base's
+    own steps by the frame time (hodai_steps.h, hodai_steps.cpp, framesteps.STEPS, FALLS) and the code
     that turns TURN / PUSH_EFFECT / WIDE_POINTS / PARTNER_LINK into its defines (own_function_defines): recorded in each
     module's JSON. Modules built from
     another engine are flagged by the Enemy Maker for a rebuild (enemylib: modules_old_engine), and by Install, Play
@@ -940,6 +1059,11 @@ def engine_version():
     for f in ("hodai_engine.cpp", "hodai_game.h", "hodai_vm.h", "hodai_sound.h"):
         with open(os.path.join(ENGINE_DIR, f), "rb") as fh:
             h.update(fh.read().replace(b"\r\n", b"\n"))
+    for f in (framesteps.HEADER, framesteps.SOURCE):   # (its base's own steps at other frame rates than 60)
+        with open(os.path.join(ENGINE_DIR, f), "rb") as fh:
+            h.update(fh.read().replace(b"\r\n", b"\n"))
+    h.update(repr(sorted(framesteps.STEPS.items())).encode())
+    h.update(repr((sorted(framesteps.FALLS.items()), framesteps.FALL_CODE)).encode())   # (the walkers' drop to their first floor)
     h.update(repr((sorted(enemyclone.COLLISION.items()), sorted(enemyclone.COLLISION_IN_THINK),
                    sorted(enemyclone.FLY_BOX.items()), enemyclone.FLY_BOX_DEFAULT)).encode())   # (built in too)
     h.update(repr(sorted(enemyclone.WALK_BOX.items())).encode())
@@ -953,8 +1077,10 @@ def engine_version():
     h.update(repr(sorted(enemyclone.ROOM_X.items())).encode())   # (Ryukotsuki's stage x, mapped to its room)
     h.update(repr(sorted(enemyclone.START_HIDDEN)).encode())   # (bases kept hidden until the fight: HODAI_START_HIDDEN)
     h.update(repr(sorted(enemyclone.OWN_STATE.items())).encode())   # (`own state N`: HODAI_OWN_STATE)
+    h.update(repr(sorted((b, t[0]) for b, t in enemyclone.OWN_TRIPS.items())).encode())   # (HODAI_OWN_TRIPS)
     h.update(repr(sorted(enemyclone.EFFECT_PARTS.items())).encode())   # (parts a reveal leaves: HODAI_EFFECT_PARTS)
     h.update("".join(hit_record_defines(b) for b in sorted(enemyclone.HIT_RECORD)).encode())   # (`hitbox` records)
+    h.update("".join(b + touch_flags_define(b) for b in sorted(enemyclone.TOUCH_FLAGS)).encode())   # (its touch flags at the start)
     # (the defines' logic: what it passes for every base, as if the clone's code had each function: a change in it
     # changes the modules as much as a table does. Its output, not its source: a compiled build has no source)
     h.update("".join(own_function_defines(b, 0, 0, None, None, has=lambda a: True) for b in sorted(enemyclone.THINK))
@@ -963,44 +1089,19 @@ def engine_version():
 
 
 def runtime_imports(dll, prefix="rexruntime"):
-    """{runtime dll name: [imported symbol]} of a built module (what it needs from rexruntime). prefix: which imported
-    dlls count (enemyproxy._imports passes it: enemyproxy.IMPORT_PREFIX; 0.10.0 had this one-argument form against
-    that two-argument call, so every module read as damaged: B-loader-host-rebuild-loop)."""
-    import pefile
-    pe = _pe(dll)
-    pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
-    out = {}
-    for d in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
-        n = d.dll.decode()
-        if n.lower().startswith(prefix):
-            out[n] = sorted(i.name.decode() for i in d.imports if i.name)
-    pe.close()
-    return out
+    """{runtime dll name: [imported symbol]} of a built module (what it needs from rexruntime; prefix "rex": from
+    every library of the SDK, as a v0.14 module imports rexkernel.dll, rexppc.dll, rexbase.dll, ...)."""
+    return modulelib.imports(dll, prefix)
 
 
 def runtime_stamp(runtime_path):
     """(TimeDateStamp, SizeOfImage) of a rexruntime dll: what the proxy compares at start."""
-    b = open(runtime_path, "rb").read(4096)
-    pe = struct.unpack_from("<I", b, 0x3C)[0]
-    return struct.unpack_from("<I", b, pe + 8)[0], struct.unpack_from("<I", b, pe + 24 + 56)[0]
+    return modulelib.pe_stamp(runtime_path)
 
 
 def export_names(dll_path):
     """Every exported name of a dll, read from its export directory (pefile stops at 8192; rexruntime has more)."""
-    pe = _pe(dll_path)
-    try:
-        d = pe.OPTIONAL_HEADER.DATA_DIRECTORY[0]
-        if not d.VirtualAddress:
-            return set()
-        raw = pe.get_data(d.VirtualAddress, 40)
-        n_names, names_rva = struct.unpack_from("<I", raw, 24)[0], struct.unpack_from("<I", raw, 32)[0]
-        ptrs = struct.unpack("<%dI" % n_names, pe.get_data(names_rva, 4 * n_names))
-        out = set()
-        for rva in ptrs:   # (mangled C++ names run past 512 bytes)
-            out.add(pe.get_string_at_rva(rva, 1 << 16).decode("latin-1"))
-        return out
-    finally:
-        pe.close()
+    return modulelib.exports(dll_path)
 
 
 def missing_exports(module_info, runtime_path):

@@ -48,13 +48,18 @@ def _enc(strings):
     return out
 
 
-def marks():
-    """The byte strings that give the user folder away."""
+def marks(folders=()):
+    """The byte strings that give the user folder away. `folders`: more folders nothing may name (a build's own)."""
     home = os.path.expanduser("~").rstrip("\\/")
     user = os.path.basename(home)
-    if not user:
+    if os.name != "nt" and user == "root":   # (names nobody, and "/root" stands in many programs)
+        home = user = ""
+    # (a Windows path given to a check that runs on Linux: abspath would take it for a relative one)
+    drive = {f.replace("/", "\\").rstrip("\\") for f in folders if f and os.name != "nt" and re.match(r"[A-Za-z]:[\\/]", f)}
+    folders = drive | {os.path.abspath(f).rstrip("\\/") for f in folders if f and (os.name == "nt" or not re.match(r"[A-Za-z]:[\\/]", f))}
+    if not user and not folders:
         return []
-    paths = {home, home.replace("\\", "/"), _short(home)}   # (the whole folder: always safe to look for)
+    paths = {home, _short(home) if home else None} | folders | {_short(f) for f in folders}   # (the whole folder: always safe to look for)
     paths |= {p.replace("\\", "/") for p in paths if p}
     paths |= {p.replace("\\", "\\\\") for p in paths if p and "\\" in p}   # (as escaped in JSON or source text)
     found = [re.compile(re.escape(m)) for m in _enc(paths)]
@@ -71,9 +76,9 @@ def names_user(data, ms=None):
     return any(m.search(low) for m in (marks() if ms is None else ms))
 
 
-def scan(paths):
-    """The files among `paths` (files or folders, walked) that name the user folder."""
-    ms, hits = marks(), []
+def scan(paths, folders=()):
+    """The files among `paths` (files or folders, walked) that name the user folder (or one of `folders`)."""
+    ms, hits = marks(folders), []
     if not ms:
         return hits
     for p in paths:

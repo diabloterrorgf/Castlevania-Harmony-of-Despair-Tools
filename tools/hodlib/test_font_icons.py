@@ -19,6 +19,7 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import font_glyphs as fg, hodmod, item_icons as ii, recipes  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 FAILS = []
 
@@ -194,6 +195,7 @@ def icon_tests():
     check(got == {"icon00_sub.dds": out}, "resrecipes.run makes the same sheet from the game's own")
     rom_icon_tests(s, dra, out, Disc)
     drawing_tests(s)
+    rom_picture_tests(dra, Disc)
 
 
 def rom_icon_tests(s, dra, out, Disc):
@@ -245,6 +247,31 @@ def rom_icon_tests(s, dra, out, Disc):
     bad(dict(good, extra=1), "params are", "an unknown key")
     raises(lambda: resrecipes.run("rom-icon", p, Disc(), lambda rel: sheet(taken=(81,))), resrecipes.RecipeError,
            "taken", "rom-icon: a taken cell is refused")
+
+
+def rom_picture_tests(dra, Disc):
+    """rom-icon without a sheet (a format 2 mod's art recipe): each icon a 16x16 .png, the same pixels as in a cell."""
+    from hodlib import resrecipes, sharedicons
+    p = resrecipes.parse("rom-icon", {"rom": "SLUS_00067", "icons": [
+        {"icon": 265, "palette": 272, "id": "boots"}, {"relic": 19}] + [{"relic": 18 + n % 2} for n in range(9)]})
+    check(p["icons"][:2] == [{"icon": 265, "palette": 272, "id": "boots"}, {"relic": 19}] and "sheet" not in p and
+          resrecipes.parse("rom-icon", p) == p, "rom-icon pictures: no sheet, no cell, any number of icons, read again the same")
+    out = resrecipes.run("rom-icon", p, Disc(), lambda rel: None)
+    check(list(out)[:3] == ["boots.png", "icon1.png", "icon2.png"] and len(out) == 11 and
+          all(resrecipes.output("rom-icon", p, n) == ("picture", n) for n in out),
+          "rom-icon pictures: named by the id, or by their place; the game's files aren't read")
+    want = ii.icon_pixels(ii.sotn_icon(dra, 265, 272))
+    check(sharedicons.png_to_cell(out["boots.png"]) == sharedicons.pixels_to_cell([w if w & 0x8000 else 0 for w in want]) and
+          any(w & 0x8000 for w in want), "rom-icon pictures: the same pixels as the icon in a sheet's cell")
+    check(resrecipes.rom_of("rom-icon", p)["inputs"] == ("DRA.BIN",), "rom-icon pictures: the same source files")
+
+    def bad(icons, part, what, **more):
+        raises(lambda: resrecipes.parse("rom-icon", dict({"rom": "SLUS_00067", "icons": icons}, **more)), resrecipes.RecipeError, part, what)
+    bad([{"cell": 3, "relic": 18}], "no cell", "a cell without a sheet")
+    bad([{"relic": 18}], "with a cell", "a sheet without a cell", sheet="sub")
+    bad([], "1 or more", "no pictures")
+    bad([{"relic": 1, "id": "icon1"}, {"relic": 2}], "both named", "two pictures of one name")
+    bad([{"relic": 1, "id": "a"}, {"relic": 2, "id": "a"}], "twice", "one id twice")
 
 
 def drawing_tests(s):
@@ -321,7 +348,7 @@ def drawing_tests(s):
 
 
 def real_tests():
-    game = os.path.join(REPO, "recomps", "wrexxial", "game", "assets", "data")
+    game = gamefiles.DATA
     arc_p, sub_p = os.path.join(game, "arc", "font.arc"), os.path.join(game, "gimmick", "icon", "icon00_sub.dds")
     if not (os.path.isfile(arc_p) and os.path.isfile(sub_p)):
         print("skip  the dev game's font.arc and sub sheet (not here)")

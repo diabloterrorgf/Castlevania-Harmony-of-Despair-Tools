@@ -1,0 +1,35 @@
+# Files that a person decides about before a release goes out: publish_snapshot.py --tag stops here until this file has a
+# line "yes YYYY-MM-DD SUM" (the script names the sum): only after the user's own word, never on anybody else's. Counted 27 Dec 2026 (lines inside the functions, with their comments). A line: LINES FILE   what it is. FILE ending in / is a folder;
+# a line whose text begins with "copy of" isn't added up. A file that leaves the snapshot leaves this list.
+# If the answer is no: take the files out (EXCLUDE), and first give the game a build without them.
+
+# 1. Written by hand, in our own way, in place of functions of the game (what follows the game step by step is locked instead: scripts/game_copies_locked.txt)
+286 recomps/hodfork/HarmonyRecomp-sdk/src/hod/musiczones.cpp   music zones: finding a track by its name (a public hash, a search in the game's tree)
+328 recomps/hodfork/HarmonyRecomp-sdk/src/hod/items/items_shots.cpp   mod skill items find their projectile
+157 recomps/hodfork/HarmonyRecomp-sdk/src/hod/items/shots_game.cpp   copies of four stock skills keep the original's special effect: which of the game's functions to call
+312 recomps/hodfork/HarmonyRecomp-sdk/src/hod/ports/soundlists.cpp   the lists of sounds to load grow
+339 recomps/hodfork/HarmonyRecomp-sdk/src/hod/ports/drawlayers.cpp   more layers can be drawn
+417 tools/hodlib/aiscenarios.py   Enemy Maker's AI preview: the test body stands, walks and falls as in the game (written anew in our own way, 27 Dec 2026)
+
+# 2. The official enemies' AIs, told again in our script language with the game's numbers (public since 0.9.1 or earlier; NOTICE.md: CC BY-SA)
+8581 tools/hodlib/ai_originals/   85 enemies (the .lua files are made from the .json ones by a program and not counted)
+
+# 3. Enemy Import: enemies of Circle of the Moon and Order of Ecclesia as behaviours of our own, for enemies whose pictures, sounds and numbers come from the
+# player's ROM. Counted 28 Dec 2026, before the last mends: publish/hand_written.txt's sum counts, not these numbers. (seen.json beside them only says what was tried.)
+1789 tools/hodlib/enemy_import/cotm/   29 scripts and the table of where their numbers stand in the ROM
+15063 tools/hodlib/enemy_import/ooe/   85 scripts and their tables; behaviours_sword.json holds the Spectral Sword's pictures step by step. The tables also say, since 30 Dec 2026, where the small pieces
+#   lie that the original draws by code (smoke, sparks, sweeps, stars, a pedestal's pieces): about 32,000 numbers. At least 14,100 of them were measured in the running game: the Tin Man's arc and smoke (5,584), the Nova Skeleton's light (4,029), the red fan behind the Lizardman Blade's falling sword (3,149), the Werewolf's dust and bursts (1,339). The arc and the fan are flat coloured shapes, corner by corner. Most of the others come from our own formulas and dice. New since the first question (29 Dec 2026, evening):
+#   black_fomor.lua (how he casts his dark flame, and how its long band is laid along its way), black_fomor_burns.lua (keeps that flame going while he is struck, vanishes and comes back),
+#   and out of fomor.lua: fomor_struck.lua (unchanged: what both Fomors do when hit), white_fomor.lua (how the White Fomor casts his ball of light, now with its pale tail);
+#   floating_eye_sparks.lua (the Bugbear's two small balls of lightning)
+221 tools/hodlib/enemy_import/shared/   8 short pieces that several of them begin or end with. New since the first question (30 Dec 2026): copies.lua (an enemy trails fading copies of itself), arms.lua (two long waving arms
+#   with hands), looks_at_you.lua (turns an enemy to you while it waits)
+161 tools/hodlib/enemyimport_dragon.py   how the White Dragon's links lie, and the Cave Troll's curling tongue: our formulas with the original's measures and times
+77 tools/hodlib/enemyimport_sign.py   new, 30 Dec 2026: the glowing sign that five casters draw in the air, by our own formula, from pictures in the player's own ROM
+
+# 4. No telling of ours but numbers of the other games: for about 550 enemies of five games in which order their pictures follow and how many ticks each shows
+# (21,000 pairs, nearly all the games' own), beside file names, places and check sums. No picture, no sound, no code. Read from the ROM instead: after 1.0.0.
+210209 tools/hodlib/rom_enemies/   six tables, most of their lines one number long
+105 tools/hodlib/enemy_looks.json   measured in the running games (1,380 numbers), and it goes into those tables: for 21 enemies built from pieces one standing pose each (195 pieces: which picture, where, how far turned), for 252 pictures which colours they are drawn in
+
+# (Who decided, and when, stands in our own copy.)

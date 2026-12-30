@@ -15,13 +15,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from hodlib import hodmod, identity, itemslots  # noqa: E402
+from hodlib import danamods, hodmod, identity, itemslots  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from modloader import hodmods  # noqa: E402
 from modloader import test_itemslots as ti  # noqa: E402
 import make_hodmods  # noqa: E402
 
 FAILS = []
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.EXE
 U1, U2, U3, U4 = (identity.mint() for _ in range(4))
 
 
@@ -52,7 +53,7 @@ def man(mid="alpha", **kw):
         kw["uuid"] = identity.migrate_hodmod(mid, kw.get("author", "Ann"))
     m = {"format": "hodmod", "format_version": 1, "id": mid, "version": 1, "title": mid.title(), "author": "Ann",
          "needs": ["memory-patch"],
-         "groups": [{"id": "g", "when": "module:dllCharlotte.dll", "families": ["wrexxial"],
+         "groups": [{"id": "g", "when": "module:dllCharlotte.dll", "families": ["harmonyrecomp"],
                      "writes": [{"id": "w", "target": {"kind": "guest-module", "module": "dllCharlotte.dll",
                                                        "rva": "0x30F8"}, "expect": "00", "write": "01"}]}]}
     m.update(kw)
@@ -126,8 +127,9 @@ def test_links():
     print("-- depends and conflicts_with by UUID; requires and conflicts as legacy")
     p = patch(man(uuid=U1, depends=[{"uuid": U2.upper(), "name": "Beta", "min_version": 3}],
                   conflicts_with=[{"uuid": U3}]))
-    check(p.m["depends"] == [{"uuid": U2, "name": "Beta", "min_version": 3}] and
-          p.m["conflicts_with"] == [{"uuid": U3, "name": "", "min_version": 0}], "parsed (%s)" % p.m["depends"])
+    check(p.m["depends"] == [{"uuid": U2, "name": "Beta", "min_version": 3, "max_version": 0,
+                                    "optional": False}] and
+          p.m["conflicts_with"] == [{"uuid": U3, "name": ""}], "parsed (%s)" % p.m["depends"])
     check(patch(man()).m["depends"] is None, "no depends: None (requires is read instead)")
     raises(lambda: patch(man(uuid=U1, depends=[{"uuid": U1}])), "depending on itself", "own uuid")
     raises(lambda: patch(man(depends=[{"uuid": U2}, {"uuid": U2}])), "one mod twice", "named twice")
@@ -217,7 +219,7 @@ def test_refs():
             check("Other glyph" in str(e) and "not on this start" in str(e), "an item that isn't on: named (%s)" % e)
         # behaviour rows and items by uuid
         lua = b"local IT = hod.data('items')\n"
-        bh = {"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}], "families": ["wrexxial"],
+        bh = {"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}], "families": ["harmonyrecomp"],
               "rows": [{"item": U2, "default": "refuse"}], "items": {"refectio": {"item": U2}}}
         pb = hodmod.Patch(hodmod.build_patch(items_mod(uuid=U1, item_uuid=U2, needs=["item-slots", "behaviour"],
                                                        behaviour=bh), {"files/behaviour/main.lua": lua}))
@@ -227,7 +229,7 @@ def test_refs():
         if os.path.isfile(EXE):   # (the whole scan: delta names omega's glyph by uuid)
             test_scan_refs(tmp, st, gd, root, owner, dm)
         else:
-            print("(no dev Wrexxial game here: the scan with a reference by uuid was skipped)")
+            print("(no older PC build here: the scan with a reference by uuid was skipped)")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -351,6 +353,9 @@ def test_builtins():
         p = hodmod.Patch(os.path.join(make_hodmods.OUT, path))
         t = table.get(p.id, {})
         got = {e["path"]: e for e in p.identities()}
+        if p.id in danamods.MODS:   # (Dana's: their folders name every uuid)
+            check(p.uuid == danamods.MODS[p.id] and all(e["from"] == "stored" for e in got.values()), "%s: Dana's uuid, all stored" % path)
+            continue
         left = set(t) - set(got)   # (entries the default build leaves out: DORMANT_UUIDS, which may list more)
         check(set(got) <= set(t) and left <= make_hodmods.DORMANT_UUIDS.get(p.id, set()) and
               all(got[k]["uuid"] == t[k] and got[k]["from"] == "stored" for k in got),

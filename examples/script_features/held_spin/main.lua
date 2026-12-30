@@ -3,9 +3,12 @@
 -- is refused while the swing motion (187) plays, then the looping motion "whip_spin" starts; letting go requests
 -- state 1. State 24 / 188 is the crouching version. On a remote copy (online) the owner's engine sends a held record
 -- every 0.5 s, so the copy keeps spinning too and falls back to the stock ending if the record goes stale (1 s).
+-- "phase" only keeps the game from ending the attack after the first turn. The game's own whip still swings once (21 ticks) and hits once.
+-- To hit every turn, the weapon needs "art" of its own: animations 0 (standing) and 1 (crouching) with the swing, then the spin's frames many times over.
 -- "button" names a native_off group of the template that suppresses the pressed bits (Simon: "whip").
--- The character is the mod's own entry in hodmod.json "characters" (seat 13).
+-- The character is the mod's own entry in hodmod.json "characters".
 hod.log("info", "held-spin example loaded")
--- motions.json: {"action": 191, "anim": 28, "loop": true} remaps the host's native motion 191 to animation 28 of the
--- character's own art (28 and 29 are Nathan's spin animations: use your art's), and makes it loop. The "motion" name in
--- a held rule is such a name (or another native motion id).
+-- motions.json: {"action": 191, "anim": 16, "loop": true} remaps the host's native motion 191 to animation 16 of the
+-- character's body and makes it loop. 16 and 17 are Simon's own whip swings, standing and crouching, so the example works
+-- without a picture of its own: the body's swing repeats. With a body of your own ("body") name your spin animations
+-- here; an animation the body doesn't have shows nothing. The "motion" name in a held rule is such a name (or another native motion id).

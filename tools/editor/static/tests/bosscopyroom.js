@@ -47,15 +47,12 @@
     S.project = level(60, 20, 480 / CELL, 6);
     w = rn(bossStageNotes(q('@dr'), all, 'Hard'));
     ok('Dracula copy in a 480 px room: a note naming 512 px across', w.length === 1 && /512 px across/.test(w[0]) && /^Hard mode/.test(w[0]), w);
-    // Menace's floor below MENACE_FLOOR_MAX: a floor note (room big enough), else the size note only
-    const fl = (notes) => notes.filter((t) => /floor target band still ends at y 2000/.test(t));
-    S.project = level(200, 160, 2592 / CELL, 1328 / CELL);
-    let n = bossStageNotes(q('@me'), all, 'Normal');
-    ok('Menace copy, floor at y 1360: no floor note', fl(n).length === 0 && rn(n).length === 0, n);
+    // Menace's room may be anywhere in the level: his floor band follows it (the game's lastrects.h, bosscopy.cpp last_vt1c)
     S.project = level(200, 160, 2592 / CELL, 2400 / CELL);   // (cells 2..151: floor at y 2432)
-    n = bossStageNotes(q('@me'), all, 'Normal');
-    ok('Menace copy, floor at y 2432: one floor note naming it', fl(n).length === 1 && /floor at y 2432/.test(fl(n)[0]) && rn(n).length === 0, n);
-    ok('the Menace copy note names the floor limit', bossNote('@me').includes('y ' + MENACE_FLOOR_MAX));
+    let n = bossStageNotes(q('@me'), all, 'Normal');
+    ok('Menace copy, floor at y 2432: no note', n.every((t) => !/floor/.test(t)) && rn(n).length === 0, n);
+    ok('the Menace copy note sets no height in the level', /anywhere in the level/.test(bossNote('@me')) && !/1984|y 2000/.test(bossNote('@me')), bossNote('@me'));
+    ok('the Dracula copy note: his later forms use his own room', /middle of that room too/.test(bossNote('@dr')) && !/x 320/.test(bossNote('@dr')), bossNote('@dr'));
     ok('the Brauner copy note says only the bottom-left area is his arena', /bottom-left/.test(bossNote('@br')));
     S.project = level(200, 100, 2000 / CELL, 1328 / CELL);
     ok('a stock Menace in a small room: no copy note', rn(bossStageNotes(q('last'), all, 'Normal')).length === 0);

@@ -17,6 +17,15 @@
 // has_close_pending_ +0x10. install() checks them against the OnDraw code first (the loads and stores that use them);
 // another runtime build that moved them leaves the feature off with a log line ("features: pad-message-box off
 // (why)", the line the Mod Loader shows under the mod).
+//
+// The hodfork build (RECOMP_FORK_PLAN.md section 9c, src/hod/vendor/padbox.h: a byte-identical copy) installs it with
+// a_picks = false: its SDK's change 16 already moves between the buttons with the D-pad and presses the one in focus
+// with A (the game's Exit box starts on Yes), but B does nothing in a modal box. There only B is answered (the last
+// button, as on the console: B cancels). Change 16 puts the focus on the default button with SetKeyboardFocusHere,
+// which leaves ImGui's nav cursor hidden, and ImGui 1.92 presses the focused item with A only while that cursor shows:
+// A did nothing until the D-pad was used (GTC 8, C-fork-f3-padbox PB2 FAIL). So in that mode the wrapper also calls
+// the runtime's exported ImGui::SetNavCursorVisible(true) each frame the box is on screen (the focus frame shows on
+// the default button, as on the console).
 #pragma once
 #include <windows.h>
 #include <cstdint>
@@ -38,19 +47,21 @@ struct Gate {
   uint16_t prev = 0;
 };
 // box: the dialog being drawn; fresh: it has not opened its popup yet (a new box, even at a freed one's address);
-// buttons: the pads' buttons now (OR of 0-3); count: its buttons; shown: on screen. -> the button to choose, or -1.
-static int decide(Gate& g, const void* box, bool fresh, uint16_t buttons, uint32_t count, bool shown) {
+// buttons: the pads' buttons now (OR of 0-3); count: its buttons; shown: on screen; a_picks: A answers too (false:
+// A is left to the runtime's own pad navigation). -> the button to choose, or -1.
+static int decide(Gate& g, const void* box, bool fresh, uint16_t buttons, uint32_t count, bool shown,
+                  bool a_picks = true) {
   if (box != g.box || fresh) g.box = box, g.mask = buttons, g.prev = buttons;
   g.mask &= buttons;
   uint16_t down = buttons & (uint16_t)~g.prev & (uint16_t)~g.mask;
   g.prev = buttons;
   if (!shown || count == 0 || count > kMaxButtons) return -1;
-  if (down & kA) return 0;
+  if ((down & kA) && a_picks) return 0;
   if (down & kB) return (int)count - 1;
   return -1;
 }
 
-// ---- the runtime's code: the checks install() makes on OnDraw's first bytes (rexruntime.dll of Wrexxial's v0.6.0)
+// ---- the runtime's code: the checks install() makes on OnDraw's first bytes (rexruntime.dll of HarmonyRecomp v0.6.0)
 struct Pat {
   const char* what;
   uint8_t b[10];
@@ -85,6 +96,9 @@ static DrawFn g_draw;
 static CloseFn g_close;
 static Gate g_gate;
 static int g_answers;
+static bool g_a_picks = true;   // (install's a_picks)
+using NavVisFn = void (*)(bool);
+static NavVisFn g_navvis;       // (a_picks false: rexruntime's ImGui::SetNavCursorVisible; tests put their own here)
 static void (*g_log)(const char* fmt, ...);
 
 using XInputGetStateFn = DWORD(WINAPI*)(DWORD, void*);
@@ -121,7 +135,7 @@ static void __fastcall on_draw(void* self, void* io) {
   memcpy(&begin, d + kBegin, 8);
   memcpy(&end, d + kEnd, 8);
   uint32_t count = end >= begin && (end - begin) % kStr == 0 ? (uint32_t)((end - begin) / kStr) : 0;
-  int pick = decide(g_gate, self, d[kOpened] == 0, g_pads(), count, d[kShown] != 0);
+  int pick = decide(g_gate, self, d[kOpened] == 0, g_pads(), count, d[kShown] != 0, g_a_picks);
   if (pick >= 0 && !d[kClosePending]) {
     uint32_t c = (uint32_t)pick;
     memcpy(d + kChosen, &c, 4);   // (as a click on button `pick`)
@@ -129,16 +143,25 @@ static void __fastcall on_draw(void* self, void* io) {
     if (g_log && g_answers++ < 8) g_log("pad-message-box: answered button %d of %u with the pad", pick, count);
     return;   // (closing: the runtime deletes it after this call, as after a click)
   }
+  if (!g_a_picks && g_navvis && d[kShown] && !d[kClosePending]) g_navvis(true);   // (A: the focused button)
   g_draw(self, io);
 }
 
-// rt: rexruntime.dll. On: OnDraw's slot points at the wrapper. -> whether it is on (logs why not).
-static bool install(HMODULE rt, void (*log)(const char*, ...)) {
+// rt: rexruntime.dll. On: OnDraw's slot points at the wrapper. a_picks: A picks the first button too (the proxy);
+// false: B only (the hodfork build, whose runtime's pad navigation presses the focused button with A). -> whether it
+// is on (logs why not).
+static bool install(HMODULE rt, void (*log)(const char*, ...), bool a_picks = true) {
   g_log = log;
+  g_a_picks = a_picks;
   if (!rt) return log("features: pad-message-box off (rexruntime.dll is not loaded)"), false;
   void** vt = (void**)GetProcAddress(rt, "??_7MessageBoxDialog@xam@kernel@rex@@6B@");
   void* draw = (void*)GetProcAddress(rt, "?OnDraw@MessageBoxDialog@xam@kernel@rex@@UEAAXAEAUImGuiIO@@@Z");
   void* close = (void*)GetProcAddress(rt, "?Close@ImGuiDialog@ui@rex@@IEAAXXZ");
+  if (!a_picks && !g_navvis) {
+    g_navvis = (NavVisFn)GetProcAddress(rt, "?SetNavCursorVisible@ImGui@@YAX_N@Z");
+    if (!g_navvis) log("pad-message-box: no ImGui::SetNavCursorVisible in this runtime: A presses the focused button "
+                       "only after the D-pad moved the focus");
+  }
   if (!vt || !draw || !close)
     return log("features: pad-message-box off (this runtime has no ImGui message box exports)"), false;
   if (vt[kSlot] == (void*)&on_draw) return true;   // (already on)
@@ -152,7 +175,8 @@ static bool install(HMODULE rt, void (*log)(const char*, ...)) {
     return log("features: pad-message-box off (the vtable can't be written)"), false;
   InterlockedExchangePointer(&vt[kSlot], (void*)&on_draw);
   VirtualProtect(&vt[kSlot], sizeof(void*), old, &old);
-  log("pad-message-box: on (A picks the first button, B the last)");
+  log(a_picks ? "pad-message-box: on (A picks the first button, B the last)"
+              : "pad-message-box: on (B picks the last button; A presses the focused one)");
   return true;
 }
 

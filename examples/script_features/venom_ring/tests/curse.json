@@ -1,0 +1,8 @@
+{
+ "name": "the wearer is cursed every 20 seconds, and not without the ring",
+ "steps": [
+  {"event": "update", "fields": {"equip.6": "ring"}, "repeat": 1190, "expect": {"no_calls": ["cure_status"]}},
+  {"event": "update", "repeat": 20, "expect": {"calls": ["cure_status 4096 1 1"]}},
+  {"event": "update", "fields": {"equip.6": 0}, "repeat": 1300, "expect": {"no_calls": ["cure_status"]}}
+ ]
+}

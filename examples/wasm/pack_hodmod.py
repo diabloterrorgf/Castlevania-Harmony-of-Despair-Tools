@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Packs an example folder into a .hodmod: pack_hodmod.py <folder> [-o <out.hodmod>]
 
-The folder holds hodmod.json (the manifest) and the files its "behaviour" block names. A path such as
-"files/behaviour/main.wasm" in the manifest is read from the folder as "main.wasm" (the folder is flat). The zip is
+The folder holds hodmod.json (the manifest) and the files its scripts, data and bins name: in format 2 the top-level
+"scripts", "data" and "bins", in format 1 those of its "behaviour" block. A path such as "files/behaviour/main.wasm" in
+the manifest is read from the folder as "main.wasm"; every other file (pictures, art folders) lies in the folder's own
+files/, under the same path. The zip is
 made the same way every time (fixed time stamp, sorted entries), so a rebuild of the same folder gives the same bytes
 on one Python.
 
@@ -26,20 +28,29 @@ STAMP = (2026, 12, 1, 0, 0, 0)   # (fixed zip time stamp: the same folder packs 
 PREFIX = "files/behaviour/"
 # A mod with a behaviour block runs on the builds its manifest names only (the Mod Loader refuses it with "made for
 # only" when there is no list): added when the manifest has none, so a new example packs into a mod that turns on
-DEFAULT_BUILDS = [{"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": False},
-                  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": False}]
+DEFAULT_BUILDS = [{"name": "harmonyrecomp-v0.6.0-2d977c2", "family": "harmonyrecomp", "tested": False},
+                  {"name": "harmonyrecomp-v0.6.0", "family": "harmonyrecomp", "tested": False}]
 
 
 def collect(folder, manifest):
-    """{zip path: bytes} for every file the behaviour block names (scripts, data, bins) from the flat folder."""
-    b = manifest.get("behaviour") or {}
+    """{zip path: bytes} for every file the scripts, data and bins name (format 2: the manifest's own keys; format 1: its
+    behaviour block's) from the flat folder."""
+    b = manifest if manifest.get("format_version") == 2 else manifest.get("behaviour") or {}
     paths = [s.get("wasm") or s.get("lua") for s in b.get("scripts", [])]
     paths += [v for v in (b.get("data") or {}).values() if isinstance(v, str)]
     paths += [v for v in (b.get("bins") or {}).values() if isinstance(v, str)]
+    if b is manifest:   # (a character's own motions: format 2)
+        paths += [c["motions"] for c in b.get("characters") or [] if isinstance(c, dict) and isinstance(c.get("motions"), str)]
     files = {}
+    for d, _, names in os.walk(os.path.join(folder, "files")):   # (pictures and folders of art lie in files/, as in the .hodmod)
+        for n in names:
+            with open(os.path.join(d, n), "rb") as fh:
+                files[os.path.relpath(os.path.join(d, n), folder).replace(os.sep, "/")] = fh.read()
     for p in paths:
+        if p in files:
+            continue
         if not isinstance(p, str) or not p.startswith(PREFIX) or "/" in p[len(PREFIX):] or ".." in p:
-            raise ValueError("behaviour file %r: write it as %s<name>" % (p, PREFIX))
+            raise ValueError("script or data file %r: write it as %s<name>" % (p, PREFIX))
         src = os.path.join(folder, p[len(PREFIX):])
         if not os.path.isfile(src):
             raise ValueError("%s is not in the folder (the manifest names %s)" % (p[len(PREFIX):], p))
@@ -63,9 +74,9 @@ def pack(folder):
     """-> (mod id, .hodmod bytes). Raises ValueError, hodmod.PatchError or wasmcheck.WasmError on any problem."""
     with open(os.path.join(folder, "hodmod.json"), encoding="utf-8") as fh:
         manifest = json.load(fh)
-    if manifest.get("behaviour") and not manifest.get("builds"):
+    if manifest.get("format_version") != 2 and manifest.get("behaviour") and not manifest.get("builds"):   # (format 2: none)
         manifest["builds"] = DEFAULT_BUILDS
-        print("pack_hodmod: the manifest has no \"builds\": added wrexxial-v0.6.0 (both builds, untested) so the Mod "
+        print("pack_hodmod: the manifest has no \"builds\": added harmonyrecomp-v0.6.0 (both builds, untested) so the Mod "
               "Loader can turn the mod on; write your own list to say which you tested", file=sys.stderr)
     files = collect(folder, manifest)
     for name, data in files.items():

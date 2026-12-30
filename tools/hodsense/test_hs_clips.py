@@ -126,6 +126,10 @@ check(hs_clone._ptr_word(_PMem2(), 0x40000000, "*0xF3A8+*0xCC+*4+31", "u8") == 7
       "*P+*Q+*R+K fields: each pointer followed, None at a null one, malformed refused %s" % bad)
 
 # ---- end to end: a generated recording, collect after the case, render
+if not os.path.isfile(hc.FFMPEG):   # (a fresh checkout has none: the rules above are checked, the rendering is not)
+    print("SKIP the rendering: needs " + hc.FFMPEG)
+    print("FAILED: %d" % len(F) if F else "all ok")
+    sys.exit(1 if F else 0)
 tmp = os.path.join(tempfile.gettempdir(), "hodsense_clips_test")
 shutil.rmtree(tmp, ignore_errors=True)
 os.makedirs(tmp)

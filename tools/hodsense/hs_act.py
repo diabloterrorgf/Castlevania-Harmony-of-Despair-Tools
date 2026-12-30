@@ -35,7 +35,7 @@ Pad and reads only (never writes guest memory, never takes window focus). Moves 
                                                sine flyer / patrol tracks and simulated intercepts
 
 Facts (tags: [code] read in the recompiled code or the exe image work/re/default_image.bin, [data] read in the game's
-files, [game] measured in the game, [docs] from a note not re-read here, [guess]; addresses Wrexxial v0.6.0):
+files, [game] measured in the game, [docs] from a note not re-read here, [guess]; addresses HarmonyRecomp v0.6.0):
 - Treasure chest: vtable 0x821E7700 (the string "treasureBox" sits right before it; its slots are set-up 823A87A0,
   open 823A8CD0, give 823A8F78, net replay 823A9B20, message handler 823A9A50) [code]. Fields [code]: +228 state,
   +232/+236 x/y (the open sound's position, 823A9C20), +240 style (4 = the boss chest), +296 opened, +297 given, +360
@@ -315,7 +315,24 @@ def fmt_effect(ef):
 
 # ----------------------------------------------------------------------------------------------------- reads
 def player(sn, slot):
-    """{slot, e, ctrl, body, handle, char, hp, hpmax, mp, mpmax, state, x, y, local} or None."""
+    """{slot, e, ctrl, body, handle, char, hp, hpmax, mp, mpmax, state, x, y (feet), pos_y, local} or None."""
+    if hasattr(sn, "api") and sn.api_newest() >= 19:   # (OpenHoD, game API 19: one read; no object addresses)
+        q = sn.player_row(slot)
+        if not q:
+            return None
+        import hs_api
+        n = hs_api._num
+        return dict(slot=slot, e=None, ctrl=None, body=None, handle=hs_api.handle_u32(q["h"]), char=q.get("character"),
+                    hp=n(q.get("hp")), hpmax=n(q.get("hp_max")), mp=n(q.get("mp")), mpmax=n(q.get("mp_max")),
+                    state=-1 if q.get("state") is None else int(q["state"]), x=n(q.get("x")), y=hs_api.feet(q),
+                    pos_y=n(q.get("y")),
+                    local=1 if q.get("local") else 2, h=q["h"], row=q)
+    if hasattr(sn, "api"):   # (an older OpenHoD: what frame() has; no object addresses and no max values)
+        e = next((p for p in sn.entities() if p["kind"] == "P" and p["slot"] == slot), None)
+        return e and dict(slot=slot, e=None, ctrl=None, body=None, handle=e["handle"], char=sn.char_id(), hp=e["hp"],
+                          hpmax=float("nan"), mp=e["mp"], mpmax=float("nan"), state=e["state"], x=e["x"], y=e["y"],
+                          pos_y=e["pos_y"],
+                          local=None)
     mem = sn.mem
     p = hs.cm.players(sn.m).get(slot)
     if not p:
@@ -324,17 +341,23 @@ def player(sn, slot):
     return dict(slot=slot, e=e, ctrl=ctrl, body=body, handle=mem.u32(e + 4), char=mem.s32(e + E_CHAR),
                 hp=mem.f32(body + 4), hpmax=mem.f32(body + 0x10) + mem.f32(body + 0x1C), mp=mem.f32(body + B_MP),
                 mpmax=mem.f32(body + B_MPMAX[0]) + mem.f32(body + B_MPMAX[1]), state=mem.s32(ctrl + 572),
-                x=mem.f32(e + 0x8D4), y=mem.f32(e + 0x8D8), local=mem.s32(e + E_LOCAL))
+                x=mem.f32(e + 0x8D4), y=hs.player_feet(mem, e), pos_y=mem.f32(e + 0x8D8),
+                local=mem.s32(e + E_LOCAL))
 
 
 def players(sn):
+    if hasattr(sn, "api"):
+        return [p for p in (player(sn, e["slot"]) for e in sn.entities() if e["kind"] == "P" and e["slot"]) if p]
     return [p for p in (player(sn, s) for s in sorted(hs.cm.players(sn.m))) if p]
 
 
-def equipment(sn, e):
-    """(15 slot words, consumable count) of the entity's live equipment object, or (None, 0)."""
+def equipment(sn, p):
+    """(15 slot words, consumable count) of player p's (player()) live equipment object, or (None, 0)."""
+    if hasattr(sn, "api"):   # (OpenHoD: player.loadout, and the count stage.players gave with p)
+        lo = sn._one("player.loadout", {"h": p["h"]}) if p.get("h") else None
+        return ([int(v or 0) for v in lo["slots"]], int(p["row"].get("item_count") or 0)) if lo else (None, 0)
     mem = sn.mem
-    eq = mem.u32(e + E_EQUIP)
+    eq = mem.u32(p["e"] + E_EQUIP)
     if not hs.is_ptr(eq):
         return None, 0
     d = mem.raw(eq, 60)
@@ -342,6 +365,8 @@ def equipment(sn, e):
 
 
 def chests(sn):
+    if hasattr(sn, "api"):   # (OpenHoD: items.chests)
+        return sn.chests()
     mem = sn.mem
     out = []
     for h, o in sn.table():
@@ -358,9 +383,13 @@ def fmt_chest(c, who=None):
     op = ""
     if c["opened"]:
         op = " OPENED by %s" % ((who or {}).get(c["opener"]) or "handle %08X" % c["opener"])
-    return "%-6s x=%7.1f y=%7.1f state %d%s pools %d/%d%s" % (
+    g = c.get("gave")
+    if g:
+        import hs_api
+        op += ", gave item %s: %s" % (g["item"], hs_api.ApiSense.item_text(g["item"], g.get("uuid")))
+    return "%-6s x=%7.1f y=%7.1f state %d%s%s%s" % (
         c["tag"], c["x"], c["y"], c["state"], " BOSS chest%s" % ("" if c["shown"] else " (not shown yet)")
-        if c["style"] == 4 else "", c["pools"][0], c["pools"][1], op)
+        if c["style"] == 4 else "", " pools %d/%d" % c["pools"] if c["pools"] else "", op)
 
 
 def pick_chest(cs, sel, me=None, closed=True):
@@ -370,18 +399,23 @@ def pick_chest(cs, sel, me=None, closed=True):
     if sel in (None, "", "nearest"):
         return min(live, key=lambda c: abs(c["x"] - me["x"]) + abs(c["y"] - me["y"])) if me else live[0]
     for c in live:
-        if c["tag"].lower() == str(sel).lower():
+        if c["tag"].lower() == str(sel).lower() or (str(sel).lower() == "boss" and c["style"] == 4):
             return c
     return None
 
 
 # ------------------------------------------------------------------------------------------------- attacks
+def guardian_out(sn, p):
+    """Whether player p's guardian soul is out (OpenHoD: stage.players' guardian_out)."""
+    return bool(p["row"].get("guardian_out")) if p.get("row") else bool(sn.mem.u32(p["e"] + E_GUARDIAN))
+
+
 def attacks(sn, slot=1):
     """[{slot, what, buttons, item, name, cost, usable, why}] for the player, plus the player dict."""
     p = player(sn, slot)
     if not p:
         return None, []
-    words, count = equipment(sn, p["e"])
+    words, count = equipment(sn, p)
     out = []
     for s, (what, btns, code) in sorted(SLOTS.items()):
         gid = words[s] if words else 0
@@ -409,7 +443,7 @@ def attacks(sn, slot=1):
             row["usable"], row["why"] = False, "dead"
         out.append(row)
     if p["char"] == 3:
-        c = sn.mem.u32(p["ctrl"] + C_JON_COST)
+        c = int(p["row"].get("skill_cost") or 0) if p.get("row") else sn.mem.u32(p["ctrl"] + C_JON_COST)
         out.append(dict(slot="RB", what="RB skill (states 41/42)", buttons=["RB"], item=0, name="Jonathan's MP skill",
                         cost=c, usable=hs.fin(p["mp"]) and p["mp"] >= c, code="[code] TryMpSkill, ctrl+764",
                         why="MP %d" % c))
@@ -452,7 +486,7 @@ def dualcrush_status(sn, slot=1, partner=None):
     others = [p for p in players(sn) if p["slot"] != slot and (partner is None or p["slot"] == partner)]
     near = []
     for p in others:
-        dx, dy = p["x"] - me["x"], p["y"] - me["y"]
+        dx, dy = p["x"] - me["x"], p["pos_y"] - me["pos_y"]   # (the game compares positions, not feet)
         ok = abs(dx) <= DC_DX and abs(dy) <= DC_DY and not (hs.fin(p["hp"]) and p["hp"] <= 0)
         lines.append("P%d %s dx %+.1f dy %+.1f%s" % (p["slot"], CHARS.get(p["char"], "char%d" % p["char"]), dx, dy,
                                                     " near" if ok else " (needs |dx| <= 24, |dy| <= 8, alive)"))
@@ -535,8 +569,7 @@ def watch(act, sec, fn):
 
 def nav_for(act, sn, grid, args, heal=None):
     import hs_nav
-    char = sn.mem.u8(hs.GAME_STATE + 0xFC1)
-    m = hs_nav.Model(char)
+    m = hs_nav.Model(act.char_id())
     nm = hs_nav.NavMap(grid, m)
     cls = HealNav if heal else hs_nav.Nav
     nav = cls(act, nm, react=not getattr(args, "no_react", False), hits_fail=False, log=act.log)
@@ -557,18 +590,34 @@ def go_near(act, sn, grid, args, x, y, rng=12.0, what="", timeout=30.0):
 
 
 # ------------------------------------------------------------------------------------------------- chests
+CHEST_GIVE_S = 10.0   # (OpenHoD: from the open to the item, the lid's animation between)
+CHEST_SHOW_S = 20.0   # (`act open boss`: from the boss's fall to its chest)
+
+
+def chest_coming(c):
+    """The boss chest is shown but not standing yet: it fades in where the set file has it, often in the air (state 3, 2 s),
+    falls (4) and lands (5) [code 823A8F78]. Until then its y is no place to walk to."""
+    return c["style"] == 4 and bool(c["shown"]) and not c["opened"] and c["state"] in (2, 3, 4)
+
+
 def open_chest(act, sn, grid, args, sel="nearest", timeout=30.0):
     me = act.me()
     if not me:
         return False, "player %d not found" % act.player
     cs = chests(sn)
     c = pick_chest(cs, sel, me)
+    t0 = act.now()
+    while (str(sel).lower() == "boss" and not (c and c["shown"]) or c and chest_coming(c)) and act.now() - t0 < CHEST_SHOW_S:
+        act.sleep(0.5)
+        cs = chests(sn)
+        c = pick_chest(cs, sel, me)
     if not c:
         return False, "no closed chest %r (chests: %s)" % (sel, ", ".join(
             "%s%s" % (x["tag"], " opened" if x["opened"] else "") for x in cs) or "none")
     if c["style"] == 4 and not c["shown"]:
         return False, "%s is the boss chest and has not appeared yet (message 533 shows it)" % c["tag"]
     before = hs_save.snapshot(sn.mem)
+    seq = sn.gives()[0] if hasattr(sn, "api") else 0
     drops0 = {d["handle"] for d in hs_status.drops(sn)}
     ok, why = go_near(act, sn, grid, args, c["x"], c["y"], 10.0, "chest %s" % c["tag"], timeout)
     if not ok:
@@ -589,11 +638,18 @@ def open_chest(act, sn, grid, args, sel="nearest", timeout=30.0):
     if pl and got["opener"] != pl["handle"]:
         return False, "%s opened, but by handle %08X, not player %d (%08X)" % (c["tag"], got["opener"], act.player,
                                                                             pl["handle"])
+    gave = ""
+    if hasattr(sn, "api"):   # (OpenHoD: the game says what the chest gave this player)
+        g = sn.give_from(act, c["h"], seq, CHEST_GIVE_S)
+        if not g:
+            return False, "%s opened by player %d, but gave this player nothing within %.0f s" % (c["tag"], act.player,
+                                                                                               CHEST_GIVE_S)
+        gave = " gave item %s: %s;" % (g["item"], sn.item_text(g["item"], g.get("uuid")))
     act.sleep(1.5)   # (the give runs from the open state; the popup follows)
     after = hs_save.snapshot(sn.mem)
     changes = hs_save.diff(before, after)
     new = [d for d in hs_status.drops(sn) if d["handle"] not in drops0]
-    return True, "%s opened by player %d; save: %s%s" % (c["tag"], act.player, "; ".join(changes),
+    return True, "%s opened by player %d;%s save: %s%s" % (c["tag"], act.player, gave, "; ".join(changes),
                                                           ("; new drops: " + ", ".join(
                                                               d["name"] for d in new)) if new else "")
 
@@ -603,7 +659,7 @@ def item_state(sn, slot):
     p = player(sn, slot)
     if not p:
         return None, None, 0
-    words, count = equipment(sn, p["e"])
+    words, count = equipment(sn, p)
     return p, (words[14] if words else 0), count
 
 
@@ -672,8 +728,13 @@ def use_item(act, sn, want=None, force=False, need=None):
         +2852 is cleared every frame (recomp.20:28669) and the HUD's delay is 0.0 (0x821030C4), so bit 4 is rarely
         caught; each change is stamped with ms since the chord began (the HUD at 0 ms: LT is 0x800; at 200: RT)."""
         e = p["e"]
-        g = (sn.mem.s32(e + 2380), (sn.mem.u32(e + 2852) or 0) >> 2 & 1, sn.mem.u32(e + 2968))   # (raw: 0 = a
-        #                                                                     failed read, never taken for a HUD)
+        if hasattr(sn, "api"):   # (OpenHoD: the same three by name; the HUD as 1 up, all ones none, 0 unread)
+            r_ = sn.player_row(act.player) or {}
+            g = (r_.get("item_lock") or 0, int(bool(r_.get("item_message"))),
+                 {True: 1, False: 0xFFFFFFFF}.get(r_.get("use_prompt"), 0))
+        else:
+            g = (sn.mem.s32(e + 2380), (sn.mem.u32(e + 2852) or 0) >> 2 & 1, sn.mem.u32(e + 2968))   # (raw: 0 =
+            #                                                                 a failed read, never taken for a HUD)
         if not gates or gates[-1][0] != g:
             gates.append((g, None if tz[0] is None else int(round(1000 * (act.now() - tz[0])))))
 
@@ -774,6 +835,9 @@ def live_count(sn, slot, gid):
     """The equipped consumable's count when slot 14 still holds gid (the item may empty the slot at 0: then 0), or
     None when a read fails: a failed read must never look like a use."""
     p = player(sn, slot)
+    if hasattr(sn, "api"):
+        w, c = (p["row"].get("item"), p["row"].get("item_count")) if p and p.get("row") else (None, None)
+        return None if w is None or c is None else c if w == gid else 0 if w == 0 and c == 0 else None
     eq = sn.mem.u32(p["e"] + E_EQUIP) if p else 0
     if not hs.is_ptr(eq):
         return None
@@ -789,6 +853,9 @@ def save_copies(sn, gid):
     byte can't be read (a failed read must not look like a drop)."""
     if not 0 < gid < hs_save.INV_SIZE:
         return None
+    if hasattr(sn, "api"):   # (OpenHoD: save.inventory, the same bytes)
+        inv = sn._one("save.inventory", None)
+        return int(inv[gid]) >> 4 if inv and gid < len(inv) else None
     d = sn.mem.raw(hs_save.INVENTORY + gid, 1)
     return d[0] >> 4 if d else None
 
@@ -1040,7 +1107,7 @@ def cast(act, sn, name=None, slot=None, dirkey=None, charge=False, hold=1.5, at=
     elif at or face in (-1, 1):
         Hands(act).face(d)
     hp0 = tgt["hp"] if tgt else None
-    mp0, st0, g0 = p["mp"], p["state"], sn.mem.u32(p["e"] + E_GUARDIAN)
+    mp0, st0, g0 = p["mp"], p["state"], guardian_out(sn, p)
     s = r["slot"]
     steps = [(SLOTS[12][1], hold if charge else 0.6)] if s == 12 else cast_buttons(s, d, dirkey)
     if charge and s != 12:
@@ -1056,7 +1123,7 @@ def cast(act, sn, name=None, slot=None, dirkey=None, charge=False, hold=1.5, at=
         if q:
             seen["states"].add(q["state"])
             seen["mp"] = min(seen["mp"], q["mp"]) if hs.fin(q["mp"]) else seen["mp"]
-            if sn.mem.u32(q["e"] + E_GUARDIAN) and not g0:
+            if guardian_out(sn, q) and not g0:
                 seen["guard"] = True
         own = hs.attack_boxes(m) if m else []
         e = next((x for x in f["entities"] if x["handle"] == tgt["handle"]), None) if tgt else None
@@ -1158,7 +1225,7 @@ def dualcrush(act, sn, grid, args, partner=None, timeout=20.0):
     if blocking:
         return False, "Dual Crush not possible: " + "; ".join(blocking)
     me = player(sn, act.player)
-    if abs(pt["x"] - me["x"]) > DC_DX - 6 or abs(pt["y"] - me["y"]) > DC_DY:
+    if abs(pt["x"] - me["x"]) > DC_DX - 6 or abs(pt["pos_y"] - me["pos_y"]) > DC_DY:
         ok, why = go_near(act, sn, grid, args, pt["x"], pt["y"], DC_DX - 8, "partner P%d" % pt["slot"],
                           max(5.0, timeout - 5))
         if not ok:
@@ -1501,13 +1568,14 @@ def startup_of(move, char):
 def learn_startup(move, char, sec):
     if not LEARN:
         return
-    try:
-        d = load_act()
+
+    def join(d):
         st = d.setdefault("startup", {})
         k = "%s/char%d" % (move, char)
         st[k] = round(sec if k not in st else 0.5 * (st[k] + sec), 3)
+    try:
         os.makedirs(hs.NOTES, exist_ok=True)
-        json.dump(d, open(ACT_FILE, "w"), indent=1)
+        hs.hs_slots.merge_json(ACT_FILE, join)
     except OSError:
         pass
 
@@ -2060,7 +2128,7 @@ def add_parser(sub):
     s = sub.add_parser("act", help="actions: chests, items, heal, attacks, dualcrush, cast, predictive strikes (14)")
     s.add_argument("what", choices=["chests", "open", "items", "use", "heal", "goto", "attacks", "dualcrush", "cast",
                                     "hold", "strike", "intercept", "predict"])
-    s.add_argument("sel", nargs="?", help="chest/enemy selector, an item name (use), a cast name or a button X/Y/B (hold)")
+    s.add_argument("sel", nargs="?", help="chest (its tag, nearest, or boss: waits for it to appear) / enemy selector, an item name (use), a cast name or a button X/Y/B (hold)")
     s.add_argument("--force", action="store_true")
     s.add_argument("--hp", action="store_true")
     s.add_argument("--mp", action="store_true")
@@ -2094,7 +2162,14 @@ def add_parser(sub):
 
 
 def cmd(args):
-    sn = hs.Sense(hs.open_reader(args))
+    sn = hs.open_game(args)
+    try:
+        return run_cmd(args, sn)
+    finally:
+        hs.close_game(sn)
+
+
+def run_cmd(args, sn):
     w = args.what
     if w == "chests":
         cs = chests(sn)
@@ -2108,9 +2183,8 @@ def cmd(args):
             return 1
         print("equipped consumable (slot 14): %s x%d, %s" % (hs_save.item_name(gid), count, fmt_effect(
             effect_of(gid)) if gid else "-"))
-        inv = sn.mem.raw(hs_save.INVENTORY, hs_save.INV_SIZE) or b""
-        b = hs_save.BASES[13]
-        own = [(i, inv[i] >> 4) for i in range(b, min(len(inv), hs_save.BASES[14])) if inv[i] >> 4]
+        owned = hs_save.snapshot(sn.mem)["owned"]
+        own = [(i, n) for i, (n, _) in sorted(owned.items()) if n and hs_save.BASES[13] <= i < hs_save.BASES[14]]
         print("owned consumables: " + (", ".join("%s x%d (%s)" % (hs_save.item_name(i), n, fmt_effect(effect_of(i)))
                                                  for i, n in own) or "none"))
         print("HP %.0f/%.0f  MP %.0f/%.0f" % (p["hp"], p["hpmax"], p["mp"], p["mpmax"]))
@@ -2128,6 +2202,9 @@ def cmd(args):
                                                               r["name"][:34], "USABLE" if r["usable"] else "no",
                                                               r["why"]))
         print("  cooldowns: none in the cast path (only MP and the character's own permission) [code 82450C88]")
+        if hasattr(sn, "api"):
+            print("  Dual Crush: not read (no game API read for its table and timer yet)")
+            return 0
         st = dualcrush_status(sn, args.player, args.partner)
         print("  Dual Crush: %s" % ("AVAILABLE" if st["ok"] else "no: " + "; ".join(st["reasons"])))
         for ln in st["lines"]:
@@ -2140,7 +2217,7 @@ def cmd(args):
         print(("PASS" if st["ok"] else "FAIL") + " act dualcrush --check: " + (
             "available" if st["ok"] else "; ".join(st["reasons"])))
         return 0 if st["ok"] else 1
-    grid = hs.Grid.from_level(args.level) if args.level else hs.Grid.from_memory(sn.mem)
+    grid = hs.get_grid(args, sn)
     pad = hs.Pad(hs.pad_addr(args))
     ok, why = False, ""
     try:

@@ -39,7 +39,7 @@
     $('sn-make').click();
     ok('a sprite snippet', await wait(() => $('sn-text').value.includes('"rom-sprite"')), $('ab-msg').textContent);
     const frag = JSON.parse($('sn-text').value);
-    ok('its make entry and frames', frag.make['data/sht/p_sht.opd'] && frag.make['data/sht/p_sht.opd'].params.sprites[0].frames.map((f) => f.frame).join() === '1,0', Object.keys(frag.make || {}));
+    ok('its make entry and frames', frag.make['data/sht/'] && frag.make['data/sht/'].params.sprites[0].frames.map((f) => f.frame).join() === '1,0', Object.keys(frag.make || {}));
     ok('copy is on; the open draft is offered', !$('sn-copy').disabled && await wait(() => $('sn-draft').options.length >= 1 && !$('sn-add').disabled));
     $('sn-add').click();
     ok('a sprite into a mod with no package: told why', await wait(() => /no package/.test($('sn-res').textContent)), $('sn-res').textContent);

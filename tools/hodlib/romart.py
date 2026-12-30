@@ -13,7 +13,7 @@ ROM, the source frames, what to do with them and the files that come out; the bu
   rom_spec(p)        {"kind", "game_code", "game_codes", "inputs", "fallback", "capability"} of parsed params
                      (game_codes: the releases the recipe runs on, gba_art.codes: its ROM and those keeping its offsets)
   outputs(p)         {output name: ("file", game path, True) | ("package", package path)} (ROM run and fallback)
-  carried(p)         the mod's own files (files/...) the fallback reads
+  carried(p)         the mod's own files (files/...) the fallback and the sprites' "own" animations read
   run(p, rom, read, carried_files)   {output name: bytes}; rom None: the fallback (an optional ROM not given)
 
 rom: read_file(key) over the ROM's files (a path in the NDS filesystem) and ranges ("@0x<offset>:<size>", as
@@ -519,8 +519,11 @@ def _ram(v, what):
 
 
 def _ds_source(s, what, limit):
-    _keys(s, what, ("format", "sprite", "pages"), ("palettes", "code"))
+    _keys(s, what, ("format", "sprite", "pages"), ("palettes", "code", "part_palettes"))
     out = {"format": "ds-sprite"}
+    if "part_palettes" in s:                   # (each part in its own palette: only for enemies' pictures, ownrom.draw)
+        _need(s["part_palettes"] is True, "%s part_palettes: true, or leave it out" % what)
+        out["part_palettes"] = True
     code = s.get("code", [])
     _need(isinstance(code, list) and len(code) <= 8 and all(c == "arm9" or _whole(c, 0, 255) for c in code) and
           len(set(map(str, code))) == len(code), "%s: code lists up to 8 of \"arm9\" and overlay numbers, each once" % what)
@@ -579,11 +582,31 @@ def _ds_inputs(s):
 
 
 def _pal_ref(r, sources, what):
+    """{src, index, clear0} a source's palette, or {template: row} the template palette file's row (its transparency
+    bytes too); "set" {"1"-"15": "rrggbb"}: single colours changed after."""
+    if isinstance(r, dict) and "set" in r:
+        st = r["set"]
+        _need(isinstance(st, dict) and st and all(isinstance(k, str) and re.fullmatch(r"[1-9]|1[0-5]", k) and
+                                                  isinstance(v, str) and re.fullmatch(r"[0-9a-fA-F]{6}", v)
+                                                  for k, v in st.items()),
+              "%s: set is {colour 1-15: \"rrggbb\"}" % what)
+        out = _pal_ref({k: v for k, v in r.items() if k != "set"}, sources, what)
+        return dict(out, set={k: st[k].lower() for k in sorted(st, key=int)})
+    if isinstance(r, dict) and "template" in r:
+        _keys(r, what, ("template",))
+        _need(_whole(r["template"], 0, 255), "%s: template is a row of its palette file, 0 to 255" % what)
+        return {"template": r["template"]}
     _keys(r, what, ("src",), ("index", "clear0"))
     _need(r["src"] in sources, "%s: src names one of the sources" % what)
     _need(_whole(r.get("index", 0), 0, 255) and isinstance(r.get("clear0", False), bool),
           "%s: index 0 to 255, clear0 true or false" % what)
     return {"src": r["src"], "index": r.get("index", 0), "clear0": r.get("clear0", False)}
+
+
+def _src_ref(r, what):
+    """A picture's palette: a source's only (no sprite template to take rows from)."""
+    _need(isinstance(r, dict) and "template" not in r and "set" not in r, "%s palette: {src, index, clear0}" % what)
+    return r
 
 
 def _op(o, what):
@@ -635,7 +658,7 @@ def _frame(f, i, sources, mode, what):
         _keys(f, what, ("src",), common[1:] + ("only", "dx", "dy", "palette"))
         _need(f.get("only", "all") in ("all", "flipped", "unflipped"), "%s: only is flipped or unflipped" % what)
     else:
-        _keys(f, what, ("src",), common[1:] + ("flips", "trim", "ops", "palette", "box", "boxes"))
+        _keys(f, what, ("src",), common[1:] + ("flips", "trim", "ops", "palette", "box", "boxes", "part_palettes"))
     out = {"src": f["src"]}
     if "anim" in f or "step" in f:
         _need(src["format"] in ("ooe-sprite", "ds-sprite", "gba-sprite", "gba-cells") and "frame" not in f,
@@ -667,6 +690,14 @@ def _frame(f, i, sources, mode, what):
               all(isinstance(x, list) and len(x) == 4 and all(_whole(v, -32768, 32767) for v in x) for x in b),
               "%s: boxes is a list of up to %d [x, y, w, h] (not with box)" % (what, MAX_BOXES))
         out["boxes"] = [list(x) for x in b]
+    if "part_palettes" in f:   # (the sprite's own palette number of a part -> the palette written for it)
+        pp = f["part_palettes"]
+        _need(src["format"] == "ds-sprite" and not out["trim"] and not out["ops"],
+              "%s: part_palettes only for ds-sprite, without trim or ops" % what)
+        _need(isinstance(pp, dict) and 1 <= len(pp) <= 16 and all(
+            isinstance(k, str) and re.fullmatch(r"\d{1,3}", k) and int(k) < 256 and _whole(v, 0, 255)
+            for k, v in pp.items()), "%s: part_palettes is {a part's palette: palette 0 to 255}" % what)
+        out["part_palettes"] = {str(int(k)): pp[k] for k in sorted(pp, key=int)}
     return out
 
 
@@ -681,7 +712,7 @@ def _steps(s, what, nframes):
 def _sprite(s, i, sources, base_template):
     what = "sprite %d" % i
     _keys(s, what, ("opd", "pages", "col", "to", "frames"),
-          ("pack", "palettes", "rest", "boxes", "anims", "frame_count", "template", "share", "pages_max"))
+          ("pack", "palettes", "rest", "boxes", "anims", "frame_count", "template", "share", "pages_max", "origin", "up", "own"))
     opd, col = s["opd"], s["col"]
     _need(isinstance(opd, str) and NAME_RE.match(opd) and opd.lower().endswith(".opd"), "%s: opd, a .opd name" % what)
     _need(isinstance(col, str) and NAME_RE.match(col) and col.lower().endswith(".col"), "%s: col, a .col name" % what)
@@ -720,7 +751,8 @@ def _sprite(s, i, sources, base_template):
     _need(isinstance(pals, list) and 1 <= len(pals) <= 256, "%s: palettes, 1 to 256" % what)
     palettes = [_pal_ref(r, sources, "%s palette %d" % (what, k)) for k, r in enumerate(pals)]
     rest = s.get("rest")
-    _need(rest is None or _whole(rest, 0, len(palettes) - 1), "%s: rest is a palette number or absent" % what)
+    _need(rest is None or rest == "template" or _whole(rest, 0, len(palettes) - 1),
+          "%s: rest is a palette number, \"template\" (the template file's own rows) or absent" % what)
     out = {"opd": opd, "col": col, "pages": pages if isinstance(pages, str) else list(pages), "to": s["to"],
            "template": tpl, "pack": "rows" if keep is None else {"pages": keep}, "frames": frames,
            "palettes": palettes, "rest": rest}
@@ -730,6 +762,12 @@ def _sprite(s, i, sources, base_template):
         _need(isinstance(pages, str) or len(pages) >= s.get("pages_max", 16) or "pages_max" not in s,
               "%s: pages_max is more than its pages list names" % what)
         out["share"], out["pages_max"] = s.get("share", False), s.get("pages_max", 16)
+    if "origin" in s:   # (a template whose frames have an origin of their own: the parts are placed from it)
+        _need(s["origin"] == "template", "%s: origin is \"template\" or absent" % what)
+        out["origin"] = "template"
+    if "up" in s:   # (a player's body on a frame whose module has its position elsewhere: hostparts.rise)
+        _need(_whole(s["up"], -128, 128) and s["up"], "%s: up is -128 to 128 pixels, not 0" % what)
+        out["up"] = s["up"]
     if "boxes" in s and s["boxes"] is not None:
         b = s["boxes"]
         _keys(b, what + " boxes", ("inset",), ("min",))
@@ -752,10 +790,23 @@ def _sprite(s, i, sources, base_template):
                         "set": {str(int(k)): _steps(v, "%s anims %s" % (what, k), n) for k, v in st.items()}}
         if "default" in a:   # (absent when set names every animation: the normalised params parse again)
             out["anims"]["default"] = _steps(a["default"], what + " anims default", n)
+    if "own" in s:   # (a character's own animations, merged in after the ROM's: hodlib/moveart.py)
+        _need(isinstance(pages, str) and "anims" in out, "%s: own needs a pages stem and anims" % what)
+        out["own"] = _own(s["own"], what)
     if "frame_count" in s:
         _need(s["frame_count"] == len(frames), "%s: frame_count %r, frames lists %d" % (what, s["frame_count"],
                                                                                          len(frames)))
     return out
+
+
+def _own(v, what):
+    """A sprite's "own": {move_art.json: files/..., <animation name>.png: files/..., ...}, the mod's carried files."""
+    from . import moveart
+    _need(isinstance(v, dict) and moveart.SPEC in v and 2 <= len(v) <= moveart.MAX_ANIMS + 1 and all(
+        isinstance(n, str) and (n == moveart.SPEC or n.endswith(".png") and moveart.NAME_RE.match(n[:-4])) and
+        isinstance(f, str) and CARRIED_RE.match(f) and not any(x in ("", ".", "..") for x in f.split("/"))
+        for n, f in v.items()), "%s: own is {%s: files/..., <animation name>.png: files/..., ...}" % (what, moveart.SPEC))
+    return dict(v)
 
 
 def _template(t, what):
@@ -784,7 +835,7 @@ def _picture(pc, i, sources):
               "%s pose %d: src (a ROM source), frame, x, y" % (what, k))
         out.append({"src": ps["src"], "frame": ps["frame"], "x": ps["x"], "y": ps["y"]})
     return {"name": name, "to": pc["to"], "w": pc["w"], "h": pc["h"], "scale": pc.get("scale", 1),
-            "palette": _pal_ref(pc["palette"], sources, what + " palette"), "poses": out}
+            "palette": _pal_ref(_src_ref(pc["palette"], what), sources, what + " palette"), "poses": out}
 
 
 def _body(b, code, carried_only, base_template):
@@ -813,10 +864,18 @@ def _page_names(s):
     return ["%s%s.csr" % (s["pages"], "_%d" % k if k else "") for k in range(s.get("pages_max", 16))]
 
 
+def _own_pages(s):
+    """The .csr names a parsed sprite's own animations may take."""
+    if "own" not in s:
+        return []
+    from . import moveart
+    return moveart.page_names(s["pages"])
+
+
 def _names(body):
     out = []
     for s in body["sprites"]:
-        out += [s["opd"], s["col"]] + _page_names(s)
+        out += [s["opd"], s["col"]] + _page_names(s) + _own_pages(s)
     return out + [p["name"] for p in body["pictures"]]
 
 
@@ -853,6 +912,7 @@ def parse(p):
             fbb["note"] = fb["note"]
         mine = set(n.lower() for n in _names(main))
         _need(all(n.lower() in mine for n in _names(fbb)), "fallback: its files are some of the ROM run's")
+        _need(not any("own" in s for s in main["sprites"] + fbb["sprites"]), "fallback: not with a sprite's own animations")
         _need(not any(s["to"].startswith("package:") for s in main["sprites"] + main["pictures"]),
               "fallback: a package's files come from a required source (a recipe with a fallback makes file: outputs)")
         for s in fbb["sprites"]:
@@ -901,7 +961,7 @@ def outputs(p):
     for body in [p] + ([p["fallback"]] if "fallback" in p else []):
         for s in body["sprites"]:
             pages = s["pages"] if isinstance(s["pages"], list) else _page_names(s)
-            for n in [s["opd"], s["col"]] + pages:
+            for n in [s["opd"], s["col"]] + pages + _own_pages(s):
                 out[n] = _dest(s["to"], n)
         for pc in body["pictures"]:
             out[pc["name"]] = _dest(pc["to"], pc["name"])
@@ -924,8 +984,8 @@ def fallback_note(p):
 
 
 def carried(p):
-    """{files/...: files/...}: the mod's own files the fallback reads."""
-    out = {}
+    """{files/...: files/...}: the mod's own files the fallback and the sprites' own animations read."""
+    out = {f: f for s in p.get("sprites", []) for f in s.get("own", {}).values()}
     for s in p.get("fallback", {}).get("sources", {}).values():
         for f in s.get("pages", []):
             out[f] = f
@@ -1208,7 +1268,7 @@ class _DsSprite:
             self.page.append((w, [v for b in tex for v in (b & 15, b >> 4)]))
             self.page_of[n] = k
             n += 1 if w == 128 else 4
-        self.pals = spec.get("palettes")
+        self.pals, self.by_part = spec.get("palettes"), spec.get("part_palettes", False)
         if self.pals and "at" in self.pals:
             self.block = rom.read_file(range_key(self.pals["at"], self.pals["size"]))
             _need(len(self.block) == self.pals["size"], "palette range: short")
@@ -1255,9 +1315,26 @@ class _DsSprite:
         except RomArtError:
             raise RomArtError("%s: animation %d step %d is damaged" % (self.name, a, k)) from None
 
-    def image(self, n, flips=True):
-        pieces = []
+    def part_palettes(self, n):
+        """The palette number each part of frame n names."""
+        _, _, count, _, off = self.src.unpack("<HBBII", self.frames_at + 12 * n)
+        return [self.src.unpack("<B", self.parts_at + off + 16 * i + 14)[0] for i in range(count)]
+
+    def layers(self, n, flips, pals, main):
+        """[(image, palette)] of frame n, back to front as HoD draws its parts (the DS lists them front to back): one
+        image per run of parts written with one palette (pals: {a part's palette: palette}, main for the others)."""
         parts = self.parts(n)
+        runs = []
+        for i, q in enumerate(self.part_palettes(n)):
+            pal = pals.get(str(q), main)
+            if not runs or runs[-1][1] != pal:
+                runs.append(([], pal))
+            runs[-1][0].append(parts[i])
+        return [(self.image(n, flips, r), pal) for r, pal in reversed(runs)]
+
+    def image(self, n, flips=True, parts=None):
+        pieces = []
+        parts = self.parts(n) if parts is None else parts
         _need(sum(p[4] * p[5] for p in parts) <= MAX_SIDE * MAX_SIDE * 8, "%s frame %d: too many pixels" % (self.name, n))
         for x, y, u, v, w, h, page, fx, fy in parts:
             _need(page in self.page_of, "%s frame %d: a part on page %d, which the source's pages do not hold" % (
@@ -1751,34 +1828,41 @@ def _pages_frames(s, srcs):
 
 def _rows_frames(s, srcs, budget):
     """(frames [[part]], pages, boxes) of a pack-rows sprite: each frame one image, packed in rows (Dana's pack)."""
-    images = []
+    images = []   # ([(image, palette)] back to front, box)
     for i, f in enumerate(s["frames"]):
         if f.get("empty"):
-            images.append(((0, 0, 0, 0, []), 0, False))
+            images.append(([((0, 0, 0, 0, []), 0)], False))
             continue
         src = srcs[f["src"]]
-        im = src.image(_frame_no(src, f), f["flips"])
-        if f["trim"]:
-            im = trim(im)
-        _spend(budget, im[2] * im[3], "frame %d" % i)
-        im = apply_ops(im, f["ops"], budget)
-        images.append((im, f["palette"], [tuple(x) for x in f["boxes"]] if "boxes" in f else f.get("box")))
+        if "part_palettes" in f:
+            ims = src.layers(_frame_no(src, f), f["flips"], f["part_palettes"], f["palette"])
+            _spend(budget, sum(im[2] * im[3] for im, _ in ims), "frame %d" % i)
+        else:
+            im = src.image(_frame_no(src, f), f["flips"])
+            if f["trim"]:
+                im = trim(im)
+            _spend(budget, im[2] * im[3], "frame %d" % i)
+            ims = [(apply_ops(im, f["ops"], budget), f["palette"])]
+        images.append((ims, [tuple(x) for x in f["boxes"]] if "boxes" in f else f.get("box")))
     limit = s.get("pages_max", 16)
     placed = {}   # (share: identical images and palettes drawn once)
     pages, frames, boxes = [], [], []
     cx = cy = row = 0
     page = None
     b = s.get("boxes")
-    for (x, y, w, h, px), pal, box in images:
-        if not w:
+    for ims, box in images:
+        ims = [(im, pal) for im, pal in ims if im[2]]
+        if not ims:
             frames.append([])
             boxes.append([])
             continue
-        _need(w <= PAGE and h <= PAGE, "a %dx%d frame does not fit a 128x128 page" % (w, h))
-        key = (x, y, w, h, tuple(px), pal) if s.get("share") else None
-        if key in placed:
-            frames.append([placed[key]])
-        else:
+        parts = []
+        for (x, y, w, h, px), pal in ims:
+            _need(w <= PAGE and h <= PAGE, "a %dx%d frame does not fit a 128x128 page" % (w, h))
+            key = (x, y, w, h, tuple(px), pal) if s.get("share") else None
+            if key in placed:
+                parts.append(placed[key])
+                continue
             if page is None or cx + w > PAGE:
                 cx, cy, row = 0, cy + row, 0
             if page is None or cy + h > PAGE:
@@ -1788,11 +1872,12 @@ def _rows_frames(s, srcs, budget):
                 cx = cy = row = 0
             for r in range(h):
                 page[(cy + r) * PAGE + cx:(cy + r) * PAGE + cx + w] = px[r * w:(r + 1) * w]
-            frames.append([(x, y, len(pages) - 1, cx, cy, w, h, pal << 8)])
+            parts.append((x, y, len(pages) - 1, cx, cy, w, h, pal << 8))
             if key is not None:
-                placed[key] = frames[-1][0]
+                placed[key] = parts[-1]
             cx += w
             row = max(row, h)
+        frames.append(parts)
         if box is False:
             boxes.append([])
         elif isinstance(box, list) and (not box or isinstance(box[0], tuple)):
@@ -1801,6 +1886,8 @@ def _rows_frames(s, srcs, budget):
             boxes.append([tuple(box)])
         elif b:
             ix, iy = b["inset"]
+            x, y = min(im[0] for im, _ in ims), min(im[1] for im, _ in ims)
+            w, h = max(im[0] + im[2] for im, _ in ims) - x, max(im[1] + im[3] for im, _ in ims) - y
             boxes.append([(x + ix, y + iy, max(w - 2 * ix, b["min"]), max(h - 2 * iy, b["min"]))])
         else:
             boxes.append([])
@@ -1825,6 +1912,12 @@ def _template_files(t, read):
     return doc, csr, col
 
 
+def _template_row(col, k):
+    """Row k of a palette file: [(r, g, b, its fourth byte)]."""
+    at = 0x20 + 64 * k
+    return [(col[i + 2], col[i + 1], col[i], col[i + 3]) for i in range(at, at + 64, 4)]
+
+
 def write_sprite(s, frames, pages, palettes, boxes, read):
     """{file name: bytes}: the sprite's .opd, pages and .col in its template."""
     doc, csr, col = _template_files(s["template"], read)
@@ -1836,6 +1929,11 @@ def write_sprite(s, frames, pages, palettes, boxes, read):
     names = _page_names(s)
     _need(len(pages) <= len(names), "%s: %d pages made, its pages list names %d" % (s["opd"], len(pages), len(names)))
     names = names[:len(pages)]
+    if s.get("origin"):   # (the head's two s16 at +33: parts and boxes are stored from it, the game takes it off)
+        ox, oy = struct.unpack_from(">hh", head, 33)
+        frames = [[(p[0] + ox, p[1] + oy) + tuple(p[2:]) for p in f] for f in frames]
+    if s.get("up"):   # (the origin alone moves: every frame's parts and boxes are drawn that much higher)
+        head = head[:35] + struct.pack(">h", struct.unpack_from(">h", head, 35)[0] + s["up"]) + head[37:]
     tw, th, tflag = struct.unpack_from(">HHB", doc.textures[0], 33)
     tnames = doc.texture_names()
     try:
@@ -1868,10 +1966,14 @@ def write_sprite(s, frames, pages, palettes, boxes, read):
         _need(len(px) == PAGE * PAGE and max(px, default=0) < 16, "%s: a pixel index above 15" % n)
         out[n] = ss.csr_bytes(csr[:ss.CSR_HEADER], PAGE, PAGE, px) + extra
     entries = [[0, 0, 0, 0] for _ in range(4096)]
-    full = palettes + ([palettes[s["rest"]]] * (256 - len(palettes)) if s["rest"] is not None else [])
+    full = list(palettes)
+    if s["rest"] == "template":
+        full += [_template_row(col, k) for k in range(len(palettes), 256)]
+    elif s["rest"] is not None:
+        full += [palettes[s["rest"]]] * (256 - len(palettes))
     for k, pal in enumerate(full[:256]):
-        for i, (r, g, b) in enumerate(pal):
-            entries[16 * k + i] = [b, g, r, 0]
+        for i, c in enumerate(pal):   # (r, g, b, and a template row's fourth byte)
+            entries[16 * k + i] = [c[2], c[1], c[0], c[3] if len(c) > 3 else 0]
     try:
         out[s["col"]] = ss.col_bytes(col[:0x20], entries)
     except ss.SotnSpriteError as e:
@@ -1892,12 +1994,22 @@ def _anims(a, doc, nframes):
     return out
 
 
-def _palettes(refs, srcs):
-    out = []
+def _palettes(refs, srcs, template, read):
+    out, col = [], None
     for r in refs:
-        pal = srcs[r["src"]].palette(r["index"])
-        if r["clear0"]:
-            pal = [(0, 0, 0)] + list(pal[1:])
+        if "template" in r:
+            if col is None:
+                _, _, col = _template_files(template, read)
+            pal = _template_row(col, r["template"])
+        else:
+            pal = srcs[r["src"]].palette(r["index"])
+            if r["clear0"]:
+                pal = [(0, 0, 0)] + list(pal[1:])
+        if "set" in r:   # (8 bits a channel to the file's 5, as hostparts.with_costumes)
+            pal = list(pal)
+            for k, rgb in r["set"].items():
+                c = tuple((int(rgb[j:j + 2], 16) * 31 + 127) // 255 for j in (0, 2, 4))
+                pal[int(k)] = c + tuple(pal[int(k)][3:])
         out.append(pal)
     return out
 
@@ -1942,9 +2054,25 @@ def _picture_file(pc, srcs):
     return dds.encode_argb(np.frombuffer(rgba, np.uint8).reshape(h, w, 4), mips=1)
 
 
-def run(p, rom, read, carried_files=None):
+def _with_own(s, files, carried_files, notes):
+    """A written sprite's files with its own animations merged in, after the ROM's."""
+    from . import moveart
+    _need(all(isinstance(carried_files.get(f), (bytes, bytearray)) for f in s["own"].values()),
+          "%s: the mod carries not every file of its own animations" % s["opd"])
+    try:
+        files, more = moveart.merge(files, s["opd"], {n: bytes(carried_files[f]) for n, f in s["own"].items()}, "",
+                                    (_own_pages(s), s["col"]))
+    except moveart.ArtError as e:
+        raise RomArtError("%s: %s" % (s["opd"], e)) from None
+    if notes is not None:
+        notes += more
+    return files
+
+
+def run(p, rom, read, carried_files=None, notes=None):
     """{output name: bytes} of parsed params: from the ROM (rom: read_file over its files and ranges), or, rom None,
-    the fallback (the mod's own carried art; {} when the fallback is empty)."""
+    the fallback (the mod's own carried art; {} when the fallback is empty). notes: a list the own animations' notes
+    are added to."""
     if rom is None:
         _need("fallback" in p, "the recipe needs its ROM (it has no fallback)")
         body = p["fallback"]
@@ -1960,7 +2088,8 @@ def run(p, rom, read, carried_files=None):
                 frames, pages = _pages_frames(s, srcs)
                 boxes = None
             _need(pages, "%s: no frame draws anything" % s["opd"])
-            out.update(write_sprite(s, frames, pages, _palettes(s["palettes"], srcs), boxes, read))
+            made = write_sprite(s, frames, pages, _palettes(s["palettes"], srcs, s["template"], read), boxes, read)
+            out.update(_with_own(s, made, carried_files or {}, notes) if "own" in s else made)
         for pc in body["pictures"]:
             out[pc["name"]] = _picture_file(pc, srcs)
     except (cg.CotmGfxError, ga.GbaArtError) as e:

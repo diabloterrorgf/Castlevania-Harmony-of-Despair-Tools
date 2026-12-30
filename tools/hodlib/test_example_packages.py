@@ -1,7 +1,7 @@
-"""Every shipped example mod that builds packages (examples/**/hodmod.json and examples/**/*.hodmod with "packages")
-installs: its packages are assembled as the Mod Loader assembles them (modpackage.assemble), so an example that names
-only part of what its recipe makes ("rom-sprite also made ..., which the package does not take") fails here and not
-first in a game test.
+"""Every shipped example mod that puts something in a package (examples/**/hodmod.json and examples/**/*.hodmod: format 2
+with items, characters or art; format 1 with "packages") installs: a format 2 one goes through the shared package's plan as
+the Mod Loader makes it (sharedpack.plan), a format 1 one's packages are assembled (modpackage.assemble), so an example whose
+recipe or item is wrong fails here and not first in a game test.
 
   python -I tools/hodlib/test_example_packages.py
 
@@ -10,9 +10,9 @@ run makes more than one file (rom-sprite: the .opd, its .csr pages and the .col;
 names a folder or takes one output ("take"); a plain file name there would leave the run's other files behind.
 Golden (the player's own files, read only; each example skipped with a note when its game or the dev game is absent):
 the example's resources taken from the player's game into a temporary loader folder, then every package assembled at
-package number 40 with the dev Wrexxial game's files, every made file under the package's own folders.
+package number 40 with the older PC build's files, every made file under the package's own folders.
 Where the files are looked for: HOD_FILES_ROOT (default: the checkout root) holds the ROM zips, the .jar zip and
-recomps/wrexxial/game; STEAM_COMMON (default: the first of C:/Program Files (x86)/Steam/steamapps/common and
+recomps/gamefiles; STEAM_COMMON (default: the first of C:/Program Files (x86)/Steam/steamapps/common and
 X:/STEAM/steamapps/common that has the game) the Steam games. Nothing is written but a temporary folder.
 """
 import glob
@@ -29,13 +29,14 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, os.path.join(REPO, "examples", "wasm"))
-from hodlib import gamepaths, hodmod, modpackage, resources  # noqa: E402
+from hodlib import gamepaths, hodmod, modpackage, resources, sharedpack  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 import pack_hodmod  # noqa: E402
 
 FAILS = []
 ASSEMBLED = []   # (examples whose packages were assembled: the rest were checked by shape only)
 FILES = os.environ.get("HOD_FILES_ROOT", REPO)
-GAME = os.path.join(FILES, "recomps", "wrexxial", "game")
+GAME = gamefiles.GAME
 EXE = os.path.join(GAME, "harmonyrecomp.exe")
 CONTENT = os.path.join(GAME, "user", "0000000000000000", gamepaths.TITLE_ID, "00000002")
 STEAMS = [s for s in (os.environ.get("STEAM_COMMON"), "C:/Program Files (x86)/Steam/steamapps/common",
@@ -74,13 +75,18 @@ def check(cond, what):
         FAILS.append(what)
 
 
+def builds(m):
+    """Whether a manifest puts something in a package."""
+    return bool(m.get("packages") or m.get("format_version") == 2 and (m.get("items") or m.get("characters") or m.get("art")))
+
+
 def examples():
     """[(name, hodmod bytes or the reason it can't be packed)] of every shipped example that builds packages: a folder
     packed as its README says (examples/wasm/pack_hodmod.py, which runs the Mod Loader's own read), a .hodmod as is."""
     out = []
     for p in sorted(glob.glob(os.path.join(REPO, "examples", "**", "hodmod.json"), recursive=True)):
         with open(p, encoding="utf-8") as f:
-            if not json.load(f).get("packages"):
+            if not builds(json.load(f)):
                 continue
         folder = os.path.dirname(p)
         name = os.path.relpath(folder, REPO).replace("\\", "/")
@@ -93,17 +99,26 @@ def examples():
     for p in sorted(glob.glob(os.path.join(REPO, "examples", "**", "*.hodmod"), recursive=True)):
         with open(p, "rb") as f:
             data = f.read()
-        if json.loads(zipfile.ZipFile(io.BytesIO(data)).read("hodmod.json")).get("packages"):
+        if builds(json.loads(zipfile.ZipFile(io.BytesIO(data)).read("hodmod.json"))):
             out.append((os.path.relpath(p, REPO).replace("\\", "/"), data))
     return out
 
 
 def shape(name, g):
-    for spec in g.m["packages"]:
+    for spec in g.m["packages"] or []:
         for rel, r in spec.get("make", {}).items():
             if r["kind"] in MULTI:
                 check(rel.endswith("/") or bool(r.get("take")), "%s: package %s's %s entry %s names a folder or takes "
                       "one output (a run makes %s)" % (name, spec["id"], r["kind"], rel, MULTI[r["kind"]]))
+
+
+def held(name, data):
+    """A move that goes on while a button is held keeps the attack going, too: the game ends it with the first swing, and then not even
+    a weapon with the turns in its own art hits again (B-examples-held-spin-no-hit). Mod makers copy the examples."""
+    m = json.loads(zipfile.ZipFile(io.BytesIO(data)).read("hodmod.json"))
+    who = list(m.get("characters") or ()) + list(((m.get("behaviour") or {}).get("characters") or {}).values())
+    for rule in [r for c in who if isinstance(c, dict) for r in c.get("held") or ()]:
+        check(rule.get("phase") == {"field": "attack_phase", "held": 2, "release": 3}, "%s: the held rule of state %s keeps the attack going" % (name, rule.get("state")))
 
 
 def dump_of(src):
@@ -113,6 +128,13 @@ def dump_of(src):
             if os.path.isfile(p):
                 return p
     return None
+
+
+def _or_none(read, rel):
+    try:
+        return read(rel)
+    except OSError:
+        return None
 
 
 def golden(name, g, tmp, read):
@@ -131,9 +153,25 @@ def golden(name, g, tmp, read):
                 # Steamless copy, which the tests don't make)
                 print("skip  %s: %s" % (name, e))
                 return
-            check(st["ready"], "%s: its resources taken from %s" % (name, os.path.basename(p)))
-            if not st["ready"]:
+            taken = next(s for s in st["sources"] if s["id"] == src["id"])
+            check(taken["state"] == "ready", "%s: its resources taken from %s" % (name, os.path.basename(p)))
+            if taken["state"] != "ready":
                 return
+    if m.get("mod2"):
+        want = sharedpack.Want(m["mod2"], g.files, g.sha256, res, tuple(sorted(res.values().items())) if res else ())
+        plan = sharedpack.plan([want], {}, lambda rel: _or_none(read, rel), PKG, sharedpack.Cache(os.path.join(tmp, "parts", g.id)))
+        if any("needs ffmpeg" in w for w in plan.failed.values()):
+            print("skip  %s: its sound needs ffmpeg, which is not set up" % name)
+            return
+        art = sorted(p for p in plan.listing if p.lower().endswith((".opd", ".xsb")))
+        ASSEMBLED.append(name)
+        want_art = sum(i.art is not None for i in m["mod2"].items) + len(m["mod2"].sounds)
+        check(not plan.failed and len(plan.numbers) == len(m["mod2"].items) and len(art) >= want_art,
+              "%s: in the shared package: %d item(s), %d files, art and sounds: %s%s%s" % (
+                  name, len(plan.numbers), len(plan.listing), ", ".join(art) or "none", " FAILED: %s" % plan.failed if plan.failed else "",
+                  "; notes: %s" % plan.notes if plan.notes else ""))
+        check(not plan.notes, "%s: nothing to note" % name)
+        return
     for spec in m["packages"]:
         try:
             files = modpackage.assemble(spec, g.files, res, PKG, read, mod_id=g.id)
@@ -160,10 +198,11 @@ def main():
             continue
         loaded.append((name, g))
         shape(name, g)
+        held(name, data)
     if not os.path.isfile(EXE) or not os.path.isdir(CONTENT):
-        print("skip: the dev Wrexxial game is not at %s: no package was assembled" % GAME)
+        print("skip: the older PC build is not at %s: no package was assembled" % GAME)
     else:
-        stack = hodmod.Stack(hodmod._wrexxial_game_data(EXE), None, CONTENT)
+        stack = hodmod.Stack(hodmod.exe_game_data(EXE), None, CONTENT)
 
         def read(rel):   # (as the Mod Loader's: the game's own file, or an official DLC's)
             b = stack.original(rel)

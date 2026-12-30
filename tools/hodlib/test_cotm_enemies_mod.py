@@ -12,16 +12,17 @@ its own build (hodlib/cotmkit.py) outside the game (docs/research/CATACOMBS_PORT
     are the converters' (sprites, the module, portrait.png -> the same .dds compendium_picture makes, voice banks),
     the editor's list (mod_enemies) shows them as not ready until their host libraries exist, items.json lists the
     souls and the spell (items.mod_items / mod_item_owners);
-  * cotmkit.status refuses without a dev proxy, without DLC 02/04, and says "needs clone building" without a builder.
+  * cotmkit.status refuses without a dev proxy, without DLC 02/04, and says "can't be built on this PC" without a builder.
 
   .venv/Scripts/python.exe -I tools/hodlib/test_cotm_enemies_mod.py
 
-Needs the dev Wrexxial game (recomps/wrexxial/game, read only), its official DLC 02 and 04, the CotM USA ROM zip in the
+Needs the dev game (recomps/gamefiles, read only), its official DLC 02 and 04, the CotM USA ROM zip in the
 checkout's root (taken into a temp loader folder) and the built mod. Writes only to a temp folder; never starts the game.
 """
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -35,13 +36,14 @@ REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import (cotmkit, customenemies as ce, enemyproxy, gamepaths, hodmod, items, modpackage,  # noqa: E402
                     moduleclone as mc, playerhost, resources, resrecipes, txrc)
+from hodlib import gamefiles  # noqa: E402
 from hodlib import cotm_bomber_art as ba, cotm_cerberus_art as ca, cotm_enemy_art as ea  # noqa: E402
 from hodlib import cotm_enemy_audio as au  # noqa: E402
 
 FAILS = []
-GAME = os.path.join(REPO, "recomps", "wrexxial", "game")
-EXE = os.path.join(GAME, "harmonyrecomp.exe")
-CONTENT = os.path.join(GAME, "user", "0000000000000000", gamepaths.TITLE_ID, "00000002")
+GAME = gamefiles.GAME
+EXE = gamefiles.TEST_EXE
+CONTENT = gamefiles.PACKAGES
 MODS = os.path.join(TOOLS, "dana_mods")   # (Dana's mods, built for pull requests to her: no longer shipped, 2026-12-02)
 BUILT = os.path.join(MODS, "cotm-enemies.hodmod")
 COTM_ZIP = os.path.join(REPO, "Castlevania - Circle of the Moon (USA).zip")
@@ -122,25 +124,25 @@ def slot_checks(tmp):
     saved = (enemyproxy.package_modules, enemyproxy.PROXY)
     mk = os.path.join(tmp, "slots_market")
     os.makedirs(mk)
-    fake = {"wrexxial": []}
+    fake = {"harmonyrecomp": []}
     enemyproxy.package_modules = lambda market, prof: list(fake.get(prof, []))
     try:
         own = os.path.join(mk, "HoDGameMod_23")
         os.makedirs(own)
         with open(os.path.join(own, "mod.json"), "w", encoding="utf-8") as f:
             json.dump({"hodmod": cotmkit.MOD_ID, "package_id": cotmkit.PACKAGE_ID}, f)
-        fake["wrexxial"] = [(own, {"name": "DLL_Cerbs", "image_base": 0x87900000}, "x"),
+        fake["harmonyrecomp"] = [(own, {"name": "DLL_Cerbs", "image_base": 0x87900000}, "x"),
                             (own, {"name": "DLL_Abcde", "image_base": 0x87A00000}, "x"),
                             (os.path.join(mk, "HoDMod_21"), {"name": "DLL_Abcde", "image_base": 0x87100000}, "x")]
         check(cotmkit.slot_clashes(mk) == [], "the kit's own package at its slots, a clone elsewhere: no clash")
-        fake["wrexxial"].append((os.path.join(mk, "HoDMod_20"), {"name": "DLL_Cerbs", "image_base": 0x87900000}, "x"))
+        fake["harmonyrecomp"].append((os.path.join(mk, "HoDMod_20"), {"name": "DLL_Cerbs", "image_base": 0x87900000}, "x"))
         cl = cotmkit.slot_clashes(mk)
         check(cl == [], "an installed level's copy of a mod enemy (kit name at its own slot): no clash (%s)" % cl)
-        fake["wrexxial"][-1] = (os.path.join(mk, "HoDMod_20"), {"name": "DLL_Cerbs", "image_base": 0x87200000}, "x")
+        fake["harmonyrecomp"][-1] = (os.path.join(mk, "HoDMod_20"), {"name": "DLL_Cerbs", "image_base": 0x87200000}, "x")
         cl = cotmkit.slot_clashes(mk)
         check(cl == ["DLL_Cerbs in HoDMod_20 (0x87200000)"], "the kit's module name elsewhere: a clash (%s)" % cl)
-        fake["wrexxial"].pop()
-        fake["wrexxial"].append((os.path.join(mk, "HoDMod_22"), {"name": "DLL_Zzzzz", "image_base": 0x87600000}, "x"))
+        fake["harmonyrecomp"].pop()
+        fake["harmonyrecomp"].append((os.path.join(mk, "HoDMod_22"), {"name": "DLL_Zzzzz", "image_base": 0x87600000}, "x"))
         cl = cotmkit.slot_clashes(mk)
         check(cl == ["DLL_Zzzzz in HoDMod_22 (0x87600000)"], "a clone at the worm's kept slot: a clash (%s)" % cl)
         dev = os.path.join(REPO, "work", "proxy_dev", "out", "dxgi.dll")
@@ -154,7 +156,7 @@ def slot_checks(tmp):
         if r is not None:
             check(r["state"] == "unusable" and "DLL_Zzzzz" in r["text"], "ensure (Start): unusable, Start stops (%s)" % r)
         else:
-            print("skip  ensure's clash (no Wrexxial game here)")
+            print("skip  ensure's clash (no older PC build here)")
     finally:
         enemyproxy.package_modules, enemyproxy.PROXY = saved
         cotmkit._PROXY.update(key=None)
@@ -166,7 +168,10 @@ def status_checks(tmp):
         enemyproxy.PROXY = os.path.join(tmp, "nothing.dll")
         cotmkit._PROXY.update(key=None)
         st = cotmkit.status(EXE, CONTENT)
-        check(st and st[0] == "incompatible" and "proxy" in st[1], "without a dev proxy: %s" % (st,))
+        if gamefiles.OLD_BUILD:
+            check(st and st[0] == "incompatible" and "proxy" in st[1], "without a dev proxy: %s" % (st,))
+        else:
+            check(st is None, "OpenHoD needs no proxy: %s" % (st,))
         dev = os.path.join(REPO, "work", "proxy_dev", "out", "dxgi.dll")
         if os.path.isfile(dev):
             enemyproxy.PROXY = dev
@@ -176,13 +181,13 @@ def status_checks(tmp):
             st = cotmkit.status(EXE, empty, installed={})
             check(st and st[0] == "incompatible" and "02" in st[1] and "04" in st[1], "without DLC 02/04: %s" % (st,))
             old = playerhost.builder
-            playerhost.builder = lambda fresh=False, prof=None: (None, "no clone kit here")
+            playerhost.builder = lambda fresh=False, prof=None: (None, "no compiler")
             try:
                 st = cotmkit.status(EXE, CONTENT, installed={}, store=os.path.join(tmp, "nostore"),
                                     cache=os.path.join(tmp, "nocache"))
             finally:
                 playerhost.builder = old
-            check(st and st[0] == cotmkit.STATUS and "clone building" in st[1], "nothing cached and no builder: %s"
+            check(st and st[0] == cotmkit.STATUS and "can't be built on this PC (no compiler)" in st[1], "nothing cached and no builder: %s"
                   % (st,))
     finally:
         enemyproxy.PROXY = saved
@@ -204,9 +209,9 @@ def pending_checks(tmp):
         f.write(bytes(b))
     cache = os.path.join(root, "cache")
     tg = [("DLL_PWorm", os.path.join(root, "kit", "DLL_PWorm", "module", "DLL_PWorm.dll"),
-           os.path.join(root, "kit", "DLL_PWorm", "hodmods", "wrexxial"), False),
+           os.path.join(root, "kit", "DLL_PWorm", "hodmods", "harmonyrecomp"), False),
           ("dllshotPWorm", os.path.join(root, "pkg", "dll", "shot", "dllshotPWorm.dll"),
-           os.path.join(root, "pkg", "hodmods", "wrexxial"), True)]
+           os.path.join(root, "pkg", "hodmods", "harmonyrecomp"), True)]
     for name, xex, _o, _a in tg:
         os.makedirs(os.path.dirname(xex))
         with open(xex, "wb") as f:
@@ -217,7 +222,7 @@ def pending_checks(tmp):
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "harmonyrecomp_%s.dll" % name), "wb") as f:
             f.write(lib)
-        with open(os.path.join(d, "%s.wrexxial.json" % name), "w") as f:
+        with open(os.path.join(d, "%s.harmonyrecomp.json" % name), "w") as f:
             json.dump({"name": name}, f)
         with open(os.path.join(d, cotmkit.ENTRY), "w") as f:
             json.dump({"name": name, "xex_sha256": playerhost._sha_file(xex), "extra_sha256": xs,
@@ -283,14 +288,14 @@ def kit_loop_guard(tmp):
     os.makedirs(os.path.dirname(xex))
     with open(xex, "wb") as f:
         f.write(b"XEX2 dllshotPWorm")
-    tg = [("dllshotPWorm", xex, os.path.join(pkg, "hodmods", "wrexxial"), True)]
+    tg = [("dllshotPWorm", xex, os.path.join(pkg, "hodmods", "harmonyrecomp"), True)]
     built = []
 
     def build_module(prof, name, src, out_dir, extra=None, log=print, spec=None):
         built.append(name)
         with open(os.path.join(out_dir, "harmonyrecomp_%s.dll" % name), "wb") as f:
             f.write(b"MZ built for another game")
-        with open(os.path.join(out_dir, "%s.wrexxial.json" % name), "w") as f:
+        with open(os.path.join(out_dir, "%s.harmonyrecomp.json" % name), "w") as f:
             json.dump({"name": name}, f)
         return {"image_base": "0x%08X" % spec["slot"], "guest_path": "dll/shot/%s.dll" % name.lower()}
 
@@ -370,11 +375,11 @@ def real(tmp):
         print("(not here: %s: the real-file checks were skipped)" % need[0])
         return
     import make_hodmods as mh
-    m3, f3 = mh.cotm_enemies(EXE, None, COTM_ZIP, scripted=False)
+    m3, f3 = mh.cotm_enemies(EXE, gamefiles.USER, COTM_ZIP, scripted=False)
     built = os.path.join(tmp, "cotm-compiled.hodmod")
     with open(built, "wb") as f:
         f.write(hodmod.build_patch(mh.stamp_uuids(m3), f3))
-    gd = hodmod._wrexxial_game_data(EXE)
+    gd = hodmod.exe_game_data(EXE)
     g = hodmod.Patch(built)
     m = g.m
     check(g.id == cotmkit.MOD_ID and m["online"] == "safe" and set(m["needs"]) == {"packages", "resources", "cotm-convert"}
@@ -544,7 +549,7 @@ def scripted_build(tmp):
         return
     import make_hodmods as mh
     check(cotmkit.SCRIPTED is True and mh._cotm_scripted() is True, "cotmkit.SCRIPTED is on: CotM ships scripted")
-    m1, f1 = mh.cotm_enemies(EXE, None, COTM_ZIP, scripted=True)
+    m1, f1 = mh.cotm_enemies(EXE, gamefiles.USER, COTM_ZIP, scripted=True)
     with zipfile.ZipFile(BUILT) as z:
         # (made_with.version is the tools' version at build time: the committed copy is the old reference build
         # (Dana's mods no longer ship, 72559a4), so only that stamp may differ; every other byte must match)
@@ -557,6 +562,8 @@ def scripted_build(tmp):
         text = z.read("hodmod.json").decode("utf-8")
         old_text = json.dumps(old, indent=1)
         old["made_with"]["version"] = fresh["made_with"]["version"]   # (that one field, in the parsed copy)
+        # (and the label Dana is named by: the committed copy is from before 2026-12-26)
+        old = json.loads(re.sub(r"\(Discord: [^)]*\)", "(GitHub: DanaCrysalis)", json.dumps(old)))
         check(sorted(z.namelist()) == sorted(["hodmod.json"] + list(f1)) and text == old_text and
               json.dumps(mh.stamp_uuids(m1), indent=1) == json.dumps(old, indent=1) and
               all(z.read(n) == b for n, b in f1.items()),
@@ -579,7 +586,7 @@ def scripted_build(tmp):
           sorted(k for k, r in make.items() if r["kind"] == "module-clone") == sorted("dll/shot/%s.dll" % n
                                                                                    for n in mc.KIT),
           "scripted package: no tables, text or compiled kit modules; the seven shot modules as module-clone")
-    read = mh.glyph_reader(EXE, None)[0]
+    read = mh.glyph_reader(EXE, gamefiles.USER)[0]
     clones = [(k, pp) for k, pp in spec.recipes if k == "module-clone"] + [
         ("module-clone", r["params"]) for r in make.values() if r["kind"] == "module-clone"]
     ref = mc.clone_all(read, scripted=True)

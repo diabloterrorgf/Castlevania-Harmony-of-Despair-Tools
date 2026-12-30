@@ -112,7 +112,7 @@ def real(t):
     from hodlib import enemyclone, recipes
     path = T.default_module(t)
     if not path or not os.path.isfile(enemyclone.HODXEX):
-        print("skip  Charlotte's module file (no recomps/wrexxial assets/data/player_dll/dllCharlotte.dll or no hodxex.exe)")
+        print("skip  Charlotte's module file (no recomps/gamefiles assets/data/player_dll/dllCharlotte.dll or no hodxex.exe)")
         return
     with open(path, "rb") as f:
         src = f.read()
@@ -163,7 +163,7 @@ def native_off_test_character():
     row = m["behaviour"]["characters"]["test13"]
     names = set(files) | {"files/packages/test13/x"}
     try:
-        parsed = behaviourmod.parse_block(m["behaviour"], names, ["wrexxial"])
+        parsed = behaviourmod.parse_block(m["behaviour"], names, ["harmonyrecomp"])
         got = parsed["characters"]["test13"]["native_off"]
     except behaviourmod.BehaviourError as e:
         got = "refused: %s" % e

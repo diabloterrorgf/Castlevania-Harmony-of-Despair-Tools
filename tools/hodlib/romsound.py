@@ -10,6 +10,10 @@ names; the built-in mods' banks are data too (hodlib/rom_art/nathan_bank.json, c
   package_folders(p), carried(p)   (carried: always {}: a sound recipe reads no file of the mod's)
   run(p, rom, read=None, carried_files=None)   {output name: bytes}
 
+Every source takes "gain_db" (-48 to 24): how much louder or softer than the ROM has it.
+  mix        (every ROM)  {"of": [{"at": [ticks], and one of the sources below}]}: up to MIX_OF of the ROM's sounds as one, each begun so
+                     many 60ths of a second after its start (a list: it comes again and again). On a DS only so many sound at once as its
+                     sound archive allows: one too many ends the oldest. A sum that is too loud for 16 bits is turned down as a whole
 Sources (one table per ROM; each sound is decoded to PCM16, converted to the bank's rate and channels, trimmed and
 faded as cotm_nathan_audio does, then cut, gained and written):
   m4a-song   (AAME, and the GBA Harmony of Dissonance and Aria of Sorrow releases, the Double Packs' too)  {"song":
@@ -22,7 +26,10 @@ faded as cotm_nathan_audio does, then cut, gained and written):
   sdat-strm  (YR9E)  {"sdat": ROM path, "strm": its name in the SDAT's symbol table, "seconds"}: a stream (OoE's voices
                      and many effects), PCM8 / PCM16 / IMA-ADPCM, mono or stereo
   sdat-wave  (YR9E)  {"sdat", "swar": wave archive name, "wave": index, "seconds"}: one wave of a wave archive
-             (sdat-strm and sdat-wave read Dawn of Sorrow's (ACVE) and Portrait of Ruin's (ACBE) SDAT the same way:
+  sdat-seq   (YR9E)  {"sdat", "ssar": sequence archive name, "index": its number there, "seconds"}: a sound effect the
+                     game plays as notes on its instruments (hodlib/nds_sseq.py render_effect), mono; one that never ends
+                     is cut after 2 seconds
+             (sdat-strm, sdat-wave and sdat-seq read Dawn of Sorrow's (ACVE) and Portrait of Ruin's (ACBE) SDAT the same way:
              the Nitro sound archive all three DS games use)
   pc98-voice (PC98-RUSTY: Rusty's PC-98 hard disk)  {"ppl": "VOICES.PPL", "ppt": "VOICES.PPT", "index": voice}:
                      a voice, 4-bit linear PCM at 16 kHz (hodlib/pc98.py)
@@ -69,7 +76,9 @@ shared writer cotm_nathan_audio.wavebank + cotm_enemy_audio.soundbank / verify, 
 written to data/sound/ of the game (file:) or of the mod's package (package:), with an optional twin (the VXJ_ bank
 the game loads when Japanese voices are on) holding the same waves, its cues named the same or VX_ -> VXJ_. A bank
 with "layout": "cvhd" is written by sotn_audio.pack_banks instead (CVHDmods' layout, as the Shield Rod's and the
-Familiars' banks: hodlib/rom_art/shield_rod_bank.json, familiar_bank.json). Standard library only.
+Familiars' banks: hodlib/rom_art/shield_rod_bank.json, familiar_bank.json). Every cue fades with the distance as the
+game's own stage sounds do ("heard": "near", the default); "heard": "everywhere" (a bank or a cue) and, unless said
+otherwise, music and menu categories leave the distance block out. Standard library only.
 """
 import math
 import re
@@ -126,20 +135,20 @@ ROMS = {
                  "capability": "aos-convert", "formats": ("m4a-song",), "whole": 2 * COTM_SIZE,
                  "m4a_from": COTM_SIZE, "songs": 495},
     "YR9E": {"source": "nds-rom", "name": "Castlevania: Order of Ecclesia (USA)", "capability": "ooe-convert",
-             "formats": ("sdat-strm", "sdat-wave"), "whole": None},
+             "formats": ("sdat-strm", "sdat-wave", "sdat-seq"), "whole": None},
     "ACVE": {"source": "nds-rom", "name": "Castlevania: Dawn of Sorrow (USA)", "capability": "dos-convert",
-             "formats": ("sdat-strm", "sdat-wave"), "whole": None},
+             "formats": ("sdat-strm", "sdat-wave", "sdat-seq"), "whole": None},
     "ACBE": {"source": "nds-rom", "name": "Castlevania: Portrait of Ruin (USA)", "capability": "por-convert",
-             "formats": ("sdat-strm", "sdat-wave"), "whole": None},
+             "formats": ("sdat-strm", "sdat-wave", "sdat-seq"), "whole": None},
     # (the Japanese and Korean DS releases: each .sdat is the USA one's, byte for byte, at the same path; romart.ROMS)
     "ACVJ": {"source": "nds-rom", "name": "Akumajou Dracula: Sougetsu no Juujika (Japan)", "capability": "dos-convert",
-             "formats": ("sdat-strm", "sdat-wave"), "whole": None},
+             "formats": ("sdat-strm", "sdat-wave", "sdat-seq"), "whole": None},
     "ACBJ": {"source": "nds-rom", "name": "Akumajou Dracula: Gallery of Labyrinth (Japan)",
-             "capability": "por-convert", "formats": ("sdat-strm", "sdat-wave"), "whole": None},
+             "capability": "por-convert", "formats": ("sdat-strm", "sdat-wave", "sdat-seq"), "whole": None},
     "YR9J": {"source": "nds-rom", "name": "Akumajou Dracula: Ubawareta Kokuin (Japan)", "capability": "ooe-convert",
-             "formats": ("sdat-strm", "sdat-wave"), "whole": None},
+             "formats": ("sdat-strm", "sdat-wave", "sdat-seq"), "whole": None},
     "YR9K": {"source": "nds-rom", "name": "Castlevania: Order of Ecclesia (Korea)", "capability": "ooe-convert",
-             "formats": ("sdat-strm", "sdat-wave"), "whole": None},
+             "formats": ("sdat-strm", "sdat-wave", "sdat-seq"), "whole": None},
     # (a PS1 disc: its "game code" is the disc's volume id, as a resources block's ps1-disc accept names it)
     "SLUS_00067": {"source": "ps1-disc", "name": "Castlevania: Symphony of the Night (USA)",
                    "capability": "sotn-convert", "formats": ("sotn-sound",), "whole": None},
@@ -190,6 +199,7 @@ SOTN_FILES = ("SLUS_000.67", "DRA.BIN")   # (every sotn-sound reads both: the so
 SOTN_BANK_RE = re.compile(r"common\Z|SD_[A-Z0-9]{1,5}\Z")   # (DRA.BIN's VAB, or SERVANT/<bank>.VH/.VB: 8.3 names)
 SOTN_SERVANT_SLOT = 2     # (a servant VAB is loaded as VAB slot 2, DRA.BIN's as 0: sotn_audio.SERVANT_SLOT)
 LAYOUTS = ("simple", "cvhd")
+HEARD = ("near", "everywhere")   # (a cue fades with the distance, or is as loud all over the map)
 NAME_RE = re.compile(r"[A-Za-z0-9_]{1,63}\Z")          # (a bank or cue name: cotm_enemy_audio._NAME_RE)
 SRC_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}\Z")
 ROM_PATH_RE = re.compile(r"[A-Za-z0-9_.\-]{1,64}(/[A-Za-z0-9_.\-]{1,64}){0,7}\Z")   # (DoS: sound_data.sdat at the
@@ -205,6 +215,9 @@ MAX_TOTAL_SECONDS = 600.0  # all sounds of one run: the loader's run stays bound
 MAX_SOUNDS, MAX_BANKS, MAX_CUES = 64, 8, 256
 MAX_BANK_BYTES = 4 << 20   # one language's .xwb: the game's whole sound heap is 16 MiB (docs/research/SOUND_HEAP.md;
 #                            the loader's sound memory estimate, hodlib/soundbudget.py, counts what a mod installs)
+MIX_OF, MIX_TIMES, MIX_LAST = 8, 100, 600     # a mix: its sounds, how often they begin in all, the last tick one begins at
+MIX_ALL = 200              # how often the sounds of all mixes of a run begin
+MIX_STOP = 0.006           # seconds: how fast one that is ended by a newer one goes quiet
 DEFAULTS = {"rate": 22050, "channels": 1, "trim": True, "fade": True}
 
 
@@ -226,7 +239,38 @@ def _keys(d, what, need, allow=()):
 
 
 def _sound(sid, s, code):
+    """One sound's source, checked. "gain_db" goes with every format: how much louder or softer it is written than the ROM has it."""
+    if not isinstance(s, dict) or "gain_db" not in s:
+        return _source(sid, s, code)
+    _need(_num(s["gain_db"], -48, 24), "sound %r: gain_db -48 to 24" % sid)
+    return dict(_source(sid, {k: v for k, v in s.items() if k != "gain_db"}, code), gain_db=s["gain_db"])
+
+
+def _mix(sid, s, code):
+    """A mix's source, checked; "seconds": the longest it can be."""
     what = "sound %r" % sid
+    _keys(s, what, ("format", "of"))
+    _need(isinstance(s["of"], list) and 1 <= len(s["of"]) <= MIX_OF, "%s: a mix is made of 1 to %d sounds" % (what, MIX_OF))
+    of, times = [], 0
+    for x in s["of"]:
+        _need(isinstance(x, dict) and isinstance(x.get("at"), list) and x["at"] and all(_whole(t, 0, MIX_LAST) for t in x["at"]),
+              "%s: at is a list of ticks 0 to %d" % (what, MIX_LAST))
+        _need(x.get("format") != "mix", "%s: a mix in a mix" % what)
+        times += len(x["at"])
+        of.append(dict(_sound(sid, {k: v for k, v in x.items() if k != "at"}, code), at=sorted(x["at"])))
+    _need(times <= MIX_TIMES, "%s: its sounds begin %d times in all at most" % (what, MIX_TIMES))
+    return {"format": "mix", "of": of, "seconds": min(MAX_SECONDS, max(x["at"][-1] / 60 + x["seconds"] for x in of))}
+
+
+def _each(p):
+    """The sources that are read from the ROM: a mix's are its sounds'."""
+    return [x for s in p["sounds"].values() for x in (s["of"] if s["format"] == "mix" else [s])]
+
+
+def _source(sid, s, code):
+    what = "sound %r" % sid
+    if isinstance(s, dict) and s.get("format") == "mix" and code in ROMS:
+        return _mix(sid, s, code)
     _need(isinstance(s, dict) and s.get("format") in ROMS[code]["formats"],
           "%s: format is one of %s (rom %s)" % (what, ", ".join(ROMS[code]["formats"]), code))
     f = s["format"]
@@ -311,6 +355,12 @@ def _sound(sid, s, code):
         _keys(s, what, ("format", "sdat", "strm"), ("seconds",))
         _need(isinstance(s["strm"], str) and SYMBOL_RE.match(s["strm"]), "%s: strm is a stream's symbol name" % what)
         out = {"format": f, "strm": s["strm"]}
+    elif f == "sdat-seq":
+        _keys(s, what, ("format", "sdat", "ssar", "index"), ("seconds",))
+        _need(isinstance(s["ssar"], str) and SYMBOL_RE.match(s["ssar"]),
+              "%s: ssar is a sequence archive's symbol name" % what)
+        _need(_whole(s["index"], 0, 4095), "%s: index is a sequence's number 0 to 4095" % what)
+        out = {"format": f, "ssar": s["ssar"], "index": s["index"]}
     else:
         _keys(s, what, ("format", "sdat", "swar", "wave"), ("seconds",))
         _need(isinstance(s["swar"], str) and SYMBOL_RE.match(s["swar"]),
@@ -326,7 +376,7 @@ def _sound(sid, s, code):
 
 def _cue(c, i, sounds, bank, layout):
     what = "bank %s cue %d" % (bank, i)
-    _keys(c, what, ("name", "sound"), ("category", "cut", "gain_db") + (("volume",) if layout == "cvhd" else ()))
+    _keys(c, what, ("name", "sound"), ("category", "cut", "gain_db", "heard") + (("volume",) if layout == "cvhd" else ("loop",)))
     _need(isinstance(c["name"], str) and NAME_RE.match(c["name"]), "%s: name is 1 to 63 letters, digits or _" % what)
     _need(c["sound"] in sounds, "%s: sound %r is not one of the recipe's sounds" % (what, c["sound"]))
     out = {"name": c["name"], "sound": c["sound"]}
@@ -339,15 +389,43 @@ def _cue(c, i, sounds, bank, layout):
     if "gain_db" in c:
         _need(_num(c["gain_db"], -48, 24), "%s: gain_db -48 to 24" % what)
         out["gain_db"] = c["gain_db"]
+    if "heard" in c:
+        out["heard"] = _heard(c["heard"], what)
+    if "loop" in c:   # (a simple bank's cue: the wave loops, all of it or a region in frames after cut)
+        lp = c["loop"]
+        if isinstance(lp, dict):
+            _keys(lp, what + " loop", ("start", "end"))
+            _need(_whole(lp["start"], 0, 1 << 27) and _whole(lp["end"], 1, 1 << 27) and lp["start"] < lp["end"],
+                  "%s: loop start and end are whole sample frames, start < end" % what)
+            out["loop"] = {"start": lp["start"], "end": lp["end"]}
+        else:
+            _need(lp is True or lp is False, "%s: loop is true (the whole wave) or {start, end} in frames" % what)
+            if lp:
+                out["loop"] = True
     if "volume" in c:   # (a cvhd bank's cue: its own XACT volume byte)
         _need(_whole(c["volume"], 0, 255), "%s: volume is the XACT volume byte 0 to 255" % what)
         out["volume"] = c["volume"]
     return out
 
 
+def _heard(v, what):
+    _need(v in HEARD, "%s: heard is %s" % (what, " or ".join(HEARD)))
+    return v
+
+
+def near_cues(bank):
+    """[bool] a cue of a parsed bank: it fades with the distance (the game's distance block). A cue's "heard", else the
+    bank's, else by its category: all but music and menu sounds (cotm_enemy_audio.PLACELESS)."""
+    out = []
+    for c in bank["cues"]:
+        h = c.get("heard", bank.get("heard"))
+        out.append(h == "near" if h else c.get("category", bank["category"]) not in cea.PLACELESS)
+    return out
+
+
 def _bank(b, i, sounds):
     what = "bank %d" % i
-    _keys(b, what, ("name", "to", "cues"), ("twin", "category", "volume", "peak", "layout"))
+    _keys(b, what, ("name", "to", "cues"), ("twin", "category", "volume", "peak", "layout", "heard"))
     _need(isinstance(b["name"], str) and NAME_RE.match(b["name"]), "%s: name is 1 to 63 letters, digits or _" % what)
     what = "bank %s" % b["name"]
     _need(b["to"] in TO, "%s: to is %s" % (what, " or ".join(TO)))
@@ -359,6 +437,8 @@ def _bank(b, i, sounds):
            "cues": [_cue(c, k, sounds, b["name"], layout) for k, c in enumerate(b["cues"])]}
     if layout != "simple":   # (absent for the default: params written before layouts parse as they did)
         out["layout"] = layout
+    if "heard" in b:
+        out["heard"] = _heard(b["heard"], what)
     _need(_whole(out["category"], 0, 0xFFFF), "%s: category 0 to 65535" % what)
     _need(_whole(out["volume"], 0, 255), "%s: volume is the XACT volume byte 0 to 255" % what)
     names = [c["name"] for c in out["cues"]]
@@ -401,10 +481,12 @@ def parse(p):
     _need(isinstance(sd, dict) and 1 <= len(sd) <= MAX_SOUNDS, "sounds: 1 to %d named sounds" % MAX_SOUNDS)
     _need(all(isinstance(k, str) and SRC_RE.match(k) for k in sd), "sounds: names are a-z, 0-9, _ or - (32 at most)")
     out["sounds"] = {k: _sound(k, v, code) for k, v in sd.items()}
-    if any(s["format"] in ("m4a-song", "nes-sound") for s in out["sounds"].values()):
+    if any(s["format"] in ("m4a-song", "nes-sound") for s in _each(out)):
         _need(out["rate"] in M4A_RATES, "rate: an m4a recipe's rate (an NES one's too) is one of %s" % ", ".join(
             map(str, M4A_RATES)))
-    _need(sum(s["seconds"] for s in out["sounds"].values()) <= MAX_TOTAL_SECONDS,
+    mixes = [s for s in out["sounds"].values() if s["format"] == "mix"]
+    _need(sum(len(x["at"]) for s in mixes for x in s["of"]) <= MIX_ALL, "sounds: those of all mixes begin %d times at most" % MIX_ALL)
+    _need(sum(s["seconds"] for s in _each(out) + mixes) <= MAX_TOTAL_SECONDS,
           "sounds: %g seconds at most in all" % MAX_TOTAL_SECONDS)
     bl = p["banks"]
     _need(isinstance(bl, list) and 1 <= len(bl) <= MAX_BANKS, "banks: 1 to %d" % MAX_BANKS)
@@ -428,14 +510,14 @@ def rom_spec(p):
     if r["whole"] is not None:
         inputs = (range_key(0, r["whole"]),)
     elif r["source"] == "pc98-hdi":
-        inputs = tuple(dict.fromkeys(s[k] for s in p["sounds"].values() for k in ("ppl", "ppt", "pps") if k in s))
+        inputs = tuple(dict.fromkeys(s[k] for s in _each(p) for k in ("ppl", "ppt", "pps") if k in s))
     elif r["source"] in ("dxlib-game", "png-game", "inti-game", "pc-game", "j2me-jar"):
-        inputs = tuple(dict.fromkeys(s["file"] for s in p["sounds"].values()))
+        inputs = tuple(dict.fromkeys(s["file"] for s in _each(p)))
     elif r["source"] == "ps1-disc":
-        inputs = SOTN_FILES + tuple(dict.fromkeys("SERVANT/%s.%s" % (s["bank"], x) for s in p["sounds"].values()
+        inputs = SOTN_FILES + tuple(dict.fromkeys("SERVANT/%s.%s" % (s["bank"], x) for s in _each(p)
                                                   if s["bank"] != "common" for x in ("VH", "VB")))
     else:
-        inputs = tuple(dict.fromkeys(s["sdat"] for s in p["sounds"].values()))
+        inputs = tuple(dict.fromkeys(s["sdat"] for s in _each(p)))
     from . import gba_art as ga
     return dict({"kind": r["source"], "game_code": p["rom"], "inputs": inputs, "fallback": False,
                  "capability": r["capability"]}, **ga.spec_codes(p["rom"]))
@@ -649,7 +731,25 @@ def _nes_clip(body, s, p, code):
     return cna.convert(st.tobytes(), p["rate"], p["channels"])
 
 
+def _gain(s):
+    return 10 ** (s.get("gain_db", 0) / 20)
+
+
+def _seq_clip(rom, s, p, cache):
+    from . import nds_sseq
+    try:
+        if ("seq", s["sdat"]) not in cache:
+            cache["seq", s["sdat"]] = nds_sseq.Sdat(rom.read_file(s["sdat"]))
+        x, _ = nds_sseq.render_effect(cache["seq", s["sdat"]], s["ssar"], s["index"], p["rate"])
+    except (nds_sseq.SseqError, struct.error) as e:
+        raise RomSoundError("%s %d: %s" % (s["ssar"], s["index"], e)) from None
+    x = x[:max(1, int(s["seconds"] * p["rate"]))] * _gain(s)                       # (before it is cut to 16 bits: a few are louder than that)
+    return resample(array("h", [max(-32768, min(32767, round(v))) for v in x.tolist()]), 1, p["rate"], p["rate"], p["channels"])
+
+
 def _sdat_clip(rom, s, p, cache):
+    if s["format"] == "sdat-seq":
+        return _seq_clip(rom, s, p, cache)
     if s["sdat"] not in cache:
         cache[s["sdat"]] = Sdat(rom.read_file(s["sdat"]))
     sd = cache[s["sdat"]]
@@ -790,16 +890,87 @@ def _clip(samples, p):
     return samples
 
 
+def _louder(samples, s):
+    return samples if s["format"] == "sdat-seq" or not s.get("gain_db") else cea.apply_gain(samples, _gain(s))     # (a sequence has had its gain)
+
+
+def _players(rom, of):
+    """[(which player of the DS's sound archive plays it, how many that one plays at once)] of a mix's sounds; (None, None): nothing ends it."""
+    from . import nds_sseq
+    out, read = [], {}
+    for x in of:
+        if x["format"] not in ("sdat-seq", "sdat-strm"):
+            out.append((None, None))
+            continue
+        try:
+            sd = read.get(x["sdat"]) or read.setdefault(x["sdat"], nds_sseq.Sdat(rom.read_file(x["sdat"])))
+            who, most = sd.effect_player(x["ssar"], x["index"]) if x["format"] == "sdat-seq" else sd.stream_player(x["strm"])
+        except (nds_sseq.SseqError, struct.error) as e:
+            raise RomSoundError(str(e)) from None
+        out.append(((x["sdat"], x["format"], who), most))
+    return out
+
+
+def _mixed(of, clips, players, p):
+    """The clips of a mix's sounds put together, each at its ticks."""
+    ch, rate = p["channels"], p["rate"]
+    begins = sorted((t, i) for i, x in enumerate(of) for t in x["at"])
+    takes, busy = [], {}                                      # [where it begins, where it ends, which]; {player: those it plays}
+    for t, i in begins:
+        at, (who, most) = t * rate // 60, players[i]
+        take = [at, at + len(clips[i]) // ch, i]
+        if who is not None:
+            on = busy[who] = [k for k in busy.get(who, ()) if k[1] > at]
+            for k in on[:max(0, len(on) + 1 - most)]:
+                k[1] = at
+            on.append(take)
+        takes.append(take)
+    size, stop = min(int(MAX_SECONDS * rate), max(k[1] for k in takes) + int(MIX_STOP * rate)), max(1, int(MIX_STOP * rate))
+    total = [0] * (size * ch)
+    for at, end, i in takes:
+        if end <= at:                                         # (ended by another of its own tick: never heard)
+            continue
+        clip = clips[i]
+        for n in range(min(len(clip) // ch, end - at + stop, size - at)):
+            v = 1 if n < end - at else 1 - (n - (end - at)) / stop
+            for c in range(ch):
+                total[(at + n) * ch + c] += clip[n * ch + c] * v
+    loud = max(map(abs, total))
+    down = min(1, 32767 / loud) if loud else 1
+    out = array("h", [round(v * down) for v in total])
+    try:
+        out = out[:cna.trim_bounds(out, ch, rate)[1] * ch]    # (what is quiet before the first one stays)
+    except cna.CotmAudioError as e:
+        raise RomSoundError(str(e)) from None
+    if p["fade"]:
+        cna.fade_out(out, ch, rate)
+    return out
+
+
+def _with_mixes(p, rom, used):
+    """sounds() where some are mixes."""
+    alone = {n: s for n, s in p["sounds"].items() if s["format"] != "mix" and n in used}
+    parts = {(n, i): x for n, s in p["sounds"].items() if s["format"] == "mix" and n in used for i, x in enumerate(s["of"])}
+    out = sounds(dict(p, sounds=alone, banks=[{"cues": [{"sound": n} for n in alone]}]), rom) if alone else {}
+    clips = sounds(dict(p, sounds=parts, trim=False, banks=[{"cues": [{"sound": n} for n in parts]}]), rom)
+    for n, s in p["sounds"].items():
+        if n in used and s["format"] == "mix":
+            out[n] = _louder(_mixed(s["of"], [clips[n, i] for i in range(len(s["of"]))], _players(rom, s["of"]), p), s)
+    return out
+
+
 def sounds(p, rom):
     """{sound name: array('h') interleaved at the recipe's rate and channels, trimmed and faded}."""
     out, cache, engine = {}, {}, None
     used = {c["sound"] for b in p["banks"] for c in b["cues"]}
+    if any(p["sounds"][n]["format"] == "mix" for n in used):
+        return _with_mixes(p, rom, used)
     if any(p["sounds"][n]["format"] == "sotn-sound" for n in used):   # (a disc recipe: every sound is sotn-sound)
         from . import sotn_audio as sa
         try:
             src = sa.SotnSource(rom)
             try:
-                return {n: _clip(_sotn_clip(src, s, p), p) for n, s in p["sounds"].items() if n in used}
+                return {n: _clip(_louder(_sotn_clip(src, s, p), s), p) for n, s in p["sounds"].items() if n in used}
             finally:
                 src.close()
         except sa.SotnAudioError as e:
@@ -844,7 +1015,7 @@ def sounds(p, rom):
             raw = _inti_clip(rom, s, p, cache)
         else:
             raw = _sdat_clip(rom, s, p, cache)
-        out[name] = _clip(raw, p)
+        out[name] = _clip(_louder(raw, s), p)
     return out
 
 
@@ -879,21 +1050,103 @@ def bank_waves(bank, clips, p):
     return out
 
 
-def write_bank(name, waves, cue_names, rate, channels, category, volume):
-    """{name.xsb, name.xwb} in the shared layout (cotm_nathan_audio.wavebank, cotm_enemy_audio.soundbank), checked."""
-    xwb = cna.wavebank(name, waves, rate, channels)
-    xsb = cea.soundbank(name, cue_names, category, volume)
-    cea.verify(xsb, xwb, cue_names, category, volume, channels)
+def bank_loops(bank, waves):
+    """[(loop start, loop length) in frames, or None] per cue of a simple bank: "loop": true is the whole wave, a
+    {start, end} region must end inside the wave as cut (RomSoundError)."""
+    out = []
+    for c, (_data, frames) in zip(bank["cues"], waves):
+        lp = c.get("loop")
+        if lp is None:
+            out.append(None)
+        elif lp is True:
+            out.append((0, frames))
+        else:
+            _need(lp["end"] <= frames, "bank %s cue %s: loop end %d is past the wave's %d frames" % (
+                bank["name"], c["name"], lp["end"], frames))
+            out.append((lp["start"], lp["end"] - lp["start"]))
+    return out
+
+
+def write_loop_bank(name, waves, cue_names, rate, channels, categories, volume, loops, near=False):
+    """{name.xsb, name.xwb} for a simple bank with looping cues: the wave bank as cotm_nathan_audio.wavebank with each
+    looping wave's loop region; the sound bank written by xact as sotn_audio.pack_banks writes CVHDmods' (the names
+    chained, 16 empty hash buckets): a looping cue is a complex sound whose one PlayWave event loops for ever (loop
+    count 255: the wave's loop region), every other cue the simple sound of the shared layout. near: as
+    cotm_enemy_audio.soundbank's. Checked by reading both back."""
+    from . import xact
+    nears = cea._per_near(near, len(cue_names))
+    vols = [cea.near_volume(volume) if n else volume for n in nears]
+    rpcs = [cea.DISTANCE_RPC if n else b"" for n in nears]
+    xwb = cna.wavebank(name, [w + (lp or (0, 0)) for w, lp in zip(waves, loops)], rate, channels)
+    sounds, cues = [], []
+    for i, (n, lp) in enumerate(zip(cue_names, loops)):
+        if lp:
+            sounds.append(xact.Sound(0x03 if nears[i] else 0x01, categories[i], vols[i], 0, 255, clips=[
+                xact.Clip(0xB4, 0x5DC0, 0x03E8, [xact.Event.new_play_wave(i, 0, 255)])], rpc=rpcs[i]))
+        else:
+            sounds.append(xact.Sound(0x02 if nears[i] else 0x00, categories[i], vols[i], 0, 255, track=i,
+                                     wavebank=0, rpc=rpcs[i]))
+        cues.append(xact.Cue(n, i, flags=0x04))
+    k = len(cue_names)
+    xsb = xact.write_soundbank(xact.SoundBank(name, [name], sounds, cues, hash_heads=[0] * 16,
+                                              hash_next=list(range(1, k)) + [0xFFFF]))
+    sb, wb = xact.read_soundbank(xsb), xact.read_wavebank(xwb)
+    _need([c.name for c in sb.cues] == list(cue_names) and len(wb.entries) == k, "bank %s: read back" % name)
+    for i, (s, e, lp) in enumerate(zip(sb.sounds, wb.entries, loops)):
+        _need(s.category == categories[i] and s.volume == vols[i] and s.rpc == rpcs[i], "bank %s: cue %d read back" % (name, i))
+        if lp:
+            pw = s.clips[0].events[0].play_wave()
+            _need(s.complex and pw["track"] == i and pw["loop_count"] == 255 and
+                  (e.loop_start, e.loop_length) == lp and lp[0] + lp[1] <= e.duration,
+                  "bank %s: looping cue %d read back" % (name, i))
+        else:
+            _need(not s.complex and s.track == i and e.loop_length == 0, "bank %s: cue %d read back" % (name, i))
     return {name + ".xsb": xsb, name + ".xwb": xwb}
 
 
-def write_cvhd_bank(name, waves, cue_names, rate, channels, categories, volumes):
+def write_bank(name, waves, cue_names, rate, channels, category, volume, loops=None, near=False):
+    """{name.xsb, name.xwb} in the shared layout (cotm_nathan_audio.wavebank, cotm_enemy_audio.soundbank), checked.
+    loops: bank_loops's list; any loop writes the bank with write_loop_bank instead."""
+    if loops and any(loops):
+        cats = category if isinstance(category, list) else [category] * len(cue_names)
+        return write_loop_bank(name, waves, cue_names, rate, channels, cats, volume, loops, near)
+    xwb = cna.wavebank(name, waves, rate, channels)
+    xsb = cea.soundbank(name, cue_names, category, volume, near)
+    cea.verify(xsb, xwb, cue_names, category, volume, channels, near)
+    return {name + ".xsb": xsb, name + ".xwb": xwb}
+
+
+def without_distance(xsb):
+    """[the .xsb as write_bank made it before 2026-12-27, without the distance block], [] for another bank: what the
+    sha256s in older mods name."""
+    from . import xact
+    try:
+        sb = xact.read_soundbank(xsb, check_crc=False)
+        names, cats = [c.name for c in sb.cues], [s.category for s in sb.sounds]
+        if not any(s.rpc for s in sb.sounds) or len(names) != len(cats):
+            return []
+        vols = {cea.far_volume(s.volume) if s.rpc else s.volume for s in sb.sounds}
+        if len(vols) != 1:
+            return []
+        volume = vols.pop()
+        if not any(s.complex for s in sb.sounds):
+            return [cea.soundbank(sb.name, names, cats, volume)]
+        for s in sb.sounds:
+            s.volume, s.rpc, s.flags = volume, b"", s.flags & 1
+        return [xact.write_soundbank(sb)]
+    except (ValueError, struct.error, LookupError, TypeError):
+        return []
+
+
+def write_cvhd_bank(name, waves, cue_names, rate, channels, categories, volumes, near=True):
     """{name.xsb, name.xwb} in CVHDmods' layout (sotn_audio.pack_banks: one complex cue a wave, the game's distance
     RPC on each sound, 16 hash buckets, the wave bank unpadded after its last wave), as the Shield Rod's and the
-    Familiars' banks are made."""
+    Familiars' banks are made. near: one or one a cue; a cue without the distance RPC is heard everywhere, at the volume
+    it has close by."""
     from . import sotn_audio as sa
-    clips = [{"cue": n, "data": data, "category": c, "volume": v}
-             for n, (data, _frames), c, v in zip(cue_names, waves, categories, volumes)]
+    clips = [{"cue": n, "data": data, "category": c, "volume": v, "near": far}
+             for n, (data, _frames), c, v, far in zip(cue_names, waves, categories, volumes,
+                                                      cea._per_near(near, len(cue_names)))]
     try:
         xsb, xwb = sa.pack_banks(name, clips, rate, channels)
     except (sa.SotnAudioError, ValueError) as e:
@@ -912,22 +1165,24 @@ def run(p, rom, read=None, carried_files=None):
             waves = bank_waves(b, clips, p)
             cats = [c.get("category", b["category"]) for c in b["cues"]]
             names = [c["name"] for c in b["cues"]]
+            near = near_cues(b)
             if b.get("layout") == "cvhd":
                 vols = [c.get("volume", b["volume"]) for c in b["cues"]]
-                files = write_cvhd_bank(b["name"], waves, names, p["rate"], p["channels"], cats, vols)
+                files = write_cvhd_bank(b["name"], waves, names, p["rate"], p["channels"], cats, vols, near)
                 _need(len(files[b["name"] + ".xwb"]) <= MAX_BANK_BYTES, "bank %s: %d bytes, %d at most (the sound "
                       "heap)" % (b["name"], len(files[b["name"] + ".xwb"]), MAX_BANK_BYTES))
                 if "twin" in b:
                     files.update(write_cvhd_bank(b["twin"]["name"], waves, twin_cues(b), p["rate"], p["channels"],
-                                                 cats, vols))
+                                                 cats, vols, near))
                 out.update(files)
                 continue
-            files = write_bank(b["name"], waves, names, p["rate"], p["channels"], cats, b["volume"])
+            loops = bank_loops(b, waves)
+            files = write_bank(b["name"], waves, names, p["rate"], p["channels"], cats, b["volume"], loops, near)
             _need(len(files[b["name"] + ".xwb"]) <= MAX_BANK_BYTES, "bank %s: %d bytes, %d at most (the sound heap)"
                   % (b["name"], len(files[b["name"] + ".xwb"]), MAX_BANK_BYTES))
             if "twin" in b:
                 files.update(write_bank(b["twin"]["name"], waves, twin_cues(b), p["rate"], p["channels"], cats,
-                                        b["volume"]))
+                                        b["volume"], loops, near))
             out.update(files)
     except (cna.CotmAudioError, struct.error) as e:
         raise RomSoundError(str(e)) from None

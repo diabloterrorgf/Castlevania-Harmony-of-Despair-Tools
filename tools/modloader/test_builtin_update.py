@@ -13,7 +13,7 @@ U = identity.mint(); U2 = identity.mint(); U3 = identity.mint()
 def man(mid, uuid, version, **kw):
     m = {"format": "hodmod", "format_version": 1, "id": mid, "uuid": uuid, "version": version, "title": mid.title(),
          "author": "Ann", "needs": ["memory-patch"],
-         "groups": [{"id": "g", "when": "module:dllCharlotte.dll", "families": ["wrexxial"],
+         "groups": [{"id": "g", "when": "module:dllCharlotte.dll", "families": ["harmonyrecomp"],
                      "writes": [{"id": "w", "target": {"kind": "guest-module", "module": "dllCharlotte.dll", "rva": "0x30F8"},
                                  "expect": "00", "write": "01"}]}]}
     m.update(kw); return hodmod.build_patch(m, {})
@@ -95,9 +95,11 @@ for f in sorted(os.listdir(mods)):
         check(rec and rec.get(m["id"]) == shippedmods.entry(m), "shipped.json matches %s (v%d)" % (f, m["version"]))
 check(rec is not None and set(rec) == seen, "shipped.json names exactly the shipped files")
 # a built-in with code-patch (glyphs v9's weapon gate): an update may make only the shipped version's code writes
-if rec and "glyphs" in rec:
+old = os.path.join(os.path.dirname(HERE), "dana_mods", "glyphs" + hodmod.EXT)   # (the format 1 Glyphs, as if it shipped)
+if os.path.isfile(old):
     import copy
-    g = hodmod.Patch(open(os.path.join(mods, "glyphs" + hodmod.EXT), "rb").read()).m
+    g = hodmod.Patch(open(old, "rb").read()).m
+    rec = {"glyphs": shippedmods.entry(g)}
     u = dict(copy.deepcopy(g), version=g["version"] + 1)
     check(shippedmods.update_problem(u, rec["glyphs"]) is None, "glyphs update with the shipped writes: accepted")
     w = u["groups"][0]["writes"][0]
@@ -105,5 +107,10 @@ if rec and "glyphs" in rec:
     check("code-write:" in (shippedmods.update_problem(u, rec["glyphs"]) or ""), "glyphs update with another write: refused")
     u = dict(copy.deepcopy(g), version=g["version"] + 1, groups=[], needs=[n for n in g["needs"] if n != "code-patch"])
     check(shippedmods.update_problem(u, rec["glyphs"]) is None, "glyphs update without the gate: accepted")
+from hodlib import danamods, version
+for name in sorted(n for n in os.listdir(mods) if n.endswith(hodmod.EXT)):
+    made = hodmod.Patch(open(os.path.join(mods, name), "rb").read()).m.get("made_with")
+    tool = "pack_dana_mods.py" if name[:-len(hodmod.EXT)] in danamods.MODS else "make_hodmods.py"   # (Dana's: written in their folders)
+    check(made == version.made_with(tool), "%s was made with this version of the tools (%s): %s" % (name, tool, made))
 print("%d failed" % len(fails))
 sys.exit(1 if fails else 0)

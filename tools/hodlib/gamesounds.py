@@ -1,7 +1,7 @@
 """The game's own sound effects, for the Enemy Maker's sound picker (`sound N` in an enemy's AI).
 
 A number N is what the AI's `sound N` and the enemies' own code pass to the game's sound call (sub_82250AD8 ->
-sub_82591790): the game looks N up in its table of 0x1683 names (game_sound_ids.txt, read from TU2's image) and plays
+sub_82591790): the game looks N up in its table of 0x1683 names (soundnames.py) and plays
 the cue of that name from its loaded sound banks. The sound effects are the cues of data/sound/SE_Presets.xsb, whose
 waves are in SE_Enemy / SE_Gimmik / SE_Player / SE_System / VX_Enemy _Preset.xwb (XMA). Numbers whose name has no cue
 there play nothing (most of the table: the banks hold 538 cues).
@@ -11,8 +11,8 @@ there play nothing (most of the table: the banks hold 538 cues).
                    or None (no such sound, no ffmpeg, the game's files missing)
   name_of(n)       its name ("" for a number out of range)
 
-Nothing of the game is copied into the tools: the names file holds names only, and the previews are made from the
-player's own game files into their own library folder.
+Nothing of the game is copied into the tools: the names are read from the player's own game files, and the previews are
+made from them into the player's own library folder.
 """
 import os
 import re
@@ -22,29 +22,22 @@ import subprocess
 import tempfile
 import threading
 
-from . import library, xact
+from . import library, soundnames, xact
+from .soundnames import SOUND_DIR
 
-IDS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "game_sound_ids.txt")
-SOUND_DIR = os.path.join("data", "sound")
 BANK = "SE_Presets.xsb"
 CACHE = os.path.join(library.ROOT, "library", "gamesounds")
-COUNT = 0x1683   # (sub_82591790: cmplwi r3,0x1683)
 # a name's group, by its prefix (the game's own naming: SE_EN_ enemies, SE_PL_ players, ...)
 GROUPS = (("SE_EN_", "enemy"), ("SE_BOSS_", "boss"), ("SE_BS_", "boss"), ("SE_GM_", "gimmick"), ("SE_GIM_", "gimmick"),
           ("SE_PL_", "player"), ("SE_SY_", "system"), ("SE_SYS_", "system"), ("VX_", "voice"))
 
 _lock = threading.Lock()
-_names = None
 _bank = None   # (soundbank, {wave bank name: path}, {cue name: cue}) for the game data read last
 
 
 def names():
-    """The table: index n = sound n's name."""
-    global _names
-    if _names is None:
-        with open(IDS_FILE, encoding="ascii") as f:
-            _names = [l.rstrip("\n") for l in f if not l.startswith("#")]
-    return _names
+    """The table: index n = sound n's name ("": the game's files don't say it)."""
+    return soundnames.names()
 
 
 def name_of(n):

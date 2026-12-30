@@ -675,13 +675,13 @@ static void write_characters(const State& snap) {
   CreateDirectoryW(dir.c_str(), nullptr);
   std::wstring p = dir + L"\\characters.json", tmp = p + L".tmp";
   HANDLE w = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-  if (w == INVALID_HANDLE_VALUE) return logf("roster: characters.json not written (error %lu)", GetLastError());
+  if (w == INVALID_HANDLE_VALUE) return logf("roster: characters.json not written (error %lu)", (unsigned long)GetLastError());
   DWORD put = 0;
   bool ok = WriteFile(w, text.data(), (DWORD)text.size(), &put, nullptr) && put == text.size() && FlushFileBuffers(w);
   CloseHandle(w);
   if (!ok || !MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
     DeleteFileW(tmp.c_str());
-    return logf("roster: characters.json not written (error %lu)", GetLastError());
+    return logf("roster: characters.json not written (error %lu)", (unsigned long)GetLastError());
   }
   logf("roster: characters.json written (save %.12s...)", sha);
 }

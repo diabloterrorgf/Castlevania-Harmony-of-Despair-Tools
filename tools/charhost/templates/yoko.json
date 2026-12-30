@@ -1091,6 +1091,31 @@
       "note": "keeps the buttons, drops state 53 (as Simon's): its enter asks for the idle state (setState 1)"
     }
   ],
+  "groups": [
+    {
+      "group": "spirits",
+      "title": "Spirits",
+      "states": [
+        {"state": 23, "motions": [239, 222, 223]},
+        {"state": 25, "motions": [239, 222, 223]}
+      ],
+      "casts": {
+        "class": 7,
+        "ground": 23,
+        "air": 25,
+        "plays": [
+          {"state": 23, "motion": 239, "not": [1, 2]},
+          {"state": 23, "motion": 222, "only": [1]},
+          {"state": 23, "motion": 223, "only": [2]},
+          {"state": 25, "motion": 239, "not": [1, 2]},
+          {"state": 25, "motion": 222, "only": [1]},
+          {"state": 25, "motion": 223, "only": [2]}
+        ]
+      },
+      "tag": "code",
+      "note": "the shot leaves at the enter (0x112C8, 0x11518). The same three motions in the air as on the ground. No capability bit, no component, no air rule"
+    }
+  ],
   "patches": [
     {
       "name": "id",

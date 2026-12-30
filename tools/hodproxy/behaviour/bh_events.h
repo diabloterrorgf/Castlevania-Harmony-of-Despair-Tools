@@ -29,28 +29,106 @@
 // and end drop every queue.
 #pragma once
 #include <atomic>
+#include <memory>
+#include <string>
 #include "bh_loader.h"
+#include "bh_hitlocks.h"   // (a collision query and its handlers' locks)
 
 namespace bh {
 
 static const double kTickSeconds = 1.0 / 60.0;
 static const int kMaxTicksPerFrame = 4;
-static const int kChainMax = kMaxMods * kMaxHandlers;
 
 struct ChainEntry {
   int32_t order;
   uint16_t mod;     // load order
   uint32_t seq;     // the mod's registration order
-  int8_t wasm;      // -1: the mod's Lua state; else its WASM module's index
-  uint8_t slot;     // WASM: the handler's slot in the module
+  int32_t wasm;     // -1: the mod's Lua state; else its WASM module's index
+  int32_t slot;     // WASM: the handler's slot in the module
   uint8_t miss;     // Lua: the handler's declared answer when it can't run (cast)
   int32_t fkind, findex;   // Lua: its filter's cast kind / index (-1: any; item events: the item type / index)
   bool miss_only;           // a busy mod's declared miss (cast, item_use, pickup): applied, never run
   uint8_t result;           // Lua: the handler's result= (item_use / pickup: a run that returns no answer)
+#ifdef HOD_FORK_HOST
+  const bhfork::Owners* who = nullptr;   // (api 2: whose players the handler hears, for its declared miss)
+#endif
+};
+
+// A chain of handlers being run, in a buffer of its own for as long as the scope lives: one buffer per thread and
+// nesting depth (a handler's game call may fire another event on the same thread), kept for that thread's next chain.
+// It grows while the chain is built; nobody keeps a pointer to an entry.
+struct ChainBuf {
+  ChainEntry* e;
+  int cap;
+  uint16_t* left;   // the mods ev_chain left out (their indexes)
+  int left_cap;
+  ChainBuf* next;   // the thread's free buffers
+};
+static volatile LONG g_chain_tls = (LONG)TLS_OUT_OF_INDEXES;   // (no function-local static: its guard needs TLS)
+static std::atomic<bool> g_chain_lost{false};
+template <class T>
+static bool chain_grow(T*& p, int& cap, int first) {
+  int want = cap ? cap * 2 : first;
+  size_t bytes = sizeof(T) * (size_t)want;
+  void* q = p ? HeapReAlloc(GetProcessHeap(), 0, p, bytes) : HeapAlloc(GetProcessHeap(), 0, bytes);
+  if (!q) return g_chain_lost.store(true), false;   // (no memory: said at the stage's end)
+  p = (T*)q, cap = want;
+  return true;
+}
+class ChainScope {
+ public:
+  explicit ChainScope(bool want = true) {
+    if (!want) return;
+    DWORD err = GetLastError();   // (TlsGetValue clears it: game code may be between a call and its check)
+    if ((DWORD)g_chain_tls == TLS_OUT_OF_INDEXES) {
+      DWORD t = TlsAlloc();
+      if (t != TLS_OUT_OF_INDEXES && InterlockedCompareExchange(&g_chain_tls, (LONG)t, (LONG)TLS_OUT_OF_INDEXES) !=
+                                         (LONG)TLS_OUT_OF_INDEXES)
+        TlsFree(t);
+    }
+    slot_ = (DWORD)g_chain_tls;
+    if (slot_ != TLS_OUT_OF_INDEXES) b_ = (ChainBuf*)TlsGetValue(slot_);
+    if (b_) TlsSetValue(slot_, b_->next);
+    else b_ = (ChainBuf*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(ChainBuf));
+    SetLastError(err);
+  }
+  ~ChainScope() {
+    if (!b_) return;
+    DWORD err = GetLastError();
+    if (slot_ != TLS_OUT_OF_INDEXES) {
+      b_->next = (ChainBuf*)TlsGetValue(slot_);
+      TlsSetValue(slot_, b_);
+    } else {
+      if (b_->e) HeapFree(GetProcessHeap(), 0, b_->e);
+      if (b_->left) HeapFree(GetProcessHeap(), 0, b_->left);
+      HeapFree(GetProcessHeap(), 0, b_);
+    }
+    SetLastError(err);
+  }
+  ChainScope(const ChainScope&) = delete;
+  ChainScope& operator=(const ChainScope&) = delete;
+  explicit operator bool() const { return b_ != nullptr; }
+  ChainEntry& operator[](int i) const { return b_->e[i]; }
+  void clear() { n = nleft = 0; }
+  void push(const ChainEntry& x) {
+    if (b_ && (n < b_->cap || chain_grow(b_->e, b_->cap, 64))) b_->e[n++] = x;
+  }
+  void leave_out(int mod) {
+    if (b_ && (nleft < b_->left_cap || chain_grow(b_->left, b_->left_cap, 64))) b_->left[nleft++] = (uint16_t)mod;
+  }
+  int left(int i) const { return b_->left[i]; }
+  int n = 0, nleft = 0;
+
+ private:
+  ChainBuf* b_ = nullptr;
+  DWORD slot_ = TLS_OUT_OF_INDEXES;
 };
 
 // The players seen this stage: their handles and their own tick time (each touched by its own update only)
 static const int kMaxPlayers = 16;
+static_assert(kMaxPlayers == kOwnerGlobal && kDrawOwners == kOwnerGlobal && kMaxNetOwners == kOwnerGlobal &&
+                  kBudgetOwners == kDeferOwners,
+              "every table by owner has owner_of_number's slots");
 struct PlayerSlot {
   uint32_t guest;   // the player object's guest address (0: free)
   uint64_t h;
@@ -116,6 +194,7 @@ static void ev_players_release() {
   AcquireSRWLockExclusive(&g_players_lk);
   for (int i = 0; i < kMaxPlayers; i++) g_players[i] = {};
   ReleaseSRWLockExclusive(&g_players_lk);
+  owners_release();
   obj_release_all();
   obj_queue_clear();
   body_art_clear();
@@ -137,6 +216,9 @@ static uint8_t ev_note_class(uint8_t ev) {
   switch (ev) {
     case EV_SPAWN: case EV_REMOVE: case EV_DEATH: case EV_REVIVE: case EV_EQUIP: case EV_CAST: case EV_CAST_PRELOAD:
     case EV_CAST_FIRE: case EV_NET: case EV_HURTBOX_TOUCH:
+    case EV_ROOM_CHANGED: case EV_BOSS_DEFEATED: case EV_STAGE_CLEARED: case EV_GIMMICK:   // (level events: once per change / run)
+    case EV_BOSS_ROOM: case EV_SWITCHED:
+    case EV_GRABBED: case EV_THROWN: case EV_THROW_LAND: case EV_THROW_HIT: case EV_GRAB_END:   // (once per moment)
       return DC_NOTE;
     default: return DC_LOSSY;   // (frame, tick, hit, anim, before/after_update, menu)
   }
@@ -144,8 +226,8 @@ static uint8_t ev_note_class(uint8_t ev) {
 
 // Queues one handler run of mod m for owner (seq: the handler, kSeqAll / kSeqFiltered; wasm: -1 Lua, >= 0 that
 // module, -2 every handler); mud: the filter test's value (a kind byte, a handle, a screen code)
-static void ev_queue(LoadedMod* m, int owner, uint8_t ev, const EmitArg* a, int nargs, uint32_t seq, int8_t wasm,
-                     uint8_t slot, EmitMatchFn match, uint64_t mud) {
+static void ev_queue(LoadedMod* m, int owner, uint8_t ev, const EmitArg* a, int nargs, uint32_t seq, int32_t wasm,
+                     int32_t slot, EmitMatchFn match, uint64_t mud) {
   if (m->mod.off.load()) return;
   defer_notify(m->mod.defer, owner, ev_note_class(ev), ev, a, nargs, seq, wasm, slot, match, mud, g_stage_gen.load());
 }
@@ -169,11 +251,11 @@ static void touch_deliver(const TouchHit& t) {
     if (has) ev_queue(m, t.owner, EV_HURTBOX_TOUCH, a, 3, kSeqAll, -2, 0, nullptr, 0);
   }
 }
-// The mods ev_chain left out (busy locks): each gets its whole handler set queued
-static void ev_queue_left(uint64_t left, int owner, uint8_t ev, const EmitArg* a, int nargs, uint32_t seq,
+// The mods ev_chain left out of this chain (busy locks): each gets its whole handler set queued
+static void ev_queue_left(const ChainScope& chain, int owner, uint8_t ev, const EmitArg* a, int nargs, uint32_t seq,
                           EmitMatchFn match, uint64_t mud) {
-  for (int i = 0; left && i < g_nmods; i++, left >>= 1)
-    if (left & 1) ev_queue(g_mods[i], owner, ev, a, nargs, seq, seq == kSeqFiltered ? -1 : -2, 0, match, mud);
+  for (int i = 0; i < chain.nleft; i++)
+    ev_queue(g_mods[chain.left(i)], owner, ev, a, nargs, seq, seq == kSeqFiltered ? -1 : -2, 0, match, mud);
 }
 
 // Takes a mod's lock for an event: stage events wait up to 100 ms, then fail the mod closed. wc: the hook's wait
@@ -203,7 +285,7 @@ static void ev_stage_clear(LoadedMod* m) {
   ev_draws_clear(m->mod);   // (a stage's draws never show in the next)
   rules_stage_clear(m->mod.rules);   // (stage rules and claims, body overrides)
   sound_find(m->mod, 0);   // (the last stage's sound handles go stale: bh_sound.h; g_stage_gen has moved on)
-  if (m->lua) lm_stage_clear(m->lua);
+  if (m->lua) lm_stage_clear(m->lua), lm_vars_clear(m->lua);
   else timers_stage_clear(m->mod.timers);
   for (int w = 0; w < m->nwasm; w++) wm_stage_clear(m->wasm[w], m->mod);
 }
@@ -211,48 +293,73 @@ static void ev_stage_clear(LoadedMod* m) {
 // The chain of event ev now: every live mod's handlers, sorted by (order, load order, registration). Each mod's
 // arrays are read under its lock (another worker may be registering or stage-clearing them); a mod whose lock is busy
 // is left out of this chain (counted). per_player: only the Lua handlers with a filter (the per-player frame/tick).
-// A cast / item_use / pickup chain also gets, for a mod whose lock is busy, its declared misses (lock-free, miss_only). left_out: the mods
-// left out that have handlers of ev (a bit per load index; kMaxMods is 64), for their notifications to be queued.
-static int ev_chain(uint8_t ev, ChainEntry* out, bool per_player = false, WaitClass wc = WAIT_OTHER,
-                    uint64_t* left_out = nullptr) {
-  int n = 0;
-  if (left_out) *left_out = 0;
-  for (int i = 0; i < g_nmods; i++) {
+// A cast / item_use / pickup chain also gets, for a mod whose lock is busy, its declared misses (lock-free, miss_only). out's left-out list:
+// the mods left out that have handlers of ev, for their notifications to be queued (ev_queue_left).
+static int ev_chain(uint8_t ev, ChainScope& out, bool per_player = false, WaitClass wc = WAIT_OTHER) {
+  out.clear();
+  for (int i = heard_next(ev, -1); i >= 0; i = heard_next(ev, i)) {   // (only the mods that hear it: bh_loader.h)
     LoadedMod* m = g_mods[i];
-    if (m->mod.off.load()) continue;
+    if (m->mod.off.load() || (per_player && !m->lua)) continue;
     if (!ev_lock(m, ev, wc)) {
       bool has = (m->lua && (m->lua->event_mask & (1ull << ev)));
       for (int w = 0; w < m->nwasm && !has && !per_player; w++) has = m->wasm[w] && (m->wasm[w]->event_mask & (1ull << ev));
-      if (left_out && has) *left_out |= 1ull << i;
+      if (has) out.leave_out(i);
       if ((ev == EV_CAST || ev == EV_ITEM_USE || ev == EV_PICKUP) && m->lua)
-        for (LONG d = 0, nd = InterlockedCompareExchange(&m->lua->ncast_misses, 0, 0); d < nd && n < kChainMax; d++) {
+        for (LONG d = 0, nd = InterlockedCompareExchange(&m->lua->ncast_misses, 0, 0); d < nd; d++) {
           const CastMissDecl& c = m->lua->cast_misses[d];
-          if (c.event == ev) out[n++] = {c.order, (uint16_t)i, c.seq, -1, 0, c.miss, c.fkind, c.findex, true, c.miss};
+          if (c.event != ev) continue;
+          ChainEntry x = {c.order, (uint16_t)i, c.seq, -1, 0, c.miss, c.fkind, c.findex, true, c.miss};
+#ifdef HOD_FORK_HOST
+          x.who = c.who;
+#endif
+          out.push(x);
         }
       if (ev == EV_CAST || ev == EV_ITEM_USE || ev == EV_PICKUP)   // (WASM on_miss, parity 2d: the same, no filter)
         for (int w = 0; w < m->nwasm; w++)
           if (WasmMod* wm = m->wasm[w])
-            for (LONG d = 0, nd = InterlockedCompareExchange(&wm->nmisses, 0, 0); d < nd && n < kChainMax; d++) {
+            for (LONG d = 0, nd = InterlockedCompareExchange(&wm->nmisses, 0, 0); d < nd; d++) {
               const WasmMissDecl& c = wm->misses[d];
-              if (c.event == ev) out[n++] = {c.order, (uint16_t)i, c.seq, -1, 0, c.miss, -1, -1, true, c.miss};
+              if (c.event != ev) continue;
+              ChainEntry x = {c.order, (uint16_t)i, c.seq, -1, 0, c.miss, -1, -1, true, c.miss};
+#ifdef HOD_FORK_HOST
+              x.who = wm->who;
+#endif
+              out.push(x);
             }
       continue;
     }
     if (LuaMod* lm = m->lua)
-      for (int h = 0; h < lm->nhandlers && n < kChainMax; h++)
-        if (lm->handlers[h].event == ev && (!per_player || lm->handlers[h].filter_ref != LUA_NOREF))
-          out[n++] = {lm->handlers[h].order, (uint16_t)i, lm->handlers[h].seq, -1, 0, lm->handlers[h].miss,
+      for (int h = 0; h < lm->nhandlers; h++)
+        if (lm->handlers[h].event == ev && (!per_player || lm->handlers[h].filter_ref != LUA_NOREF)) {
+          ChainEntry x = {lm->handlers[h].order, (uint16_t)i, lm->handlers[h].seq, -1, 0, lm->handlers[h].miss,
                       lm->handlers[h].fkind, lm->handlers[h].findex, false, lm->handlers[h].result};
+#ifdef HOD_FORK_HOST
+          x.who = lm->handlers[h].who;
+#endif
+          out.push(x);
+        }
     for (int w = 0; w < m->nwasm && !per_player; w++) {
       WasmMod* wm = m->wasm[w];
-      for (int h = 0; wm && h < wm->nhandlers && n < kChainMax; h++)
-        if (wm->handlers[h].event == ev)
-          out[n++] = {wm->handlers[h].order, (uint16_t)i, wm->handlers[h].seq, (int8_t)w, (uint8_t)h, wm->handlers[h].miss,
+      for (int h = 0; wm && h < wm->nhandlers; h++)
+        if (wm->handlers[h].event == ev) {
+          ChainEntry x = {wm->handlers[h].order, (uint16_t)i, wm->handlers[h].seq, w, h, wm->handlers[h].miss,
                       -1, -1, false, 0};
+#ifdef HOD_FORK_HOST
+          x.who = wm->who;
+#endif
+          out.push(x);
+        }
     }
     modlock_release(m->mod.lock);
   }
-  // (an insertion sort: no allocation on a hot hook's path, and the keys are unique; chains are short)
+  // (an insertion sort: the mods come in load order, so only a handler with an order of its own moves; keys are unique)
+  int n = out.n;
+  if (n > 256) {   // (many out of order would take the square of their number)
+    std::sort(&out[0], &out[0] + n, [](const ChainEntry& a, const ChainEntry& b) {
+      return a.order != b.order ? a.order < b.order : a.mod != b.mod ? a.mod < b.mod : a.seq < b.seq;
+    });
+    return n;
+  }
   for (int i = 1; i < n; i++) {
     ChainEntry e = out[i];
     int j = i;
@@ -279,6 +386,13 @@ static bool ev_wasm_run(LoadedMod* m, WasmMod* wm, int slot, uint32_t seq, uint8
     if ((tags >> 16) != net_mod_tag(m->mod) || (tags & 0xFFFF) != wm->handlers[slot].net_tag) return true;
     nargs = 2;
   }
+  const EmitArg* const given = args;   // (arg_type and the rest: the whole values)
+#ifdef HOD_FORK_HOST
+  if (!owners_hear(wm->who, ev, args, nargs, m->mod.index)) return false;   // (api 2: another character's player)
+  const EmitArg* raw = args;
+  EmitArg vals[kEvArgs];
+  if (m->mod.api >= 2) args = api2_emit_args(ev, args, nargs, vals);   // (values in the numbers' places)
+#endif
   IM3Function f = (IM3Function)wm->handlers[slot].fn;
   if (ev == EV_HIT && nargs > (int)m3_GetArgCount(f))   // (a hit handler is v(iiFi) or v(iiFii): the 5th, the strike
     nargs = (int)m3_GetArgCount(f);                       //  or 0, only for the 5-argument form; parity 2a)
@@ -287,11 +401,23 @@ static bool ev_wasm_run(LoadedMod* m, WasmMod* wm, int slot, uint32_t seq, uint8
   const void* av[8];
   for (int i = 0; i < nargs; i++) {
     switch (args[i].t) {
-      case EmitArg::NUM: dv[i] = args[i].d, av[i] = &dv[i]; continue;
+      case EmitArg::NUM:
+        if (i < (int)m3_GetArgCount(f) && m3_GetArgType(f, i) == c_m3Type_i32) {   // (a value of any kind: arg_num has it)
+          iv[i] = 0;
+          break;
+        }
+        dv[i] = args[i].d, av[i] = &dv[i];
+        continue;
+#ifdef HOD_FORK_HOST
+      case EmitArg::HANDLE: iv[i] = value_kind(handle_kind(args[i].h)) ? value_to_wasm(args[i].h) : wasm_handle(args[i].h); break;
+#else
       case EmitArg::HANDLE: iv[i] = wasm_handle(args[i].h); break;
+#endif
       case EmitArg::INT: iv[i] = (int32_t)args[i].i; break;
       case EmitArg::STR:   // (the string's index: store's reason 0 "loaded"; a touch's kind 0-7)
-        iv[i] = (int32_t)args[i].i - (ev == EV_HURTBOX_TOUCH ? kTouchKindStr0 : 0);
+        iv[i] = (int32_t)args[i].i - (ev == EV_HURTBOX_TOUCH ? kTouchKindStr0 : ev == EV_STAGE_CLEARED ? kClearHowStr0
+                                      : ev == EV_GIMMICK ? kGimmickMsgStr0 : ev == EV_BOSS_ROOM ? kBossRoomStr0
+                                      : ev == EV_THROW_LAND ? kThrowLandStr0 : ev == EV_GRAB_END ? kGrabEndStr0 : 0);
         break;
       case EmitArg::BOOL: iv[i] = args[i].b ? 1 : 0; break;
       default: iv[i] = 0; break;
@@ -302,14 +428,22 @@ static bool ev_wasm_run(LoadedMod* m, WasmMod* wm, int slot, uint32_t seq, uint8
   wm->reg_open = stage_start;
   uint8_t prev_ev = wm->cur_event;
   wm->cur_event = ev;
+#ifdef HOD_FORK_HOST
+  args = raw;   // (the recorder makes its own values)
+#endif
   rec_event(m->mod, ev, args, nargs);   // (hod.debug.record: bh_record.h)
   uint32_t module = 0, rank = 0;   // (hod.debug.stats: the handler's row, as bh_lua.h's)
   while ((int)module < m->nwasm && m->wasm[module] != wm) module++;
   for (int j = 0; j < slot; j++) rank += wm->handlers[j].event == ev;
-  uint32_t prev_key = wm->stat_key;
-  wm->stat_key = (module & 0xFF) << 16 | (uint32_t)ev << 8 | (rank & 0xFF);
+  uint64_t prev_key = wm->stat_key;
+  wm->stat_key = stat_key_of(module, ev, rank);
+  const void* prev_vals = wm->val_args;
+  const int prev_n = wm->val_nargs, prev_first = wm->val_first;
+  const bool any_kind = ev == EV_NET || ev == EV_DISPLAY;   // (what arg_type, arg_num and arg_str read: bh_net.h)
+  wm->val_args = any_kind ? given : nullptr, wm->val_first = 0, wm->val_nargs = any_kind ? nargs : 0;
   WasmCallResult r = wm_call_fn(wm, f, kEventNames[ev], (uint32_t)nargs, av, stage_start ? kWasmLoadUnits : kWasmHandlerUnits,
                                 stage_start ? kLoadCpuMs : kHandlerCpuMs);
+  wm->val_args = prev_vals, wm->val_nargs = prev_n, wm->val_first = prev_first;
   wm->stat_key = prev_key;
   rec_event_end(m->mod);
   wm->reg_open = false;
@@ -332,18 +466,16 @@ static void ev_note(uint8_t ev) {
   static std::atomic<uint64_t> s_seen{0};   // (64 bits: EV_COUNT is over 32 since the host characters' events)
   if (s_seen.fetch_or(1ull << ev) & (1ull << ev) || !g_nmods || !g_mods[0]->mod.sink) return;
   char line[160];
-  snprintf(line, sizeof line, "behaviour: first %s (thread %lu)", kEventNames[ev], GetCurrentThreadId());
+  snprintf(line, sizeof line, "behaviour: first %s (thread %lu)", kEventNames[ev], (unsigned long)GetCurrentThreadId());
   g_mods[0]->mod.sink(line);
 }
 
 // One event's chain across all mods. args/nargs: the Lua arguments; dt: the WASM frame/tick argument; match/ud: the
-// filter test for handlers with a filter (none: they're skipped). The chain's buffer: one for the stage events (the
-// stage task's thread), one for the global frame and the object events drained in it (serialised by g_global_lk).
+// filter test for handlers with a filter (none: they're skipped).
 static void ev_run(uint8_t ev, const EmitArg* args, int nargs, double dt, EmitMatchFn match = nullptr,
                    void* ud = nullptr, uint64_t mud = 0) {
-  static ChainEntry s_chain[2][kChainMax];
   ev_note(ev);
-  ChainEntry* chain = s_chain[ev == EV_STAGE_START || ev == EV_STAGE_END ? 0 : 1];
+  ChainScope chain;
   bool stage = ev == EV_STAGE_START || ev == EV_STAGE_END;
   if (ev == EV_STAGE_START) ev_players_release();   // (a stage that ended without stage_end leaves no players behind)
   if (stage) strikes_clear(), hist_clear(), wclip_clear(), anchor_clear(), isup_clear(), solid_clear(), hurtbox_clear(), fill_clear();   // (the last stage's strikes: their colliders die at their next
@@ -356,9 +488,8 @@ static void ev_run(uint8_t ev, const EmitArg* args, int nargs, double dt, EmitMa
         modlock_release(g_mods[i]->mod.lock);
       }
     }
-  uint64_t left = 0;
-  int n = ev_chain(ev, chain, false, WAIT_OTHER, stage ? nullptr : &left);
-  if (left) ev_queue_left(left, kOwnerGlobal, ev, args, nargs, kSeqAll, match, mud);
+  int n = ev_chain(ev, chain);
+  if (!stage) ev_queue_left(chain, kOwnerGlobal, ev, args, nargs, kSeqAll, match, mud);
   for (int k = 0; k < n; k++) {
     LoadedMod* m = g_mods[chain[k].mod];
     if (m->mod.off.load()) continue;
@@ -376,6 +507,11 @@ static void ev_run(uint8_t ev, const EmitArg* args, int nargs, double dt, EmitMa
   if (ev == EV_STAGE_END) {
     solid_clear();   // (bh_solid.h: again after the handlers, which may have made cells)
     ev_undo_all();
+    if (uint32_t none = g_owner_refused.exchange(0); none && g_mods[0]->mod.sink) {
+      char line[160];
+      snprintf(line, sizeof line, "behaviour: a player had no owner slot %u times this stage: its mods' work was left out", none);
+      g_mods[0]->mod.sink(line);
+    }
     uint32_t refused = g_engine_refused.exchange(0);
     if (refused && g_mods[0]->mod.sink) {
       char line[160];
@@ -385,6 +521,7 @@ static void ev_run(uint8_t ev, const EmitArg* args, int nargs, double dt, EmitMa
     ev_players_release();
     for (int i = 0; i < g_nmods; i++) {
       Mod& md = g_mods[i]->mod;
+      md.budget.char_owners.store(0, std::memory_order_relaxed);   // (the slots go to other players next stage: char_spawn)
       int left_over = defer_clear(md, md.defer);
       AcquireSRWLockExclusive(&md.defer.lk);
       uint32_t ev_n = md.defer.evicted, dr = md.defer.dropped, rf = md.defer.refused;
@@ -406,16 +543,18 @@ static void ev_run(uint8_t ev, const EmitArg* args, int nargs, double dt, EmitMa
         modlock_release(md.lock);
       }
     }
+    if (g_chain_lost.exchange(false) && g_mods[0]->mod.sink)
+      g_mods[0]->mod.sink("behaviour: handler runs lost this stage: no memory for an event's list of handlers");
     uint32_t skips = g_lock_skips.exchange(0);
     if (skips && g_mods[0]->mod.sink) {
       char line[160];
       snprintf(line, sizeof line, "behaviour: %u handler runs queued this stage (a mod's lock was busy)", skips);
       g_mods[0]->mod.sink(line);
     }
-    LONG dropped = InterlockedExchange(&g_objq_dropped, 0);
+    LONG dropped = InterlockedExchange(&g_objq.dropped, 0);
     if (dropped && g_mods[0]->mod.sink) {
       char line[160];
-      snprintf(line, sizeof line, "behaviour: %ld object events dropped this stage (the queue of 1024 was full)", dropped);
+      snprintf(line, sizeof line, "behaviour: %ld object events dropped this stage (no memory left for the queue)", (long)dropped);
       g_mods[0]->mod.sink(line);
     }
   }
@@ -426,11 +565,34 @@ static void ev_run(uint8_t ev, const EmitArg* args, int nargs, double dt, EmitMa
 static void ev_store_deliver();
 static void reload_stage_start();   // (bh_reload.h)
 static void reload_frame();
-static void ev_stage_start() {
+#ifdef HOD_FORK_HOST
+// OpenHoD level scripts (src/hod/behaviour/bh_levelscript.h, included at the end of this file): the host writes the
+// stage's chapter here (-1: not in the stage list) before ev_stage_start
+static std::atomic<int32_t> g_level_enter{-1};
+static void level_stage_start(int32_t chapter);
+static void level_stage_end();
+#endif
+// The stage task's enter: a new stage generation. OpenHoD calls it there and ev_stage_start later, where the game has
+// picked the stage's chapter (bh_stagestart.h): until then no handler of the stage runs. The proxy does both at the enter.
+static std::atomic<bool> g_stage_started{false};   // (stage_start was raised and its stage_end was not yet)
+static void ev_stage_enter() {
+  g_stage_no.fetch_add(1);
   g_stage_gen.fetch_add(1);
   g_stage_live.store(true);
+  g_stage_started.store(false);
+}
+static void ev_stage_start() {
+#ifdef HOD_FORK_HOST
+  if (!g_stage_live.load() || g_stage_started.load()) return;   // (once a stage)
+#else
+  ev_stage_enter();
+#endif
+  g_stage_started.store(true);
   if (!ev_ready()) return;
   reload_stage_start();   // (reload requests: before the store event and stage_start's handlers)
+#ifdef HOD_FORK_HOST
+  level_stage_start(g_level_enter.load());   // (this chapter's level scripts load, before the store event and handlers)
+#endif
   ev_store_deliver();   // (a store loaded since the last menu frame: its event comes before the stage's, v0.22 D)
   ev_run(EV_STAGE_START, nullptr, 0, 0);
 }
@@ -438,8 +600,12 @@ static void ev_stage_start() {
 static void ev_stage_end() {
   g_stage_gen.fetch_add(1);
   g_stage_live.store(false);
+  if (!g_stage_started.exchange(false)) return;   // (left before its stage_start: the scripts never heard of it)
   if (!ev_ready()) return;
   ev_run(EV_STAGE_END, nullptr, 0, 0);
+#ifdef HOD_FORK_HOST
+  level_stage_end();   // (after the handlers: the level scripts of the stage sleep)
+#endif
 }
 
 static void ev_obj_drain();
@@ -448,12 +614,15 @@ static void ev_obj_drain();
 // short while the stage loads (objects spawn for seconds before any player update runs)
 static void ev_frame_mark() {
   uint32_t now = g_frame_no.fetch_add(1, std::memory_order_relaxed) + 1;
+  g_wait_frame.fetch_add(1, std::memory_order_relaxed);   // (bh_modlock.h: a new allowance for answers)
   budget_new_frame();
   solid_sweep(now);   // (bh_solid.h: cells whose time is used, owner gone or mod off)
   if (timing_due(now) && ev_ready()) {   // (HOD_BH_TIMING: every N frames, one line per mod and tier, bh_tiertime.h)
     for (int i = 0; i < g_nmods; i++) timing_report(g_mods[i]->mod.timing, g_mods[i]->mod.id, g_mods[i]->mod.sink, now);
+    query_report(now - g_timing_from, g_mods[0]->mod.sink);   // (bh_hitlocks.h: the second list walk's cost)
     timing_window_done(now);
   }
+  if (g_stage_live.load() && !g_stage_started.load()) return;   // (no handler runs before stage_start: they wait)
   if (!ev_ready() || !TryAcquireSRWLockExclusive(&g_global_lk)) return;
   DWORD err = GetLastError();
   ev_obj_drain();
@@ -463,28 +632,6 @@ static void ev_frame_mark() {
 
 // One player's frame and ticks (its own update, its worker): the Lua handlers with a player filter, each under its mod's
 // lock with the owner's long wait (v0.10)
-static volatile LONG g_chain_tls = (LONG)TLS_OUT_OF_INDEXES;   // (no function-local static: its guard needs TLS)
-
-// This worker's own chain buffer (players' updates run at the same time), in a dynamic TLS slot made at first use;
-// null when it can't be had
-static ChainEntry* ev_chain_buf() {
-  DWORD err = GetLastError();   // (TlsGetValue clears it: game code may be between a call and its check)
-  if ((DWORD)g_chain_tls == TLS_OUT_OF_INDEXES) {
-    DWORD t = TlsAlloc();
-    if (t != TLS_OUT_OF_INDEXES && InterlockedCompareExchange(&g_chain_tls, (LONG)t, (LONG)TLS_OUT_OF_INDEXES) !=
-                                       (LONG)TLS_OUT_OF_INDEXES)
-      TlsFree(t);
-  }
-  DWORD slot = (DWORD)g_chain_tls;
-  ChainEntry* chain = slot == TLS_OUT_OF_INDEXES ? nullptr : (ChainEntry*)TlsGetValue(slot);
-  if (!chain && slot != TLS_OUT_OF_INDEXES) {
-    chain = (ChainEntry*)HeapAlloc(GetProcessHeap(), 0, sizeof(ChainEntry) * kChainMax);
-    if (chain) TlsSetValue(slot, chain);
-  }
-  SetLastError(err);
-  return chain;
-}
-
 // --- store (v0.22 D): the mods whose store just loaded (bh_store.h store_on_loaded, a save worker) get
 // store("loaded") at the next game-thread point: a menu frame, or before stage_start's chain. Each is ready from here
 // on. A handler whose mod's lock is busy is queued for the global owner (it runs at the next drain, still after its
@@ -492,24 +639,21 @@ static ChainEntry* ev_chain_buf() {
 static bool ev_has(uint8_t ev);
 static void ev_store_deliver() {
   if (!ev_ready() || !g_store.pending) return;
-  bool which[kMaxMods] = {};
-  if (!store_take_pending(which, kMaxMods) || !ev_has(EV_STORE)) return;
-  ChainEntry* chain = ev_chain_buf();
+  std::unique_ptr<bool[]> which(new bool[g_store_nmods + 1]()), now(new bool[g_nmods]());
+  if (!store_take_pending(which.get(), g_store_nmods) || !ev_has(EV_STORE)) return;
+  ChainScope chain;
   if (!chain) return;
   DWORD err = GetLastError();
-  uint64_t pending = 0;   // (g_mods indexes of the mods that just became ready)
-  for (int i = 0; i < g_nmods; i++)
-    for (int s = 0; s < g_store_nmods; s++)
-      if (which[s] && g_store_mods[s] == &g_mods[i]->mod) pending |= 1ull << i;
+  for (int s = 0; s < g_store_nmods; s++)   // (now: the g_mods indexes of the mods that just became ready)
+    if (which[s] && g_store_mods[s]->index < g_nmods) now[g_store_mods[s]->index] = true;
   EmitArg a[1] = {{EmitArg::STR, {}}};
   a[0].i = 0;   // ("loaded")
-  uint64_t left = 0;
-  int n = ev_chain(EV_STORE, chain, false, WAIT_OTHER, &left);
-  left &= pending;
-  if (left) ev_queue_left(left, kOwnerGlobal, EV_STORE, a, 1, kSeqAll, nullptr, 0);
+  int n = ev_chain(EV_STORE, chain);
+  for (int i = 0; i < chain.nleft; i++)
+    if (now[chain.left(i)]) ev_queue(g_mods[chain.left(i)], kOwnerGlobal, EV_STORE, a, 1, kSeqAll, -2, 0, nullptr, 0);
   for (int k = 0; k < n; k++) {
     LoadedMod* m = g_mods[chain[k].mod];
-    if (!(pending >> chain[k].mod & 1) || m->mod.off.load() || (chain[k].wasm < 0 ? !m->lua : chain[k].wasm >= m->nwasm))
+    if (!now[chain[k].mod] || m->mod.off.load() || (chain[k].wasm < 0 ? !m->lua : chain[k].wasm >= m->nwasm))
       continue;
     if (!ev_lock(m, EV_STORE)) {
       ev_queue(m, kOwnerGlobal, EV_STORE, a, 1, chain[k].seq, chain[k].wasm, chain[k].slot, nullptr, 0);
@@ -524,7 +668,7 @@ static void ev_store_deliver() {
 }
 
 static void ev_player_events(PlayerSlot* ps, int32_t index, double dt) {
-  ChainEntry* chain = ev_chain_buf();
+  ChainScope chain;
   if (!chain) return;
   OwnerScope scope(index, 1, true);
   uint64_t h = ps->h;
@@ -532,9 +676,8 @@ static void ev_player_events(PlayerSlot* ps, int32_t index, double dt) {
     EmitArg a[2] = {{EmitArg::HANDLE, {}}, {EmitArg::NUM, {}}};
     a[0].h = h;
     a[1].d = d;
-    uint64_t left = 0;
-    int n = ev_chain(ev, chain, true, WAIT_OWNER_UPDATE, &left);
-    if (left) ev_queue_left(left, index, ev, a, 2, kSeqFiltered, player_match, h);
+    int n = ev_chain(ev, chain, true, WAIT_OWNER_UPDATE);
+    ev_queue_left(chain, index, ev, a, 2, kSeqFiltered, player_match, h);
     for (int k = 0; k < n; k++) {
       LoadedMod* m = g_mods[chain[k].mod];
       if (m->mod.off.load() || !m->lua) continue;
@@ -647,7 +790,7 @@ static bool ev_input(uint32_t guest, int32_t index, uint32_t* held, uint32_t* pr
   if (!ev_ready()) return false;
   DWORD err = GetLastError();
   PlayerSlot* ps = ev_player(guest, index);
-  ChainEntry* chain = ps ? ev_chain_buf() : nullptr;
+  ChainScope chain(ps != nullptr);
   InputState st = {*held, *pressed, *released, ps ? ps->last_held : 0, false, false, ps ? ps->h : 0};
   if (chain) {
     OwnerScope scope(index, 1, true);
@@ -699,14 +842,19 @@ static bool ev_input(uint32_t guest, int32_t index, uint32_t* held, uint32_t* pr
 // Whether any live mod has a handler for ev now (a racy read: a hot hook's fast path; the chain itself is built under
 // each mod's lock)
 static bool ev_has(uint8_t ev) {
-  for (int i = 0; i < g_nmods; i++) {
-    LoadedMod* m = g_mods[i];
-    if (m->mod.off.load(std::memory_order_relaxed)) continue;
-    if (m->lua && (m->lua->event_mask & (1ull << ev))) return true;
-    for (int w = 0; w < m->nwasm; w++)
-      if (m->wasm[w] && (m->wasm[w]->event_mask & (1ull << ev))) return true;
-  }
+  for (int i = heard_next(ev, -1); i >= 0; i = heard_next(ev, i))
+    if (!g_mods[i]->mod.off.load(std::memory_order_relaxed)) return true;
   return false;
+}
+// Whether the sets of mods per event say what a walk over every mod's handlers says (the tests ask after each change)
+static bool heard_check(std::string* why) {
+  for (int i = 0; i < g_nmods; i++)
+    for (int ev = 0; ev < EV_COUNT; ev++) {
+      bool want = heard_mask(g_mods[i]) >> ev & 1, have = g_heard[ev][i >> 6].load() >> (i & 63) & 1;
+      if (want != have)
+        return *why = std::string(g_mods[i]->mod.id) + (want ? " is missing for " : " is still there for ") + kEventNames[ev], false;
+    }
+  return true;
 }
 
 // --- the declared tables (bh_rules.h, item 7): read lock-free on the hook's worker, before any handler ----------------
@@ -732,14 +880,40 @@ struct RuleHit {
   int32_t order;
   uint16_t mod;
   uint32_t id;
-  uint8_t op, slot;  // (modifiers: op = the round mode)
+  uint8_t op;        // (modifiers: the round mode)
+  int32_t slot;      // damage: its counter
   double a, b;      // claims: mp cost; damage: value; modifiers: add, scale
   uint32_t bits;    // damage: strip
   uint8_t lim;      // modifiers: at_least (bit 0, lo) / at_most (bit 1, hi)
   double lo, hi;
 };
-static const int kMaxRuleHits = 32;
+// The entries that match one question: a few on the stack, more on the heap
+struct RuleHits {
+  RuleHits() {}
+  ~RuleHits() {
+    if (p != few) free(p);
+  }
+  RuleHits(const RuleHits&) = delete;
+  RuleHits& operator=(const RuleHits&) = delete;
+  void add(const RuleHit& h) {
+    if (n == cap) {
+      RuleHit* q = (RuleHit*)malloc(sizeof(RuleHit) * (size_t)cap * 2);
+      if (!q) return;   // (no memory: this one is left out)
+      memcpy(q, p, sizeof(RuleHit) * (size_t)n);
+      if (p != few) free(p);
+      p = q, cap *= 2;
+    }
+    p[n++] = h;
+  }
+  RuleHit few[32];
+  RuleHit* p = few;
+  int n = 0, cap = 32;
+};
 static void rule_hits_sort(RuleHit* h, int n) {
+  if (n > 256)   // (many out of order would take the square of their number)
+    return std::sort(h, h + n, [](const RuleHit& a, const RuleHit& b) {
+      return a.order != b.order ? a.order < b.order : a.mod != b.mod ? a.mod < b.mod : a.id < b.id;
+    });
   for (int i = 1; i < n; i++) {
     RuleHit e = h[i];
     int j = i;
@@ -764,24 +938,40 @@ static int ev_character_of(uint64_t player) {
   HandleSlot hs;
   double v;
   if (!player || !handle_get(g_handles, player, K_PLAYER, &hs) || !game_field((uint32_t)hs.ref, PF_CHARACTER, &v)) return -1;
+#ifdef HOD_FORK_HOST   // (OpenHoD: a mod character's id is its run id)
+  return v >= 0 && v < bhfork::kRunEnd ? (int)v : -1;
+#else
   return v >= 0 && v < 16 ? (int)v : -1;
+#endif
 }
 static bool ev_claims(int32_t kind, int32_t index, uint64_t player, uint8_t* ans, float* mp) {
   *ans = CR_NATIVE;
   *mp = 0;
   if (g_rules_live[RT_CLAIM].load(std::memory_order_relaxed) <= 0) return false;
-  RuleHit hit[kMaxRuleHits];
-  int n = 0;
+  RuleHits hits;
   int character = -2;   // (read once, at the first scoped mod)
+#ifdef HOD_FORK_HOST
+  char_uuid_sync();   // (OpenHoD: the seats follow the run ids before g_seat_mod is read: bh_loader.h)
+#endif
   for (int i = 0; i < g_nmods; i++) {
     bool outside = false;   // (a scoped mod and a player not of its seats: its added rows' defaults only, as if off)
+#ifdef HOD_FORK_HOST
+    // (OpenHoD: a mod with host characters is scoped even while none has a seat (a UUID character not loaded, a seat
+    //  line displaced by a UUID character's run id): then its claims reach no player. A mod without characters stays
+    //  global.)
+    if (bhfork::claims_scoped(g_mods[i]->mod.nchars)) {
+      if (character == -2) character = ev_character_of(player);
+      outside = bhfork::claims_outside(g_seat_mod, kHostSeats, i, character);
+    }
+#else
     if (uint16_t seats = g_mods[i]->mod.char_seats) {
       if (character == -2) character = ev_character_of(player);
       outside = character < 0 || !(seats >> character & 1);
     }
+#endif
     bool off = g_mods[i]->mod.off.load() || outside;
     rules_read(g_mods[i]->mod.rules.t_claims, [&](const ClaimSnap* s) {
-      for (int k = 0; k < s->n && n < kMaxRuleHits; k++) {
+      for (int k = 0; k < s->n; k++) {
         const Claim& c = s->r[k];
         if (c.kind != kind || c.index != index || (!outside && c.player && c.player != player) || (off && !c.added_row))
           continue;
@@ -791,10 +981,12 @@ static bool ev_claims(int32_t kind, int32_t index, uint64_t player, uint8_t* ans
           int ci = c.char1 - 1;
           if (character < 0 || ci >= g_mods[i]->mod.nchars || g_mods[i]->mod.chars[ci].seat != character) continue;
         }
-        hit[n++] = {c.order, (uint16_t)i, c.id, off ? c.row_default : c.result, 0, off ? 0.0 : (double)c.mp_cost, 0, 0};
+        hits.add({c.order, (uint16_t)i, c.id, off ? c.row_default : c.result, 0, off ? 0.0 : (double)c.mp_cost, 0, 0});
       }
     });
   }
+  RuleHit* hit = hits.p;
+  int n = hits.n;
   if (!n) return false;
   rule_hits_sort(hit, n);
   for (int k = 0; k < n; k++)
@@ -816,13 +1008,12 @@ struct HurtState;
 static bool ev_damage_rules(uint64_t target, double* amount, uint32_t elements, uint32_t* status, bool* cancel,
                             bool* absorb = nullptr, bool heal = false, int only_mod = -1) {
   if (g_rules_live[RT_DAMAGE].load(std::memory_order_relaxed) <= 0) return false;
-  RuleHit hit[kMaxRuleHits];
-  int n = 0;
+  RuleHits hits;
   uint64_t now = now_ms(), last_hurt = 0;
   for (int i = 0; i < g_nmods; i++) {
     if (g_mods[i]->mod.off.load() || (only_mod >= 0 && i != only_mod)) continue;
     rules_read(g_mods[i]->mod.rules.t_damage, [&](const DamageSnap* s) {
-      for (int k = 0; k < s->n && n < kMaxRuleHits; k++) {
+      for (int k = 0; k < s->n; k++) {
         const DamageRule& r = s->r[k];
         if (r.target != target || !rule_live(r.expires_ms, now) || (heal ? r.heals == DH_DAMAGE : r.heals == DH_ONLY) ||
             (r.elements && !(elements & r.elements)) || (r.status && !(*status & r.status)))
@@ -831,10 +1022,12 @@ static bool ev_damage_rules(uint64_t target, double* amount, uint32_t elements, 
           if (!last_hurt) last_hurt = rules_last_hurt(target) + 1;   // (+1: read once; 1 = none known)
           if (last_hurt == 1 || now - (last_hurt - 1) >= r.after_hit_ms) continue;
         }
-        hit[n++] = {r.order, (uint16_t)i, r.id, r.op, r.slot, r.value, 0, r.strip};
+        hits.add({r.order, (uint16_t)i, r.id, r.op, r.slot, r.value, 0, r.strip});
       }
     });
   }
+  RuleHit* hit = hits.p;
+  int n = hits.n;
   if (!n) return false;
   rule_hits_sort(hit, n);
   bool changed = false;
@@ -849,7 +1042,7 @@ static bool ev_damage_rules(uint64_t target, double* amount, uint32_t elements, 
     else if (h.op == DO_SET) *amount = h.a;
     else if (h.op == DO_SCALE) *amount *= h.a;
     changed |= h.op != DO_NONE;
-    g_mods[h.mod]->mod.rules.ctr_damage[h.slot].uses.fetch_add(1, std::memory_order_relaxed);
+    g_mods[h.mod]->mod.rules.ctr_damage.c[h.slot].uses.fetch_add(1, std::memory_order_relaxed);
   }
   if (*amount > 1e9) *amount = 1e9;
   return changed;
@@ -870,7 +1063,7 @@ static uint32_t ev_attack_rules(uint64_t player, uint32_t weapon, double* scale 
       for (int k = 0; k < s->n; k++) {
         const AttackRule& r = s->r[k];
         if (r.player != player) continue;
-        RuleCounter& c = mr.ctr_attack[r.slot];
+        RuleCounter& c = mr.ctr_attack.c[r.slot];
         if (c.last_weapon.exchange(w) != w) {   // (a new swing: covered if the rule is live now)
           bool live = rule_live(r.expires_ms, now) && (!r.hits || c.uses.load() < (uint32_t)r.hits);
           if (live) c.uses.fetch_add(1);
@@ -891,21 +1084,22 @@ static uint32_t ev_attack_rules(uint64_t player, uint32_t weapon, double* scale 
 // weapon: the global weapon index an atk getter reads (-1: none known; then only weapon-less modifiers apply)
 static bool ev_modifiers(uint8_t stat, uint64_t player, int32_t source, double* value, int32_t weapon = -1) {
   if (g_rules_live[RT_MODIFIER].load(std::memory_order_relaxed) <= 0) return false;
-  RuleHit hit[kMaxRuleHits];
-  int n = 0;
+  RuleHits hits;
   uint64_t now = now_ms();
   for (int i = 0; i < g_nmods; i++) {
     if (g_mods[i]->mod.off.load()) continue;
     rules_read(g_mods[i]->mod.rules.t_mods, [&](const ModifierSnap* s) {
-      for (int k = 0; k < s->n && n < kMaxRuleHits; k++) {
+      for (int k = 0; k < s->n; k++) {
         const Modifier& x = s->r[k];
         if (x.stat != stat || (x.player && x.player != player) || (x.source != kAnySource && x.source != source) ||
             (x.weapon1 && x.weapon1 != weapon + 1) || !rule_live(x.expires_ms, now))
           continue;
-        hit[n++] = {x.order, (uint16_t)i, x.id, x.round, 0, x.add, x.scale, 0, x.lim, x.lo, x.hi};
+        hits.add({x.order, (uint16_t)i, x.id, x.round, 0, x.add, x.scale, 0, x.lim, x.lo, x.hi});
       }
     });
   }
+  RuleHit* hit = hits.p;
+  int n = hits.n;
   if (!n) return false;
   rule_hits_sort(hit, n);
   for (int k = 0; k < n; k++) {
@@ -961,9 +1155,10 @@ static bool ev_body_override(uint64_t h, int32_t* frame, int32_t* palette, bool*
         if (b.player != h) continue;
         found = true;
         bool mapped = false;
+        const uint32_t* w = s->w + b.words;
         for (int j = 0; j < b.nmap; j++)
-          if (b.from[j] == *frame) {
-            *frame = b.to[j];
+          if (w[2 * j] == (uint32_t)*frame) {
+            *frame = (int32_t)w[2 * j + 1];
             mapped = true;
             break;
           }
@@ -973,7 +1168,7 @@ static bool ev_body_override(uint64_t h, int32_t* frame, int32_t* palette, bool*
         }
         if (b.palette >= 0) *palette = b.palette;
         if (b.hide) *hide = true;
-        if (tint) *tint = body_tint_at(b, now_ms());
+        if (tint) *tint = body_tint_at(b, w + 2 * (size_t)b.nmap, now_ms());
       }
     });
   }
@@ -1002,7 +1197,7 @@ struct BlockSpec {
 static bool ev_block(const BlockSpec& b, void* st, size_t size) {
   if (!ev_ready() || !ev_has(b.ev) || size > 128) return false;
   DWORD err = GetLastError();
-  ChainEntry* chain = ev_chain_buf();
+  ChainScope chain;
   bool answered = false;
   int n = chain ? ev_chain(b.ev, chain, false, b.wc) : 0;
   for (int k = 0; k < n && !(b.stop && b.stop(st)); k++) {
@@ -1319,7 +1514,7 @@ static bool ev_hurt(uint32_t target, Kind tk, uint32_t source, Kind sk, double* 
     changed = ev_damage_rules(st.target, &st.amount, st.elements, &st.status, &st.cancel, nullptr, false, st.own_mod);
   if (!st.cancel && tk == K_PLAYER && g_pure_damage.load(std::memory_order_relaxed) > 0)   // (then pure functions)
     changed |= ev_pure_damage(&st.amount, st.elements, st.status);
-  static const BlockSpec kSpec = {EV_HURT, WAIT_HIT, 6, hurt_args, hurt_read, hurt_stop, hurt_match, nullptr, nullptr,
+  static const BlockSpec kSpec = {EV_HURT, WAIT_ANSWER, 6, hurt_args, hurt_read, hurt_stop, hurt_match, nullptr, nullptr,
                                   nullptr, hurt_answer};
   if (!st.cancel && ev_has(EV_HURT)) changed |= ev_block(kSpec, &st, sizeof st);
   if (tk == K_PLAYER && g_rec_n.load(std::memory_order_relaxed)) {   // (hod.debug.record: the answer the game gets)
@@ -1382,7 +1577,7 @@ static bool ev_mp_gain(uint32_t player, int32_t index, int source, double* amoun
   MpState st = {obj_get(player, K_PLAYER, index), *amount, source};
   if (!st.player) return false;
   bool changed = ev_modifiers(MS_MP_GAIN, st.player, source, &st.amount);   // (modifiers first, then the chain)
-  static const BlockSpec kSpec = {EV_MP_GAIN, WAIT_OTHER, 3, mp_args, mp_read, nullptr, nullptr, nullptr, nullptr,
+  static const BlockSpec kSpec = {EV_MP_GAIN, WAIT_ANSWER, 3, mp_args, mp_read, nullptr, nullptr, nullptr, nullptr,
                                   nullptr, mp_answer};
   if (ev_has(EV_MP_GAIN)) changed |= ev_block(kSpec, &st, sizeof st);
   if (!changed) return false;
@@ -1496,7 +1691,7 @@ static bool ev_attack(uint32_t player, uint32_t weapon, uint32_t* add, double* s
   if (!st.player) return false;
   st.add = ev_attack_rules(st.player, weapon, &st.scale);   // (attack rules first, then the chain adds to them and
   //  multiplies their scale, v0.47)
-  static const BlockSpec kSpec = {EV_ATTACK, WAIT_HIT, 2, attack_args, attack_read, attack_stop, player_match, nullptr,
+  static const BlockSpec kSpec = {EV_ATTACK, WAIT_ANSWER, 2, attack_args, attack_read, attack_stop, player_match, nullptr,
                                   nullptr, nullptr, attack_answer};
   if (ev_has(EV_ATTACK)) ev_block(kSpec, &st, sizeof st);
   *add = st.add;
@@ -1556,7 +1751,7 @@ static bool ev_mastery(uint32_t player, int game_kind, int32_t index, int32_t* p
   if (!ev_mastery_wanted()) return false;
   MasteryState st = {obj_get(player, K_PLAYER), ev_mastery_cast_kind(game_kind), index, (double)*points};
   if (!st.player || !st.kind) return false;
-  static const BlockSpec kSpec = {EV_MASTERY, WAIT_HIT, 4, mastery_args, mastery_read, nullptr, player_match, nullptr,
+  static const BlockSpec kSpec = {EV_MASTERY, WAIT_ANSWER, 4, mastery_args, mastery_read, nullptr, player_match, nullptr,
                                   nullptr, nullptr, mastery_answer};
   if (!ev_block(kSpec, &st, sizeof st) || (int32_t)st.points == *points) return false;
   *points = (int32_t)st.points;
@@ -1598,6 +1793,9 @@ static void cast_wasm(void* s, int32_t r) {   // (WASM: 0 native, 1 handled, 2 r
 // (only for a cast its filter's kind and index would match: a busy mod's miss never answers another skill)
 static void cast_miss(void* s, const ChainEntry& e) {
   CastState* st = (CastState*)s;
+#ifdef HOD_FORK_HOST
+  if (!miss_hears(e.who, EV_CAST, e.mod, st->player, st->kind, st->index)) return;
+#endif
   if ((e.fkind >= 0 && e.fkind != st->kind) || (e.findex >= 0 && e.findex != st->index)) return;
   if (st->answer == CAST_NATIVE && e.miss <= CAST_REFUSE) st->answer = e.miss;
 }
@@ -1797,12 +1995,15 @@ static void item_begin(void* s, const ChainEntry& e) {
 }
 static void item_miss(void* s, const ChainEntry& e) {
   ItemState* st = (ItemState*)s;
+#ifdef HOD_FORK_HOST
+  if (!miss_hears(e.who, EV_PICKUP, e.mod, st->key.player, st->key.kind, st->key.index)) return;   // (item_use: the same rows)
+#endif
   if ((e.fkind >= 0 && e.fkind != st->key.kind) || (e.findex >= 0 && e.findex != st->key.index)) return;
   if (e.miss > CAST_REFUSE) return;
   if (st->answer == CAST_NATIVE) st->answer = e.miss;
   if (e.miss != CAST_NATIVE && st->cur_mod == st->row_mod) st->decided = true;   // (a native miss is no answer: a
 }                                                                                  //  row still refuses)
-static bool ev_item_wanted(uint8_t ev) { return ev_has(ev) || g_nitem_rows > 0; }
+static bool ev_item_wanted(uint8_t ev) { return ev_has(ev) || !g_item_rows.empty(); }
 static uint8_t ev_item_run(uint8_t ev, ItemState& st, const BlockSpec& spec) {
   DWORD err = GetLastError();
   st.row_mod = item_row_owner(st.key.kind, st.key.index);
@@ -1930,14 +2131,13 @@ static void ev_menu(uint8_t screen, int32_t character) {
   }
   if (!ev_has(EV_MENU) || screen >= MS_COUNT) return;
   DWORD err = GetLastError();
-  ChainEntry* chain = ev_chain_buf();
+  ChainScope chain;
   EmitArg a[2] = {{EmitArg::INT, {}}, {character >= 0 ? EmitArg::INT : EmitArg::NIL, {}}};
   a[0].i = screen;
   a[1].i = character;
   uint8_t sc = screen;
-  uint64_t left = 0;
-  int n = chain ? ev_chain(EV_MENU, chain, false, WAIT_TRY, &left) : 0;
-  if (left) ev_queue_left(left, kOwnerGlobal, EV_MENU, a, 2, kSeqAll, menu_match, sc);
+  int n = chain ? ev_chain(EV_MENU, chain, false, WAIT_TRY) : 0;
+  ev_queue_left(chain, kOwnerGlobal, EV_MENU, a, 2, kSeqAll, menu_match, sc);
   for (int k = 0; k < n; k++) {
     LoadedMod* m = g_mods[chain[k].mod];
     if (m->mod.off.load() || (chain[k].wasm < 0 ? !m->lua : chain[k].wasm >= m->nwasm)) continue;
@@ -1962,13 +2162,12 @@ static void ev_menu(uint8_t screen, int32_t character) {
 // player's handle
 static void ev_player_emit(uint8_t ev, PlayerSlot* ps, int32_t index, const EmitArg* a, int nargs) {
   if (!ev_has(ev)) return;
-  ChainEntry* chain = ev_chain_buf();
+  ChainScope chain;
   if (!chain) return;
   OwnerScope scope(index, 1, true);
   uint64_t h = ps->h;
-  uint64_t left = 0;
-  int n = ev_chain(ev, chain, false, WAIT_OWNER_UPDATE, &left);
-  if (left) ev_queue_left(left, index, ev, a, nargs, kSeqAll, player_match, h);
+  int n = ev_chain(ev, chain, false, WAIT_OWNER_UPDATE);
+  ev_queue_left(chain, index, ev, a, nargs, kSeqAll, player_match, h);
   for (int k = 0; k < n; k++) {
     LoadedMod* m = g_mods[chain[k].mod];
     if (m->mod.off.load() || (chain[k].wasm < 0 ? !m->lua : chain[k].wasm >= m->nwasm)) continue;
@@ -1997,18 +2196,19 @@ static bool ev_mod_has(LoadedMod* m, uint8_t ev) {
     if (m->wasm[w] && (m->wasm[w]->event_mask & (1ull << ev))) return true;
   return false;
 }
-static int ev_decl_chain(LoadedMod* m, uint16_t mi, uint8_t ev, int decl, ChainEntry* chain) {
-  int n = 0;
+static int ev_decl_chain(LoadedMod* m, uint16_t mi, uint8_t ev, int decl, ChainScope& chain) {
+  chain.clear();
   if (LuaMod* lm = m->lua)
-    for (int i = 0; i < lm->nhandlers && n < kChainMax; i++)
+    for (int i = 0; i < lm->nhandlers; i++)
       if (lm->handlers[i].event == ev && (lm->handlers[i].findex < 0 || lm->handlers[i].findex == decl))
-        chain[n++] = {lm->handlers[i].order, mi, lm->handlers[i].seq, -1, 0, 0, -1, -1, false, 0};
+        chain.push({lm->handlers[i].order, mi, lm->handlers[i].seq, -1, 0, 0, -1, -1, false, 0});
   for (int w = 0; w < m->nwasm; w++) {   // (Lua/WASM parity, 2026-12-03)
     WasmMod* wm = m->wasm[w];
-    for (int h = 0; wm && h < wm->nhandlers && n < kChainMax; h++)
+    for (int h = 0; wm && h < wm->nhandlers; h++)
       if (wm->handlers[h].event == ev)
-        chain[n++] = {wm->handlers[h].order, mi, wm->handlers[h].seq, (int8_t)w, (uint8_t)h, 0, -1, -1, false, 0};
+        chain.push({wm->handlers[h].order, mi, wm->handlers[h].seq, w, h, 0, -1, -1, false, 0});
   }
+  int n = chain.n;
   for (int i = 1; i < n; i++) {   // (by (order, seq): one mod, so seq breaks every tie)
     ChainEntry e = chain[i];
     int j = i;
@@ -2038,7 +2238,7 @@ static bool ev_enemy_think(uint32_t standin, int decl, double dt) {
   if (d->mod >= g_nmods) return false;
   LoadedMod* m = g_mods[d->mod];
   if (m->mod.off.load() || !ev_mod_has(m, EV_THINK)) return false;
-  ChainEntry* chain = ev_chain_buf();
+  ChainScope chain;
   if (!chain) return false;
   uint64_t h = obj_get(standin, K_ENEMY);
   if (!h) return false;
@@ -2063,7 +2263,7 @@ static bool ev_enemy_think(uint32_t standin, int decl, double dt) {
 // dying (enemy) for a declared enemy (plan part B), once, at the first think after its death started (the stand-in's
 // +466 or the module's +64), on the enemy's update worker inside a game scope: only the declaring mod's handlers (Lua
 // with {enemy = id} filters, WASM unfiltered: its i32 answer, dying_answer), in chain order. Each may answer {sequence_ticks = n} (a whole number 0..1800; a later answer
-// replaces an earlier one): for n think frames the template's think doesn't run, the mod's think handlers do (the
+// replaces an earlier one): for n ticks (1/60 s each) the template's think doesn't run, the mod's think handlers do (the
 // enemy is not alive, e.death_ticks counts down, hod.enemy_move still moves it), then the template's death runs. With
 // {template = "beside"} (part E, B1) the template's think (its death: gauge, chest, clear) runs each of those frames
 // too, before the mod's, with its death_beside field lines (spec v0.30) and own_shots_only applied around it. A
@@ -2102,7 +2302,7 @@ static int ev_enemy_dying(uint32_t standin, int decl, bool* beside = nullptr) {
   if (d->mod >= g_nmods) return 0;
   LoadedMod* m = g_mods[d->mod];
   if (m->mod.off.load() || !ev_mod_has(m, EV_DYING)) return 0;
-  ChainEntry* chain = ev_chain_buf();
+  ChainScope chain;
   if (!chain) return 0;
   uint64_t h = obj_get(standin, K_ENEMY);
   if (!h) return 0;
@@ -2142,7 +2342,7 @@ static bool ev_shot_think(uint32_t wrapper, int decl, double dt) {
   if (d->mod >= g_nmods) return false;
   LoadedMod* m = g_mods[d->mod];
   if (m->mod.off.load() || !ev_mod_has(m, EV_SHOT_THINK)) return false;
-  ChainEntry* chain = ev_chain_buf();
+  ChainScope chain;
   if (!chain) return false;
   uint64_t h = obj_get(wrapper, K_SHOT);
   if (!h) return false;
@@ -2246,6 +2446,20 @@ static void ev_net_seen(uint32_t sender, uint32_t value, uint32_t mod_tag, uint3
   if (!(mod_tag & 0x8000) || !name_tag) return;   // (not the engine's: a compiled port's ASCII pair)
   obj_push(EV_NET, sender, K_PLAYER, 0, K_NONE, (float)(value & 0xFFFF), (mod_tag & 0xFFFF) << 16 | (name_tag & 0xFFFF));
 }
+#ifdef HOD_FORK_HOST
+// OpenHoD: a message of any size (data: one packed value, checked), from this PC's player (bh_net.h) or another PC's
+static void ev_net_push(uint32_t sender, uint32_t mod_tag, uint32_t name_tag, NvBytes&& data) {
+  const NetVal v = nv_keep(std::move(data));   // (also a number: the queue's entry has room for its place in the store only)
+  obj_push(EV_NET, sender, K_PLAYER, (uint32_t)v.i, K_NONE, 0, (mod_tag & 0xFFFF) << 16 | (name_tag & 0xFFFF), 1);
+}
+// A message that came from another PC (bh_host.cpp, in ev_obj_drain): sender the remote copy of its player, mod_tag this
+// PC's number of the mod. False: damaged. A name nobody here listens to is no error
+static bool ev_net_data(uint32_t sender, uint32_t mod_tag, const char* name, size_t n, NvBytes&& data) {
+  if (!net_name_ok(name, n) || !nv_check(data.data(), data.size(), 1)) return false;
+  if (const uint32_t tag = net_name_tag(name, n, false)) ev_net_push(sender, mod_tag, tag, std::move(data));
+  return true;
+}
+#endif
 static void ev_obj_revive(uint32_t guest) { obj_push(EV_REVIVE, guest, K_PLAYER); }
 static void ev_obj_remove(uint32_t guest) { obj_push(EV_REMOVE, guest, K_NONE); }
 static void ev_obj_death(uint32_t guest, Kind k) { obj_push(EV_DEATH, guest, k); }
@@ -2254,17 +2468,39 @@ static void ev_obj_death(uint32_t guest, Kind k) { obj_push(EV_DEATH, guest, k);
 static void ev_vars_purge_all(uint64_t h) {
   for (int m = 0; m < g_nmods; m++) {
     LoadedMod* lm = g_mods[m];
-    if (!lm->lua || lm->mod.off.load() || !ev_lock(lm, EV_REMOVE)) continue;
+    if (!lm->lua || !lm->lua->has_vars.load(std::memory_order_relaxed) || lm->mod.off.load() || !ev_lock(lm, EV_REMOVE))
+      continue;
     lm_vars_purge(lm->lua, h);
     modlock_release(lm->mod.lock);
   }
 }
 
+// (under g_global_lk) the queued object events, in order, while this frame's script budget lasts: the rest wait for the
+// next frame's drain (bh_evqueue.h), so a burst of spawns is spread over frames and none is lost. Events put off in an
+// earlier frame run at this drain whatever the budget (their handlers then answer as the budget says, as before): an
+// event waits at most one frame, and the queue holds at most two frames' pushes, also when every frame's budget is spent.
 static void ev_obj_drain() {
-  static ObjEvent s_q[kObjQueue];   // (under g_global_lk)
-  uint32_t n = obj_take(s_q);
-  for (uint32_t i = 0; i < n; i++) {
-    const ObjEvent& e = s_q[i];
+  static uint32_t s_off_frame;   // (under g_global_lk) the budget frame in which the last drain stopped for the budget
+  const uint32_t f = g_budget_frame.load(std::memory_order_relaxed);
+#ifdef HOD_FORK_HOST
+  if (g_net_tick) g_net_tick();
+#endif
+  uint32_t carried = g_objq.take();   // (the ones put off come first)
+  if (s_off_frame == f) carried = 0;   // (put off in this very frame: they wait for the next one)
+  for (uint32_t ran = 0;; ran++) {
+    if (ran >= carried && budget_drain_stop()) {
+      if (g_objq.left()) s_off_frame = f;
+      break;
+    }
+    const ObjEvent* q = g_objq.next();
+#ifdef HOD_FORK_HOST
+    if (!q && g_net_next && !budget_drain_stop() && g_net_next()) {   // (then one by one what came from the other PCs, while
+      g_objq.take();                                                  //  the frame's budget lasts)
+      continue;
+    }
+#endif
+    if (!q) break;
+    const ObjEvent e = *q;
     uint8_t kind = e.kind;
     uint64_t h = 0;
     if (e.ev == EV_REMOVE) {
@@ -2303,6 +2539,17 @@ static void ev_obj_drain() {
       EmitArg a[3] = {{EmitArg::HANDLE, {}}, {EmitArg::INT, {}}, {EmitArg::INT, {}}};   // (a[2] the tags: WASM's filter,
       a[0].h = h;                                                                       //  Lua handlers get 2)
       a[1].i = (int64_t)e.amount;
+      NetVal v = nv_int(a[1].i);
+      size_t size = 2;
+#ifdef HOD_FORK_HOST
+      if (e.strike) {
+        NetVal kept = {};
+        kept.t = NV_BLOB, kept.i = e.guest2, v = NetVal{};
+        size_t at = 0;
+        if (NvRef r = nv_ref(kept)) size = r->size(), v = nv_unpack(r->data(), size, &at);
+        a[1] = nv_arg(v);
+      }
+#endif
       a[2].i = (int64_t)e.bits;
       uint64_t tags = e.bits;
       for (int i = 0; i < g_nmods; i++) {   // (hod.debug.net: the mod's receive, logged on this machine only)
@@ -2315,7 +2562,9 @@ static void ev_obj_drain() {
         char nm[48];
         dnet_name_of(md, (uint32_t)tags, nm, sizeof nm);
         bool locked = modlock_acquire(md.lock, &md, WAIT_OTHER) == LOCK_OK;   // (logged either way: no line lost)
-        dnet_log(md, "recv: name=%s value=%u size=2 from=p%d (%s)", nm, (unsigned)a[1].i, from + 1, loc ? "local" : "remote");
+        char text[64];
+        dnet_log(md, "recv: name=%s value=%s size=%u from=p%d (%s)", nm, nv_text(v, text, sizeof text), (unsigned)size, from + 1,
+                 loc ? "local" : "remote");
         if (locked) modlock_release(md.lock);
       }
       ev_run(EV_NET, a, 3, 0, net_match, &tags, tags);
@@ -2371,8 +2620,15 @@ static void ev_draws_clear(Mod& m) {
 }
 // The proxy's owner draw of player index (any worker, no mod lock): each live mod's published draws for it, in load
 // order and queue order; pass 0 the before_body ones, pass 1 the rest. fn draws one (asset: the engine sprite index).
+// pace (null: none): at = the list's pictures before this one, counted on by fn within a quads command; low set by fn when
+// the game has no memory for this list's next one. The list ends there and its mod gets fewer next frame (its hod.draw
+// answers false past them, with a line in the log); the other mods' lists go on.
+struct DrawPace {
+  uint32_t at;
+  bool low;
+};
 typedef void (*DrawSink)(void* ud, const DrawCmd& c, const QuadVert* verts);
-static void ev_owner_draws(int index, int pass, DrawSink fn, void* ud) {
+static void ev_owner_draws(int index, int pass, DrawSink fn, void* ud, DrawPace* pace = nullptr) {
   if (index < 0 || index >= kDrawOwners || !ev_ready()) return;
   for (int i = 0; i < g_nmods; i++) {
     Mod& md = g_mods[i]->mod;
@@ -2380,11 +2636,20 @@ static void ev_owner_draws(int index, int pass, DrawSink fn, void* ud) {
     if (md.off.load(std::memory_order_relaxed) || d.cur.load(std::memory_order_relaxed) < 0) continue;
     const DrawBuf* b = drawlist_read_begin(d);
     if (!b) continue;
-    for (uint32_t k = 0; k < b->ncmd && k < kMaxDraws; k++) {
+    uint32_t at = 0;
+    if (pace) pace->low = false;
+    for (uint32_t k = 0; k < b->ncmd; k++) {
       const DrawCmd& c = b->cmd[k];
+      if (pace) pace->at = at;
+      at += drawcmd_pictures(c);
       if ((c.relative == 1) != (pass == 0)) continue;
-      if (c.kind == 1 && (c.quad_first > kMaxQuadVerts || c.quad_count > kMaxQuadVerts - c.quad_first)) continue;
+      if (c.kind == 1 && (c.quad_first > b->nvert || c.quad_count > b->nvert - c.quad_first)) continue;
       fn(ud, c, c.kind == 1 ? &b->vert[c.quad_first] : nullptr);
+      if (pace && pace->low) {
+        drawlist_low(d, pace->at);
+        mod_limit(md, LIM_DRAWS, kDrawsLow);
+        break;
+      }
     }
     drawlist_read_end(b);
   }
@@ -2446,11 +2711,9 @@ static void ev_deliver(LoadedMod* m, const Deferred& d) {
   if (d.wasm == -2) {   // (every WASM handler of the event: the mod was left out of the chain)
     for (int w = 0; w < m->nwasm && !m->mod.off.load(); w++) {
       WasmMod* wm = m->wasm[w];
-      uint32_t seqs[kMaxHandlers];
-      int ns = 0;
-      for (int h = 0; wm && h < wm->nhandlers; h++)
-        if (wm->handlers[h].event == d.ev) seqs[ns++] = wm->handlers[h].seq;
-      for (int k = 0; k < ns; k++) ev_wasm_run(m, wm, 0, seqs[k], d.ev, d.args, d.nargs);
+      for (int h = 0; wm && h < wm->nhandlers && !m->mod.off.load(); h++)   // (a queued event never registers: `on`
+        if (wm->handlers[h].event == d.ev)                                   //  is open in stage_start only)
+          ev_wasm_run(m, wm, h, wm->handlers[h].seq, d.ev, d.args, d.nargs);
     }
   } else if (d.wasm >= 0 && d.wasm < m->nwasm) {
     ev_wasm_run(m, m->wasm[d.wasm], d.slot, d.seq, d.ev, d.args, d.nargs);
@@ -2459,7 +2722,7 @@ static void ev_deliver(LoadedMod* m, const Deferred& d) {
 
 // A drain point: owner's queued work in every mod, in queue order; actions with no mod lock held (off mods': dropped)
 static void ev_drain(int owner, WaitClass wc) {
-  if (ts()->held_mod) return;   // (a drain reached from inside a handler: actions never run under a mod lock)
+  if (ts()->held_mod || ts()->kept) return;   // (a drain reached from inside a handler: actions never run under a mod lock)
   uint32_t stage = g_stage_gen.load();
   for (int i = 0; i < g_nmods; i++) {
     LoadedMod* m = g_mods[i];
@@ -2479,7 +2742,7 @@ static void ev_drain(int owner, WaitClass wc) {
       defer_clear(m->mod, s, owner);
       continue;
     }
-    for (int k = 0; k < kDeferCap + kNotifyCap; k++) {   // (what the drain itself queues waits past this bound)
+    for (int k = 0, most = defer_count(s, owner) + 512; k < most; k++) {   // (what waits now; what the drain itself queues waits past this bound)
       Deferred d;
       if (!defer_peek(m->mod, s, owner, stage, &d)) break;
       if (d.cls == DC_ACTION) {   // (only the worker whose pop removed it runs it: a clear may have released it)
@@ -2509,6 +2772,7 @@ static void ev_global_frame(double dt) {
   fa[1].d = dt;
   ev_run(EV_FRAME, fa, 2, dt);
   g_tick_acc += dt;
+  strike_clock_add(dt);
   int ticks = 0;
   while (g_tick_acc >= kTickSeconds - 1e-9 && ticks < kMaxTicksPerFrame) {
     g_tick_acc -= kTickSeconds;
@@ -2518,7 +2782,7 @@ static void ev_global_frame(double dt) {
     ev_run(EV_TICK, ta, 2, kTickSeconds);
     for (int i = 0; i < g_nmods; i++) {
       LoadedMod* m = g_mods[i];
-      if (m->mod.off.load() || !ev_lock(m, EV_TICK)) continue;
+      if (!m->mod.timers.any.load(std::memory_order_relaxed) || m->mod.off.load() || !ev_lock(m, EV_TICK)) continue;
       timers_run(m->mod, m->lua);
       modlock_release(m->mod.lock);
     }
@@ -2540,7 +2804,7 @@ static void ev_global_frame(double dt) {
 // overrides, input masks.
 static void ev_undo(LoadedMod* m) {
   Mod& md = m->mod;
-  if (!md.off.load() || md.undone || ts()->held_mod) return;
+  if (!md.off.load() || md.undone || ts()->held_mod || ts()->kept) return;
   if (modlock_acquire(md.lock, &md, WAIT_TRY) != LOCK_OK) return;
   if (md.undone) {   // (another drain point undid it meanwhile: stage_end runs outside g_global_lk)
     modlock_release(md.lock);
@@ -2552,7 +2816,7 @@ static void ev_undo(LoadedMod* m) {
   int nr = rules_undo(md.rules);
   int nq = defer_clear(md, md.defer);
   int nt = 0;
-  for (int i = 0; i < kMaxTimers; i++)
+  for (int i = 0; i < md.timers.cap; i++)
     if (md.timers.t[i].kind != TK_FREE && !md.timers.t[i].dead) timer_kill(md.timers, i), nt++;
   int ns = sound_stops_queue(md);   // (its live cues: stopped at the next player update, bh_sound.h)
   if (ns) mod_log(md, "undone: %d playing sounds to be stopped", ns);
@@ -2569,3 +2833,6 @@ static void ev_undo_all() {
 }  // namespace bh
 
 #include "bh_reload.h"   // (reload without restarting the game: its stage-start and frame steps above)
+#ifdef HOD_FORK_HOST
+#include "../../../bh_levelscript.h"   // (OpenHoD level scripts: their stage-start and stage-end steps above)
+#endif

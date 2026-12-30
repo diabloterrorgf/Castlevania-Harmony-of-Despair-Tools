@@ -1,4 +1,6 @@
-// How it was made: paste into the browser console of the editor page (it uses the editor's own functions), then Save.
+// How it was made: paste into the browser console of the editor page (it uses the editor's own functions), then Save. Then
+//   python examples/link_example_castle.py
+// writes examples/Example Castle.json, which names the pieces of the game below (hodlib/gamepieces.py) and holds no copy of them.
 // Example Castle: one of everything a player meets in game, built in the editor page (base game content only).
 // The architecture is a 128 × 73-cell piece of chapter 4 (stage00_05) cut along real floors and ceilings, holding
 // Brauner's room. That is more than the game's 1920 × 1080 view, so the camera never runs out of room.

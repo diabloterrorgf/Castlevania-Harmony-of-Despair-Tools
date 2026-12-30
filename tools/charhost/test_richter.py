@@ -29,8 +29,9 @@ sys.path.insert(0, TOOLS)
 import template as T  # noqa: E402
 import build as B  # noqa: E402
 from hodlib import playermodule as pm  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.EXE
 FAILS = []
 VT = 0x2DA8
 ID = 0x11420          # (li r3,5; blr: private, entries 143/144/145 only)
@@ -148,7 +149,7 @@ def real(t):
     path = T.default_module(t)
     from hodlib import enemyclone, recipes, xexclone
     if not path or not os.path.isfile(enemyclone.HODXEX):
-        print("skip  Richter's module file (no recomps/wrexxial DLC 13 dllRichter.dll or no hodxex.exe)")
+        print("skip  Richter's module file (no recomps/gamefiles DLC 13 dllRichter.dll or no hodxex.exe)")
         return
     with open(path, "rb") as f:
         src = f.read()

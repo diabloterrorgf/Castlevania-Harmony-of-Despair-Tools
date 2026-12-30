@@ -1,7 +1,7 @@
 // bh_gamefacts.h: base-game addresses and small game helpers the engine shares with the ports (audit A1, 2026-12-01:
 // moved here unchanged from shieldrod.h): the short-lived collider (heap, method table, alloc/init/submit), the stage
 // manager and its size, the player list, the guard shape, sound and bank functions, the audio queue, the probes.
-// Base-game facts only (Wrexxial v0.6.0; the hub rows' fingerprints pin the functions).
+// Base-game facts only (HarmonyRecomp v0.6.0; the hub rows' fingerprints pin the functions).
 #pragma once
 
 #include "../gamecore.h"

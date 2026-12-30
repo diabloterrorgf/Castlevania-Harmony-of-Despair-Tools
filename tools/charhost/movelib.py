@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MOVES_DIR = os.path.join(HERE, "moves")
 RUNNER = os.path.join(MOVES_DIR, "runner.lua")
 MARK = "--@@MOVES@@"
+CHARACTER = "@@CHARACTER@@"   # (runner.lua: whose moves they are)
 MAX_MOVES = 16
 ID_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")   # (fullmatch)
 
@@ -234,12 +235,16 @@ def motion_name(mid, name, i=None):
     return ("mv_%s_%s" % (mid, name if i is None else "%d_%s" % (i + 1, name))).lower()[:40]   # (the motions file: a-z)
 
 
-def lua(moves):
-    """The runner script with the chosen moves' bodies (bytes)."""
+def lua(moves, character):
+    """The runner script with the chosen moves' bodies (bytes), for the mod's character of that local name."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", character):
+        raise MoveError("%r is no character's local name" % character)
     with open(RUNNER, encoding="utf-8") as f:
         text = f.read()
-    if text.count(MARK) != 1:
-        raise MoveError("runner.lua: the %s line" % MARK)
+    for mark in (MARK, CHARACTER):
+        if text.count(mark) != 1:
+            raise MoveError("runner.lua: the %s line" % mark)
+    text = text.replace(CHARACTER, character)
     parts = []
     from charhost import nativemoves as N
     for m in moves:
@@ -272,7 +277,7 @@ def make(slug, moves, frame, body_motions, character=None):
     known = {h["id"]: h for h in catalog()}
     from hodlib import behaviourmod
     free, _count = behaviourmod.host_motions(frame)
-    cfg = {"character": character or slug, "idle": t["states"]["idle"], "fall": t["states"]["fall"], "moves": []}
+    cfg = {"idle": t["states"]["idle"], "fall": t["states"]["fall"], "moves": []}
     bm = {int(k): v for k, v in (body_motions or {}).items()}
     from charhost import nativemoves as N
     natives = [m for m in moves if "native" in m]
@@ -328,7 +333,7 @@ def make(slug, moves, frame, body_motions, character=None):
     sid = (slug + "-moves")[:40]
     script = "files/behaviour/%s/moves.lua" % slug
     data = "files/behaviour/%s/moves.json" % slug
-    out["files"][script] = lua(moves)
+    out["files"][script] = lua(moves, character or slug)
     out["files"][data] = json.dumps(cfg, indent=1).encode("utf-8")
     out["scripts"].append({"id": sid, "lua": script})
     out["data"]["moves"] = data

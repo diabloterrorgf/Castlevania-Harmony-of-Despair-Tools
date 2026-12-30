@@ -31,8 +31,8 @@ OUT = os.path.join(HERE, "out")
 CLANG = os.path.join(ROOT, "toolchain", "clang+llvm-20.1.8-x86_64-pc-windows-msvc", "bin", "clang.exe")
 WASM_NAME = "files/behaviour/hitfilter.wasm"
 # The Mod Loader refuses a behaviour mod with no builds list ("made for only"): as examples/wasm/pack_hodmod.py
-BUILDS = [{"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": False},
-          {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": False}]
+BUILDS = [{"name": "harmonyrecomp-v0.6.0-2d977c2", "family": "harmonyrecomp", "tested": False},
+          {"name": "harmonyrecomp-v0.6.0", "family": "harmonyrecomp", "tested": False}]
 MODS = {   # export: (mod id, fixed UUID, title)
     "noshot": ("hitfilter-noshot", "9b51e2c4-7d03-4f6a-8e1b-2a4c6d8f0b13", "hit_filter test: no enemy shots (DEV ONLY)"),
     "nosub": ("hitfilter-nosub", "4e8f1a27-c6b5-4d39-a0e2-7f3b5c9d1e64", "hit_filter test: no sub-weapon hits (DEV ONLY)"),
@@ -58,7 +58,7 @@ def manifest(exp):
         "summary": "DEV ONLY test mod for the HoD proxy's hit_filter pure kind (%s). Never ship." % exp,
         "author": "HoD Map Editor", "online": "safe", "needs": ["behaviour"], "builds": BUILDS,
         "behaviour": {
-            "api": 1, "families": ["wrexxial"],
+            "api": 1, "families": ["harmonyrecomp"],
             "scripts": [{"id": "hitfilter", "wasm": WASM_NAME}],
             "pure": [{"id": exp, "script": "hitfilter", "export": exp, "kind": "hit_filter"}],
         },
@@ -75,7 +75,7 @@ def build_mod(exp, raw):
             z.writestr(n, files[n])
     data = buf.getvalue()
     hodmod.Patch(data)   # (the Mod Loader's manifest check)
-    blk = behaviourmod.parse_block(m["behaviour"], set(files), ["wrexxial"])
+    blk = behaviourmod.parse_block(m["behaviour"], set(files), ["harmonyrecomp"])
     behaviourmod.check_files(blk, files)
     path = os.path.join(OUT, m["id"] + ".hodmod")
     with open(path, "wb") as f:

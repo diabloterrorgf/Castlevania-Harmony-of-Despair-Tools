@@ -17,6 +17,7 @@ REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 
 from hodlib import behaviourmod, hodmod, itemslots  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 import make_hodmods  # noqa: E402
 
 ok = fails = 0
@@ -47,19 +48,21 @@ check(behaviourmod.manifest_text(1, [("main", "lua")]) == "api 1\nlua main\n", "
 refused(lambda: behaviourmod.manifest_text(1, [("m", "lua")], item_rows=[(13, 1), (13, 1)]), "one row twice", "twice")
 refused(lambda: behaviourmod.manifest_text(1, [("m", "lua")], item_rows=[(16, 1)]), "type 16", "1-15")
 refused(lambda: behaviourmod.manifest_text(1, [("m", "lua")], item_rows=[(13, 70000)]), "index 70000", "0-65535")
-refused(lambda: behaviourmod.manifest_text(1, [("m", "lua")], item_rows=[(13, i) for i in range(65)]), "65 rows", "64")
+MANY = [(13, i) for i in range(65)]   # (any number since the engine's lists grow; an older engine is told: list_needs)
+check(behaviourmod.manifest_text(1, [("m", "lua")], item_rows=MANY).count("item 13 ") == 65, "65 rows are written")
+check(behaviourmod.list_needs({"characters": {}}, (), MANY) == ["65 consumable items (64)"], "65 rows: what an older engine can't take")
 
 # ---------------------------------------------------------------- the check's plan and the start's files
-BUILDS = [{"name": b, "family": "wrexxial", "tested": True}
-          for b in (make_hodmods.WREXXIAL_060, make_hodmods.WREXXIAL_060_SETUP)]
+BUILDS = [{"name": b, "family": "harmonyrecomp", "tested": True}
+          for b in (make_hodmods.V060, make_hodmods.V060_SETUP)]
 m = {"format": "hodmod", "format_version": 1, "id": "pots", "version": 1, "needs": ["item-slots", "behaviour"],
      "uuid": "33333333-3333-4333-8333-333333333333", "builds": BUILDS,
      "item_slots": [dict(make_hodmods.JUMP_BOOTS_ITEM, id="pot", uuid="44444444-4444-4444-8444-444444444444"),
                     {"id": "gl", "uuid": "55555555-5555-4555-8555-555555555555", "kind": "glyph", "tested_index": 8, "blank": True, "text": {"en": ["G", "g"]}}],
-     "behaviour": {"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}], "families": ["wrexxial"]}}
+     "behaviour": {"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}], "families": ["harmonyrecomp"]}}
 files = {"files/behaviour/main.lua": b"-- a test script\n"}
 p = hodmod.Patch(hodmod.build_patch(m, files))
-exe = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+exe = gamefiles.EXE
 if os.path.isfile(exe):
     s = itemslots.assign({}, [(p.uuid, "pots", p.m["item_slots"])], {"consumable": {64}})
     r = hodmod.check(p, exe, None, None, None, slots=s)
@@ -82,7 +85,7 @@ if os.path.isfile(exe):
                       slots=itemslots.assign({}, [(p.uuid, "pots", p.m["item_slots"][1:])], {}))
     check(r2["plan"]["behaviour"]["item_rows"] == [], "no consumable: no item row")
 else:
-    print("(no dev Wrexxial game here: the check's plan was skipped)")
+    print("(no older PC build here: the check's plan was skipped)")
 
 # ---------------------------------------------------------------- the inventory example's answers (kept for future
 # items: chest -> inventory -> item button; the boots no longer use it, they are eaten on touch, below)
@@ -110,12 +113,13 @@ check(siu and re.search(r'how == "pickup" then\s+boost\(p\)\s+return "handled"',
       'return boost(p) and "handled" or "refuse"' in siu.group(1) and 'result = "refuse"' in siu.group(2),
       "speed boots, item_use (the safety net): the same answers as the Jump Boots")
 check('stat = "speed"' in scode and "scale = SCALE" in scode and re.search(r"local SCALE = 2\b", scode) and
-      "seconds = SECONDS" in scode and re.search(r"local SECONDS = 10", scode) and 'IT["speed-boots"]' in scode and '"jump"' not in scode,
-      "speed boots: the speed modifier at x2 for 10 seconds, its own item key")
+      "seconds = SECONDS" in scode and re.search(r"local SECONDS = 10", scode) and 'hod.item("speed-boots")' in scode and
+      '{item = "speed-boots"}' in scode and '"jump"' not in scode and "hod.data(" not in scode,
+      "speed boots: the speed modifier at x2 for 10 seconds, its own item by name (api 2: format 2 since version 13)")
 with open(os.path.join(make_hodmods.JUMP_BOOTS_DIR, "jump_boots.lua"), encoding="utf-8") as f:
     jcode = "\n".join(ln.split("--")[0] for ln in f.read().splitlines())
 for nm, src in (("jump boots", jcode), ("speed boots", scode)):   # (eaten on touch, like a sweet: user 2026-11-30)
-    pkk = re.search(r'hod\.on\("pickup", function\(p\)(.*?)\nend, \{([^}]*)\}\)', src, re.S)
+    pkk = re.search(r'hod\.on\("pickup", function\(p, e\)(.*?)\nend, \{([^}]*)\}\)', src, re.S)   # (api 2: one table e)
     check(pkk and "boost(p)" in pkk.group(1) and re.findall(r'return "(\w+)"', pkk.group(1)) == ["handled"],
           nm + ": pickup applies the boost and answers handled (nothing reaches the inventory)")
     check('how == "button"' not in src and src.count('hod.on("pickup"') == 1, nm + ": one pickup handler")
@@ -131,7 +135,7 @@ for nm, src in (("jump boots", jcode), ("speed boots", scode)):   # (a new pair 
           nm + ": a second pickup withdraws the old modifier and starts a fresh one with a fresh timer and aura phase")
     check("flash(p, false)" in src and "hod.withdraw(b[1])" in src and 'hod.on("stage_end"' in src,
           nm + ": the clear at the end and at stage_end is kept")
-sm = make_hodmods.collision_shapes_manifest({"id": "i", "target": "data/gimmick/icon/icon00_item.dds",
+sm = make_hodmods.collision_shapes_manifest_format1({"id": "i", "target": "data/gimmick/icon/icon00_item.dds",
                                              "build": {"kind": "item-icon-art",
                                                        "params": make_hodmods.JUMP_BOOTS_ICON_PARAMS,
                                                        "output": "icon00_item.dds"},
@@ -150,6 +154,17 @@ check(make_hodmods.SPEED_BOOTS_SCRIPT in sfiles and make_hodmods.SPEED_BOOTS_ICO
       sfiles[make_hodmods.SPEED_BOOTS_ICON][:4] == b"\x89PNG", "the speed script and icon are carried")
 check(all(it["text"].keys() == sids["jump-boots"]["text"].keys() for it in sm["item_slots"]),
       "the Speed Boots have text in every language the Jump Boots have")
+check('hod.item("jump-boots")' in jcode and '{item = "jump-boots"}' in jcode and "hod.data(" not in jcode and
+      'hod.on("item_use", function(p, e)' in jcode and 'e.how == "pickup"' in jcode,
+      "jump boots: api 2, the item by name and one event table (format 2 since version 13)")
+f2 = make_hodmods.stamp_uuids(make_hodmods.collision_shapes_manifest())   # (what ships: format 2)
+f2i = {it["id"]: it for it in f2["items"]}
+check(set(f2i) == {"jump-boots", "speed-boots"} and all(it["kind"] == "consumable" and it["blank"] for it in f2i.values()) and
+      f2i["jump-boots"]["icon"] == make_hodmods.JUMP_BOOTS_ICON and f2i["speed-boots"]["icon"] == make_hodmods.SPEED_BOOTS_ICON and
+      all(f2i[k]["uuid"] == make_hodmods.BUILTIN_UUIDS["collision-shapes"]["item/consumable/" + k] for k in f2i) and
+      f2i["speed-boots"]["name"] == {lang: t[0] for lang, t in sids["speed-boots"]["text"].items()} and
+      [x["id"] for x in f2["scripts"]] == ["jump-boots", "speed-boots"],
+      "format 2: both boots are items with their own icons, texts and stored UUIDs; their two scripts")
 speed_uuid = make_hodmods.BUILTIN_UUIDS["collision-shapes"].get("item/consumable/speed-boots")
 all_uuids = [u for per_mod in make_hodmods.BUILTIN_UUIDS.values() for u in per_mod.values()]
 check(speed_uuid and all_uuids.count(speed_uuid) == 1 and sids["speed-boots"].get("uuid", speed_uuid) == speed_uuid,

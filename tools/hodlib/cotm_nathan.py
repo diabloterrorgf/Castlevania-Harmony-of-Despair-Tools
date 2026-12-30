@@ -626,7 +626,7 @@ def _png_parts(name, png, atlas):
     return parts
 
 
-# The player's Simon (8-bit) files the body is built on (relative to the package's data/ folder), as in Wrexxial
+# The player's Simon (8-bit) files the body is built on (relative to the package's data/ folder), as in the older PC build
 # v0.6.0's copy of the official DLC (recorded 2026-11-23). Other copies give other (valid) outputs.
 SIMON_FOLDER = "opd/player/simon/"
 SIMON_FILES = ("p_simon.opd", "f_simon00.csr", "c_simon.col")
@@ -640,6 +640,48 @@ DIVE_KICK_SHA256 = {       # (Dana's art as in CVHDmods-main, mods/nathan/art/di
     "graves_down_spike.png": "c18730d39dd9b0aab4b826e50f4b739570f17d1b98bc4f9334968a72747e7e6f",
     "graves_diagonal_spike.png": "f4e56147d1abd5eda08aa35a56928e29ac9b4043fe311083a0ede888993f6015",
 }
+
+
+def dive_kick_poses(lib):
+    """{DIVE_KICK_FILES name: .png bytes} made from the ROM: Dana's two poses are cut from its own frames (the body of one on
+    the legs of another), with the few pixels of the foot that are Dana's (rom_art/nathan_kicks.json)."""
+    import io
+    import json
+    import os
+    from PIL import Image
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rom_art", "nathan_kicks.json"), encoding="utf-8") as f:
+        poses = json.load(f)["poses"]
+    out = {}
+    for name in DIVE_KICK_FILES:
+        w, h = poses[name]["size"]
+        px = bytearray(4 * w * h)
+
+        def put(x, y, rgb):
+            px[4 * (y * w + x):4 * (y * w + x) + 4] = bytes(rgb) + b"\xff"
+        for piece in poses[name]["from"]:
+            frame = lib.resource("sprites", piece["resource"]).frames[piece["frame"]]
+            left, top = frame["bounds"][0] + piece["at"][0], frame["bounds"][1] + piece["at"][1]   # (the pose's corner in the frame)
+            for y, x0, x1 in piece["spans"]:
+                for x in range(x0, x1):
+                    for c in frame["parts"]:   # (the first part that draws here is on top)
+                        cx, cy = x + left - c.x, y + top - c.y
+                        if not (0 <= cx < c.w and 0 <= cy < c.h):
+                            continue
+                        cx, cy = c.w - 1 - cx if c.flags & 0x10 else cx, c.h - 1 - cy if c.flags & 0x20 else cy
+                        n = c.pixels[cy * c.w + cx]
+                        if n:
+                            put(x, y, [v * 255 // 31 for v in _palette5(lib.rom, c.palette_offset)[n][:3]])
+                            break
+                    else:
+                        raise CotmNathanError("%s: frame %d of resource %d draws nothing at %d, %d" % (name, piece["frame"], piece["resource"], x, y))
+        for x, y, rgb in poses[name]["own"]:
+            put(x, y, rgb)
+        buf = io.BytesIO()
+        Image.frombytes("RGBA", (w, h), bytes(px)).save(buf, "PNG")
+        out[name] = buf.getvalue()
+    return out
+
+
 BODY_FOLDER = "data/opd/player/nathan/"
 BODY_OPD, BODY_COL, BODY_PAGE = "p_nathan.opd", "c_nath.col", "f_nathan%02d.csr"
 EXTRA_ANIMS = ((16, b"whip spin"), (17, b"crouch spin"), (2, b"crouch enter"))

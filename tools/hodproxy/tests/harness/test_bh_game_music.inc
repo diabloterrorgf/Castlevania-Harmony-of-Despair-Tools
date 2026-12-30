@@ -57,7 +57,7 @@ static void test_music_lua() {
   LoadedMod* m = find("music");
   if (!m || !m->lua) return;
   lua_State* L = m->lua->L;
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   g_music_calls.clear();
   luaL_dostring(L, "step = 1");
@@ -116,7 +116,7 @@ static void test_music_zones_script() {
   CHECK(run("musiczones") == 1, "music zones: the mod loads");
   LoadedMod* m = find("musiczones");
   if (!m || !m->lua) return;
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   g_music_calls.clear();
   auto step = [&](double shift, int frames = 1) {
     g_x_shift = shift;
@@ -148,7 +148,7 @@ static void test_music_zones_script() {
   CHECK(!remote, "music zones: another machine's player never switches this machine's music");
   // a new stage with no zones of its own (another stage name): nothing
   g_music_calls.clear();
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   g_stage = false;   // (no stage name yet: the script asks again later)
   step(0, 2);
   CHECK(g_music_calls.empty(), "music zones: nothing without a stage name");
@@ -218,7 +218,7 @@ static std::string music_zones_body_run(int old) {
              "{\"x\": 1300, \"y\": 160, \"w\": 40, \"h\": 20, \"cue\": \"Z_ABOVE\"},"
              "{\"x\": 1400, \"y\": 0, \"w\": 40, \"h\": 400, \"cue\": \"Z_SIDE\"}]}}");
   CHECK(run(old == 0 ? "mzbody" : old == 1 ? "mzfeet" : "mzxy") == 1, "music zones body: the mod loads");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   g_music_calls.clear();
   auto at = [&](double centre) {   // (player 0's centre x, two updates there)
     g_x_shift = centre - 100;

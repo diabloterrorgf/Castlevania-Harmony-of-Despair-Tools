@@ -147,7 +147,7 @@ class EnemySpec:
                 raise SpecError("bad part flags %r" % ((i, v),))
         if shots is not None:
             if not (isinstance(shots, dict) and isinstance(shots.get("type"), int) and isinstance(shots.get("id"), int)
-                    and 0 <= shots["type"] < 0x10000 and 0 <= shots["id"] < 0x10000 and 1 <= len(shots.get("at") or ()) <= MAX_SHOTS
+                    and 0 <= shots["type"] < 0x10000 and 0 <= shots["id"] < 0x80000000 and 1 <= len(shots.get("at") or ()) <= MAX_SHOTS
                     and all(len(a) == 2 and all(isinstance(v, (int, float)) and abs(v) <= 4096 for v in a) for a in shots["at"])):
                 raise SpecError("bad shots %r" % (shots,))
             shots = {"type": shots["type"], "id": shots["id"], "at": [tuple(float(v) for v in a) for a in shots["at"]]}

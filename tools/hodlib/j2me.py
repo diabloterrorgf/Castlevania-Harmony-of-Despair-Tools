@@ -43,6 +43,7 @@ import struct
 import zipfile
 import zlib
 
+from . import ziputil
 from .dumps import DumpError
 
 GAME_CODE = "OOS-J2ME"
@@ -139,7 +140,7 @@ class Jar:
     @staticmethod
     def _open(blob):
         try:
-            z = zipfile.ZipFile(io.BytesIO(blob))
+            z = ziputil.SafeZip(io.BytesIO(blob))
         except (zipfile.BadZipFile, ValueError, NotImplementedError) as e:
             raise J2meError("not a .jar or .zip this reader can open (%s)" % e) from None
         _need(len(z.infolist()) <= MAX_ENTRIES, "holds more than %d files: not a phone game" % MAX_ENTRIES)

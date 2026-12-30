@@ -5,7 +5,7 @@ hodmod.start_package puts them in before modpackage.reseat, so the record follow
 their indexes first, and the package's bytes change with them (the Mod Loader's content hash then makes it again).
 
   .venv/Scripts/python.exe -I tools/charhost/test_defclone_refs.py
-Always: the parse, its refusals, start_package. With the development checkout's game (recomps/wrexxial/game; skipped
+Always: the parse, its refusals, start_package. With the development checkout's game (recomps/gamefiles; skipped
 cleanly without it): check(slots=) with the item at its tested index and moved, and the record made both times.
 """
 import copy
@@ -19,10 +19,11 @@ REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
 from hodlib import charseats, gamepaths, hodmod, itemslots, modpackage, recipes  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 import make_test_character as MTC  # noqa: E402
 
 FAILS = []
-EXE = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
+EXE = gamefiles.EXE
 DEF = "data/player/player_test13.def"
 SUB = "7f1c2a9e-3b4d-4e5f-8a6b-1c2d3e4f5a60"   # (the test's own sub-weapon)
 OTHER = "0d9e8f7a-6b5c-4d3e-9f2a-1b0c9d8e7f60"   # (another mod, whose sub-weapon wants the same index)
@@ -106,7 +107,7 @@ def test_starts(p):
         return
     import make_hodmods
     read, stack = make_hodmods.glyph_reader(EXE)
-    gd = hodmod._wrexxial_game_data(EXE)
+    gd = hodmod.exe_game_data(EXE)
     pk = os.path.join(os.path.dirname(EXE), "user", "0000000000000000", gamepaths.TITLE_ID, "00000002")
     cu = p.m["characters"][0]["uuid"]
     seats = charseats.assign([(p.uuid, p.id, [dict(c, seat=13) for c in p.m["characters"]])])

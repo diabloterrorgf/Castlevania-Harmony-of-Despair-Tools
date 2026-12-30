@@ -83,6 +83,20 @@ class Profiles:
         cur = d.get("current") if isinstance(d.get("current"), str) else None
         return {"profiles": out, "current": cur if cur and cur.lower() in names else None}
 
+    def without(self, gone):
+        """The same store, read without the entries gone(entry) names (mods that are part of the chosen game). Only to
+        read: the file keeps them for another game."""
+        store = self
+
+        class Seen(Profiles):
+            def read(self):
+                d = store.read()
+                return dict(d, profiles=[dict(p, mods=[e for e in p["mods"] if not gone(e)]) for p in d["profiles"]])
+
+            def write(self, d):
+                raise ProfileError("read only")
+        return Seen(self._load, self._store)
+
     def write(self, d):
         self._store(FILE, {"format": FORMAT, "format_version": FORMAT_VERSION, "profiles": d["profiles"],
                            "current": d.get("current")})
@@ -221,13 +235,14 @@ def snapshot(mods):
 
 
 def match(entry, mods):
-    """The loader's mod a profile entry names: by UUID first, then by id. -> the mod, or None."""
+    """The loader's mod a profile entry names: by UUID first, then by id (a mod of that id with another UUID is another
+    mod). -> the mod, or None."""
     live = [m for m in mods if not m.get("broken")]
     if entry.get("uuid"):
         m = next((m for m in live if str(m.get("uuid") or "").lower() == entry["uuid"].lower()), None)
         if m:
             return m
-    return next((m for m in live if m["id"] == entry["id"]), None)
+    return next((m for m in live if m["id"] == entry["id"] and not (entry.get("uuid") and m.get("uuid"))), None)
 
 
 CANT = ("incompatible", "needs-files", "needs-clone-building")   # (hodmods.Mods.apply refuses to turn these on;

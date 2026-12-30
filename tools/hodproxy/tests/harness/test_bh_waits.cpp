@@ -157,6 +157,7 @@ static void test_srw_for() {
     el = now_ms() - t0;
     worst = el > worst ? el : worst;
     CHECK(!got && el >= 19.9 && el < 20 + kSlackMs, "a held lock: false within the bound");
+    if (got) (i & 1) ? ReleaseSRWLockShared(&l) : ReleaseSRWLockExclusive(&l);   // (a busy PC: the holder was done first; kept, the next hold() waits for good)
   }
   printf("srw_for: worst timed-out wait %.2f ms (bound 20)\n", worst);
   CHECK(w.timeouts == 5, "every timeout counted");
@@ -178,7 +179,8 @@ static void test_srw_for() {
   h = hold(&l, false, 2000);
   srwwait::Wait tiny = {"tiny", 0.001, 0};
   lines0 = g_loglines;
-  for (int i = 0; i < 2000; i++) srwwait::srw_for(&l, false, tiny, "x");
+  for (int i = 0; i < 2000; i++)
+    if (srwwait::srw_for(&l, false, tiny, "x")) ReleaseSRWLockExclusive(&l);
   CHECK(tiny.timeouts == 2000, "2000 timeouts counted");
   CHECK(g_loglines - lines0 == 10, "logged 8 + the 1000th + the 2000th");
   join(h);

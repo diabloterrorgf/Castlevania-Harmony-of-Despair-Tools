@@ -25,6 +25,7 @@
 
 #include <math.h>
 #include <limits.h>
+#include <string.h>
 
 #include "lua.h"
 
@@ -106,43 +107,33 @@ static const TValue absentkey = {ABSTKEYCONSTANT};
 ** remainder, which is faster. Otherwise, use an unsigned-integer
 ** remainder, which uses all bits and ensures a non-negative result.
 */
+/* HoD: keys from 4096 on are mixed with a salt of this run: else another PC could send keys that all collide (lbh.h) */
+static Node *hashsalted (const Table *t, lua_Unsigned x) {
+  x = (x ^ bh_table_salt) * 0xff51afd7ed558ccdull;
+  x ^= x >> 32;
+  x = (x + bh_table_salt) * 0xc4ceb9fe1a85ec53ull;
+  x ^= x >> 32;
+  return gnode(t, lmod(cast_uint(x), sizenode(t)));
+}
+
+
 static Node *hashint (const Table *t, lua_Integer i) {
   lua_Unsigned ui = l_castS2U(i);
-  if (ui <= cast_uint(INT_MAX))
+  if (ui < 4096)  /* HoD */
     return hashmod(t, cast_int(ui));
   else
-    return hashmod(t, ui);
+    return hashsalted(t, ui);
 }
 
 
 /*
-** Hash for floating-point numbers.
-** The main computation should be just
-**     n = frexp(n, &i); return (n * INT_MAX) + i
-** but there are some numerical subtleties.
-** In a two-complement representation, INT_MAX does not has an exact
-** representation as a float, but INT_MIN does; because the absolute
-** value of 'frexp' is smaller than 1 (unless 'n' is inf/NaN), the
-** absolute value of the product 'frexp * -INT_MIN' is smaller or equal
-** to INT_MAX. Next, the use of 'unsigned int' avoids overflows when
-** adding 'i'; the use of '~u' (instead of '-u') avoids problems with
-** INT_MIN.
+** HoD: floats (never whole numbers: those are integers here) by all their bits, salted
 */
-#if !defined(l_hashfloat)
-static int l_hashfloat (lua_Number n) {
-  int i;
-  lua_Integer ni;
-  n = l_mathop(frexp)(n, &i) * -cast_num(INT_MIN);
-  if (!lua_numbertointeger(n, &ni)) {  /* is 'n' inf/-inf/NaN? */
-    lua_assert(luai_numisnan(n) || l_mathop(fabs)(n) == cast_num(HUGE_VAL));
-    return 0;
-  }
-  else {  /* normal case */
-    unsigned int u = cast_uint(i) + cast_uint(ni);
-    return cast_int(u <= cast_uint(INT_MAX) ? u : ~u);
-  }
+static Node *hashfloat (const Table *t, lua_Number n) {
+  lua_Unsigned x;
+  memcpy(&x, &n, sizeof(x));
+  return hashsalted(t, x);
 }
-#endif
 
 
 /*
@@ -157,7 +148,7 @@ static Node *mainpositionTV (const Table *t, const TValue *key) {
     }
     case LUA_VNUMFLT: {
       lua_Number n = fltvalue(key);
-      return hashmod(t, l_hashfloat(n));
+      return hashfloat(t, n);  /* HoD */
     }
     case LUA_VSHRSTR: {
       TString *ts = tsvalue(key);

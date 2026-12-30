@@ -24,7 +24,7 @@ import numpy as np
 from .scratch import artpack, csrcol, opdfile
 
 FOLDER = "data/opd/skill/"     # (the game's own folder: the HoD proxy adds new files to folders the game has)
-MAX_TEXTURES = 16
+PER_SPRITE = 16   # (a sprite holds so many, a page and a palette row each; more textures are more sprites)
 MAX_SIZE = csrcol.PAGE
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
@@ -37,9 +37,9 @@ def stem(mod_id):
     return "tx" + hashlib.sha1(mod_id.encode("utf-8")).hexdigest()[:6]
 
 
-def names(mod_id, count):
-    """(opd, [csr pages], col) file names for count textures."""
-    s = stem(mod_id)
+def names(mod_id, count, part=0):
+    """(opd, [csr pages], col) file names for count textures of the mod's sprite number part (0: its only one up to 16)."""
+    s = stem("%s/%d" % (mod_id, part) if part else mod_id)
     return "p_%s.opd" % s, ["f_%s%s.csr" % (s, "%x" % k if k else "") for k in range(count)], "c_%s.col" % s
 
 
@@ -77,9 +77,20 @@ def _indexed(tid, rgba, notes):
 
 def files(mod_id, textures, read):
     textures = list(textures)
-    if not 1 <= len(textures) <= MAX_TEXTURES:
-        raise TextureError("1-%d textures" % MAX_TEXTURES)
-    opd_name, page_names, col_name = names(mod_id, len(textures))
+    if not textures:
+        raise TextureError("no textures")
+    out, info, notes = {}, {}, []
+    for part in range(0, len(textures), PER_SPRITE):
+        o, i, n = _sprite(mod_id, part // PER_SPRITE, textures[part:part + PER_SPRITE], read)
+        if set(o) & set(out):   # (two stems of one mod alike)
+            raise TextureError("two of the textures' sprites have the same file name: rename the mod's id")
+        out.update(o), info.update(i), notes.extend(n)
+    return out, info, notes
+
+
+def _sprite(mod_id, part, textures, read):
+    """files' work for one sprite of up to PER_SPRITE textures."""
+    opd_name, page_names, col_name = names(mod_id, len(textures), part)
     notes, out, info, rows, frames = [], {}, {}, [], []
     for k, t in enumerate(textures):
         try:

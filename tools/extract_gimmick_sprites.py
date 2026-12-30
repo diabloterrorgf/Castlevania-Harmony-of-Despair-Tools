@@ -20,13 +20,14 @@ import glob
 import hashlib
 import json
 import os
+import struct
 import sys
 
 import numpy as np
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hodlib import dds, library  # noqa: E402
+from hodlib import dds, enemyclone, library  # noqa: E402
 from hodlib.sprites import Sprite  # noqa: E402
 
 DATA = os.path.join(library.GAME_DATA, "data")
@@ -67,39 +68,40 @@ def V(word, looks, default=0):
     return {"word": word, "looks": looks, "default": default}
 
 
-# Candle styles, from the game's table at 0x821D73F0 (read by the candle's set-up, 82381100): one row per style,
-# grouped by mount (0 free, 1 ceiling, 2 floor); word 1 counts within its mount's rows (past the end = row 0 of the
-# mount; a mount of 3 or more = free). Row: (mount, sprite set destNN or -1 = the common set, idle animation
-# (negative = still frame -a-1), broken frame, draw flags (2 = mirrored), glows, glow size, break sound).
-CANDLE_STYLES = [
-    (0, -1, 34, -1, 0, 1, 30, 0), (0, 9, 0, 6, 0, 1, 20, 2), (0, 9, 1, 8, 0, 0, 0, 2), (0, 9, 3, 15, 0, 1, 20, 2),
-    (0, 9, 4, 18, 0, 3, 20, 2), (0, 26, 2, 12, 1, 1, 20, 3), (0, 26, 3, 12, 0, 0, 0, 3), (0, 2, 1, 4, 0, 1, 20, 2),
-    (0, 24, 0, 3, 0, 1, 20, 0), (0, 25, 0, 2, 0, 1, 20, 2), (0, 25, 2, 7, 0, 1, 20, 2), (0, 24, 0, 3, 2, 1, 20, 0),
-    (0, 1, 0, 2, 0, 1, 20, 2), (0, 36, 0, -1, 0, 1, 20, 0),
-    (1, 9, 2, 11, 0, 1, 50, 2), (1, 20, 0, 4, 0, 1, 50, 0), (1, 25, 1, 4, 0, 0, 0, 0), (1, 2, 0, 1, 0, 1, 50, 0),
-    (1, 24, 2, 10, 0, 1, 50, 2),
-    (2, 12, 0, 5, 0, 0, 0, 0), (2, 12, 1, 5, 1, 1, 30, 0), (2, 12, 2, 11, 0, 0, 0, 0), (2, 12, 3, 11, 1, 1, 30, 0),
-    (2, 12, 4, 13, 0, 0, 0, 0), (2, 12, 4, 13, 2, 0, 0, 0), (2, 13, 0, 0, 1, 1, 30, 3), (2, 14, 0, 7, 0, 0, 0, 2),
-    (2, 14, 1, 7, 0, 0, 0, 2), (2, 15, 0, 4, 0, 1, 30, 0), (2, 15, 1, 17, 1, 1, 30, 1), (2, 15, 2, 21, 0, 1, 30, 0),
-    (2, 16, 0, 7, 1, 1, 30, 3), (2, 16, 0, 7, 3, 1, 30, 3), (2, 16, 1, 13, 0, 1, 50, 0), (2, 16, 2, 20, 0, 1, 30, 0),
-    (2, 17, 0, 0, 1, 1, 30, 0), (2, 17, 1, 1, 1, 1, 30, 0), (2, 21, 0, 8, 1, 1, 30, 0), (2, 22, 0, 6, 0, 1, 20, 0),
-    (2, 23, 0, 8, 0, 1, 50, 0), (2, 24, 1, 7, 0, 1, 50, 3), (2, 24, 1, 7, 2, 1, 50, 3), (2, 26, 0, 5, 1, 1, 30, 0),
-    (2, 28, 0, 6, 1, 1, 30, 1), (2, 28, 1, 6, 0, 0, 0, 1), (2, 9, -1, 1, 0, 0, 0, 2), (2, 9, -3, 3, 0, 0, 0, 2),
-    (2, 2, 3, 8, 0, 0, 0, 2), (2, 2, 2, 6, 0, 1, 30, 0), (2, 2, 4, 10, 0, 1, 30, 0), (2, 36, 1, -1, 0, 1, 30, 0),
-]
+# Candle styles, read from the game's own table in the player's default.xex (the candle's set-up, 82381100, reads it at 0x821D73F0 with
+# title update 2; the update doesn't change it): one row of 8 bytes per style, grouped by mount (0 free, 1 ceiling, 2 floor); word 1
+# counts within its mount's rows (past the end = row 0 of the mount; a mount of 3 or more = free). Row: (mount, sprite set destNN or
+# -1 = the common set, idle animation (negative = still frame -a-1), broken frame, draw flags (2 = mirrored), glows, glow size, break
+# sound), the signed ones i8.
+CANDLE_ROW, CANDLE_ROWS, CANDLE_AT = ">BbbbBBBB", 51, 0x1D6F40
+CANDLE_SUM = "185cc8df700f4d12f46d7bf8231a91b45229cf7d880acb5c8c335acb99dc6c90"   # (of the table's 408 bytes: it is the one we know)
+COMMON_CANDLE = O("/opd/common/p_com00.opd", anim=34)
 
 
-def candle_looks():
-    """{"mount,style": picture} for every row of the table."""
+def candle_styles(image):
+    """The rows of the candles' table in a flat image of the game's program, [] when it isn't there."""
+    size = CANDLE_ROWS * struct.calcsize(CANDLE_ROW)
+    if hashlib.sha256(image[CANDLE_AT:CANDLE_AT + size]).hexdigest() != CANDLE_SUM:
+        return []
+    return list(struct.iter_unpack(CANDLE_ROW, image[CANDLE_AT:CANDLE_AT + size]))
+
+
+def candle_looks(game_data=None):
+    """{"mount,style": picture} for every row of the table; only the common candle without the game's program."""
+    try:
+        rows = candle_styles(enemyclone.unpack(os.path.join(game_data or library.GAME_DATA, "default.xex")))
+    except (OSError, enemyclone.CloneError) as e:
+        print("the candles' looks can't be read (%s)" % e)
+        rows = []
     looks, count = {}, {}
-    for mount, dest, anim, _broken, flags, glows, glow_size, _sound in CANDLE_STYLES:
+    for mount, dest, anim, _broken, flags, glows, glow_size, _sound in rows:
         style = count.get(mount, 0); count[mount] = style + 1
         path = "/opd/common/p_com00.opd" if dest < 0 else "candle/dest%02d/p_dest%02d.opd" % (dest, dest)
         pic = O(path, anim=anim) if anim >= 0 else O(path, frame=-anim - 1)
         pic["mirror"] = bool(flags & 2)
         pic["glow"] = (glows, glow_size)   # (the game puts a glow on the centre of each of the frame's first boxes)
         looks["%d,%d" % (mount, style)] = pic
-    return looks
+    return looks or {"0,0": COMMON_CANDLE}
 
 
 CHEST = "coffer/p_coffer00.opd"
@@ -154,7 +156,7 @@ SPEC = {
     "turnFloor": O("yuka0/p_yuka0.opd", anim=0),
     "magnetHook": O("/opd/common/p_com00.opd", anim=0x2F),
     # candles: the mount (word 0) and the style (word 1) pick a row of the game's style table
-    "candle": {"words": [0, 1], "max": [2, None], "looks": candle_looks(), "default": "0,0"},
+    "candle": {"words": [0, 1], "max": [2, None], "looks": candle_looks, "default": "0,0"},   # (read when the pictures are made)
     "warpMirror": D("wmirror00/wmirror00_00.dds", "bottom"),
     "warpFrame": D("wpicture00/wpicture00_01.dds", "center"),
     # shutters: word 0 is the type; the texture holds the three heights side by side
@@ -308,7 +310,7 @@ def main():
     for name, spec in SPEC.items():
         if "looks" in spec:
             entry = {"word": spec["word"], "variants": {}} if "word" in spec else {"words": spec["words"], "max": spec["max"], "variants": {}}
-            for v, look in spec["looks"].items():
+            for v, look in (spec["looks"]() if callable(spec["looks"]) else spec["looks"]).items():
                 try:
                     r = build(look)
                 except Exception as e:  # noqa: BLE001 - report and carry on

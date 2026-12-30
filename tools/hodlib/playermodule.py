@@ -20,7 +20,7 @@ address in the 0x80000000 heap, whose pages are 64 KB (so the allocation is roun
 runtime's XexModule::image_size() (xex_module.h:72-84): the security info's page descriptors' page counts x 64 KB.
 Nothing else fixes a range; placement() models all three checks.
 
-In the v0.6.0 game (every module of recomps/wrexxial/HarmonyRecomp/generated: REX_IMAGE_BASE/SIZE from the
+In the v0.6.0 game (every module of its recompiled code: REX_IMAGE_BASE/SIZE from the
 *_init.h headers, REX_FUNC_TABLE_BASE from build.ninja) the player modules' images run 0x83000000-0x836B0000 (dllfuma
 the last, 0x83630000-0x836B0000; dllsimon 0x835A0000-0x83620000), the shot modules' images 0x83800000-0x85700000,
 the enemy clone slots (a convention of our tools) 0x86000000-0x88000000 and 0x89F00000-0x8BF00000, the DLC enemies
@@ -52,11 +52,10 @@ import os
 import re
 import shutil
 import struct
-import subprocess
 import threading
 import time
 
-from . import charseats, enemymodule, library
+from . import charseats, enemymodule, library, modulelib, moduletarget, relocmodule
 
 ROOT = library.ROOT
 THUNK_RESERVE = 0x10000   # (rex::runtime::FunctionDispatcher::kThunkReserveSize: the table covers .text + this, x2)
@@ -89,9 +88,37 @@ def seat_constants(seat):
     pe = "dlltest%d.dll" % seat
     guest = "data/player/" + pe
     target = "harmonyrecomp_dlltest%d" % seat
+    lib = modulelib.module_file("dlltest%d" % seat)
     return {"seat": seat, "name": "dllTest%d" % seat, "pe_name": pe, "guest_path": guest, "image_base": BASES[seat],
-            "target": target, "library": target + ".dll",
-            "modules_line": "module %s|%s|modules\\%s.dll" % (guest, pe, target), "slot": SLOTS[seat]}
+            "target": target, "library": lib,
+            "modules_line": "module %s|%s|%s" % (guest, pe, modulelib.list_path(lib)), "slot": SLOTS[seat]}
+
+
+def image_constants(guest, image_base, id_value=32):
+    """seat_constants' counterpart for an OpenHoD "char-modules" player module image (OPENHOD_CHAR_MODULES.md T-3/T-4,
+    hodlib/charmodules.py): data/player/dllh<template>.dll or dllc<TAG>.dll at one of the 11 player slot bases ->
+    the same keys, "seat" None, "id_value" the placeholder its id function answers (the fork answers per player),
+    "modules_line" with the slot field (charmodules.modules_line), "slot" the player slot. "relocatable": whether it
+    runs at any address (image_base charmodules.ANY; "image_base" is then where its file is stored).
+    PlayerModuleError for another path or base."""
+    from . import charmodules
+    try:
+        line = charmodules.modules_line(guest, image_base)
+    except charmodules.CharModuleError as e:
+        raise PlayerModuleError(str(e)) from None
+    g, pe = line.split(" ", 1)[1].split("|")[:2]
+    mid = pe[4:-4]
+    if not ((pe.startswith("dllh") and mid in charmodules.TEMPLATES) or
+            (pe.startswith("dllc") and re.fullmatch(r"[0-9A-F]{8}", mid))):
+        raise PlayerModuleError("%r is not a player module image (dllh<template> or dllc<TAG>)" % guest)
+    anywhere = image_base == charmodules.ANY
+    if anywhere:
+        image_base = charmodules.ANY_STORED
+    size = dict(charmodules.PLAYER_SLOTS)[image_base]
+    target = "harmonyrecomp_" + pe[:-4]
+    return {"seat": None, "id_value": id_value, "name": pe[:-4], "pe_name": pe, "guest_path": g,
+            "image_base": image_base, "target": target, "library": modulelib.module_file(pe[:-4]), "modules_line": line,
+            "slot": (image_base, image_base + size, "player slot 0x%08X" % image_base), "relocatable": anywhere}
 
 
 def seat_of_guest(guest):
@@ -109,10 +136,10 @@ PE_NAME = "dlltest12.dll"
 GUEST_PATH = "data/player/dlltest12.dll"
 IMAGE_BASE = 0x836C0000
 TARGET = "harmonyrecomp_dlltest12"
-LIBRARY = TARGET + ".dll"
-MODULES_LINE = "module %s|%s|modules\\%s" % (GUEST_PATH, PE_NAME, LIBRARY)   # (hodmods\modules.txt; the proxy's form)
+LIBRARY = modulelib.module_file("dlltest12")
+MODULES_LINE = "module %s|%s|%s" % (GUEST_PATH, PE_NAME, modulelib.list_path(LIBRARY))   # (hodmods\modules.txt; the proxy's form)
 
-# Guest ranges the v0.6.0 game uses (start, end, what): read from recomps/wrexxial/HarmonyRecomp (tag v0.6.0)
+# Guest ranges the v0.6.0 game uses (start, end, what): read from HarmonyRecomp's checkout (tag v0.6.0)
 # generated/*/harmonyrecomp_init.h and out/build/win-amd64-release/build.ninja, merged where contiguous.
 V060_RANGES = (
     (0x82000000, 0x82980000, "default.xex image"),
@@ -298,14 +325,15 @@ def shared_id_refs(image, image_base, address, vtable_rva):
     return [r for r in image_refs(image, image_base, address) if not lo <= r < hi]
 
 
-def patch_id(xex, seat, image_base=None, vtable_rva=ID_VTABLE_RVA):
+def patch_id(xex, seat, image_base=None, vtable_rva=ID_VTABLE_RVA):   # (seat: the id it answers; a player module
+    # image's placeholder with its image_base given, image_constants)
     """The module bytes with its id function answering `seat` (li r3,<seat>; blr) -> (bytes, function address, the id
     it answered before). Unchanged bytes when it answers the seat already (Nathan's clone at seat 12, a character
     host clone with its own id stub). Refused (PlayerModuleError) when data outside the player vtable refers to the
     function (shared_id_refs): a shared stub (Soma's `li r3,1; blr`, used by its states' vtables) would change for
     all of them; such a module needs a private id stub first (its character host template's id_stub)."""
-    sc = seat_constants(seat)
-    image_base = sc["image_base"] if image_base is None else image_base
+    if image_base is None:
+        image_base = seat_constants(seat)["image_base"]
     a, was = id_function(xex, image_base, vtable_rva)
     if was == seat:
         return xex, a, was
@@ -338,15 +366,18 @@ def functions_text(functions=FUNCTIONS, image_base=IMAGE_BASE):
                                      for a, what in functions)
 
 
-def manifest_text(sdk_version, guest_path=GUEST_PATH, name=NAME, region="", includes=("module_functions.toml",)):
+def manifest_text(sdk_version, guest_path=GUEST_PATH, name=NAME, region="", includes=("module_functions.toml",),
+                  table=None):
     """The codegen manifest: the game's default.xex as the entrypoint (codegen requires one; its output is not used)
-    and the player module at its guest path, with its function list."""
+    and the player module at its guest path, with its function list. table: the module's function_table_base (the
+    "manifest" table profiles: OpenHoD on ReXGlue v0.14, enemymodule.HODFORK), else none."""
     return ('[project]\nname = "hodmod"\nsdk_version = "%s"\ngame_root = "."\n%s\n'
             '[entrypoint]\nfile_path = "default.xex"\nout_directory_path = "generated/default"\n'
             'includes = ["entry_config.toml"]\n\n'
             '[[modules]]\nguest_path = "%s"\nfile_path = "%s.dll"\nout_directory_path = "generated/%s"\n'
-            'includes = [%s]\n' % (sdk_version, region, guest_path, name, name.lower(),
-                                   ", ".join('"%s"' % i for i in includes)))
+            'includes = [%s]\n%s' % (sdk_version, region, guest_path, name, name.lower(),
+                                     ", ".join('"%s"' % i for i in includes),
+                                     "function_table_base = 0x%08x\n" % table if table is not None else ""))
 
 
 def missing_functions(code, functions=FUNCTIONS, image_base=IMAGE_BASE):
@@ -474,20 +505,25 @@ def _checkout_modules(checkout):
                     tables[cur] = int(t.group(1), 16) if t else None
                     cur = None
     out = []
-    for d in sorted(glob.glob(os.path.join(checkout, "generated", "*", ""))):
+    for d in sorted(glob.glob(os.path.join(glob.escape(checkout), "generated", "*", ""))):
         text = ""
-        for h in glob.glob(os.path.join(d, "*_init.h")):
+        for h in glob.glob(os.path.join(glob.escape(d), "*_init.h")):
             with open(h, encoding="utf-8", errors="replace") as f:
                 text += f.read()
 
         def g(n):
-            m = re.search(r"#define %s (0x[0-9A-Fa-f]+)" % n, text)
+            m = re.search(r"#define %s(?:_BUILT)? (0x[0-9A-Fa-f]+)" % n, text)   # (_BUILT: a movable module's own base)
             return int(m.group(1), 16) if m else None
+        # (ReXGlue v0.14, OpenHoD: the image, code and table defines are in *_pch.h, the table base set by codegen)
+        for h in glob.glob(os.path.join(glob.escape(d), "*_pch.h")):
+            with open(h, encoding="utf-8", errors="replace") as f:
+                text += f.read()
         ib, isz = g("REX_IMAGE_BASE"), g("REX_IMAGE_SIZE")
         if ib is None or isz is None:
             continue
         name = os.path.basename(os.path.dirname(d))
-        out.append((name, ib, isz, g("REX_CODE_BASE"), g("REX_CODE_SIZE"), tables.get(name) or ib + isz))
+        out.append((name, ib, isz, g("REX_CODE_BASE"), g("REX_CODE_SIZE"),
+                    tables.get(name) or g("REX_FUNCTION_TABLE_BASE") or ib + isz))
     return out
 
 
@@ -512,20 +548,32 @@ def checkout_code_ranges(checkout):
 
 # ------------------------------------------------------------------------------------------------ build
 def _checkout(p):
-    """The HarmonyRecomp checkout of a profile built from it (its build tree's ../../..), else None (the clone kit)."""
+    """The HarmonyRecomp checkout of a profile built from it (its build tree's ../../..), else None (on a phone)."""
     if p.get("source") != "root":
         return None
     c = os.path.dirname(os.path.dirname(os.path.dirname(p["build_dir"])))
     return c if os.path.isdir(os.path.join(c, "generated")) else None
 
 
+def missing_runtime_exports(imports, rt):
+    """The symbols of `imports` ({runtime dll: [symbol]}) that the game's libraries lack: each dll's beside the game's
+    runtime `rt` (OpenHoD on v0.14: rexkernel.dll, rexppc.dll, rexbase.dll, ...; the older PC build: rexruntime.dll alone, so
+    the same as enemymodule.missing_exports). A library that is not there lacks all of its symbols."""
+    lost = []
+    for k, syms in imports.items():
+        f = rt if k.lower() == os.path.basename(rt).lower() else os.path.join(os.path.dirname(rt), k)
+        have = enemymodule.export_names(f) if os.path.isfile(f) else set()
+        lost += [s for s in syms if s not in have]
+    return lost
+
+
 def _game_runtime(p, runtime=None):
-    """The game's rexruntime.dll to check the imports against: given, the kit's game's, or the game paths' exe
-    folder's (paths.json). None when there is none."""
+    """The game's rexruntime.dll to check the imports against: given, or the game paths' exe
+    folder's (paths.json); for another system than this PC's the one its build tree links. None when there is none."""
     if runtime:
         return runtime
-    if p.get("source") == "kit":
-        return p.get("game_runtime")
+    if moduletarget.of(p) not in (moduletarget.DEFAULT, moduletarget.HOST):   # (never this PC's game: the library the target's build tree links)
+        return moduletarget.sdk_library(p, enemymodule.reference_commands(p)["link"], enemymodule._ninja_unescape)
     try:
         with open(os.path.join(ROOT, "paths.json"), encoding="utf-8") as f:
             exe = json.load(f).get("exe") or ""
@@ -618,9 +666,10 @@ def _inside(path, folder):
 
 
 def build(profile, dll_path, out_dir, image_base=None, runtime=None, work=None, allow_unchecked_runtime=False,
-          log=print, extra=None, seat=NATHAN_SEAT, id_vtable=ID_VTABLE_RVA):
-    """Build seat `seat`'s host library (harmonyrecomp_dlltest<seat>.dll; 12, Nathan's, by default) for `profile` ("wrexxial": the development checkout when its build tree is
-    there, else the clone kit) from the module `dll_path` (dllTest12.dll from xexclone.build, a plain XEX2 at
+          log=print, extra=None, seat=NATHAN_SEAT, id_vtable=ID_VTABLE_RVA, image=None, reloc=None,
+          target=moduletarget.HOST):
+    """Build seat `seat`'s host library (harmonyrecomp_dlltest<seat>.dll; 12, Nathan's, by default) for `profile` (an
+    enemymodule.PROFILES name) from the module `dll_path` (dllTest12.dll from xexclone.build, a plain XEX2 at
     image_base) into out_dir. `runtime`: the rexruntime.dll whose exports the imports are checked against (default:
     the game in use); when there is none the build is refused unless allow_unchecked_runtime (the development path),
     and the json then says the check was skipped. `image_base`: the seat's base (BASES; another is refused). The
@@ -634,28 +683,37 @@ def build(profile, dll_path, out_dir, image_base=None, runtime=None, work=None, 
     flags), "includes" (folders added for them), "header_define" (the macro naming the module's generated header,
     as -D<name>="<header>"), "functions" ((address, what) pairs codegen must make too, checked as FUNCTIONS) and
     "patch" (a function (xex, image_base) -> the module bytes codegen reads). Returns the description, also written
-    to out_dir/dllTest<seat>.<profile>.json."""
-    sc = seat_constants(seat)
+    to out_dir/dllTest<seat>.<profile>.json. `image`: an OpenHoD player module image's image_constants instead of the
+    seat's (its names, base, slot and id placeholder; <name>.<profile>.json). `reloc`: for an image that runs at any
+    address (image_constants' "relocatable"), and only then: the bytes of the same image made at another base
+    (relocmodule.reloc, as enemymodule.build's). `target`: the system it is for, as enemymodule.build's."""
+    sc = image if image is not None else seat_constants(seat)
+    if bool(sc.get("relocatable")) != (reloc is not None):
+        raise PlayerModuleError("a module that runs at any address is built from two images of it, another from one")
+    if reloc is not None and extra:
+        raise PlayerModuleError("a module with extra code can't be built for any address")
     if image_base is None:
         image_base = sc["image_base"]
     if image_base != sc["image_base"]:
-        raise PlayerModuleError("seat %d's module is at 0x%08X, not 0x%08X" % (seat, sc["image_base"], image_base))
+        raise PlayerModuleError("%s's module is at 0x%08X, not 0x%08X" % (
+            sc["name"] if image is not None else "seat %d" % seat, sc["image_base"], image_base))
     t0 = time.time()
     times = {}
     if profile == "dojutsu":
-        raise PlayerModuleError("the Dojutsu recomp is not supported (player modules build for Wrexxial's)")
+        raise PlayerModuleError("the Dojutsu recomp is not supported (player modules build for OpenHoD's)")
     if profile not in enemymodule.PROFILES:
         raise PlayerModuleError("unknown recomp profile %s" % profile)
-    missing = enemymodule.available(profile)
+    missing = enemymodule.available(profile, target)
     if missing:
         raise PlayerModuleError("%s: %s" % (enemymodule.PROFILES[profile]["title"], missing))
-    p = enemymodule.profile(profile)
+    p = enemymodule.profile(profile, target)
+    key = moduletarget.tag(profile, target)
     rt = _game_runtime(p, runtime)
     if rt and not os.path.isfile(rt):
         raise PlayerModuleError("the game runtime %s is not there" % rt)
     if not rt and not allow_unchecked_runtime:
         raise PlayerModuleError("no game runtime (%s) found to check the module's imports against (paths.json's exe "
-                                "folder or the clone kit's game); pass the runtime, or allow_unchecked_runtime for a "
+                                "folder); pass the runtime, or allow_unchecked_runtime for a "
                                 "development build" % p.get("runtime_dll", "rexruntime.dll"))
     with open(dll_path, "rb") as f:
         xex = f.read()
@@ -675,7 +733,7 @@ def build(profile, dll_path, out_dir, image_base=None, runtime=None, work=None, 
     log("call table 0x%08X-0x%08X (allocated to 0x%08X; after the image 0x%08X-0x%08X)"
         % (table, table_end, table_alloc, image_base, image_base + image_size))
 
-    work = work or os.path.join(ROOT, "work", "player_modules", profile, sc["name"])
+    work = work or os.path.join(ROOT, "work", "player_modules", key, sc["name"])
     if _inside(out_dir, work):
         raise PlayerModuleError("the output folder %s lies inside the build folder %s (which is emptied)"
                                 % (out_dir, work))
@@ -689,9 +747,9 @@ def build(profile, dll_path, out_dir, image_base=None, runtime=None, work=None, 
         log(text)
     try:
         info = _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, text_size, margin, table,
-                         table_end, table_alloc, rt, times, step, extra or {}, sc, secs, id_vtable)
+                         table_end, table_alloc, rt, times, step, extra or {}, sc, secs, id_vtable, reloc)
         info["seconds"] = dict(times, total=round(time.time() - t0, 1))
-        with open(os.path.join(out_dir, sc["name"] + "." + profile + ".json"), "w", newline="\n") as f:
+        with open(os.path.join(out_dir, sc["name"] + "." + key + ".json"), "w", newline="\n") as f:
             json.dump(info, f, indent=1)
     except BaseException:
         _unmark(work)   # (kept with its logs; not busy any more, so the next build empties it)
@@ -721,13 +779,18 @@ def _claim(work):
 
 
 def _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, text_size, margin, table, table_end,
-              table_alloc, rt, times, log, extra, sc, secs, id_vtable):
+              table_alloc, rt, times, log, extra, sc, secs, id_vtable, reloc=None):
     """build()'s steps inside the build folder; returns the description (build() writes it)."""
     unknown = set(extra) - {"sources", "includes", "header_define", "functions", "patch"}
     if unknown:
         raise PlayerModuleError("unknown extra fields %s" % ", ".join(sorted(unknown)))
     NAME, TARGET, LIBRARY = sc["name"], sc["target"], sc["library"]   # (this seat's, shadowing seat 12's)
-    seat = sc["seat"]
+    target, modules_line = moduletarget.of(p), sc["modules_line"]
+    key = moduletarget.tag(profile, target)
+    if target != moduletarget.DEFAULT:
+        LIBRARY = modulelib.library_file(TARGET, target)
+        modules_line = modules_line.replace(modulelib.list_path(sc["library"]), modulelib.list_path(LIBRARY))
+    seat = sc["seat"] if sc["seat"] is not None else sc["id_value"]   # (an image's: its id placeholder)
     xex, id_at, id_was = patch_id(xex, seat, image_base, id_vtable)
     if id_was != seat:
         log("id function 0x%08X: li r3,%d -> li r3,%d (seat %d)" % (id_at, id_was, seat, seat))
@@ -739,19 +802,37 @@ def _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, t
     codegen_xex = extra["patch"](xex, image_base) if extra.get("patch") else xex
     if len(codegen_xex) != len(xex):
         raise PlayerModuleError("the extra patch changed the module's size")
+    sites = None
+    if reloc is not None:   # (the library moves the module file itself, so the file must be the bytes it was built from)
+        if id_was != seat or not enemymodule.PROFILES[profile].get("relocatable"):
+            raise PlayerModuleError("the module can't be built for any address: %s" % (
+                "its id function answers %d, not %d" % (id_was, seat) if id_was != seat else
+                "%s can't run one" % p["title"]))
+        try:
+            sites = relocmodule.reloc(codegen_xex, bytes(reloc))
+        except relocmodule.RelocError as e:
+            raise PlayerModuleError("the module can't be built for any address: %s" % e) from None
+        if sites.base != image_base:
+            raise PlayerModuleError("the module's image is at 0x%08X, not 0x%08X" % (sites.base, image_base))
     with open(os.path.join(work, NAME + ".dll"), "wb") as f:
         f.write(codegen_xex)
-    shutil.copyfile(p["entrypoint"], os.path.join(work, "default.xex"))
+    try:   # (with the fork's title update patch beside it: enemymodule.copy_entrypoint)
+        enemymodule.copy_entrypoint(p, work)
+    except enemymodule.ModuleBuildError as e:
+        raise PlayerModuleError(str(e))
     shutil.copyfile(p["entry_config"], os.path.join(work, "entry_config.toml"))
     region = "function_table_region_base = 0x8A000000\n" if p["table"] == "pch" else ""
     with open(os.path.join(work, "module_functions.toml"), "w", newline="\n") as f:
         f.write(functions_text(functions, image_base=image_base))
     with open(os.path.join(work, "manifest.toml"), "w", newline="\n") as f:
-        f.write(manifest_text(p["sdk_version"], guest_path=sc["guest_path"], name=NAME, region=region))
+        f.write(manifest_text(p["sdk_version"], guest_path=sc["guest_path"], name=NAME, region=region,
+                              table=table if p["table"] == "manifest" else None))
+    for inc in enemymodule._config_includes(p["entry_config"]):   # (OpenHoD's includes its hooks file beside it)
+        shutil.copyfile(inc, os.path.join(work, os.path.basename(inc)))
 
-    log("codegen (%s%s)…" % (p["title"], ", clone kit %s" % p["tag"] if p["source"] == "kit" else ""))
+    log("codegen (%s)…" % p["title"])
     t = time.time()
-    r = subprocess.run([p["codegen"], "-f", "codegen", "manifest.toml"], cwd=work, capture_output=True, text=True)
+    r = moduletarget.RUN([p["codegen"], "-f", "codegen", "manifest.toml"], cwd=work, capture_output=True, text=True, encoding="utf-8", errors="replace")
     with open(os.path.join(work, "codegen.log"), "w") as f:
         f.write(r.stdout + r.stderr)
     times["codegen"] = round(time.time() - t, 1)
@@ -759,7 +840,7 @@ def _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, t
     if r.returncode or not os.path.exists(os.path.join(gen, "sources.cmake")):
         raise PlayerModuleError("codegen failed: %s" % (r.stdout + r.stderr).strip().splitlines()[-1:])
     text = ""
-    for h in glob.glob(os.path.join(gen, "*_pch.h")) + glob.glob(os.path.join(gen, "*_init.h")):
+    for h in glob.glob(os.path.join(glob.escape(gen), "*_pch.h")) + glob.glob(os.path.join(glob.escape(gen), "*_init.h")):
         with open(h) as f:
             text += f.read()
 
@@ -777,8 +858,11 @@ def _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, t
     # reserve, so code past .text, such as a section added after it, must stay inside that reserve)
     if code is None or code > text_size + THUNK_RESERVE:
         raise PlayerModuleError("codegen's code (0x%X) runs past the call table the runtime allocates" % (code or 0))
+    if p["table"] == "manifest" and define("REX_FUNCTION_TABLE_BASE") != table:   # (the manifest's base, in *_pch.h)
+        raise PlayerModuleError("codegen placed the call table elsewhere (0x%X, not 0x%08X)"
+                                % (define("REX_FUNCTION_TABLE_BASE") or 0, table))
     if p["table"] == "pch":
-        h = glob.glob(os.path.join(gen, "*_pch.h"))[0]
+        h = glob.glob(os.path.join(glob.escape(gen), "*_pch.h"))[0]
         with open(h) as f:
             tx = f.read()
         t2 = re.sub(r"#define REX_FUNCTION_TABLE_BASE 0x[0-9A-Fa-f]+ull",
@@ -802,13 +886,29 @@ def _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, t
         raise PlayerModuleError("the generated code imports __imp__XexGetProcedureAddress: its thunks would go to this "
                                 "module's pool, which reaches .nathan's table slots after %d of them" % margin)
     del gen_code
+    sdk_image = None   # (OpenHoD: what its SDK asks of a library, fixed ones too: they hold the same PPCImage)
+    if profile == "hodfork":
+        try:
+            sdk_image = relocmodule.headers_sdk_image(
+                p.get("sdk_include") or os.path.join(os.path.dirname(os.path.dirname(p["codegen"])), "include"))
+        except relocmodule.RelocError as e:
+            raise PlayerModuleError("the module can't be built: %s" % e) from None
+    if sites:   # (after the checks above, which read the addresses as codegen wrote them)
+        try:
+            sources = relocmodule.patch_generated(gen, sources, sites, sdk_image or 1)
+        except relocmodule.RelocError as e:
+            raise PlayerModuleError("the module can't be built for any address: %s" % e) from None
 
     ref = enemymodule.reference_commands(p)
+    sdk_sources = []   # (v0.14: the reference's sources outside generated/, the SDK's host allocation stub)
+    if p.get("ref_extra_sources"):
+        sdk_sources = list(ref.get("extra_sources") or ())
+        if not sdk_sources:
+            raise PlayerModuleError("the reference module %s has no SDK sources of its own (its host allocation stub)"
+                                    % ref["module"])
     env = dict(enemymodule.msvc_env(p))
     compiler = ref["compiler"]
-    if p["source"] == "kit":
-        compiler = '"%s"' % p["compiler"]
-    elif not compiler:
+    if not compiler:
         raise PlayerModuleError("no compiler in the rule %s" % ref["compile_rule"][:120])
     comp = ref["comp"]
     defines = enemymodule.module_defines(comp["DEFINES"], ref["module"], TARGET,
@@ -822,13 +922,13 @@ def _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, t
     os.makedirs(objdir)
     extra_flags = ""
     if extra_sources:
-        header = os.path.basename((glob.glob(os.path.join(gen, "*_init.h")) or [""])[0])
+        header = os.path.basename((glob.glob(os.path.join(glob.escape(gen), "*_init.h")) or [""])[0])
         if not header:
             raise PlayerModuleError("codegen made no *_init.h for the extra sources")
         extra_flags = "".join(' -I"%s"' % d.replace("\\", "/") for d in extra.get("includes", ()))
         if extra.get("header_define"):
             extra_flags += ' -D%s=\\"%s\\"' % (extra["header_define"], header)
-    sources = sources + extra_sources
+    sources = sources + extra_sources + sdk_sources
     log("compiling %d sources…" % len(sources))
     t = time.time()
 
@@ -836,7 +936,7 @@ def _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, t
         obj = os.path.join(objdir, os.path.basename(src) + ".obj")
         more = extra_flags if src in extra_sources else ""
         cmd = '%s %s%s %s %s -o "%s" -c "%s"' % (compiler, defines, more, includes, flags, obj, os.path.join(gen, src))
-        rr = subprocess.run(cmd, env=env, capture_output=True, text=True, cwd=work)
+        rr = moduletarget.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=work)
         if rr.returncode:
             with open(os.path.join(work, "compile_%s.log" % os.path.basename(src)), "w") as f:
                 f.write(rr.stdout + rr.stderr)
@@ -844,20 +944,16 @@ def _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, t
         return obj
 
     import concurrent.futures
-    with concurrent.futures.ThreadPoolExecutor(max(2, min(8, (os.cpu_count() or 4) // 2))) as ex:
+    with concurrent.futures.ThreadPoolExecutor(p.get("jobs") or max(2, min(8, (os.cpu_count() or 4) // 2))) as ex:
         objs = list(ex.map(compile_one, sources))
     times["compile"] = round(time.time() - t, 1)
     link = ref["link"]
     dll = os.path.join(work, LIBRARY)
-    cmd = '%s -nostartfiles -nostdlib %s %s -shared -o "%s" -Xlinker /MANIFEST:EMBED -Xlinker /implib:"%s" ' \
-          '-Xlinker /version:0.0 %s%s %s' % (
-              compiler, enemymodule._ninja_unescape(link.get("LANGUAGE_COMPILE_FLAGS", "")),
-              enemymodule._ninja_unescape(link.get("LINK_FLAGS", "")), dll, os.path.join(work, TARGET + ".lib"),
-              enemymodule.PDB_NAME_ONLY, " ".join('"%s"' % o for o in objs),
-              enemymodule._remap(enemymodule._ninja_unescape(link.get("LINK_LIBRARIES", "")), p))
+    cmd = moduletarget.link_command(p, compiler, link, dll, objs, work, TARGET, enemymodule._ninja_unescape,
+                                    enemymodule._remap, enemymodule.PDB_NAME_ONLY)
     log("linking…")
     t = time.time()
-    rr = subprocess.run(cmd, env=env, capture_output=True, text=True, cwd=work)
+    rr = moduletarget.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=moduletarget.link_folder(p, work))
     with open(os.path.join(work, "link.log"), "w") as f:
         f.write(rr.stdout + rr.stderr)
     times["link"] = round(time.time() - t, 1)
@@ -865,26 +961,35 @@ def _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, t
         raise PlayerModuleError("link failed:\n%s" % (rr.stderr or rr.stdout)[-2000:])
     with open(dll, "rb") as f:
         blob = f.read()
-    left = enemymodule.private_hits(blob)
+    left = [] if p.get("recipe") and not p.get("pc_kit") else enemymodule.private_hits(blob)   # (a phone's names nobody and is never shared)
     if left:
         raise PlayerModuleError(enemymodule.leak_message(blob, left))
     exports = enemymodule.export_names(dll)
-    lacking = [e for e in ("ReXModule_Register", "ReXModule_TableBase") if e not in exports]
+    lacking = [e for e in p.get("module_exports", ("ReXModule_Register", "ReXModule_TableBase")) if e not in exports]
     if lacking:
         raise PlayerModuleError("the built module does not export %s" % ", ".join(lacking))
-    imports = enemymodule.runtime_imports(dll)
-    lost = enemymodule.missing_exports({"runtime_imports": imports}, rt) if rt else None
+    if target == moduletarget.DEFAULT:
+        imports = enemymodule.runtime_imports(dll, p.get("runtime_prefix", "rexruntime"))
+    else:
+        try:
+            imports = moduletarget.imports(dll, p, compiler, link, enemymodule._ninja_unescape)
+        except ValueError as e:
+            raise PlayerModuleError(str(e)) from None
+    lost = missing_runtime_exports(imports, rt) if rt else None
     if lost:
         raise PlayerModuleError("the built module needs %d functions the game's %s lacks (%s…), so it was not kept"
                                 % (len(lost), os.path.basename(rt), lost[0][:60]))
     os.makedirs(out_dir, exist_ok=True)
-    jp = os.path.join(out_dir, NAME + "." + profile + ".json")
+    jp = os.path.join(out_dir, NAME + "." + key + ".json")
     if os.path.exists(jp):   # (the description goes first, so an interrupted rebuild never pairs a new DLL with it)
         os.remove(jp)
     shutil.copyfile(dll, os.path.join(out_dir, LIBRARY))
-    stamp = enemymodule.runtime_stamp(rt) if rt else None
+    stamp = modulelib.stamp(rt).split() if rt else None   # (Windows: its time stamp and its size)
     code_lo = image_base + text_va
-    return {"name": NAME, "seat": seat, "profile": profile, "source": p["source"], "guest_path": sc["guest_path"],
+    return {**({"target": target} if target != moduletarget.DEFAULT else {}),
+            **({"relocatable": True, "layout": relocmodule.LAYOUT} if sites else {}),
+            **({relocmodule.INFO_KEY: sdk_image} if sdk_image is not None else {}),   # (relocmodule.runs_anywhere)
+            "name": NAME, "seat": sc["seat"], "profile": key, "source": p["source"], "guest_path": sc["guest_path"],
             "pe_name": sc["pe_name"],
             "library": LIBRARY, "image_base": "0x%08X" % image_base, "image_size": "0x%X" % image_size,
             "text": ["0x%08X" % code_lo, "0x%X" % text_size], "code_size": "0x%X" % code,
@@ -896,5 +1001,5 @@ def _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, t
             "extra_sources": [os.path.basename(s) for s in extra_sources],
             "runtime_imports": imports, "runtime_checked": os.path.basename(rt) if rt else None,
             "runtime_check": "checked" if rt else "skipped: no game runtime found (allow_unchecked_runtime)",
-            "runtime_stamp": ["%08X" % stamp[0], "%08X" % stamp[1]] if stamp else None,
-            "id_function": "0x%08X" % id_at, "id_was": id_was, "modules_line": sc["modules_line"]}
+            "runtime_stamp": stamp,
+            "id_function": "0x%08X" % id_at, "id_was": id_was, "modules_line": modules_line}

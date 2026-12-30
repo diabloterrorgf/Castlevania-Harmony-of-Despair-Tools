@@ -1,0 +1,4 @@
+{
+ "name": "the script loads and waits for its art (offline no picture is ever loaded)",
+ "steps": [{"event": "update", "repeat": 60, "expect": {"no_log": ["warn", "error"]}}]
+}

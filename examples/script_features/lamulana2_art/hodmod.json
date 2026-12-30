@@ -1,18 +1,82 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "example-lamulana2-art",
  "uuid": "5b7e2c90-4d1a-4e6b-8f3c-000000000006",
- "version": 1,
+ "version": 2,
  "title": "Example: art and a sound from La-Mulana 2 (Steam)",
- "summary": "Example for mod makers: the resources block for the player's own installed La-Mulana 2 (Steam, a Unity 2017.2 game: the player picks LaMulana2.exe; told by its Assembly-CSharp.dll's sha256), a rom-sprite recipe making four of Lumisa's frames (Sprites p1 to p41 of set a2495e0f, in a Sprite Atlas in resources.assets) a HoD sprite (pc-frames, origin bottom-center: her feet), and a rom-sound bank of her voice se05_lumissa (Vorbis, decoded by the player's ffmpeg). Icon: ../lamulana2_icons. Nothing is shipped; the install is only read. Not a finished mod.",
+ "summary": "Example for mod makers: four of Lumisa's frames and her voice from the player's own La-Mulana 2 (Steam, a Unity game): a pc-game source (the player picks LaMulana2.exe), a rom-sprite recipe reading Unity sprites (pc-frames) and a rom-sound recipe (pc-wav). A ring carries the sprite, and main.lua draws it beside whoever wears it. Nothing of the other game is shipped: the player takes the files from their own copy, which is only read. Not a finished mod.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": [
-  "resources",
-  "packages",
-  "pcgame-convert"
+ "items": [
+  {
+   "id": "ring",
+   "uuid": "c0e5d217-9686-5b08-a5a6-2935d8f1c1ed",
+   "kind": "armor",
+   "copy_of": "game:armor/gold-ring",
+   "name": "Lumisa Ring",
+   "description": "Lumisa stands by you\nwhile you wear it.",
+   "art": {"art": "lumi"},
+   "shop": {"price": 1, "unlock": "always"}
+  }
  ],
+ "characters": [
+  {"id": "game:character/soma", "equips": {"items": ["ring"]}},
+  {"id": "game:character/alucard", "equips": {"items": ["ring"]}},
+  {"id": "game:character/jonathan", "equips": {"items": ["ring"]}},
+  {"id": "game:character/julius", "equips": {"items": ["ring"]}},
+  {"id": "game:character/richter", "equips": {"items": ["ring"]}},
+  {"id": "game:character/shanoa", "equips": {"items": ["ring"]}},
+  {"id": "game:character/charlotte", "equips": {"items": ["ring"]}},
+  {"id": "game:character/yoko", "equips": {"items": ["ring"]}},
+  {"id": "game:character/maria", "equips": {"items": ["ring"]}},
+  {"id": "game:character/simon", "equips": {"items": ["ring"]}},
+  {"id": "game:character/fuma", "equips": {"items": ["ring"]}}
+ ],
+ "art": [
+  {
+   "id": "lumi",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "LAMULANA2-STEAM",
+    "sources": {
+     "s": {
+      "format": "pc-frames",
+      "file": "LaMulana2_Data/resources.assets/sprites/p/a2495e0f",
+      "origin": "bottom-center",
+      "palette": "sheet"
+     }
+    },
+    "template": {"opd": "opd/skill/rbc/p_rbc08.opd", "csr": "opd/skill/rbc/f_rbc08.csr", "col": "opd/skill/rbc/c_rbc08.col"},
+    "sprites": [
+     {
+      "opd": "p_lumi.opd",
+      "pages": "f_lumi",
+      "col": "c_lumi.col",
+      "to": "package:data/lamulana2/",
+      "pack": "rows",
+      "palettes": [{"src": "s", "index": 0}],
+      "frames": [
+       {"src": "s", "frame": 0, "palette": 0},
+       {"src": "s", "frame": 1, "palette": 0},
+       {"src": "s", "frame": 3, "palette": 0},
+       {"src": "s", "frame": 4, "palette": 0}
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "sound",
+   "kind": "rom-sound",
+   "params": {
+    "rom": "LAMULANA2-STEAM",
+    "sounds": {"voice": {"format": "pc-wav", "file": "LaMulana2_Data/sharedassets1.assets/sounds/se05_lumissa", "seconds": 1}},
+    "banks": [{"name": "VX_LUMISA", "to": "package:data/sound/", "cues": [{"name": "VX_LUMISA_01", "sound": "voice"}]}]
+   }
+  }
+ ],
+ "sounds": [{"id": "sound", "art": "sound"}],
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
  "resources": {
   "sources": [
    {
@@ -36,111 +100,16 @@
    {
     "name": "raw/lamulana2/lumisa.frames",
     "from": "lamulana2",
-    "get": {
-     "path": "LaMulana2_Data/resources.assets/sprites/p/a2495e0f"
-    },
+    "get": {"path": "LaMulana2_Data/resources.assets/sprites/p/a2495e0f"},
     "sha256": "581e763d1ee3219e80dd8c6591d14e724ee52fb6e32edabbc08b61b773ca4fc7"
    },
    {
     "name": "raw/lamulana2/se05_lumissa.ogg",
     "from": "lamulana2",
-    "get": {
-     "path": "LaMulana2_Data/sharedassets1.assets/sounds/se05_lumissa"
-    },
+    "get": {"path": "LaMulana2_Data/sharedassets1.assets/sounds/se05_lumissa"},
     "sha256": "3bc6067318bd5e3388b0175c798bfe4c55156a111667f29fe366cb8ae869e42b"
    }
   ],
   "make": []
- },
- "packages": [
-  {
-   "id": "ex-lamulana2-art",
-   "uuid": "5b7e2c90-4d1a-4e6b-8f3c-000000000007",
-   "title": "Example Lumisa art",
-   "built_package": 17,
-   "make": {
-    "data/lamulana2/": {
-     "kind": "rom-sprite",
-     "params": {
-      "rom": "LAMULANA2-STEAM",
-      "sources": {
-       "s": {
-        "format": "pc-frames",
-        "file": "LaMulana2_Data/resources.assets/sprites/p/a2495e0f",
-        "origin": "bottom-center",
-        "palette": "sheet"
-       }
-      },
-      "template": {
-       "opd": "opd/skill/rbc/p_rbc08.opd",
-       "csr": "opd/skill/rbc/f_rbc08.csr",
-       "col": "opd/skill/rbc/c_rbc08.col"
-      },
-      "sprites": [
-       {
-        "opd": "p_lumi.opd",
-        "pages": "f_lumi",
-        "col": "c_lumi.col",
-        "to": "package:data/lamulana2/",
-        "pack": "rows",
-        "palettes": [
-         {
-          "src": "s",
-          "index": 0
-         }
-        ],
-        "frames": [
-         {
-          "src": "s",
-          "frame": 0,
-          "palette": 0
-         },
-         {
-          "src": "s",
-          "frame": 1,
-          "palette": 0
-         },
-         {
-          "src": "s",
-          "frame": 3,
-          "palette": 0
-         },
-         {
-          "src": "s",
-          "frame": 4,
-          "palette": 0
-         }
-        ]
-       }
-      ]
-     }
-    },
-    "data/sound/": {
-     "kind": "rom-sound",
-     "params": {
-      "rom": "LAMULANA2-STEAM",
-      "sounds": {
-       "voice": {
-        "format": "pc-wav",
-        "file": "LaMulana2_Data/sharedassets1.assets/sounds/se05_lumissa",
-        "seconds": 1
-       }
-      },
-      "banks": [
-       {
-        "name": "VX_LUMISA",
-        "to": "package:data/sound/",
-        "cues": [
-         {
-          "name": "VX_LUMISA_01",
-          "sound": "voice"
-         }
-        ]
-       }
-      ]
-     }
-    }
-   }
-  }
- ]
+ }
 }

@@ -20,10 +20,11 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import dumps, gba_art as ga, hodmod, item_icons as ii, resrecipes, romart, romsound  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 FAILS = []
 EXAMPLES = os.path.join(HERE, "rom_art", "gba_examples.json")
-GAME = os.path.join(REPO, "recomps", "wrexxial", "game")
+GAME = gamefiles.GAME
 
 
 def check(cond, what):
@@ -109,6 +110,11 @@ def synthetic():
             pg = ga.Page(b, at["page"], "x")
             check(pg.rows == 16 and pg.px[0] == 1 and pg.px[8] == 2 and pg.px[4 * 128 + 8] == 3 and pg.px[16] == 0,
                   "%s: a page's tiles sit 16 to a row, low nibble first" % code)
+            z, plain = bytearray(b), b[at["page"]:at["page"] + 4 + 1024]           # (packed, its own header comes out with it)
+            z[0x110000:0x110008] = bytes((1, 4, 0, 2)) + struct.pack("<I", ga.BASE + 0x110008)
+            packed = b"\x10" + len(plain).to_bytes(3, "little") + b"".join(b"\0" + plain[k:k + 8] for k in range(0, len(plain), 8))
+            z[0x110008:0x110008 + len(packed)] = packed
+            check(ga.Page(bytes(z), 0x110000, "x").px == pg.px, "%s: a packed page is the same as the plain one" % code)
             check(ga.gfx_list(b, at["gfx_list"], "x") == [at["page"]], "%s: a graphics list's pages" % code)
             check(ga.palette(b, at["palettes"], 1, "x")[:4] == [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0)],
                   "%s: palette 1 of the list" % code)
@@ -280,7 +286,7 @@ def game_reader():
         return None
     from hodlib import gamepaths
     content = os.path.join(GAME, "user", "0000000000000000", gamepaths.TITLE_ID, "00000002")
-    stack = hodmod.Stack(hodmod._wrexxial_game_data(exe), None, content)
+    stack = hodmod.Stack(hodmod.exe_game_data(exe), None, content)
 
     def read(rel):
         rel = rel.replace("\\", "/").lower()

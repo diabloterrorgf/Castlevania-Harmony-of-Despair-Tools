@@ -3,7 +3,7 @@
 //   - strict JSON (RFC 8259): UTF-8 (checked; a leading BOM is skipped), any value at the top, no comments, no trailing
 //     commas, no NaN/Infinity; numbers without a fraction or exponent that fit 64 bits are integers, the rest doubles
 //     (a number past the double range is refused); duplicate keys in one object are refused;
-//   - at most 4 MB of JSON per mod in all, containers nested at most 32 deep, at most 32 files; the parse is
+//   - at most 4 MB of JSON per mod in all, containers nested at most 32 deep, at most 32 files (OpenHoD: any number); the parse is
 //     iterative (an explicit stack of 32 levels, no recursion on the native stack);
 //   - the nodes are kept in document order (a subtree is a contiguous run), each container's children are listed in
 //     `kids`, an object's sorted by key (binary search; Lua's pairs and WASM's data_key go in key order).
@@ -16,13 +16,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "bh_grow.h"
 #include "bh_mod.h"
 
 namespace bh {
 
 static const size_t kDataMaxBytes = 4u << 20;   // JSON bytes per mod, all files (spec §1)
 static const int kDataMaxDepth = 32;            // nesting (spec §1)
-static const int kMaxDataFiles = 32;            // `data` lines per mod
+static const int kMaxDataFiles = 32;            // `data` lines per mod (the older proxy; OpenHoD: any number, 4 MB in all)
 static const size_t kDataMaxNumber = 64;        // characters in one number
 static const uint32_t kNoNode = 0xFFFFFFFFu;
 static const uint32_t kNoKey = 0xFFFFFFFFu;
@@ -61,7 +62,7 @@ struct DataSet {
   size_t booked;      // bytes counted in mod->mem
   size_t src_bytes;   // JSON bytes parsed so far (≤ kDataMaxBytes)
   int nfiles;
-  DataFile files[kMaxDataFiles];
+  Grow<DataFile, kMaxDataFiles> files;   // (nfiles of them)
 };
 
 static inline const char* ds_str(const DataSet* ds, uint32_t off, uint32_t* len) {
@@ -80,6 +81,7 @@ static void data_free(DataSet* ds) {
   free(ds->nodes);
   free(ds->kids);
   free(ds->pool);
+  ds->files.release();
   if (ds->booked) ds->mod->mem.total.fetch_sub(ds->booked);
   free(ds);
 }
@@ -419,10 +421,12 @@ static bool ds_link(DataSet* ds, size_t first, const char** err) {
 // Parses one file's JSON as data `name`. why: the refusal ("<name>.json line L col C: ..."). The memory a refused
 // file took stays counted until data_free (the mod is turned off anyway).
 static bool data_add(DataSet* ds, const char* name, const uint8_t* s, size_t n, char* why, size_t whyn) {
+#ifndef HOD_FORK_HOST
   if (ds->nfiles >= kMaxDataFiles) {
     snprintf(why, whyn, "more than %d data files", kMaxDataFiles);
     return false;
   }
+#endif
   if (n > kDataMaxBytes - ds->src_bytes) {
     snprintf(why, whyn, "data over 4 MB in all");
     return false;
@@ -553,7 +557,13 @@ static bool data_add(DataSet* ds, const char* name, const uint8_t* s, size_t n, 
   ds_shrink(ds, (void**)&ds->nodes, &ds->cap_nodes, ds->nnodes, sizeof(DNode));
   ds_shrink(ds, (void**)&ds->kids, &ds->cap_kids, ds->nkids, sizeof(uint32_t));
   ds_shrink(ds, (void**)&ds->pool, &ds->cap_pool, ds->npool, 1);
-  DataFile& f = ds->files[ds->nfiles++];
+  DataFile* one = ds->files.add();
+  if (!one) {
+    snprintf(why, whyn, "%s.json: no memory", name);
+    return false;
+  }
+  ds->nfiles++;
+  DataFile& f = *one;
   snprintf(f.name, sizeof f.name, "%s", name);
   f.root = (uint32_t)first;
   return true;

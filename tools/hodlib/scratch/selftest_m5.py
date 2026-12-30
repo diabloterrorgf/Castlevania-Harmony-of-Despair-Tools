@@ -409,8 +409,8 @@ def _shooter(tmp, name=None, stem=None, ib=None, sb=None):
 
 def t_m5shoot():
     import math
-    from . import aicomp, ailib, m3, ownkind
-    from .. import customenemies as ce, enemylib, enemyproxy
+    from . import aicomp, ailib, m3, ownkind, shotlib
+    from .. import customenemies as ce, enemylib, enemyproxy, toolcaps
     tmp = _tmp()
     out = []
     try:
@@ -454,6 +454,23 @@ def t_m5shoot():
                 raise AssertionError("compiled: %s" % words)
             except Exception as ex:  # noqa: BLE001
                 assert words.split("'")[0].strip() in str(ex), str(ex)
+        # an id from a uuid: in both modules whole (32 bits)
+        big = ownkind.shot_id("12345678-1234-4234-8234-123456789abc")
+        o2 = {k: x for k, x in own.items() if k != "shot_base"}
+        x2, i2, p2 = ownedit.build_xex(dict(o2, shot_id=big), ai, assets=tmp)
+        m2 = _shot_boot(x2)
+        m2.call(1)
+        b = m2.u32(guestlib.SHOT_VEC + 4)
+        assert struct.unpack(">II", m2.mem.read(b + 16, 8)) == (11, big) and big > 0xFFFF, "s1 preload of a uuid's id"
+        m2.mem.w32(m2.obj + guestlib.SHOT_VEC + 8, b)
+        m2.mem.w32(m2.obj + ailib.AI_FRAME, 10)
+        m2.cpu.r[1] = harness.STACK - 0x100
+        m2.cpu.call({n: a for n, a, _ in i2["funcs"]}["ai_shoot"], m2.obj, 0, fargs=(3.0, 30.0))
+        assert struct.unpack(">II", m2.mem.read(m2.u32(guestlib.SHOT_VEC + 4) + 16, 8)) == (11, big), "a request of a uuid's id"
+        s2 = _shot_boot(shotlib.build_xex(p2["shot_spec"], 0x86000000)[0])
+        s2.mem.write(0x7F000000, bytes(32))
+        s2.call(24, 0x7F000000)
+        assert struct.unpack(">II", s2.mem.read(0x7F000000, 8)) == (11, big), "GetInfo of a uuid's id"
         # the XEX: s1 preloads the key; ai_shoot fills requests under the caps
         xex, info, p = ownedit.build_xex(json.loads(json.dumps(own)), ai, assets=tmp)
         assert p["shot_spec"].id == key[1] and len(p["shot_spec"].shots) == 2
@@ -522,8 +539,9 @@ def t_m5shoot():
     tmp = _tmp()
     assets = os.path.join(tmp, "assets")
     os.makedirs(assets)
-    old_lib, old_assets = enemylib.LIB, enemylib.ASSETS
+    old_lib, old_assets, old_target = enemylib.LIB, enemylib.ASSETS, toolcaps.is_openhod
     enemylib.LIB, enemylib.ASSETS = os.path.join(tmp, "lib"), assets
+    toolcaps.is_openhod = lambda: False   # (its modules get addresses; OpenHoD's: test_enemy_any_address.py)
     try:
         ib = enemylib.free_slot(library.CONTENT)
         own, ai = _shooter(assets, name=name, stem=eid, ib=ib)
@@ -546,19 +564,13 @@ def t_m5shoot():
         assert sh["name"] == sn and sh["image_base"] == sb and (sh["type"], sh["id"]) == ownkind.shot_key(ib)
         assert sn + ".xex" in ownkind.listed_files(info)
         st = os.path.join(store, name, "own")
-        blobs = {rel: open(os.path.join(st, rel), "rb").read() for rel in ownkind.shared_files(st, info)}
-        assert sn + ".xex" in blobs and ownkind.check_pack_store(blobs, name, ib)[0]["shot"]["name"] == sn,             "a share pack of it is accepted"
-        try:
-            ownkind.check_pack_store({k: v for k, v in blobs.items() if k != sn + ".xex"}, name, ib)
-            raise AssertionError("a share pack without its shot XEX was accepted")
-        except ValueError:
-            pass
+        assert sn + ".xex" in ownkind.shared_files(st, info), "a level gets its shot XEX"
         _fake_modules(name, ib, info["sha256"][name + ".xex"], store)
         _fake_shot_modules(name, sn, sb, info["sha256"][sh["xex"]], store)
         dst = os.path.join(tmp, "pkg")
         os.makedirs(dst)
         staged = ownkind.stage(dst, dict(e, own=dict(e["own"], image_base=ib)))
-        for prof in ("dojutsu", "wrexxial"):
+        for prof in ("dojutsu", "harmonyrecomp"):
             for f in ("harmonyrecomp_%s.dll" % sn, "%s.%s.json" % (sn, prof)):
                 assert os.path.isfile(os.path.join(dst, ce.MODULES_DIR, prof, f)), f
         sdir = os.path.join(dst, *ownkind.STAGE_DIR.split("/"), name.lower())
@@ -573,7 +585,7 @@ def t_m5shoot():
         assert ownkind.staged_name("sprites/p_abc.opd") == "sprites/p_abc.opd" and \
             ownkind.staged_name(name + ".xex") == name + ".xex"
         # a shot host library from another build is refused
-        jp = ownkind.module_json(os.path.join(store, name, "wrexxial"), sn, "wrexxial")
+        jp = ownkind.module_json(os.path.join(store, name, "harmonyrecomp"), sn, "harmonyrecomp")
         mi = json.load(open(jp))
         good = mi["xex_sha256"]
         mi["xex_sha256"] = "0" * 64
@@ -588,7 +600,7 @@ def t_m5shoot():
         # its shot module's address taken by another installed level's module: refused on install
         clash = os.path.join(tmp, "clash")
         _fake_modules("DLL_Other", sb, "1" * 64, os.path.join(clash, "pkgother"))
-        for prof in ("dojutsu", "wrexxial"):
+        for prof in ("dojutsu", "harmonyrecomp"):
             src_d = os.path.join(clash, "pkgother", "DLL_Other", prof)
             shutil.move(src_d, os.path.join(clash, "pkgother", ce.MODULES_DIR, prof))
         try:
@@ -601,7 +613,7 @@ def t_m5shoot():
         os.makedirs(os.path.join(other, "pkgold", "dll", "shot"))
         open(os.path.join(other, "pkgold", "dll", "shot", sn + ".dll"), "wb").write(b"old")
         _fake_shot_modules("x", sn, sb, "2" * 64, os.path.join(other, "pkgold"))
-        for prof in ("dojutsu", "wrexxial"):
+        for prof in ("dojutsu", "harmonyrecomp"):
             shutil.move(os.path.join(other, "pkgold", "x", prof), os.path.join(other, "pkgold", ce.MODULES_DIR, prof))
         try:
             ownkind.finalize_one(dst, 19, 0, dict(e, own=dict(e["own"], image_base=ib)), {}, other)
@@ -617,7 +629,7 @@ def t_m5shoot():
         # the proxy sync: the package's shot module is listed (dll/shot/), next to the enemy's
         market = os.path.join(tmp, "market")
         shutil.copytree(dst, os.path.join(market, "pkgshot"))
-        mods = enemyproxy.package_modules(market, "wrexxial")
+        mods = enemyproxy.package_modules(market, "harmonyrecomp")
         names = sorted(i["name"] for _, i, _ in mods)
         assert names == sorted([name, sn]), names
         si = [i for _, i, _ in mods if i["name"] == sn][0]
@@ -625,13 +637,13 @@ def t_m5shoot():
         assert enemyproxy.modules_line(si) == "module dll/shot/%s.dll|%s.dll|modules\\harmonyrecomp_%s.dll" % (
             sn.lower(), sn.lower(), sn)
         os.remove(os.path.join(market, "pkgshot", "dll", "shot", sn + ".dll"))
-        assert sorted(i["name"] for _, i, _ in enemyproxy.package_modules(market, "wrexxial")) == [name], \
+        assert sorted(i["name"] for _, i, _ in enemyproxy.package_modules(market, "harmonyrecomp")) == [name], \
             "a shot module without its XEX in the package is left out"
         assert not enemyproxy.is_own_shot_name("dllshotFCaxe") and not enemyproxy.is_own_shot_name("dllshotCerbs")
         out.append("save gives it a shot slot (kept); to_level names its shots; stored, staged (refused from another "
                    "build), installed in dll/shot/; listed for the proxy (%s)" % enemyproxy.modules_line(si))
     finally:
-        enemylib.LIB, enemylib.ASSETS = old_lib, old_assets
+        enemylib.LIB, enemylib.ASSETS, toolcaps.is_openhod = old_lib, old_assets, old_target
         shutil.rmtree(os.path.join(store, name), ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
     return "; ".join(out)
@@ -645,7 +657,7 @@ def walker_F_DIR():
 def _fake_shot_modules(name, sn, sb, xex_sha, store):
     """Stand-in host libraries of its shot module (packaging only), as enemymodule.build writes for dll/shot."""
     from ..enemyclone import LAYOUT
-    for prof in ("dojutsu", "wrexxial"):
+    for prof in ("dojutsu", "harmonyrecomp"):
         d = os.path.join(store, name, prof)
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "harmonyrecomp_%s.dll" % sn), "wb") as f:
@@ -658,3 +670,9 @@ def _fake_shot_modules(name, sn, sb, xex_sha, store):
 
 
 TESTS = ["m5attack", "m5shotlib", "m5shoot"]
+
+
+if __name__ == "__main__":
+    import sys
+    from . import selftest
+    sys.exit(selftest.main(sys.argv[1:] or TESTS))

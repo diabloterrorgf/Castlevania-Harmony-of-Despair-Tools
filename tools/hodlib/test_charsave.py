@@ -16,7 +16,7 @@ import tempfile
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hodlib import charsave as cs, charseats, itemslots, saveremap as sr  # noqa: E402
+from hodlib import charsave as cs, charseats, identity, itemslots, saveremap as sr  # noqa: E402
 
 FAILS = []
 XUID = "B13EBABEBABEBABE"
@@ -151,6 +151,15 @@ def test_remap_rows():
           "official items, their mastery and the other rows kept")
     same, _ = cs.remap_rows(rows, {"glyph": {G1: 20, G2: 22}}, {"glyph": {G1: 20, G2: 22}}, 13)
     check(same == rows, "same numbers: unchanged")
+    who = "a7d99a26-f2e1-4c2b-b4da-0ab2b0cb0676"
+    other = "c3c3c3c3-0000-4000-8000-000000000001"
+    for char, first in ((who, 149), (other, 340)):   # (a host character's own weapons: in no older numbering)
+        mine = {identity.host_item(char, k): first + k for k in range(2)}
+        hands = struct.pack(">II", 0x33 + first, 0x33 + first + 1) + bytes(cs.ROW_SIZE - 8)
+        kept, _ = cs.remap_rows(hands, {"weapon": {}}, {"weapon": mine}, 13, char)
+        check(kept == hands, "a host character's own weapons stay in its hands (%d)" % first)
+        gone, _ = cs.remap_rows(hands, {"weapon": {}}, {"weapon": {G1: first, G2: first + 1}}, 13, char)
+        check(gone[:8] == bytes(8), "another item's number in the hands is emptied")
     none, notes = cs.remap_rows(rows, None, {"glyph": {G1: 21}}, 13)
     check(none[0:60] == bytes(60) and none[88:288] == bytes(200) and none[60:88] == rows[60:88]
           and none[288:] == rows[288:] and notes, "no item map: rows A and F zeros, the rest kept, a note")

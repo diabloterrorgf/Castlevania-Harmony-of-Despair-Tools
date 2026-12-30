@@ -268,12 +268,59 @@ def test_imports():
         return
     src = open(p, encoding="utf-8").read()
     i = src.index("kImps[] = {")
-    imps = dict(re.findall(r'\{"([a-z_0-9]+)",\s*"([^"]+)",\s*&\w+\}', src[i:src.index("};", i)]))
+    table = src[i:src.index("};", i)]   # (OpenHoD's own entries apart: the stock proxy does not link them)
+    fork = "".join(re.findall(r"(?ms)^#ifdef HOD_FORK_HOST\b.*?^#endif", table))
+    table = re.sub(r"(?ms)^#ifdef HOD_FORK_HOST\b.*?^#endif", "", table)
+    entry = r'\{"([a-z_0-9]+)",\s*"([^"]+)",\s*&\w+\}'
+    imps, own = dict(re.findall(entry, table)), dict(re.findall(entry, fork))
+    check(own == wc.OPENHOD_IMPORTS, "OPENHOD_IMPORTS is kImps' HOD_FORK_HOST part (%s; here %s)" % (
+        sorted(own.items()), sorted(wc.OPENHOD_IMPORTS.items())))
     check(imps == wc.HOD_IMPORTS, "HOD_IMPORTS is bh_api.h's kImps (missing here: %s; extra here: %s; changed: %s)" % (
         sorted(set(imps) - set(wc.HOD_IMPORTS)), sorted(set(wc.HOD_IMPORTS) - set(imps)),
         sorted(k for k in imps if k in wc.HOD_IMPORTS and imps[k] != wc.HOD_IMPORTS[k])))
-    for k, sig in wc.HOD_IMPORTS.items():   # (every one is taken with its own signature)
+    for k, sig in {**wc.HOD_IMPORTS, **wc.OPENHOD_IMPORTS}.items():   # (every one is taken with its own signature)
         taken(module(types=[functype(*wc._sig_types(sig))], imports=[("hod", k, 0)]), "import hod.%s" % k)
+
+
+def test_enemy_imports():
+    print("-- an enemy's own script: its import table against bh_enemyscript.h, its exports")
+    think = dict(funcs=[0], codes=[body(b"")])
+    TH = functype((I32, F64))
+    for k, sig in wc.ENEMY_IMPORTS.items():
+        raw = module(types=[TH, functype(*wc._sig_types(sig))], imports=[("hod", k, 1)], exports=[("think", 0, 1)], **think)
+        wc.check(raw, enemy=True)
+        if k.startswith("me_"):
+            refused(raw, "hod.%s in a mod's script" % k, "not in the behaviour API")
+
+    def no(raw, what, part):
+        try:
+            wc.check(raw, enemy=True)
+            check(False, "%s: taken" % what)
+        except wc.WasmError as e:
+            check(part in str(e), "%s (%s)" % (what, e))
+    no(module(types=[TH, functype(*wc._sig_types(wc.OPENHOD_IMPORTS["net_missed"]))], imports=[("hod", "net_missed", 1)], exports=[("think", 0, 1)], **think),
+       "a mod's function in an enemy's script", "has no such function")
+    no(module(types=[TH], **think), "no think", "think")
+    no(wc.HEAD, "an empty module", "think")
+    no(module(types=[functype((I32,))], exports=[("think", 0, 0)], **think), "think without its time", "think")
+    no(module(types=[TH], exports=[("think", 0, 0), ("start", 0, 0)], **think), "start with a time", "start")
+    p = os.path.join(REPO, "tools", "hodproxy", "behaviour", "bh_enemyscript.h")
+    if not os.path.isfile(p):
+        print("(no engine source here: the comparison was skipped)")
+        return
+    src = open(p, encoding="utf-8").read()
+    t = src[src.index("static const MeCall kMeCalls[]"):src.index("static const int kNumMeCalls")]
+    want = {}
+    for n, args, ret in re.findall(r'(?m)^\s+\{"(\w+)", "([^"]*)", (ME_\w+)', t):
+        kinds = [a.split(":")[1][0] for a in args.replace("{", "").split(",") if a]
+        want["me_" + n] = {"ME_NUM": "F", "ME_YESNO": "i", "ME_NONE": "v"}[ret] + "(" + "".join({"n": "F", "b": "i"}.get(k, "*i") for k in kinds) + ")"
+    i = src.index("kOthers[] = {")
+    want.update(re.findall(r'\{"([a-z_0-9]+)",\s*"([^"]+)",\s*\w+\}', src[i:src.index("};", i)]))
+    check(len(want) > 70 and want == wc.ENEMY_IMPORTS, "ENEMY_IMPORTS is bh_enemyscript.h's (%s)" % sorted(set(want.items()) ^ set(wc.ENEMY_IMPORTS.items())))
+    p = os.path.join(REPO, "tools", "hodproxy", "tests", "harness", "out", "enemysnort.wasm")
+    if os.path.isfile(p):
+        wc.check(open(p, "rb").read(), enemy=True)
+        check(True, "the engine's own test enemy is taken")
 
 
 def test_fuzz():
@@ -319,6 +366,7 @@ def main():
     test_taken()
     test_refused()
     test_imports()
+    test_enemy_imports()
     test_fuzz()
     print("%d ok, %d failed" % (ok, fails))
     sys.exit(1 if fails else 0)

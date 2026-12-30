@@ -154,7 +154,7 @@ BACKOFF_MAX = 480.0          # (px from the player a back-off spot may be)
 
 
 def fin(*v):
-    """Finite numbers (ints too: the simulator's; hs.fin takes floats only)."""
+    """Finite numbers (ints too), as hs.fin."""
     return all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in v)
 
 
@@ -617,6 +617,7 @@ class Agent:
         self.chest_tries, self.chest_at = {}, -1e9   # (--until clear's boss chest: tries a tag, last look)
         self.dropped = set()   # (boss-flagged tags left over once the boss chest shows: Dracula's inert controller)
         self.chest_ok = False   # (a boss chest the clear made appear was opened: the stage's end follows)
+        self.chest_seen = False   # (a boss chest was shown: the game's own clear, whoever beat the boss or opens it)
         self.via, self.via_tries = list(via or []), 0   # (--via waypoints [(x, y)] still to pass, in order)
         self.shots = shots   # (hs_shots.Shots: key-moment screenshots, or None)
         self.t0 = None
@@ -1053,13 +1054,14 @@ class Agent:
         if self.until == "clear" and (self.boss_dead or self.fights):
             c = self.chest_up()   # (the boss chest is the game's own clear: any boss-flagged one left is no goal)
             if c:
-                left = [e["tag"] for e in s["enemies"] if (e.get("boss") or e["tag"] in self.boss_tags or
-                        str(e["name"]).lower() in hs_stage.BASE_BOSSES) and e["tag"] not in self.dropped and
-                        not (fin(e["hp"]) and e["hp"] <= 0)]
+                left = self.live_bosses(s)
                 self.dropped.update(left)
                 return ("chest", c, None, "the boss chest is shown%s" % (
                     "; dropped %s" % ", ".join(left) if left else ""))
-        boss = self.boss_of(s)
+        # (no boss alive in this read and his chest shown: he fell before the play began or to another player. A boss seen
+        #  earlier and gone since is beaten then: only the game's own clear shows the chest)
+        chest = self.chest_up() if self.until == "clear" and not self.live_bosses(s) else None
+        boss = None if chest else self.boss_of(s)
         if boss and not self.no_fight and (here in self.st.boss_area or here == boss.get("room") or
                                            (abs(boss["x"] - me["x"]) < 400 and abs(boss["y"] - me["y"]) < 240)):
             return ("boss", boss)
@@ -1073,10 +1075,8 @@ class Agent:
             return ("kill", e)
         if self.via:
             return ("via", self.via[0], None, "waypoint x=%.0f y=%.0f" % self.via[0])
-        if self.until == "clear" and (self.boss_dead or not self.hunt_left(s)) and not self.boss_alive(s):
-            c = self.chest_up()
-            if c:
-                return ("chest", c, None, "the boss chest the clear made appear")
+        if chest:   # (whatever else is alive: an endless spawner's enemies never run out)
+            return ("chest", chest, None, "the boss chest the clear made appear")
         reach = self.b.reach_rooms()
         targets, why = None, ""
         if self.until.startswith("room:"):
@@ -1132,8 +1132,16 @@ class Agent:
             return getattr(self, "_chest", None) if self.b.now() - self.chest_at < 1.5 else None
         self.chest_at = self.b.now()
         c = self.b.shown_chest()
+        self.chest_seen = self.chest_seen or bool(c)
         self._chest = c if c and self.chest_tries.get(c["tag"], 0) < CHEST_TRIES else None
         return self._chest
+
+    def live_bosses(self, s):
+        """The tags of the bosses in this read (boss byte, seen as one, or a base boss name) not at HP 0 or dropped.
+        A tag seen as a boss counts with its name only: a spawned enemy may get a fallen boss's tag."""
+        return [e["tag"] for e in s["enemies"] if (e.get("boss") or self.boss_tags.get(e["tag"]) == e["name"] or
+                str(e["name"]).lower() in hs_stage.BASE_BOSSES) and e["tag"] not in self.dropped and
+                not (fin(e["hp"]) and e["hp"] <= 0)]
 
     def boss_alive(self, s):
         """A boss not beaten: one in this read (boss byte or a base boss name) or seen earlier, at HP > 0 or HP
@@ -1156,7 +1164,7 @@ class Agent:
     def hunt_left(self, s):
         """The live non-boss enemies the hunt still goes after (not given up after HUNT_TRIES). Respawning enemies
         are left out for --until clear only (one can't be cleared: hunting it never ends); --until time --hunt goes
-        after them too (2026-12-12: a guest's learned respawn spots kept it from the zombies)."""
+        after them too (fork_r1_own 2026-12-12: a guest's learned respawn spots kept it from the zombies)."""
         return [e for e in s["enemies"] if not e.get("boss") and e["tag"] not in self.boss_tags and
                 fin(e["hp"]) and e["hp"] > 0 and self.hunt_fails.get(e["tag"], 0) < HUNT_TRIES and
                 not (self.until == "clear" and self.respawns(e))]
@@ -2084,9 +2092,9 @@ class Agent:
     def after_clear(self, s):
         """--until clear / boss_dead: a menu screen that may be the result book still opening (AB4 live 2026-12-07:
         the boss chest opened at 60.5 s, the next read 'menu' with the clock frozen, the result book on screen). Only
-        after a clear sign (the boss fell, or a boss chest was opened), with the player not dead and no time-up
+        after a clear sign (the boss fell, or a boss chest was shown, also when another player opened it), with the player not dead and no time-up
         (stage manager result -1); a stage over after a death or the time limit still fails at once."""
-        return (self.until in ("clear", "boss_dead") and (self.chest_ok or self.boss_dead) and not self.dead
+        return (self.until in ("clear", "boss_dead") and (self.chest_ok or self.chest_seen or self.boss_dead) and not self.dead
                 and s.get("result") != -1)
 
     def await_result(self, s):
@@ -2189,6 +2197,31 @@ def fmt_report(rep):
 
 
 # ------------------------------------------------------------------------------------------------- live body
+def open_sense(args):
+    """The sense play reads through: the game API with --api-access (OpenHoD), else the game's memory."""
+    if not getattr(args, "api_access", None):
+        return ObservingSense(hs.open_reader(args))
+    import hs_api
+
+    class ObservingApiSense(hs_api.ApiSense):
+        """hs_api.ApiSense whose every frame() also goes to the callback (as ObservingSense)."""
+
+        cb = None
+
+        def frame(self, everything=False, tries=3):
+            fr = hs_api.ApiSense.frame(self, everything, tries)
+            if self.cb:
+                self.cb(fr)
+            return fr
+    sn = hs_api.open_sense(args.api_access, cls=ObservingApiSense)
+    try:
+        sn.need_play("play")   # (said once, before the pad or the stage is touched)
+    except hs_api.ApiGap as e:
+        sn.close()
+        raise SystemExit("FAIL play: %s" % e)
+    return sn
+
+
 class ObservingSense(hs.Sense):
     """hs.Sense whose every frame() also goes to a callback (the agent's per-tick hook), whoever reads it."""
 
@@ -2267,11 +2300,12 @@ class LiveBody:
         self.a.pad.hold([])
 
     def snap_of(self, fr):
-        mem, me, ens, atk = self.sn.mem, None, [], []
+        api = hasattr(self.sn, "api")
+        mem, me, ens, atk = None if api else self.sn.mem, None, [], []
         rules = getattr(self, "rules", None)
         if rules is not None and rules.rules:   # (the enemies first seen this frame share the rows, nearest first)
             rules.see([(e.get("handle", e["tag"]), e["name"], e["x"], e["y"]) for e in fr["entities"] if e["kind"] == "E" and
-                       fin(e["x"], e["y"], e["hp"]) and e["hp"] > 0 and mem.u8(e["obj"] + hs_stage.BOSS_BYTE) != 1])
+                       fin(e["x"], e["y"], e["hp"]) and e["hp"] > 0 and not hs_stage.is_boss(self.sn, e)])
         for e in fr["entities"]:
             if e["kind"] == "P" and e["slot"] == self.a.player and fin(e["x"], e["y"]):
                 me = dict(x=e["x"], y=e["y"], hp=e["hp"], hpmax=float("nan"), mp=float("nan"), mpmax=float("nan"),
@@ -2281,14 +2315,20 @@ class LiveBody:
                 hb, _ = hs.hurt_box(e)
                 ens.append(dict(tag=e["tag"], name=e["name"], x=e["x"], y=e["y"], hp=e["hp"], hpmax=e["hpmax"],
                                 vx=e.get("vx", 0.0), face=e["face"],
-                                boss=mem.u8(e["obj"] + hs_stage.BOSS_BYTE) == 1 or (rules is not None and
+                                boss=hs_stage.is_boss(self.sn, e) or (rules is not None and
                                                                                    rules.is_boss(e.get("handle", e["tag"]), e["name"])),
                                 room=self.g.room(hs.cell(e["x"]), hs.cell(e["y"] - 1)),
                                 hw=(hb[2] - hb[0]) / 2.0 if hb else 16.0))
                 rd = BOSS_AI_READS.get(str(e["name"]).split(".")[0].lower())
-                if rd:   # (its own state and mode words: which attacks it really starts)
-                    ens[-1]["ai"] = (mem.s32(e["obj"] + rd[0]), mem.s32(e["obj"] + rd[1]))
-                ex = boss_extra(mem, e["obj"], str(e["name"]).split(".")[0].lower())
+                if api:   # (OpenHoD: the same words by name, stage.enemies)
+                    import hs_api_play
+                    ai, ex = hs_api_play.boss_words(e)
+                    if ai:
+                        ens[-1]["ai"] = ai
+                else:
+                    if rd:   # (its own state and mode words: which attacks it really starts)
+                        ens[-1]["ai"] = (mem.s32(e["obj"] + rd[0]), mem.s32(e["obj"] + rd[1]))
+                    ex = boss_extra(mem, e["obj"], str(e["name"]).split(".")[0].lower())
                 if ex is not None:
                     ens[-1]["extra"] = ex
                 if rd or ens[-1]["boss"]:   # (a boss's own records, each apart: which part a swing can damage)
@@ -2733,13 +2773,15 @@ class LiveBody:
         p = hs_act.player(self.sn, self.a.player)
         if not p:
             return "prompt: no player read"
-        t1, h = self.a.now(), None
+        t1, seen = self.a.now(), False
         while self.a.now() - t1 < 1.0:
-            h = self.sn.mem.u32(p["e"] + 2968)
-            if h not in (None, 0, 0xFFFFFFFF):
+            if hasattr(self.sn, "api"):   # (OpenHoD: stage.players' use_prompt)
+                seen = bool((self.sn.player_row(self.a.player) or {}).get("use_prompt"))
+            else:
+                seen = self.sn.mem.u32(p["e"] + 2968) not in (None, 0, 0xFFFFFFFF)
+            if seen:
                 break
             self.a.sleep(0.05)
-        seen = h not in (None, 0, 0xFFFFFFFF)
         self.a.sleep(0.3)
         self.a.press([("RT", 120), ("_", 100)], 1)
         return "prompt %s, RT pressed" % ("seen" if seen else "not seen (+2968 stayed -1)")
@@ -2764,7 +2806,7 @@ class LiveBody:
             return "records not read: %s" % e
 
     def _cells(self):
-        g = hs.Grid.from_memory(self.sn.mem)   # (cells gimmicks write: attackBreakWall, bossDoor, cell, fafniFloor)
+        g = hs.live_grid(self.sn)   # (cells gimmicks write: attackBreakWall, bossDoor, cell, fafniFloor)
         return bytes(g.codes) if g is not None else b""
 
     def rebuild_map(self):
@@ -2801,10 +2843,13 @@ class LiveBody:
         nm, now = self.nm, self.now()
         if not hasattr(nm, "set_traps") or not hasattr(self.sn, "mem"):
             return 0
+        api = hasattr(self.sn, "api")   # (OpenHoD: the maidens by name, stage.gimmicks; no object addresses)
         st = self.__dict__.setdefault("_traps", dict(objs={}, scan=-1e9, poll=-1e9, raw=[], pe=0, ph=0, held=0, stats=dict(
             max=0, boxes=[], polls=0, states={}, ticks=0, trapped=0, in_box=0, trapped_own=0, trapped_boss=0,
             trapped_other=0, grabs_own=0, grabs_boss=0)))
-        mem, ts = self.sn.mem, st["stats"]
+        mem, ts = None if api else self.sn.mem, st["stats"]
+        if api:
+            return LiveBody._sync_traps_api(self, st, ts, now, force)
         if st["pe"]:   # (every call: frames with the player caught [+0x97C: 82449328] or standing in a trap's raw box)
             ts["ticks"] += 1
             held = mem.u32(st["pe"] + 0x97C)
@@ -2853,6 +2898,41 @@ class LiveBody:
                 boxes.append(r[0])
                 k = str(r[1])
                 ts["states"][k] = ts["states"].get(k, 0) + 1
+        return LiveBody._plan_traps(self, st, ts, boxes)
+
+    def _sync_traps_api(self, st, ts, now, force):
+        """sync_traps on OpenHoD: whether a trap holds the player comes with each frame; the maidens are asked for every
+        TRAP_POLL_S (no heap scan: stage.gimmicks knows every one)."""
+        import hs_nav
+        me = self.sn.last_player(self.a.player)
+        if me:
+            ts["ticks"] += 1
+            ts["trapped"] += 1 if me["held"] else 0
+            if me["held"]:
+                m = next((m for m in self.sn.maidens() if m["holds"] == me["handle"]), None)
+                k = "other" if m is None else "boss" if m["fired"] else "own"
+                ts["trapped_" + k] += 1
+                if m is not None and st["held"] != 2:   # (once per hold, on the first tick whose maiden is known)
+                    ts["grabs_" + k] += 1
+                st["held"] = 2 if m is not None else st["held"] or 1
+            else:
+                st["held"] = 0
+            ts["in_box"] += 1 if any(b[0] <= me["x"] <= b[2] and b[1] <= me["pos_y"] <= b[3] for b in st["raw"]) else 0
+        if not force and now - st["poll"] < self.TRAP_POLL_S:
+            return len(getattr(self.nm, "trap_hurt", []))
+        st["poll"] = now
+        d = next(t["default"] for t in hs_nav.TRAP_TYPES.values() if t["name"] == "ironMaiden")
+        boxes = []
+        for m in self.sn.maidens():
+            b = hs_nav.trap_area(m["x"], m["y"], m["box"], d)
+            if b:
+                boxes.append(b)
+                ts["states"][str(m["state"])] = ts["states"].get(str(m["state"]), 0) + 1
+        return LiveBody._plan_traps(self, st, ts, boxes)
+
+    def _plan_traps(self, st, ts, boxes):
+        import hs_nav
+        nm = self.nm
         st["raw"] = boxes
         ts["polls"] += 1
         ts["max"] = max(ts["max"], len(boxes))
@@ -3068,13 +3148,15 @@ class PlayWorld:
             if self.t >= self.end_t:
                 self.kind = "result"
             return
-        if self.chest and not self.boss and all(e["hp"] <= 0 for e in self.ens):
+        alive = any(e["hp"] > 0 for e in self.ens)
+        if self.chest and not self.boss and (self.chest["shown"] or not alive):
             self.chest["shown"] = True   # (a boss chest appears; the stage ends when it is opened)
             if self.chest["opened"]:
                 self.end_t = self.end_t if self.end_t is not None else self.t + 1.5
                 if self.t >= self.end_t:
                     self.kind = "result"
-            return
+            if self.chest["opened"] or not alive:
+                return
         if self.clear_all and not self.boss and all(e["hp"] <= 0 for e in self.ens):
             self.end_t = self.end_t if self.end_t is not None else self.t + 1.5
             if self.t >= self.end_t:
@@ -3514,8 +3596,11 @@ def hook_runner(args):
 
     def run(argv):
         buf = io.StringIO()
-        full = ["--shots-dir", hs.SHOTS, "--pid", str(args.pid), "--pad", args.pad, "--base", args.base,
-                "--player", str(args.player)] + argv   # (the play's own pictures folder: main() resets SHOTS per call)
+        full = ["--shots-dir", hs.SHOTS, "--pid", str(args.pid), "--pad", args.pad,
+                "--player", str(args.player)] + (["--base", args.base] if args.base else [])
+        if getattr(args, "api_access", None) and hs.api_argv(argv):   # (OpenHoD: through the game API)
+            full += ["--api-access", args.api_access]
+        full += argv   # (the play's own pictures folder: main() resets SHOTS per call)
         try:
             with hs_run.capture(buf):
                 rc = hs.main(full)
@@ -3542,7 +3627,7 @@ def cmd(args):
         print("\n".join(fmt_report(rep)))
         write_report(args.report, rep)
         return rc
-    sn = ObservingSense(hs.open_reader(args))
+    sn = open_sense(args)
     grid = hs.get_grid(args, sn)
     if grid is None:
         print("FAIL play: no collision grid (not in a stage?)")
@@ -3550,7 +3635,7 @@ def cmd(args):
     name = hs_stage.stage_name(sn)
     lj = repo_path(args.level_json or args.level)
     files = hs_stage.level_files(lj) if lj else hs_stage.stage_files(name, repo_path(args.data))
-    layer = hs_stage.layer_of(sn.mem)   # (the boss-rules rows of the difficulty played)
+    layer = hs_stage.layer_of(sn)   # (the boss-rules rows of the difficulty played)
     if files and files.get("rule_rows"):
         files["rules"] = hs_stage.rules_of(files["rule_rows"], layer)
     if not (files or {}).get("rules"):   # (an installed level: the boss-rules rows the Mod Loader gave the proxy)
@@ -3577,12 +3662,18 @@ def cmd(args):
         walls = []
         if files:
             import tempfile
-            p = os.path.join(tempfile.gettempdir(), "hodsense_play_walls.json")   # (scratch: never in the tools folder)
+            p = os.path.join(tempfile.gettempdir(), "hodsense_play_walls_%d.json" % os.getpid())   # (scratch: never in the tools folder)
             try:
-                json.dump(hs_stage.as_level_json(files), open(p, "w", encoding="utf-8"))
+                with open(p, "w", encoding="utf-8") as f:
+                    json.dump(hs_stage.as_level_json(files), f)
                 walls = hs_nav.walls_from_level(p)
             except OSError:
                 pass
+            finally:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
         walls = hs_nav.match_live(walls, hs_nav.live_walls(sn))
         import hs_ride
         known = {"movers": []}
@@ -3620,7 +3711,7 @@ def cmd(args):
             import hs_nav
             hs_nav.TRACE_AIR = ta   # (every jump/dive move: real x/y/state per tick next to the planner's arc [GC3 take-off drift])
             if os.path.dirname(ta) and not os.path.isdir(os.path.dirname(ta)):
-                # (a kit's report folder may not exist yet: a FileNotFoundError seen 2026-12-12; a relative
+                # (a kit's report folder may not exist yet: C-fork-p5-input 13:22 FileNotFoundError; a relative
                 # path is made under the repo, as write_report resolves it, never in a stray working folder)
                 if not os.path.isabs(ta):
                     ta = os.path.join(hs.REPO, ta)
@@ -4124,10 +4215,10 @@ def _selftest():
     ok("--until clear's hunt leaves a respawning enemy alone", ag.respawns(e2) and not ag.hunt_left(dict(enemies=[e2])),
        str(ag.respawning))
     ag.until = "time"
-    ok("--until time --hunt's hunt still goes after a respawning enemy (2026-12-12)",
+    ok("--until time --hunt's hunt still goes after a respawning enemy (fork_r1_own 2026-12-12)",
        [x["tag"] for x in ag.hunt_left(dict(enemies=[e2]))] == ["E1"], str(ag.respawning))
     ag.until = "room:5"
-    # 2026-12-12: the guest's stages.json knew respawn spots for the zombies, so `play --hunt` never went
+    # fork_r1_own 2026-12-12: the guest's stages.json knew respawn spots for the zombies, so `play --hunt` never went
     # after them; --until time --hunt now hunts an enemy at a known respawn spot down (HUNT_TIME: global above)
     mem = hs_stage.Memory(None)
     mem.stage("sim#0").setdefault("respawns", []).append([6, "golem", 800, 200])
@@ -4804,6 +4895,42 @@ def _selftest():
     ok("--until clear: a chest that will not open: CHEST_TRIES tries, then given up (gave up, not a loop)",
        rc == 2 and sum(1 for t in rep["timeline"] if t[1].startswith("chest")) == CHEST_TRIES, str(rep["timeline"][-4:]))
 
+    # the boss fell before the play began and enemies stay alive (T-sense-play-boss-chest-among-enemies, live
+    # shots_online 2026-12-25: 6 min in the boss area beside his shown chest)
+    def fallen(**kw):
+        w = demo_world(boss=None, chest=(900.0, 400.0, 3), enemies=[dict(name="zombi", room=5, x=1500, hp=20, dmg=10)], **kw)
+        w.chest["shown"] = True
+        return w
+    w = fallen()
+    rc, rep, ag, _ = play(w, sim_stage(w, {5}))
+    ok("--until clear: a boss chest shown from the start is opened though an enemy lives and no boss was fought",
+       rc == 0 and w.chest["opened"] and w.ens[0]["hp"] > 0 and rep["seconds"] < 60, "%s %s" % (
+           rep["reason"], rep["timeline"][-4:]))
+    w = fallen()
+    ag = Agent(SimBody(w), sim_stage(w, {5}), hs_stage.Memory(None), "clear", log=lambda *a: None)
+    st = lambda *es: dict(kind="stage", me=dict(x=700.0, y=400.0, room=3, hp=100.0, hpmax=100.0, mp=0.0, mpmax=0.0),
+                          enemies=[dict(name="zombi", tag="E1", boss=0, hp=20.0, hpmax=20.0, x=100.0, y=400.0, room=1)] +
+                          list(es), elapsed=1.0, limit=1e9)
+    bs = dict(name="frank", tag="E9", boss=1, hp=50.0, hpmax=50.0, x=800.0, y=400.0, room=3)
+    ag.boss_tags["E9"] = "frank"
+    ok("a boss alive in the read is fought first, chest shown or not", ag.choose(st(bs))[0] == "boss")
+    ag.chest_at = -1e9
+    ok("a boss at HP 0 that was never fought: his shown chest is the goal", ag.choose(st(dict(bs, hp=0.0)))[0] == "chest")
+    ag.chest_at = -1e9
+    ok("a boss seen earlier and beaten by another player: his shown chest is the goal", ag.choose(st())[0] == "chest")
+    ag.chest_at = -1e9
+    ok("... also when a spawned enemy got the fallen boss's tag",
+       ag.choose(st(dict(name="zombi", tag="E9", boss=0, hp=20.0, hpmax=20.0, x=110.0, y=400.0, room=1)))[0] == "chest")
+    w.chest["shown"], ag.chest_at = False, -1e9
+    ok("no chest shown: the boss area stays the goal", ag.choose(st())[0] == "travel")
+    w = fallen()
+    ag = Agent(SimBody(w), sim_stage(w, {5}), hs_stage.Memory(None), "clear", log=lambda *a: None)
+    menu = dict(kind="menu", result=0)
+    ok("a menu screen with no clear sign is not the result book opening", not ag.after_clear(menu))
+    ag.choose(st())
+    ok("... after a shown boss chest it is, also when another player opened it; not after a time-up",
+       ag.after_clear(menu) and not ag.after_clear(dict(menu, result=-1)))
+
     # AB4 live 2026-12-07: after the clear the result book opens through a "menu" read (clock frozen, no player)
     def menu_first(w, gap, result=None, over_too=False):
         """The world's result screen (or, over_too, its stage over) reads 'menu' for `gap` s first; result: the
@@ -4835,6 +4962,28 @@ def _selftest():
     rc, rep, _, _ = play(w, sim_stage(w, None))
     ok("--until clear: the chest opened, then 'menu' and no result screen: FAIL after RESULT_WAIT_S",
        rc == 1 and "no result screen within" in rep["reason"], rep["reason"])
+    # online (B-sense-online-result-not-seen): the results pages come with the presence still 4, then the lobby
+    import hs_scene
+    w = chw()
+    step0, snap0 = w.step, w.snap
+
+    def online_step(dt):
+        step0(dt)
+        if w.kind == "result" and not hasattr(w, "over_at"):
+            w.over_at = w.t
+
+    def online_snap():
+        d = snap0()
+        if hasattr(w, "over_at"):
+            at = w.t - w.over_at
+            pres, book, page, res = (4, "closed", None, 1) if at < 1 else (4, "opening", None, 1) if at < 2 else \
+                (4, "open", 37, 1) if at < 8 else (4, "open", 38, 1) if at < 14 else (7, "open", 13, -2)
+            d.update(result=res, kind=hs_scene._kind(dict(presence=pres, book=book, page=page, mgr_state=0, result=res,
+                                                          players=0), False)["kind"])
+        return d
+    w.step, w.snap = online_step, online_snap
+    rc, rep, _, _ = play(w, sim_stage(w, None))
+    ok("--until clear online: the results page with the presence still 4 ends the play: PASS", rc == 0, rep["reason"])
     w = menu_first(demo_world(), 4.0)
     rc, rep, _, _ = play(w)
     ok("--until clear: a boss beaten, then 'menu' before the result screen: PASS", rc == 0, rep["reason"])

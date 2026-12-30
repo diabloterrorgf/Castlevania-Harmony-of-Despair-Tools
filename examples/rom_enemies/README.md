@@ -26,11 +26,13 @@ copy…** button; Install refuses the chapter until the ROM is on that PC.
 Start a new enemy made from scratch, then **From a ROM…** on its Art tab: every enemy of the game's table is shown
 with its first frame drawn from your ROM. **Use** replaces the enemy's frames and animations with that enemy's. Each
 frame gets a body box (box 0) from its drawn outline; adjust it on the Frames tab. The tables are
-`tools/hodlib/rom_enemies/cotm.json` (20 Circle of the Moon enemies) and `ooe.json` (12 Order of Ecclesia enemies).
+`tools/hodlib/rom_enemies/cotm.json` (20 Circle of the Moon enemies), `ooe.json` (12 Order of Ecclesia enemies) and
+`oos.json` (13 enemies of Castlevania: Order of Shadows, a Java phone game: pick its `.jar`, or a `.zip` holding it).
 Circle of the Moon keeps no enemy names, so its names are the commonly used ones.
 
 Sounds: the same dialog lists the ROM's sounds. For Order of Ecclesia these are its enemy voice streams, by name
-(`STRM_EN_*`); for Circle of the Moon they are song numbers, which hold both the music and the sound effects. Listen,
+(`STRM_EN_*`); for Circle of the Moon they are song numbers, which hold both the music and the sound effects; for Order
+of Shadows they are the numbers of its MIDI files. Listen,
 name it and click **Add to its sounds**. The game doesn't record which sound belongs to which enemy, so pick by ear.
 
 `make_examples.py` writes the two files again. It needs both ROMs taken on this PC, because the body boxes come from

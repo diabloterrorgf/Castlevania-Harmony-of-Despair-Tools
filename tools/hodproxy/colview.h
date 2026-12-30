@@ -70,7 +70,7 @@ static void colview_shape(const hub::Next& next, void* c, uint8_t* b) {
 // 823C5098 inside the collision lock (order 96): the querying request r5
 static void colview_query(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t req = (uint32_t)reg(c, 5);
-  if (bhcv::armed(GetTickCount64()) && hubcore::guest_object(req) && hubcore::block_ok(b, req, 24)) {
+  if (!bh::ts()->looking && bhcv::armed(GetTickCount64()) && hubcore::guest_object(req) && hubcore::block_ok(b, req, 24)) {
     uint32_t shape = gc::rd(b, req + 12);
     colview_take(b, shape, gc::rd(b, req + 4), hubcore::rd8(b, req + 8), gc::rd(b, req + 16), gc::rd(b, req + 20), true);
   }

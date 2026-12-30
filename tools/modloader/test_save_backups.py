@@ -197,7 +197,7 @@ def main():
         check(len(autos) == 3 and all("_start_" in os.path.basename(p) for p in autos), "pruned to the setting (3)")
         check(all(tree(os.path.join(p, "AAAA000000000001", ml.TITLE_ID, "00000001", "dchd_savedata"))
                   == tree(a) for p in autos), "each start backup holds the profile's whole save folder")
-        check(all(sorted(os.listdir(os.path.join(p, sb.MOD_DATA))) == ["0123456789abcdef0123456789abcdef-SAVES", "_profiles"]
+        check(all(sorted(os.listdir(os.path.join(p, sb.MOD_DATA))) == ["0123456789abcdef0123456789abcdef-SAVES", sb.LEVELS_MARK, "_profiles"]
                   for p in autos), "and the mod save data (stores, numbers.json), not the lock, _backups or other files")
         check(os.path.isdir(os.path.join(bk, "20200101-000000_my-mod_abcd"))
               and os.path.isfile(os.path.join(bk, "savedata_20200101-000000_abcdef.dat")),
@@ -251,6 +251,13 @@ def main():
             check(not os.path.exists(os.path.join(bk, sb.PENDING)), "the pending record is gone")
             check(server.play_save_end(rec["id"], poll=0.01) is None, "a second put-back does nothing")
 
+            # (a second Play before the first one's put-back has looked: put back by the Play itself, nothing to tell)
+            server.play_save_begin()
+            with open(os.path.join(b, "savedata.dat"), "wb") as f:
+                f.write(b"\x55" * ml.SAVE_SIZE)
+            rec, notes = server.play_save_begin()
+            check(notes == [] and tree(root) == before, "a quick second Play: the save put back, no warning: %s" % notes)
+
             # a Play that never started its game (refused after the backup): put back at once
             rec = server.play_save_begin()[0]
             server.PLAY_RUN["proc"] = None
@@ -296,7 +303,9 @@ def main():
             # the pending Play backup is never pruned, even when it is the oldest
             for _i in range(4):
                 sb.start_backup(ml.HODMODS, cfg, data)
-            check(rec["backup"] in sb.automatic(data) and len(sb.automatic(data)) == 3,
+            def counted():   # (the late put-backs of the crashed Plays above are kept and not counted)
+                return [p for p in sb.automatic(data) if not os.path.isfile(os.path.join(p, sb.AFTER, sb.LATE))]
+            check(rec["backup"] in sb.automatic(data) and len(counted()) == 3,
                   "a Play backup not put back yet survives pruning")
             # a Play still starting its game (editor alive, moments ago): the Mod Loader's Start waits
             raises(lambda: ml.start_save_backup(cfg), ml.chapterpack.PackError, "Start refuses while Play starts the game")
@@ -318,6 +327,21 @@ def main():
             raises(lambda: sb.play_restore(data, server._play_saves_now), OSError, "a backup missing a save folder is refused")
             check(tree(root) == changed and sb.play_pending(data), "the save is left as it is, the record kept")
             raises(lambda: sb._mirror(os.path.join(tmp, "no_such_backup"), b), OSError, "_mirror refuses a missing src")
+            one, two, order, sync, put = os.path.join(tmp, "one"), os.path.join(tmp, "two"), [], os.fsync, sb.saveio.replace
+            os.makedirs(one)
+            with open(os.path.join(one, "savedata.dat"), "wb") as f:
+                f.write(b"save")
+            os.utime(os.path.join(one, "savedata.dat"), (1790000000,) * 2)
+            os.chmod(os.path.join(one, "savedata.dat"), 0o444)
+            os.fsync, sb.saveio.replace = lambda fd: order.append("sync") or sync(fd), lambda x, y: order.append("put") or put(x, y)
+            try:
+                sb._mirror(one, two)
+            finally:
+                os.fsync, sb.saveio.replace = sync, put
+            check(order == ["sync", "put"] and tree(one) == tree(two) and os.path.getmtime(os.path.join(two, "savedata.dat")) == 1790000000,
+                  "_mirror: a file is on the disk before it takes its place, with its time: %s" % order)
+            for d in (one, two):
+                os.chmod(os.path.join(d, "savedata.dat"), 0o666)
             check(tree(root) == changed, "and leaves the folder untouched")
             os.remove(os.path.join(bk, sb.PENDING))
             shutil.rmtree(root)
@@ -329,6 +353,49 @@ def main():
             res = sb.play_restore(data, ml.save_folders)
             check(res and res.get("missing") and "is gone" in sb.note(res) and sb.play_pending(data) is None,
                   "a pending Play whose backup is gone is dropped and said")
+            # put back late (its editor died): the player may have gone on in that save, so its only copy is never pruned
+            def played(how):
+                rec = server.play_save_begin()[0]
+                f = sorted(p for p in tree(root) if p.endswith("savedata.dat"))[0]
+                with open(os.path.join(root, f), "r+b") as h:
+                    h.write(b"PLAYED ON")
+                how(rec)
+                return rec["backup"], os.path.join(rec["backup"], sb.AFTER, f)
+            soon, _f = played(lambda rec: server.play_save_end(rec["id"], poll=0.01))
+            again, _f = played(lambda rec: server.play_save_begin())   # (Play pressed again: its record is put back next)
+            sb.play_restore(data, server._play_saves_now, late=False)
+            late, kept = played(lambda rec: server.play_save_recover_at_start())
+            loader, kept2 = played(lambda rec: sb.play_restore(data, server._play_saves_now))
+            # its put-back failed half-way, the player goes on for days, the next Play tries again
+            rec = server.play_save_begin()[0]
+            f = sorted(p for p in tree(root) if p.endswith("savedata.dat"))[0]
+            def put(text):
+                with open(os.path.join(root, f), "r+b") as h:
+                    h.write(text)
+            put(b"FIRST")
+            real_mirror = sb._mirror
+            sb._mirror = lambda *_a: (_ for _ in ()).throw(OSError("held by a sync client"))
+            try:
+                check(server.play_save_end(rec["id"], poll=0.01) is None and rec["id"] in server.PLAY_SAVE_LATE,
+                      "a put-back that failed counts as late from then on")
+            finally:
+                sb._mirror = real_mirror
+            put(b"DAYS LATER")
+            server.play_save_begin()
+            sb.play_restore(data, server._play_saves_now, late=False)
+            after = os.path.join(rec["backup"], sb.AFTER)
+            kept3 = [open(os.path.join(after, p), "rb").read(10) for p in tree(after) if p.endswith(f)]
+            check(sorted(x[:5] for x in kept3) == [b"DAYS ", b"FIRST"] and os.path.isfile(os.path.join(after, sb.LATE)),
+                  "the retry keeps the save as it is now, beside the first copy: %s" % kept3)
+            check(not [p for p in tree(after) if ".part" in p], "no half copy is left")
+            for _i in range(3):
+                sb._empty_backup(data, "start")
+            sb.prune(data, 1)
+            check(not os.path.exists(soon) and not os.path.exists(again),
+                  "a Play put back by its own editor, at its end or at the next Play, is pruned as before")
+            check(all(os.path.isfile(k) and open(k, "rb").read(9) == b"PLAYED ON" for k in (kept, kept2)),
+                  "one put back late, by the editor's next start or the Mod Loader, is kept")
+            check(late not in counted() and loader not in counted() and len(counted()) == 1, "and is not counted")
         finally:
             for k, v in real_srv.items():
                 setattr(server, k, v)

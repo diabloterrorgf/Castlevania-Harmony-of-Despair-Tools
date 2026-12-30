@@ -1,7 +1,7 @@
 """The Glyphs mod's new file paths in the Mod Loader, outside the game: an overlay that makes a NEW file inside an
 official DLC package ("new": true, a table-row recipe at dlc:NN/data/item/<set>_dlcNN.dat), text appended to a DLC text
 bank (text-add), the manifest rules around them, how the loader makes them on what the mods above left, the redirect
-table's content: rows, and the built glyphs.hodmod against the dev Wrexxial game when it is here (read only). Nothing is
+table's content: rows, and the built glyphs.hodmod against the older PC build when it is here (read only). Nothing is
 installed and the game is never started.
   .venv/Scripts/python.exe -I tools/hodlib/test_glyphs.py"""
 import hashlib
@@ -17,6 +17,7 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import hodmod, ooe_glyphs, recipes, resources, resrecipes, stage, txrc  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 from hodlib import hubfixture  # noqa: E402  (the retired compiled hub features, for the generic hub checks)
 hubfixture.install()
 from modloader import hodmods  # noqa: E402
@@ -152,9 +153,9 @@ def fake_art(kind, p, rom, read):
 
 
 TPL = b"RBC08-OPD" * 4
-FEATS = [{"id": "refectio", "families": ["wrexxial"],
+FEATS = [{"id": "refectio", "families": ["harmonyrecomp"],
           "settings": dict({"glyph_index": 8, "ticks": 20, "tick_seconds": 1}, **ooe_glyphs.REFECTIO_LAYOUT)},
-         {"id": "arma-custos", "families": ["wrexxial"],
+         {"id": "arma-custos", "families": ["harmonyrecomp"],
           "settings": {"glyph_index": 9, "seconds": 60, "str_level1": 10, "str_max": 25}}]
 
 
@@ -418,10 +419,10 @@ def main():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    # 5. the built glyphs.hodmod against the dev Wrexxial game, when it is here (read only)
+    # 5. the built glyphs.hodmod against the older PC build, when it is here (read only)
     built = os.path.join(TOOLS, "dana_mods", "glyphs.hodmod")
-    exe = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
-    dlc_root = os.path.join(REPO, "recomps", "wrexxial", "game", "user", "0000000000000000", "58410A7A", "00000002")
+    exe = gamefiles.OLD_EXE   # (glyphs.hodmod patches the stock v0.6.0 build's code: nothing for OpenHoD)
+    dlc_root = gamefiles.PACKAGES
     if os.path.isfile(built) and os.path.isfile(exe) and os.path.isdir(dlc_root):
         g = hodmod.Patch(built)
         zf = __import__("zipfile").ZipFile(built)
@@ -451,7 +452,7 @@ def main():
               "pages of Refectio's own art (rom-sprite's fallback, version 6), no game or ROM file")
         check({o["build"]["kind"] for o in g.m["overlays"] if o["id"].startswith("art-")} == {"rom-sprite"},
               "the art overlays are the generic rom-sprite kind (version 6)")
-        gd = hodmod._wrexxial_game_data(exe)
+        gd = gamefiles.ASSETS
         watch = os.path.join(gd, "data", "opd", "skill")
         before = sorted(os.listdir(watch))
 
@@ -490,7 +491,7 @@ def main():
         check(sorted(os.listdir(watch)) == before, "nothing is written into the game's data/opd/skill")
         sys.path.insert(0, TOOLS)
         import make_hodmods
-        read, _st = make_hodmods.glyph_reader(exe)
+        read, _st = make_hodmods.glyph_reader(exe, gamefiles.USER)
         items, ovs, made, info = make_hodmods.glyph_overlays(read)
         from hodlib import itemslots
         rows = [itemslots.item_row(read, it) for it in itemslots.parse_block(items)]
@@ -500,7 +501,7 @@ def main():
               all(struct.unpack_from(">I", r, 0x2A)[0] == 0x20 for r in rows),
               "the mod's items (Shanoa's mask kept) and its four chest overlays, by name")
     else:
-        print("(no built glyphs.hodmod or no dev Wrexxial game here: the game checks were skipped)")
+        print("(no built glyphs.hodmod or no older PC build here: the game checks were skipped)")
     print()
     print("%d failed" % len(FAILS) if FAILS else "all passed")
     return 1 if FAILS else 0

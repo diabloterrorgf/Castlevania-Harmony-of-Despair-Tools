@@ -55,6 +55,9 @@ static uint32_t ov_color(lua_State* L, int idx, const char* fn) {
   return c > 0xFFFFFF ? (uint32_t)c : 0xFF000000u | (uint32_t)c;
 }
 
+static const char* const kOverlayFull = ovl::kListTexts == INT32_MAX ? "hod.overlay: no memory for more this frame: later ones refused"
+    : "hod.overlay: the layer's list is full this frame (16384 quads, 1024 texts): later ones refused";
+
 static int api_overlay_ready(lua_State* L) {
   lua_pushboolean(L, ovl::layer_live());
   return 1;
@@ -101,7 +104,7 @@ static int api_overlay_quads(lua_State* L) {
     if (k == 0) d.col = col, d.screen = screen ? 1 : 0;
   }
   bool ok = ovl::add_quads(g_frame_no.load(std::memory_order_relaxed), q, (int)(n / 4));
-  if (!ok) mod_limit(*lm_of(L)->mod, LIM_DRAWS, "hod.overlay: the layer's list is full this frame (16384 quads, 1024 texts): later ones refused");
+  if (!ok) mod_limit(*lm_of(L)->mod, LIM_DRAWS, kOverlayFull);
   lua_pushboolean(L, ok);
   return 1;
 }
@@ -138,7 +141,7 @@ static int api_overlay_text(lua_State* L) {
   }
   t.n = (uint8_t)k;
   bool ok = !k || ovl::add_text(g_frame_no.load(std::memory_order_relaxed), t);
-  if (!ok) mod_limit(*lm_of(L)->mod, LIM_DRAWS, "hod.overlay: the layer's list is full this frame (16384 quads, 1024 texts): later ones refused");
+  if (!ok) mod_limit(*lm_of(L)->mod, LIM_DRAWS, kOverlayFull);
   lua_pushboolean(L, ok);
   return 1;
 }

@@ -124,7 +124,12 @@ static void test_manifest() {
   for (int i = 0; i < 16; i++) many += "lua s" + std::to_string(i) + "\n";
   CHECK(parse(many.c_str()) && m.n == 16, "manifest: 16 scripts");
   many += "lua s16\n";
+#ifdef HOD_FORK_HOST
+  for (int i = 17; i < 500; i++) many += "wasm s" + std::to_string(i) + "\n";
+  CHECK(parse(many.c_str()) && m.n == 500 && m.s[499].kind == SK_WASM && !strcmp(m.s[499].id, "s499"), "manifest: 500 scripts (OpenHoD)");
+#else
   CHECK(!parse(many.c_str()) && strstr(why, "more than 16"), "manifest: 17 scripts");
+#endif
   std::string nul = "api 1\nlua a\n";
   nul[6] = 0;
   CHECK(parse("api 1\ncharacter hero 12 simon\ncharacter b-2 15 soma2\nlua a\n") && m.nchars == 2 &&
@@ -270,6 +275,22 @@ static void test_wasm() {
   CHECK(find("two")->mod.index == 1 && find("wasmok")->mod.index == 2, "load order = list order");
 }
 
+// mod_init on memory that isn't zero, as the boot self-check's Mod on the stack (bh_engine.h self_check)
+static void test_init_dirty() {
+  Mod* m = static_cast<Mod*>(malloc(sizeof(Mod)));
+  if (!m) return;
+  memset(static_cast<void*>(m), 0xCC, sizeof(Mod));
+  mod_init(*m, "dirty", 0, nullptr);
+  CHECK(!m->nchars && !m->chars && !m->char_seats && !m->ngrants && !m->grants.p && !m->grants.n && !m->preloads.key.p,
+        "init: characters, grants and preloads empty on dirty memory");
+  if (!m->nchars) {
+    LuaMod* lm = lm_new(m);
+    CHECK(lm && lm->L, "init: a Lua state for it");
+    lm_close(lm);
+  }
+  free(m);
+}
+
 static void test_motions() {
   Manifest m;
   char why[256];
@@ -291,7 +312,13 @@ static void test_motions() {
   for (int i = 0; i < 16; i++) many += "motion charlotte " + std::to_string(i) + " 1\n";
   CHECK(parse(many.c_str()) && m.nmotions == 16, "motions: 16 lines");
   many += "motion charlotte 99 1\n";
+#ifdef HOD_FORK_HOST
+  for (int i = 100; i < 1000; i++) many += "motion charlotte " + std::to_string(i) + " 2\n";
+  CHECK(parse(many.c_str()) && m.nmotions == 917 && m.motions[916].action == 999, "motions: 917 lines (OpenHoD)");
+  manifest_free(&m);
+#else
   CHECK(!parse(many.c_str()) && strstr(why, "more than 16"), "motions: 17 lines");
+#endif
 
   // load: registered with the template; an unknown template, an action past the table and a second mod refused
   std::string d = mod_dir("mot1");
@@ -370,6 +397,7 @@ int main() {
   test_manifest();
   test_lua();
   test_wasm();
+  test_init_dirty();
   test_motions();
   reset();
   printf("%d ok, %d failed\n", g_ok, g_fail);

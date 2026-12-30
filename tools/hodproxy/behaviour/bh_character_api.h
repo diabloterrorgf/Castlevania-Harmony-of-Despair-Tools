@@ -27,11 +27,15 @@ static bool char_line_init(HostChar& c, char* why, size_t whyn) {
   c.air_jumps_now.store(-1);
   c.fallen.store(false);
   c.nmotions = 0;
+  c.motions.n = 0;
   c.nheld = 0;
+  c.held.n = 0;
   c.nhurt = 0;
+  c.hurt.n = 0;
   c.hurt_bad_said.store(0);
   c.hurt_busy_said.store(false);
   c.nborrow = 0;
+  c.nmech = 0;
   AcquireSRWLockExclusive(&g_char_mmap_lk);
   for (auto& g : c.mute_guest) g.store(0);
   for (CharPlayerMap& r : c.pmap) r = CharPlayerMap{};
@@ -42,7 +46,7 @@ static bool char_line_init(HostChar& c, char* why, size_t whyn) {
   }
   const charhost::Template& t = charhost::kTemplates[c.tmpl_index];
   for (int g = 0; g < t.noff; g++)
-    if (t.off[g].required) c.off_start |= 1u << g;
+    if (t.off[g].always_off()) c.off_start |= 1u << g;
   c.off_now.store(c.off_start);
   return true;
 }
@@ -90,7 +94,8 @@ static bool char_motions(Mod& m, HostChar& c, const charhost::Template& t, const
     const DNode& e = ds->nodes[kids[k]];
     uint32_t kn;
     const char* key = ds_str(ds, e.key, &kn);
-    CharMotion& mo = c.motions[c.nmotions];
+    if (!c.motions.reserve(c.motions.n + 1)) return snprintf(why, whyn, "character %s: no memory for its motions", c.name), false;
+    CharMotion mo = {};
     double anim = 0, action = 0, speed = 1;
     bool ok = char_motion_name_ok(key, kn) && dn_type(e) == DT_OBJ;
     uint32_t xa = ok ? ds_obj_get(ds, kids[k], "action", 6) : kNoNode, xs = ok ? ds_obj_get(ds, kids[k], "speed", 5) : kNoNode,
@@ -126,6 +131,7 @@ static bool char_motions(Mod& m, HostChar& c, const charhost::Template& t, const
       }
       mo.id = (int16_t)t.free_motions[nfree++];
     }
+    *c.motions.add() = mo;
     c.nmotions++;
   }
   return true;
@@ -138,7 +144,8 @@ static const CharMotion* char_motion_named(const HostChar& c, const char* s) {
 
 // The entry's "held" rules: [{"state": native state, "release": the state it goes to on its own, "swing": the native
 // motion it plays, "motion": a named motion or a native motion id, "button": a native_off group that suppresses pressed
-// bits}, optional "phase": {"field": a ctrl i32/u32 field of the template, "held": n, "release": n}] (at most 4).
+// bits}, optional "phase": {"field": a ctrl i32/u32 field of the template, "held": n, "release": n}] (at most 4 in the older
+// proxy). A state may have several, told apart by the motion that plays (held_unique).
 // While the button is held, the state's own setState(release) during `swing` or `motion` is refused and `motion`
 // starts (once); letting go in `motion` requests `release` (Dana's hold-to-spin, re-made generic). The phase field is
 // written `held` while held and `release` at the release, only when the rule names it (audit A5; Nathan's host package
@@ -159,11 +166,14 @@ static bool char_held_parse(const DataSet* ds, uint32_t hd, HostChar& c, const c
               ds_string_of(ds, ds_obj_get(ds, r, "button", 6), &bs, &bn);
     uint32_t xm = ok ? ds_obj_get(ds, r, "motion", 6) : kNoNode;
     ok = ok && xm != kNoNode && (ds_number_of(ds, xm, &mo) || (ds_string_of(ds, xm, &ms, &mn) && char_motion_name_ok(ms, mn)));
-    auto native_state = [&](double v) {
-      if (v != std::floor(v) || v < 1 || v >= t.count || (int)v == t.death) return false;
-      for (int s = 0; s < t.nslots; s++)
-        if (t.slots[s] == (int)v) return false;   // (a script slot is the engine's, not a native attack)
-      return true;
+    for (double v : {st, rel})
+      if (ok && v == std::floor(v) && v >= 1 && v < t.count && !charhost::own_state(t, (int)v)) {
+        char own[80];
+        return snprintf(why, whyn, "character %s: held rule %u: host %s has no state %d of its own (it has %s)", c.name,
+                        (unsigned)k + 1, t.name, (int)v, charhost::own_states(t, own, sizeof own)), false;
+      }
+    auto native_state = [&](double v) {   // (not a script slot: the engine's, not a native attack)
+      return v == std::floor(v) && v >= 1 && v < t.count && (int)v != t.death && charhost::own_state(t, (int)v);
     };
     ok = ok && native_state(st) && native_state(rel) && (int)st != (int)rel && sw == std::floor(sw) && sw >= 0 &&
          sw < t.motion_count && (ms || (mo == std::floor(mo) && mo >= 0 && mo < t.motion_count && mo != sw));
@@ -198,19 +208,36 @@ static bool char_held_parse(const DataSet* ds, uint32_t hd, HostChar& c, const c
     h.state = (int16_t)st, h.release = (int16_t)rel, h.swing = (int16_t)sw, h.mask = t.off[g].mask;
     h.motion = ms ? (int16_t)-1 : (int16_t)mo;
     if (ms) memcpy(h.mname, ms, mn), h.mname[mn] = 0;
-    for (int j = 0; j < c.nheld; j++)
-      if (c.held[j].state == h.state) {
-        snprintf(why, whyn, "character %s: two held rules for state %d", c.name, (int)st);
-        return false;
-      }
-    c.held[c.nheld++] = h;
+    CharHeld* to = c.held.add();
+    if (!to) return snprintf(why, whyn, "character %s: no memory for its held rules", c.name), false;
+    *to = h, c.nheld++;
   }
+  return true;
+}
+// Two rules never share a state and a motion (as `swing` or as `motion`): what plays then says which rule it is, here and
+// on the other PCs' copies. After the motions' names are resolved. The older proxy: one rule a state
+#ifdef HOD_FORK_HOST
+#define BH_HELD_SHARED " with the same motion"
+#else
+#define BH_HELD_SHARED ""
+#endif
+static bool held_unique(const HostChar& c, char* why, size_t whyn) {
+  for (int k = 0; k < c.nheld; k++)
+    for (int j = 0; j < k; j++) {
+      const CharHeld &a = c.held[j], &h = c.held[k];
+      if (a.state != h.state) continue;
+#ifdef HOD_FORK_HOST
+      if (a.swing != h.swing && a.swing != h.motion && a.motion != h.swing && a.motion != h.motion) continue;
+#endif
+      return snprintf(why, whyn, "character %s: two held rules for state %d" BH_HELD_SHARED ": %d and %d", c.name, (int)h.state,
+                      j + 1, k + 1), false;
+    }
   return true;
 }
 
 // `hurt` rules (spec v0.44 hurt_react): the character entry's "hurt" list and hod.hurt_rule{character, ...} take the
 // same rule, {"kind": 1-13 | a list of those | "any", or "native": 26-30, optional "from": a state, "state": a state}
-// (at most 8 in all; the first match wins). A state is a script state's or a borrowed move's id, or a native state
+// (at most 8 in all in the older proxy; the first match wins). A state is a script state's or a borrowed move's id, or a native state
 // number; numbers and names are checked once the scripts have declared their states (char_hurt_resolve), as the
 // borrowed moves' remaps are. A rule's shape is checked here: false and *why (the load is refused, or hod.hurt_rule
 // raises)
@@ -237,8 +264,9 @@ static bool char_hurt_add(HostChar& c, const CharHurtSpec& r, const char* who, c
   if (!state_ok(r.to_s, r.to_len, r.to_n) || (r.from_given && !state_ok(r.from_s, r.from_len, r.from_n)))
     return snprintf(why, whyn, "character %s: %s: \"state\" (and \"from\") must be a script state's id or a native state "
                     "number 1-53", c.name, who), false;
-  CharHurt& h = c.hurt[c.nhurt];
-  h = CharHurt{};
+  CharHurt* to = c.hurt.add();
+  if (!to) return snprintf(why, whyn, "character %s: %s: no memory for the rule", c.name, who), false;
+  CharHurt& h = *to;
   h.kinds = r.kinds, h.native = (int8_t)r.native;
   h.to = r.to_s ? (int16_t)0 : (int16_t)r.to_n;
   if (r.to_s) memcpy(h.to_name, r.to_s, r.to_len), h.to_name[r.to_len] = 0;
@@ -250,7 +278,8 @@ static bool char_hurt_add(HostChar& c, const CharHurtSpec& r, const char* who, c
 static uint16_t char_hurt_kind_bit(double v) {
   return v == std::floor(v) && v >= 1 && v <= 13 ? (uint16_t)(1u << (int)v) : (uint16_t)0;
 }
-static const uint16_t kHurtKindsAny = 0x3FFE;   // (kinds 1-13)
+static const uint16_t kHurtKindsAny = 0x1FFE;   // (kinds 1-12: every hit. 13 is no hit but a floor some tiles set in
+                                                // every frame: a rule names it itself)
 static bool char_hurt_parse(const DataSet* ds, uint32_t hd, HostChar& c, char* why, size_t whyn) {
   if (dn_type(ds->nodes[hd]) != DT_ARR || ds->nodes[hd].u.b > (uint32_t)kMaxCharHurt) {
     snprintf(why, whyn, "character %s: \"hurt\" must be a list of at most %d rules", c.name, kMaxCharHurt);
@@ -312,8 +341,49 @@ static bool char_hurt_parse(const DataSet* ds, uint32_t hd, HostChar& c, char* w
 // The entry's "borrow" moves (spec v0.31): [{"from": a template name or its character id, "state": the donor's native
 // state, "name": a script-state id, optional "fields": {"<ctrl offset>": n}, optional "remap": {"<donor state>": a host
 // state number or a script-state / borrowed name}, optional "attack": 0 or 1, the game's weapon-attack kind its enter
-// starts] (at most 4). Borrow k takes the host template's slot nslots-1-k (the script states keep theirs from the first
+// starts] (at most kMaxCharBorrows). Borrow k takes the host template's slot nslots-1-k (the script states keep theirs from the first
 // one up). Remap names are resolved once the scripts have declared their states (char_borrow_resolve).
+// (The entry's "mechanics", after its "borrow": [{"from": a template name, "group": one of its groups}], at most
+// kMaxCharMech. Each state the group runs must be one of the borrowed moves (but for a cast group's: charhost_cast.h
+// makes those outside the slots), with the group's button checks and capability bits coming from charhost_groups.h)
+static bool char_mechanics_parse(const DataSet* ds, uint32_t me, HostChar& c, char* why, size_t whyn) {
+  if (dn_type(ds->nodes[me]) != DT_ARR || ds->nodes[me].u.b > (uint32_t)kMaxCharMech)
+    return snprintf(why, whyn, "character %s: \"mechanics\" must be a list of at most %d groups", c.name, kMaxCharMech), false;
+  for (uint32_t k = 0; k < ds->nodes[me].u.b; k++) {
+    uint32_t r = ds_arr_get(ds, me, k), fn = 0, gn = 0;
+    const char *fs = nullptr, *gs = nullptr;
+    int g = -1;
+    if (r != kNoNode && dn_type(ds->nodes[r]) == DT_OBJ && ds_string_of(ds, ds_obj_get(ds, r, "from", 4), &fs, &fn) &&
+        ds_string_of(ds, ds_obj_get(ds, r, "group", 5), &gs, &gn))
+      for (int i = 0; i < charhost::kNumGroups; i++) {
+        const charhost::Group& x = charhost::kGroups[i];
+        if (strlen(x.donor) == fn && !memcmp(x.donor, fs, fn) && strlen(x.name) == gn && !memcmp(x.name, gs, gn)) g = i;
+      }
+    if (g < 0)
+      return snprintf(why, whyn, "character %s: mechanics %u: {\"from\": a host template's name, \"group\": one of its "
+                      "mechanic groups}", c.name, (unsigned)k + 1), false;
+    for (int j = 0; j < c.nmech; j++) {
+      bool clash = c.mech[j] == g;
+      for (int i = 0; i < charhost::kNumGroupConflicts; i++)
+        clash = clash || (charhost::kGroupConflicts[i][0] == c.mech[j] && charhost::kGroupConflicts[i][1] == g);
+      if (clash)
+        return snprintf(why, whyn, "character %s: mechanics: %s %s and %s %s can't be on one character", c.name,
+                        charhost::kGroups[c.mech[j]].donor, charhost::kGroups[c.mech[j]].name, charhost::kGroups[g].donor,
+                        charhost::kGroups[g].name), false;
+    }
+    const charhost::Group& x = charhost::kGroups[g];
+    for (int i = 0; i < x.nstates && x.start != charhost::GroupStart::casts; i++) {
+      bool has = false;
+      for (int j = 0; j < c.nborrow; j++)
+        has = has || (c.borrow[j].state == x.states[i].state && !strcmp(charhost::kTemplates[c.borrow[j].donor].name, x.donor));
+      if (!has)
+        return snprintf(why, whyn, "character %s: mechanics: %s %s needs %s state %d in \"borrow\"", c.name, x.donor, x.name,
+                        x.donor, (int)x.states[i].state), false;
+    }
+    c.mech[c.nmech++] = (uint8_t)g;
+  }
+  return true;
+}
 static bool char_borrow_ctrl_off_ok(double v, uint32_t ctrl_size) {   // (a word of the host's ctrl that the engine and
   if (v != std::floor(v) || v < 8 || v + 4 > ctrl_size || ((int)v & 3)) return false;   //  the state machine don't own)
   int o = (int)v;
@@ -351,6 +421,12 @@ static bool char_borrow_parse(const DataSet* ds, uint32_t bw, HostChar& c, const
       snprintf(why, whyn, "character %s: borrow %u: {\"from\": a host template's name or character id, \"state\": one of "
                "its states (1 up), \"name\": a script-state id}", c.name, (unsigned)k + 1);
       return false;
+    }
+    if (const charhost::BorrowModule* dm = charhost::borrow_module(charhost::kTemplates[d].name)) {
+      const charhost::BorrowState* bs = charhost::borrow_state(*dm, (int)st);
+      if (bs && bs->why)   // (its module makes no such state: the move would be an empty one)
+        return snprintf(why, whyn, "character %s: borrow '%.*s': %s has no state %d", c.name, (int)nn, ns,
+                        charhost::kTemplates[d].name, (int)st), false;
     }
     memcpy(bo.name, ns, nn);
     bo.name[nn] = 0;
@@ -427,8 +503,13 @@ static bool char_borrow_parse(const DataSet* ds, uint32_t bw, HostChar& c, const
           if (!end || *end) from = -1;
         }
         bool vok = ds_string_of(ds, kids[i], &vs, &vn) ? char_id_ok(vs, vn)
-                   : ds_number_of(ds, kids[i], &v) && v == std::floor(v) && v >= 1 && v < t.count &&
-                       charhost::slot_index(t, (int)v) < 0;   // (a script slot by name only)
+                   : ds_number_of(ds, kids[i], &v) && v == std::floor(v) && v >= 1 && v < t.count;
+        if (vok && !vs && !charhost::own_state(t, (int)v)) {   // (a script slot by name only)
+          char own[80];
+          return snprintf(why, whyn, "character %s: borrow '%s': remap '%.*s': host %s has no state %d of its own (it has "
+                          "%s; a script state or borrowed move goes by its name)", c.name, bo.name, (int)(kn < 7 ? kn : 7),
+                          key, t.name, (int)v, charhost::own_states(t, own, sizeof own)), false;
+        }
         if (from < 1 || from >= charhost::kTemplates[d].count || !vok)
           return snprintf(why, whyn, "character %s: borrow '%s': remap '%.*s': a donor state (1 up) to a host native state "
                           "(1-%d, not a script slot) or a script-state / borrowed name", c.name, bo.name,
@@ -483,6 +564,8 @@ static bool char_select_voice(Mod& m, HostChar& c, uint32_t sv, char* why, size_
     snprintf(why, whyn, "character %s: select_voice's bank: %s", c.name, refused);
     return false;
   }
+  // (its cue for Japanese voices is in the bank named, not in a twin: that bank is needed then too)
+  c.select_bank = sound_bank_select(xs, xn, xw, wn, strncmp(c.select_voice[1], "VXJ_", 4) != 0);
   return true;
 }
 
@@ -516,6 +599,7 @@ static bool char_config(Mod& m, char* why, size_t whyn) {
     HostChar& c = m.chars[i];
     const charhost::Template& t = *char_template(c);
     c.select_voice[0][0] = c.select_voice[1][0] = 0;
+    c.select_bank = -1;
     c.menu_as = 0;
     uint32_t e = root != kNoNode && dn_type(ds->nodes[root]) == DT_OBJ ? ds_obj_get(ds, root, c.name, strlen(c.name)) : kNoNode;
     const char *cmd_file = nullptr, *mo_file = nullptr;
@@ -593,6 +677,8 @@ static bool char_config(Mod& m, char* why, size_t whyn) {
       if (hu != kNoNode && !char_hurt_parse(ds, hu, c, why, whyn)) return false;
       uint32_t bw = ds_obj_get(ds, e, "borrow", 6);
       if (bw != kNoNode && !char_borrow_parse(ds, bw, c, t, why, whyn)) return false;
+      uint32_t me = ds_obj_get(ds, e, "mechanics", 9);
+      if (me != kNoNode && !char_mechanics_parse(ds, me, c, why, whyn)) return false;
       uint32_t mf = ds_obj_get(ds, e, "motions", 7);
       if (mf != kNoNode) {
         if (!ds_string_of(ds, mf, &s, &n) || n >= sizeof mo_name) {
@@ -621,6 +707,7 @@ static bool char_config(Mod& m, char* why, size_t whyn) {
         return false;
       }
     }
+    if (!held_unique(c, why, whyn)) return false;
     if (c.nheld && m.sink) {   // (the parse result at boot: the set-up's install line follows at each stage)
       char line[200];
       int at = snprintf(line, sizeof line, "behaviour: character %s: %d held rule(s) (", c.name, c.nheld);
@@ -663,10 +750,12 @@ static bool char_config(Mod& m, char* why, size_t whyn) {
 
 // The state record's layout tag (12 bits): what makes slot numbers and motion ids mean the same on two machines (the
 // states' ids in slot order, each one's motion, the named motions); a remote copy with another tag runs no display
-static uint16_t char_layout_tag(const HostChar& c) {
+// (full: the same over 64 bits, OpenHoD)
+static uint16_t char_layout_tag(const HostChar& c, uint64_t* full = nullptr) {
   uint32_t h = 2166136261u;
+  uint64_t h64 = 14695981039346656037ull;
   auto mix = [&](const void* p, size_t n) {
-    for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t*)p)[i]) * 16777619u;
+    for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t*)p)[i]) * 16777619u, h64 = (h64 ^ ((const uint8_t*)p)[i]) * 1099511628211ull;
   };
   mix(c.tmpl, strlen(c.tmpl) + 1);
   for (int i = 0; i < c.nstates; i++) {
@@ -683,6 +772,8 @@ static uint16_t char_layout_tag(const HostChar& c) {
     mix(&bo.donor, sizeof bo.donor);
     mix(&bo.state, sizeof bo.state);
   }
+  if (c.nmech) mix(c.mech, (size_t)c.nmech);   // (no groups: the tag is the one before them)
+  if (full) *full = h64;
   return (uint16_t)((h ^ (h >> 12) ^ (h >> 24)) & 0xFFF);
 }
 
@@ -704,6 +795,13 @@ static bool char_borrow_resolve(HostChar& c, char* why, size_t whyn) {
   return true;
 }
 
+// Why char_target took no state number v: "host soma has no state 29 of its own (it has 1-28, ...)"
+static const char* char_no_state(const charhost::Template& t, int v, char* out, size_t n) {
+  char own[80];
+  snprintf(out, n, "host %s has no state %d of its own (it has %s; a script state or borrowed move goes by its name)", t.name, v,
+           charhost::own_states(t, own, sizeof own));
+  return out;
+}
 // The `hurt` rules' states (after the scripts declared theirs): each name a script state or borrowed move of the
 // character, each number a native state (a script slot's number only where one is declared), never death. False and *why
 static bool char_hurt_resolve(HostChar& c, char* why, size_t whyn) {
@@ -711,6 +809,9 @@ static bool char_hurt_resolve(HostChar& c, char* why, size_t whyn) {
   for (int k = 0; k < c.nhurt; k++) {
     CharHurt& h = c.hurt[k];
     int to = h.to_name[0] ? char_target(c, h.to_name, strlen(h.to_name), true, false, 0) : char_target(c, nullptr, 0, false, true, h.to);
+    char no[200];
+    if (!to && !h.to_name[0])
+      return snprintf(why, whyn, "character %s: hurt rule %d: %s", c.name, k + 1, char_no_state(t, h.to, no, sizeof no)), false;
     if (!to || to == t.death)
       return snprintf(why, whyn, "character %s: hurt rule %d: state %s%s%s is not one of its states%s", c.name, k + 1,
                       h.to_name[0] ? "'" : "", h.to_name[0] ? h.to_name : "", h.to_name[0] ? "'" : "",
@@ -719,6 +820,8 @@ static bool char_hurt_resolve(HostChar& c, char* why, size_t whyn) {
     if (h.from) {
       int from = h.from_name[0] ? char_target(c, h.from_name, strlen(h.from_name), true, false, 0)
                                 : char_target(c, nullptr, 0, false, true, h.from);
+      if (!from && !h.from_name[0])
+        return snprintf(why, whyn, "character %s: hurt rule %d: from: %s", c.name, k + 1, char_no_state(t, h.from, no, sizeof no)), false;
       if (!from)
         return snprintf(why, whyn, "character %s: hurt rule %d: from %s%s%s is not one of its states", c.name, k + 1,
                         h.from_name[0] ? "'" : "", h.from_name[0] ? h.from_name : "", h.from_name[0] ? "'" : ""), false;
@@ -763,7 +866,7 @@ static bool char_check_declared(Mod& m, char* why, size_t whyn) {
       if (at > 0 && at < (int)sizeof line) snprintf(line + at, sizeof line - (size_t)at, ")");
       m.sink(line);
     }
-    c.layout = char_layout_tag(c);
+    c.layout = char_layout_tag(c, &c.layout_full);
     memset(c.rec_times, 0, sizeof c.rec_times);
   }
   return true;
@@ -773,7 +876,7 @@ static bool char_check_declared(Mod& m, char* why, size_t whyn) {
 
 static int char_seat_of_guest(uint32_t g) {
   double v;
-  return g && game_field(g, PF_CHARACTER, &v) && v >= kFirstHostSeat && v < kFirstHostSeat + kMaxHostChars ? (int)v : -1;
+  return g && game_field(g, PF_CHARACTER, &v) && seat_ok((int)v) ? (int)v : -1;
 }
 // The mod's host character whose seat player h is (nullptr: none), and its player object
 static HostChar* char_of_player(Mod& m, uint64_t h, uint32_t* guest = nullptr) {
@@ -819,6 +922,9 @@ static HostChar* char_arg(lua_State* L, Mod& m, int idx, const char* what) {
     if (m.nchars == 1) return &m.chars[0];
     luaL_error(L, "%s: this mod has %d host characters: name one (character = \"...\")", what, m.nchars);
   }
+#ifdef HOD_FORK_HOST
+  if (lua_api2(L)) lua_own_char_name(L, idx, what);   // (api 2: a character value, or any of its names)
+#endif
   const char* s = luaL_checkstring(L, idx);
   for (int i = 0; i < m.nchars; i++)
     if (!strcmp(m.chars[i].name, s)) return &m.chars[i];
@@ -903,6 +1009,7 @@ static int api_state(lua_State* L) {
   lua_pop(L, 1);
   ty = lua_getfield(L, 1, "cancel");
   if (ty != LUA_TNIL && ty != LUA_TTABLE) return luaL_error(L, "hod.state: cancel must be a table");
+  if (ty == LUA_TTABLE) mod_log(*lm_of(L)->mod, "hod.state '%s': cancel does nothing (use hod.set_state in update)", id);
   lua_pop(L, 1);
   lua_getfield(L, 1, "air");
   bool air = lua_toboolean(L, -1);
@@ -954,6 +1061,8 @@ static int char_target(const HostChar& c, const char* s, size_t n, bool is_id, b
     for (int i = 0; i < c.nstates; i++) declared = declared || c.states[i].slot == slot;
     for (int i = 0; i < c.nborrow; i++) declared = declared || c.borrow[i].slot == slot;
     if (!declared) return 0;
+  } else if (!charhost::own_state(t, (int)v)) {
+    return 0;   // (a state this character lacks: 29 of Soma and others. The player would freeze in it)
   }
   return (int)v;
 }
@@ -980,6 +1089,26 @@ static bool char_in_hurt(uint32_t g, const HostChar& c) {
   return charhost::in_list(t->hurt, t->nhurt, s) || (t->death > 0 && s == t->death);
 }
 
+// The player objects whose state a script forced (hod.set_state) since their last update: before the game's update
+// enters it, a cast that still runs is ended by its state's reset (charhost.h charhost_forced; CAST_ROUTER_PLAN.md 3.4).
+// A full list keeps its oldest: a mark nobody takes back only costs that check
+static std::atomic<uint32_t> g_char_forced[16];
+static void char_forced_mark(uint32_t g) {
+  for (auto& x : g_char_forced)
+    if (x.load(std::memory_order_acquire) == g) return;
+  for (auto& x : g_char_forced) {
+    uint32_t z = 0;
+    if (x.compare_exchange_strong(z, g, std::memory_order_acq_rel)) return;
+  }
+}
+static bool char_forced_take(uint32_t g) {
+  bool was = false;
+  for (auto& x : g_char_forced) {
+    uint32_t v = g;
+    was = (g && x.compare_exchange_strong(v, 0, std::memory_order_acq_rel)) || was;
+  }
+  return was;
+}
 // hod.set_state(p, id | n) -> bool: the mod's own character, this machine's player
 static int api_set_state(lua_State* L) {
   LuaMod* lm = lm_of(L);
@@ -996,6 +1125,7 @@ static int api_set_state(lua_State* L) {
   bool ok = target && char_owner(g) && !char_in_hurt(g, *c) &&
             game_host_wr(g, charhost::FO_CTRL, 580, charhost::FT_I32, target) &&
             game_host_wr(g, charhost::FO_CTRL, 588, charhost::FT_I32, 0);
+  if (ok) char_forced_mark(g);   // (a cast that runs gets its state's reset before the update enters it)
   bh_engine_leave(L);
   if (!c && lm->mod->nchars == 0) return luaL_error(L, "hod.set_state: this mod has no host character");
   lua_pushboolean(L, ok);
@@ -1084,10 +1214,7 @@ static int api_character(lua_State* L) {
 }
 
 static bool char_grounded(uint32_t g, const charhost::Template& t, bool* out) {
-  double v;
-  if (!char_read_named(g, t, "air_mode", &v)) return false;
-  *out = charhost::in_list(t.grounded, t.ngrounded, (int)v);
-  return true;
+  return charhost::player_grounded(t, [&](int obj, uint32_t off, int type, double* v) { return game_host_rd(g, obj, off, type, v); }, out);
 }
 // hod.grounded(p) -> bool, or nil (not one of the mod's host characters, or unreadable)
 static int api_grounded(lua_State* L) {
@@ -1118,7 +1245,7 @@ static int api_native_off(lua_State* L) {
   HostChar* c = char_of_player(*lm->mod, h, &g);
   int grp = c ? charhost::group_index(*char_template(*c), name, n) : -1;
   bool ok = grp >= 0 && char_owner(g) && !c->fallen.load();
-  if (ok && !off && char_template(*c)->off[grp].required) ok = false;   // (a required group stays off)
+  if (ok && !off && char_template(*c)->off[grp].always_off()) ok = false;   // (a required group stays off)
   if (ok) {
     uint32_t bit = 1u << grp;
     if (off) c->off_now.fetch_or(bit);
@@ -1227,7 +1354,7 @@ static int api_motion_map(lua_State* L) {
         break;
       }
       if (n >= kMaxMotionMap) {
-        bad = "at most 16 entries";
+        bad = MOTION_MAP_MANY;
         lua_pop(L, 1);
         break;
       }
@@ -1366,7 +1493,12 @@ static int api_is_replay(lua_State* L) {
 struct CharMirror {
   uint32_t guest;
   bool have, dirty;
-  uint8_t a, b;
+  NetVal a, b;   // (0-255 on the older proxy)
+  uint64_t sent_ms;   // OpenHoD: when they last went; and the last two values that went by a number, and that number
+  NetVal sent_a, sent_b;
+  uint32_t sent_no;
+  uint64_t sent_no_ms;   // (when the values themselves went)
+  uint32_t sent_again;   // (not everyone got them: bh_net.h nv_again)
   uint64_t at;   // (the entry's last use: the oldest goes first)
 };
 static const int kMaxMirror = 16;   // (bh_events.h's kMaxPlayers, which comes later)
@@ -1379,18 +1511,21 @@ static CharMirror& char_mirror_at_locked(uint32_t guest) {   // (g_mirror_lk hel
     if (g_mirror[i].guest == guest) return g_mirror[i].at = ++g_mirror_tick, g_mirror[i];
     if (g_mirror[i].at < g_mirror[k].at) k = i;
   }
-  g_mirror[k] = CharMirror{guest, false, false, 0, 0, ++g_mirror_tick};
+  for (NetVal* v : {&g_mirror[k].a, &g_mirror[k].b, &g_mirror[k].sent_a, &g_mirror[k].sent_b}) nv_hold(*v, NetVal{});
+  g_mirror[k] = CharMirror{};
+  g_mirror[k].guest = guest, g_mirror[k].at = ++g_mirror_tick;
   return g_mirror[k];
 }
 // have false: nil (a reset); dirty: this machine's player wants it sent
-static void char_mirror_put(uint32_t guest, bool have, int a, int b, bool dirty) {
+static void char_mirror_put(uint32_t guest, bool have, const NetVal& a, const NetVal& b, bool dirty) {
   if (!guest) return;
   AcquireSRWLockExclusive(&g_mirror_lk);
   CharMirror& e = char_mirror_at_locked(guest);
-  e.have = have, e.dirty = have && dirty, e.a = (uint8_t)(have ? a : 0), e.b = (uint8_t)(have ? b : 0);
+  e.have = have, e.dirty = have && dirty;
+  nv_hold(e.a, have ? a : NetVal{}), nv_hold(e.b, have ? b : NetVal{});
   ReleaseSRWLockExclusive(&g_mirror_lk);
 }
-static bool char_mirror_get(uint32_t guest, int* a, int* b, bool* dirty = nullptr) {
+static bool char_mirror_get(uint32_t guest, NetVal* a, NetVal* b, bool* dirty = nullptr) {
   bool have = false;
   AcquireSRWLockShared(&g_mirror_lk);
   for (const CharMirror& e : g_mirror)
@@ -1401,10 +1536,20 @@ static bool char_mirror_get(uint32_t guest, int* a, int* b, bool* dirty = nullpt
   ReleaseSRWLockShared(&g_mirror_lk);
   return have;
 }
-static void char_mirror_sent(uint32_t guest, int a, int b) {   // (clears dirty only if no newer value came meanwhile)
+#ifdef HOD_FORK_HOST
+// The values that went by a number didn't reach someone who hears the mod again: they go once more, as if set again
+static void char_mirror_again(uint32_t guest, uint32_t mod_tag) {
   AcquireSRWLockExclusive(&g_mirror_lk);
   for (CharMirror& e : g_mirror)
-    if (guest && e.guest == guest && e.dirty && e.a == a && e.b == b) e.dirty = false;
+    if (guest && e.guest == guest && e.have && e.sent_no && nv_again(mod_tag, e.sent_again))
+      e.dirty = true, e.sent_no = 0, e.sent_again = 0;
+  ReleaseSRWLockExclusive(&g_mirror_lk);
+}
+#endif
+static void char_mirror_sent(uint32_t guest, const NetVal& a, const NetVal& b) {   // (clears dirty only if no newer value came meanwhile)
+  AcquireSRWLockExclusive(&g_mirror_lk);
+  for (CharMirror& e : g_mirror)
+    if (guest && e.guest == guest && e.dirty && nv_same(e.a, a) && nv_same(e.b, b)) e.dirty = false, e.sent_ms = now_ms();
   ReleaseSRWLockExclusive(&g_mirror_lk);
 }
 // (v0.59) The mod's character p now in one of its `mirror` script states (base out), else null
@@ -1416,26 +1561,40 @@ static HostChar* char_mirror_state(Mod& m, uint64_t h, uint32_t* g) {
   return d && d->mirror ? c : nullptr;
 }
 // The mirror call's rule: this machine's player, in a `mirror` state, not a replay; 1 kept, 0 refused
-static int char_mirror_set(Mod& m, uint64_t h, int a, int b, bool replay) {
+static int char_mirror_set(Mod& m, uint64_t h, const NetVal& a, const NetVal& b, bool replay) {
   uint32_t g = 0;
   if (replay || !char_mirror_state(m, h, &g) || !char_owner(g)) return 0;
+#ifdef HOD_FORK_HOST
+  AcquireSRWLockShared(&g_mirror_lk);   // (the same values again: 8 times a second, for a copy that lost the record)
+  bool wait = false;
+  for (const CharMirror& e : g_mirror)
+    wait |= e.guest == g && e.have && !e.dirty && nv_same(e.a, a) && nv_same(e.b, b) && now_ms() - e.sent_ms < 125;
+  ReleaseSRWLockShared(&g_mirror_lk);
+  if (wait) return 1;
+#endif
   char_mirror_put(g, true, a, b, true);
   return 1;
 }
 // hod.mirror(p, a [, b]) -> bool (v0.59): this machine's player in one of the mod's `mirror` states: its two record
 // bytes (0-255; b 0 when left out), sent to the remote copies as a new state record when the 8-a-second pacing lets it
-// (the latest value wins). false: not this machine's player, not in a mirror state, or a replay
+// (the latest value wins). false: not this machine's player, not in a mirror state, or a replay. OpenHoD: any two values
+// (bh_netval.h), as often as the link and the game's packets take them
 static int api_mirror(lua_State* L) {
   LuaMod* lm = lm_of(L);
   uint64_t h = lm_to_handle(L, 1, K_PLAYER);
   if (!h) return luaL_error(L, "hod.mirror: the first argument must be a player handle");
+#ifdef HOD_FORK_HOST
+  if (lua_isnoneornil(L, 2)) return luaL_error(L, "hod.mirror: the second argument is the value");
+  const NetVal a = nv_from_lua(L, 2, "hod.mirror"), b = lua_isnoneornil(L, 3) ? nv_int(0) : nv_from_lua(L, 3, "hod.mirror");
+#else
   int ia = 0, ib = 1;
-  lua_Integer a = lua_tointegerx(L, 2, &ia), b = lua_isnoneornil(L, 3) ? 0 : lua_tointegerx(L, 3, &ib);
-  if (!ia || !ib || a < 0 || a > 255 || b < 0 || b > 255)
+  const NetVal a = nv_int(lua_tointegerx(L, 2, &ia)), b = nv_int(lua_isnoneornil(L, 3) ? 0 : lua_tointegerx(L, 3, &ib));
+  if (!ia || !ib || !nv_byte(a) || !nv_byte(b))
     return luaL_error(L, "hod.mirror: a and b must be whole numbers 0-255");
+#endif
   if (!lm->mod->nchars) return luaL_error(L, "hod.mirror: this mod has no host character");
   bh_engine_enter(L);
-  int ok = char_mirror_set(*lm->mod, h, (int)a, (int)b, lm_is_replay(L));
+  int ok = char_mirror_set(*lm->mod, h, a, b, lm_is_replay(L));
   bh_engine_leave(L);
   lua_pushboolean(L, ok);
   return 1;
@@ -1448,15 +1607,15 @@ static int api_mirrored(lua_State* L) {
   if (!h) return luaL_error(L, "hod.mirrored: the first argument must be a player handle");
   bh_engine_enter(L);
   uint32_t g = 0;
-  int a = 0, b = 0;
+  NetVal a = {}, b = {};
   bool have = char_mirror_state(*lm->mod, h, &g) && char_mirror_get(g, &a, &b);
   bh_engine_leave(L);
   if (!have) {
     lua_pushnil(L);
     return 1;
   }
-  lua_pushinteger(L, a);
-  lua_pushinteger(L, b);
+  nv_push(L, a);
+  nv_push(L, b);
   return 2;
 }
 
@@ -1474,12 +1633,15 @@ struct CharStream {
   uint64_t at;            // (the entry's last use: the oldest goes first)
   // this machine's player
   bool own_have;          // a hod.stream value in this state ("stream"; "buttons" always has the held buttons)
-  uint16_t own_word;
+  NetVal own;             // (a whole number 0-65535 on the older proxy)
+  NetVal sent;            // OpenHoD: the last value that went by a number, and that number (bh_net.h nv_send)
+  uint32_t sent_no, sent_uses;
+  uint32_t sent_again;    // (not everyone got it: nv_again)
   uint8_t seq;            // the last sent record's sequence number
   bool sent_any;
   uint32_t sent_frame;    // the engine frame (g_frame_no) it went in: at most one a frame
   // a remote copy
-  uint16_t q_word[kStreamQueue];
+  NetVal q_word[kStreamQueue];   // (NV_LATE: by its number, looked up when its turn comes)
   uint8_t q_slot[kStreamQueue], q_mode[kStreamQueue];
   uint64_t q_ms[kStreamQueue];
   int qh, qn;             // the queue's head and length
@@ -1489,7 +1651,9 @@ struct CharStream {
   uint32_t rx_lost, rx_late;   // (gaps in the sequence; records older than the newest, dropped)
   bool cur_have;          // the frame's record taken by the last pop (copy), for hod.streamed
   uint8_t cur_mode;       // 1 stream, 2 buttons
-  uint16_t cur_word, cur_prev;   // (prev: the frame before's word, for pressed / released)
+  NetVal cur;
+  int64_t cur_no;         // (the number it came by, 0 none)
+  uint16_t cur_prev;      // (prev: the frame before's word, for pressed / released)
 };
 static CharStream g_stream[kMaxMirror];
 static SRWLOCK g_stream_lk = SRWLOCK_INIT;
@@ -1500,6 +1664,7 @@ static CharStream& char_stream_at_locked(uint32_t guest) {   // (g_stream_lk hel
     if (g_stream[i].guest == guest) return g_stream[i].at = ++g_stream_tick, g_stream[i];
     if (g_stream[i].at < g_stream[k].at) k = i;
   }
+  nv_hold(g_stream[k].own, NetVal{}), nv_hold(g_stream[k].sent, NetVal{}), nv_hold(g_stream[k].cur, NetVal{});
   g_stream[k] = CharStream{};
   g_stream[k].guest = guest, g_stream[k].at = ++g_stream_tick;
   return g_stream[k];
@@ -1510,7 +1675,7 @@ static void char_stream_reset(uint32_t guest) {
   if (!guest) return;
   AcquireSRWLockExclusive(&g_stream_lk);
   for (CharStream& e : g_stream)
-    if (e.guest == guest) e.own_have = false, e.own_word = 0, e.cur_have = false, e.cur_word = e.cur_prev = 0;
+    if (e.guest == guest) e.own_have = false, nv_hold(e.own, NetVal{}), e.cur_have = false, nv_hold(e.cur, NetVal{}), e.cur_no = 0, e.cur_prev = 0;
   ReleaseSRWLockExclusive(&g_stream_lk);
 }
 // The held buttons the game took this frame for each local player (features.h behaviour_input, after the input handlers,
@@ -1547,15 +1712,17 @@ static bool char_stream_local_held(uint32_t guest, uint16_t* held, uint16_t* pre
   return have;
 }
 // The owner's word for this frame's record: the hod.stream value ("stream"; false before any) or the held buttons
-static bool char_stream_word(uint32_t guest, uint8_t mode, uint16_t* word) {
+static bool char_stream_word(uint32_t guest, uint8_t mode, NetVal* word) {
   if (mode == 2) {
-    uint16_t prev = 0;
-    return char_stream_local_held(guest, word, &prev);
+    uint16_t held = 0, prev = 0;
+    if (!char_stream_local_held(guest, &held, &prev)) return false;
+    *word = nv_int(held);
+    return true;
   }
   bool have = false;
   AcquireSRWLockShared(&g_stream_lk);
   for (const CharStream& e : g_stream)
-    if (guest && e.guest == guest && e.own_have) have = true, *word = e.own_word;
+    if (guest && e.guest == guest && e.own_have) have = true, *word = e.own;
   ReleaseSRWLockShared(&g_stream_lk);
   return have;
 }
@@ -1577,7 +1744,7 @@ static void char_stream_sent(uint32_t guest, uint8_t seq, uint32_t frame) {
 }
 // A remote copy's record arrived (charhost.h): queued unless it is not newer than the newest one (a duplicate or a late
 // one: dropped); a gap counts as lost
-static void char_stream_push(uint32_t guest, int slot, uint8_t mode, uint8_t seq, uint16_t word, uint64_t now) {
+static void char_stream_push(uint32_t guest, int slot, uint8_t mode, uint8_t seq, const NetVal& word, uint64_t now) {
   if (!guest) return;
   AcquireSRWLockExclusive(&g_stream_lk);
   CharStream& e = char_stream_at_locked(guest);
@@ -1600,6 +1767,7 @@ static void char_stream_push(uint32_t guest, int slot, uint8_t mode, uint8_t seq
 // word and the one before it; true when the copy has a word for this state
 static bool char_stream_pop(uint32_t guest, int slot, uint8_t mode, uint64_t now, uint16_t* word, uint16_t* prev) {
   bool have = false;
+  int64_t late = 0;   // (OpenHoD: this frame's value comes by a number: looked up below, without the lock)
   AcquireSRWLockExclusive(&g_stream_lk);
   for (CharStream& e : g_stream) {
     if (!guest || e.guest != guest) continue;
@@ -1616,15 +1784,29 @@ static bool char_stream_pop(uint32_t guest, int slot, uint8_t mode, uint64_t now
     }
     if (e.qn > kStreamLag)   // (behind, after a burst: down to the newest 2, a frame or two of delay)
       while (e.qn > 2) drop();
-    e.cur_prev = e.cur_have ? e.cur_word : 0;
+    auto bits = [&]() { return (uint16_t)(e.cur_have && e.cur.t == NV_INT ? e.cur.i & 0xFFFF : 0); };
+    e.cur_prev = bits();
     if (e.qn) {
-      e.cur_word = e.q_word[e.qh], e.cur_mode = mode, e.cur_have = true;
+      const NetVal v = e.q_word[e.qh];
+      if (v.t != NV_LATE) nv_hold(e.cur, v), e.cur_no = 0, e.cur_mode = mode, e.cur_have = true;
+      else if (!e.cur_have || e.cur_no != v.i) late = v.i;
       drop();
     }
     have = e.cur_have;
-    *word = e.cur_word, *prev = e.cur_prev;
+    *word = bits(), *prev = e.cur_prev;
   }
   ReleaseSRWLockExclusive(&g_stream_lk);
+#ifdef HOD_FORK_HOST
+  // (not here yet: the last value stays, as when a record is lost)
+  const std::shared_ptr<const NvGot> got = late && g_net_value_get ? g_net_value_get(guest, (uint32_t)late) : nullptr;
+  if (got && got->n == 1) {
+    const NetVal v = got->v[0];
+    AcquireSRWLockExclusive(&g_stream_lk);
+    CharStream& e = char_stream_at_locked(guest);
+    nv_hold(e.cur, v), e.cur_no = late, e.cur_mode = mode, e.cur_have = have = true;
+    ReleaseSRWLockExclusive(&g_stream_lk);
+  }
+#endif
   return have;
 }
 // (v0.68) The mod's character p now in one of its stream script states (out: the mode 1 / 2), else null
@@ -1638,18 +1820,18 @@ static HostChar* char_stream_state(Mod& m, uint64_t h, uint32_t* g, uint8_t* mod
   return c;
 }
 // hod.stream's rule: this machine's player, in a "stream" state, not a replay; 1 kept, 0 refused
-static int char_stream_set(Mod& m, uint64_t h, int v, bool replay) {
+static int char_stream_set(Mod& m, uint64_t h, const NetVal& v, bool replay) {
   uint32_t g = 0;
   uint8_t mode = 0;
   if (replay || !char_stream_state(m, h, &g, &mode) || mode != 1 || !char_owner(g)) return 0;
   AcquireSRWLockExclusive(&g_stream_lk);
   CharStream& e = char_stream_at_locked(g);
-  e.own_have = true, e.own_word = (uint16_t)v;
+  e.own_have = true, nv_hold(e.own, v);
   ReleaseSRWLockExclusive(&g_stream_lk);
   return 1;
 }
-// hod.streamed's answer: 0 none; 1 a "stream" word (out[0]); 2 "buttons" (out[0..2] = held, pressed, released)
-static int char_streamed(Mod& m, uint64_t h, uint32_t out[3]) {
+// hod.streamed's answer: 0 none; 1 a "stream" value (*val); 2 "buttons" (out[0..2] = held, pressed, released)
+static int char_streamed(Mod& m, uint64_t h, uint32_t out[3], NetVal* val) {
   uint32_t g = 0;
   uint8_t mode = 0;
   if (!char_stream_state(m, h, &g, &mode)) return 0;
@@ -1657,11 +1839,11 @@ static int char_streamed(Mod& m, uint64_t h, uint32_t out[3]) {
   bool have = false;
   if (char_owner(g)) {
     if (mode == 2) have = char_stream_local_held(g, &w, &prev);
-    else have = char_stream_word(g, 1, &w);
+    else have = char_stream_word(g, 1, val);
   } else {
     AcquireSRWLockShared(&g_stream_lk);
     for (const CharStream& e : g_stream)
-      if (e.guest == g && e.cur_have && e.cur_mode == mode) have = true, w = e.cur_word, prev = e.cur_prev;
+      if (e.guest == g && e.cur_have && e.cur_mode == mode) have = true, *val = e.cur, w = (uint16_t)(e.cur.t == NV_INT ? e.cur.i : 0), prev = e.cur_prev;
     ReleaseSRWLockShared(&g_stream_lk);
   }
   if (!have) return 0;
@@ -1670,17 +1852,23 @@ static int char_streamed(Mod& m, uint64_t h, uint32_t out[3]) {
 }
 // hod.stream(p, v) -> bool (v0.68): this machine's player in one of the mod's mirror = "stream" states: v (a whole
 // number 0-65535) goes to its remote copies in every frame's record from now on (the latest value). false: not this
-// machine's player, not in a "stream" state, or a replay
+// machine's player, not in a "stream" state, or a replay. OpenHoD: any value but nil (bh_netval.h); a value that stays the
+// same goes over once
 static int api_stream(lua_State* L) {
   LuaMod* lm = lm_of(L);
   uint64_t h = lm_to_handle(L, 1, K_PLAYER);
   if (!h) return luaL_error(L, "hod.stream: the first argument must be a player handle");
+#ifdef HOD_FORK_HOST
+  if (lua_isnoneornil(L, 2)) return luaL_error(L, "hod.stream: the second argument is the value");
+  const NetVal v = nv_from_lua(L, 2, "hod.stream");
+#else
   int iv = 0;
-  lua_Integer v = lua_tointegerx(L, 2, &iv);
-  if (!iv || v < 0 || v > 65535) return luaL_error(L, "hod.stream: v must be a whole number 0-65535");
+  const NetVal v = nv_int(lua_tointegerx(L, 2, &iv));
+  if (!iv || v.i < 0 || v.i > 65535) return luaL_error(L, "hod.stream: v must be a whole number 0-65535");
+#endif
   if (!lm->mod->nchars) return luaL_error(L, "hod.stream: this mod has no host character");
   bh_engine_enter(L);
-  int ok = char_stream_set(*lm->mod, h, (int)v, lm_is_replay(L));
+  int ok = char_stream_set(*lm->mod, h, v, lm_is_replay(L));
   bh_engine_leave(L);
   lua_pushboolean(L, ok);
   return 1;
@@ -1694,14 +1882,12 @@ static int api_streamed(lua_State* L) {
   if (!h) return luaL_error(L, "hod.streamed: the first argument must be a player handle");
   bh_engine_enter(L);
   uint32_t v[3] = {};
-  int mode = char_streamed(*lm->mod, h, v);
+  NetVal val = {};
+  int mode = char_streamed(*lm->mod, h, v, &val);
   bh_engine_leave(L);
-  if (!mode) {
-    lua_pushnil(L);
-    return 1;
-  }
-  for (int i = 0; i < (mode == 2 ? 3 : 1); i++) lua_pushinteger(L, v[i]);
-  return mode == 2 ? 3 : 1;
+  if (mode != 2) return nv_push(L, mode ? val : NetVal{}), 1;
+  for (int i = 0; i < 3; i++) lua_pushinteger(L, v[i]);
+  return 3;
 }
 
 // The host fields of hod.get / hod.set beyond the template's own: velocity, move.*, grounded/crouching/seat
@@ -2005,6 +2191,7 @@ m3ApiRawFunction(wapi_char_set_state) {
   bool ok = target && char_owner(g) && !char_in_hurt(g, *c) &&
             game_host_wr(g, charhost::FO_CTRL, 580, charhost::FT_I32, target) &&
             game_host_wr(g, charhost::FO_CTRL, 588, charhost::FT_I32, 0);
+  if (ok) char_forced_mark(g);   // (as hod.set_state)
   m3ApiReturn(ok ? 1 : 0);
 }
 
@@ -2068,13 +2255,15 @@ m3ApiRawFunction(wapi_char_mirror) {
   m3ApiGetArg(int32_t, a);
   m3ApiGetArg(int32_t, b);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+#ifndef HOD_FORK_HOST
   if (a < 0 || a > 255 || b < 0 || b > 255) m3ApiTrap("hod.mirror: a and b must be 0-255");
+#endif
   if (!wm->mod->nchars) m3ApiTrap("hod.mirror: this mod has no host character");
   if (!wh) m3ApiTrap("hod.mirror: the first argument must be a player");
   uint64_t h = wg_player(wh);
   if (!h) m3ApiReturn(0);
   if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
-  m3ApiReturn(char_mirror_set(*wm->mod, h, a, b, wm_is_replay(wm)));
+  m3ApiReturn(char_mirror_set(*wm->mod, h, nv_int(a), nv_int(b), wm_is_replay(wm)));
 }
 // mirrored(p, out*) -> i32 (v0.59): 1 and out[0..1] = a, b (i32); 0 none (out not written)
 m3ApiRawFunction(wapi_char_mirrored) {
@@ -2088,26 +2277,83 @@ m3ApiRawFunction(wapi_char_mirrored) {
   if (!h) m3ApiReturn(0);
   if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
   uint32_t g = 0;
-  int a = 0, b = 0;
+  NetVal a = {}, b = {};
   if (!char_mirror_state(*wm->mod, h, &g) || !char_mirror_get(g, &a, &b)) m3ApiReturn(0);
-  int32_t v[2] = {a, b};
+  int32_t v[2] = {(int32_t)nv_whole(a), (int32_t)nv_whole(b)};
   memcpy(out, v, sizeof v);   // (WASM memory is little-endian, as the host)
   m3ApiReturn(1);
 }
 
-// stream(p, v) -> i32 (v0.68): hod.stream's; 1 kept, 0 refused; v outside 0-65535 traps
+#ifdef HOD_FORK_HOST
+// OpenHoD: numbers with a fraction. mirror_num(p, f64 a, f64 b) -> i32 and mirrored_num(p, f64 out[2]) -> i32;
+// stream_num(p, f64) -> i32 and streamed_num(p, f64* out) -> i32 (1 a "stream" state's number, else 0)
+#define WN_PLAYER(fn)                                                                    \
+  WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);                                       \
+  if (!wm->mod->nchars) m3ApiTrap("hod." fn ": this mod has no host character");         \
+  if (!wh) m3ApiTrap("hod." fn ": the first argument must be a player");                 \
+  uint64_t h = wg_player(wh);                                                            \
+  if (!h) m3ApiReturn(0);                                                                \
+  if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+static double nv_number(const NetVal& v) {
+  return v.t == NV_INT || v.t == NV_BOOL ? (double)v.i : v.t == NV_NUM ? v.d : std::nan("");
+}
+m3ApiRawFunction(wapi_char_mirror_num) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArg(double, a);
+  m3ApiGetArg(double, b);
+  WN_PLAYER("mirror_num")
+  m3ApiReturn(char_mirror_set(*wm->mod, h, nv_num(a), nv_num(b), wm_is_replay(wm)));
+}
+m3ApiRawFunction(wapi_char_mirrored_num) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArgMem(double*, out);
+  m3ApiCheckMem(out, 16);
+  WN_PLAYER("mirrored_num")
+  uint32_t g = 0;
+  NetVal a = {}, b = {};
+  if (!char_mirror_state(*wm->mod, h, &g) || !char_mirror_get(g, &a, &b)) m3ApiReturn(0);
+  const double v[2] = {nv_number(a), nv_number(b)};
+  memcpy(out, v, sizeof v);
+  m3ApiReturn(1);
+}
+m3ApiRawFunction(wapi_char_stream_num) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArg(double, v);
+  WN_PLAYER("stream_num")
+  m3ApiReturn(char_stream_set(*wm->mod, h, nv_num(v), wm_is_replay(wm)));
+}
+m3ApiRawFunction(wapi_char_streamed_num) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArgMem(double*, out);
+  m3ApiCheckMem(out, 8);
+  WN_PLAYER("streamed_num")
+  uint32_t v[3] = {};
+  NetVal val = {};
+  if (char_streamed(*wm->mod, h, v, &val) != 1) m3ApiReturn(0);
+  const double d = nv_number(val);
+  memcpy(out, &d, sizeof d);
+  m3ApiReturn(1);
+}
+#endif
+// stream(p, v) -> i32 (v0.68): hod.stream's; 1 kept, 0 refused; v outside 0-65535 traps (OpenHoD: any i32)
 m3ApiRawFunction(wapi_char_stream) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, wh);
   m3ApiGetArg(int32_t, v);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+#ifndef HOD_FORK_HOST
   if (v < 0 || v > 65535) m3ApiTrap("hod.stream: v must be 0-65535");
+#endif
   if (!wm->mod->nchars) m3ApiTrap("hod.stream: this mod has no host character");
   if (!wh) m3ApiTrap("hod.stream: the first argument must be a player");
   uint64_t h = wg_player(wh);
   if (!h) m3ApiReturn(0);
   if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
-  m3ApiReturn(char_stream_set(*wm->mod, h, v, wm_is_replay(wm)));
+  m3ApiReturn(char_stream_set(*wm->mod, h, nv_int(v), wm_is_replay(wm)));
 }
 // streamed(p, out*) -> i32 (v0.68): 0 none (out not written); 1 "stream": out[0] = the word; 2 "buttons": out[0..2] =
 // held, pressed, released (i32 each; out has room for 3 always)
@@ -2122,9 +2368,10 @@ m3ApiRawFunction(wapi_char_streamed) {
   if (!h) m3ApiReturn(0);
   if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
   uint32_t v[3] = {};
-  int mode = char_streamed(*wm->mod, h, v);
+  NetVal val = {};
+  int mode = char_streamed(*wm->mod, h, v, &val);
   if (!mode) m3ApiReturn(0);
-  int32_t w[3] = {(int32_t)v[0], (int32_t)v[1], (int32_t)v[2]};
+  int32_t w[3] = {mode == 1 ? (int32_t)nv_whole(val) : (int32_t)v[0], (int32_t)v[1], (int32_t)v[2]};
   memcpy(out, w, mode == 2 ? 12 : 4);   // (WASM memory is little-endian, as the host)
   m3ApiReturn(mode);
 }
@@ -2139,7 +2386,7 @@ m3ApiRawFunction(wapi_char_is_replay) {
 //   character(p, dst, cap) -> i32: the mod's local name of p's character, its length (copied when it fits), 0 nil
 //   grounded(p) -> i32: 1 / 0, -1 nil
 //   native_off(p, group ptr, len, off) -> i32: hod.native_off; a group the host lacks traps
-//   motion_map(p, entries ptr, n) -> i32: hod.motion_map with n (0-16) i32 pairs {motion id, anim}; n 0 is nil (all back)
+//   motion_map(p, entries ptr, n) -> i32: hod.motion_map with n i32 pairs {motion id, anim}; n 0 is nil (all back)
 //   mute_native_voice(p, on) -> i32
 // get_num reads the host fields too (bh_game_api.h, char_field_get), as hod.get does.
 static bool char_field_known(Mod& m, const char* name, size_t n) {   // (a stale handle's get_num: some character's field)
@@ -2218,7 +2465,7 @@ m3ApiRawFunction(wapi_native_off) {
   int grp = c ? charhost::group_index(*char_template(*c), name, (size_t)len) : -1;
   if (c && grp < 0) m3ApiTrap("hod.native_off: the host has no such group");
   bool ok = grp >= 0 && char_owner(g) && !c->fallen.load();
-  if (ok && !off && char_template(*c)->off[grp].required) ok = false;   // (a required group stays off)
+  if (ok && !off && char_template(*c)->off[grp].always_off()) ok = false;   // (a required group stays off)
   if (ok) {
     uint32_t bit = 1u << grp;
     if (off) c->off_now.fetch_or(bit);
@@ -2232,7 +2479,7 @@ m3ApiRawFunction(wapi_motion_map) {
   m3ApiGetArgMem(const int32_t*, ents);
   m3ApiGetArg(int32_t, n);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  if (n < 0 || n > kMaxMotionMap) m3ApiTrap("hod.motion_map: at most 16 entries");
+  if (n < 0 || n > kMaxMotionMap) m3ApiTrap("hod.motion_map: " MOTION_MAP_MANY);
   if (n) m3ApiCheckMem(ents, (size_t)n * 8);
   if (!wm->mod->nchars) m3ApiTrap("hod.motion_map: this mod has no host character");
   if (!wh) m3ApiTrap("hod.motion_map: the first argument must be a player");

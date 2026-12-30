@@ -32,7 +32,7 @@ STATIC = os.path.join(TOOLS, "editor", "static")
 TEMPLATES = os.path.join(TOOLS, "charhost", "templates")
 STATES_FILE = os.path.join(HERE, "charviewer_states.json")
 SCHEMA = "hod-charview/1"
-FPS = [30, 60, 90, 120, 144]   # (Wrexxial's frame rate limits, its README; "unlocked" has no fixed rate)
+FPS = [30, 60, 90, 120, 144]   # (the older PC build's frame rate limits, its README; "unlocked" has no fixed rate)
 MOTION_FIELD = 0x248           # (ctrl+584: the motion a state's enter writes, every template's `motion` field)
 MAX_LUA = 1 << 20
 
@@ -259,8 +259,8 @@ def _anim_name(a):
         return a.name.strip()
 
 
-def _model(char, sp, motions, states, voices, bank, notes):
-    """The page's data for one character (design section 5) and its sheet PNG."""
+def art_model(sp):
+    """({"frames", "anims"}, sheet PNG) of a body sprite: the art half of a character's page data."""
     anims = [(i, a) for i, a in enumerate(sp.opd.anims)]
     png, frames, sheet_anims = _sheet_data(sp, anims)
     out_anims = []
@@ -268,7 +268,13 @@ def _model(char, sp, motions, states, voices, bank, notes):
         s = sheet_anims.get(str(i))
         out_anims.append({"index": i, "name": _anim_name(a), "keys": s["keys"] if s else [],
                           "ticks": s["len"] if s else 0})
-    data = {"schema": SCHEMA, "character": char, "fps": FPS, "frames": frames, "anims": out_anims,
+    return {"frames": frames, "anims": out_anims}, png
+
+
+def _model(char, sp, motions, states, voices, bank, notes):
+    """The page's data for one character (design section 5) and its sheet PNG."""
+    art, png = art_model(sp)
+    data = {"schema": SCHEMA, "character": char, "fps": FPS, "frames": art["frames"], "anims": art["anims"],
             "motions": motions, "states": states, "voice_bank": bank, "voices": voices, "notes": notes,
             "se": _player_se()}
     return data, png

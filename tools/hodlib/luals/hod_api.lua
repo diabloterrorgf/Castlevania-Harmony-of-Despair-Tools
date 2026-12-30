@@ -1,16 +1,13 @@
 ---@meta
 -- hod.* API for LuaLS (sumneko Lua) and EmmyLua: made by tools/hodlib/luals_gen.py from the "API index" at the end of
 -- docs/research/behaviour_api/BEHAVIOUR_API_SPEC.md. Do not edit: change the spec's index and run the generator again.
--- Spec version: v0.75
+-- Spec version: v0.81
 
 
 ---A sprite value from hod.sprite, hod.texture or hod.body_sprite.
 ---@alias Sprite integer
 
----Element and status bits (hod.elements), or 0.
----@alias ElementMask integer
-
----A mask of hod.elements bits, or a list of their names ({"fire", "holy"}).
+---A mask of hod.elements bits, or a list of their names ({"fire", "holy"}). An unknown name raises.
 ---@alias Elements integer|string[]
 
 ---A cast kind 1-11 or its hod.cast_kinds name.
@@ -43,7 +40,7 @@
 ---An engine object handle (opaque userdata). A stale handle reads nil and most calls answer false or nil.
 ---@class Handle
 
----A player handle. Reading p.<field> is the same as hod.get(p, "<field>"); nil when it can't be read now.
+---A player handle. Reading p.<field> is the same as hod.get(p, "<field>"); nil when it can't be read now. Host-character fields and equip.0-14 are read with hod.get only. `api 2`: p.character is a character value.
 ---@class Player : Handle
 ---@field index integer The player number.
 ---@field character integer? The character id the game runs this player as (the select screen's number; a host seat's own id).
@@ -76,6 +73,7 @@
 ---@field mnd number? MND total with equipment and timed effects (hod.modifier can't change it).
 ---@field playtime integer The save's play time.
 ---@field body {frame: integer, anim: integer?}? p.body.frame: the frame the game last drew the body with; nil right after an animation restart. p.body.anim (v0.75): the animation the body plays now (the anim event's clip).
+---@field equip table<string, ItemValue>? `api 2` only: the worn items by slot name (p.equip.main_hand); an empty slot is nil. `api 1`: hod.get(p, "equip.0").
 
 ---An enemy handle (any enemy; calls that change one take only the mod's own enemies).
 ---@class Enemy : Handle
@@ -89,7 +87,7 @@
 ---@field alive boolean The enemy is alive.
 ---@field target_x number x of the point its AI targets.
 ---@field target_y number y of the point its AI targets.
----@field death_ticks integer Ticks into its death sequence.
+---@field death_ticks integer What is left of its own death sequence, in 1/60 s at any frame rate (it counts down to 1), else 0.
 ---@field on_floor integer Non-zero while it stands on a floor.
 ---@field wall_left integer Non-zero when a wall touches its left side.
 ---@field wall_right integer Non-zero when a wall touches its right side.
@@ -109,14 +107,16 @@
 ---An actor handle (a stage gimmick). No named fields.
 ---@class Actor : Handle
 
----A handle from a rule, claim, modifier, hold or box call; give it to hod.withdraw.
+---A handle from a claim, damage rule, attack rule, modifier or hurtbox call; give it to hod.withdraw.
 ---@class Rule : Handle
 
 ---A playing sound from hod.sound.
 ---@class SoundHandle : Handle
 
----A read-only view of a `bins` file (hod.bytes).
+---A read-only view of a `bins` file (hod.bytes): #b is its length in bytes.
 ---@class Bytes
+---@field len fun(self: Bytes): integer The length in bytes.
+---@field unpack fun(self: Bytes, format: string, offset: integer): any b:unpack(format, offset): up to 32 values read at a byte offset (from 0), little-endian. Past the end raises. Format codes: b B (1 byte), h H (2), i I (4; the capital is unsigned), f (32-bit float), x (skip a byte); a count may follow ("H4"), spaces are ignored.
 
 ---A read-only view of a `data` JSON file: v.key, v[1], #v, pairs(v). Writes raise.
 ---@class DataView
@@ -131,25 +131,41 @@
 ---@field result? CastAnswer item_use / pickup: the answer when a run returns none (default "native"; non-native only at load).
 ---@field miss? CastAnswer cast / item_use / pickup: the answer when the handler can't run (busy, error). Default: result. Load only.
 
+---`api 2`: an item. Compare with ==; never a number of this start.
+---@class ItemValue
+---@field id? string The mod's own id for it, or nil.
+---@field uuid string Its UUID.
+---@field kind string Its kind's name, as in hod.item_kinds ("other" for item type 15).
+---@field name? string Its name in the game's language.
+---@field official boolean An item of the game (not a mod's).
+
+---`api 2`: a character. Compare with ==.
+---@class CharacterValue
+---@field id? string The mod's own id for it, or nil.
+---@field uuid string Its UUID.
+---@field name? string Its name in the game's language.
+---@field official boolean A character of the game (not a mod's).
+
 ---Filter keys; each event reads only some (see its event line).
 ---@class EventFilter
 ---@field player? Player|true A player handle, or true for every player's own frame / tick.
 ---@field character? string The local name of one of this mod's host characters.
 ---@field kind? any spawn/remove/death: "player"|"enemy"|"actor"|"shot"; cast events: a CastKind; item events: an ItemKind.
 ---@field index? integer The skill or item index (0 or more).
+---@field item? ItemValue|string `api 2`: the item instead of kind and index, a value or a name.
 ---@field how? "button"|"pickup" item_use only.
 ---@field screen? MenuScreenName menu only.
 ---@field enemy? string think / dying: the id of one of this mod's enemy lines.
 ---@field shot? string shot_think: the id of one of this mod's shot lines.
 
----What a hurt handler may return.
+---What a hurt handler may return. Values out of range are held in range; other keys are ignored.
 ---@class HurtAnswer
 ---@field amount? number The new damage (0 to 1e9).
----@field cancel? boolean No hit at all (no reaction); ends the chain.
----@field strip_status? Elements Status bits removed from the hit.
----@field absorb? boolean The hit heals instead (only the answer of the mod that declared the target).
+---@field cancel? boolean No damage and, for a player, no hit reaction; ends the chain.
+---@field strip_status? Elements Status bits removed from the hit (a player's hit only).
+---@field absorb? boolean The damage lands but the enemy's own hit reaction doesn't start (only for the mod's own enemy; another mod's is ignored).
 
----What an input handler may return.
+---What an input handler may return. Only the low 16 bits of the words count.
 ---@class InputAnswer
 ---@field consume? boolean The game sees no buttons this read.
 ---@field buttons? integer The held word to use instead.
@@ -164,7 +180,7 @@
 
 ---What a dying handler may return.
 ---@class DyingAnswer
----@field sequence_ticks? integer The script runs its own death for this many ticks (0-1800), then the base death runs.
+---@field sequence_ticks? integer The script runs its own death for this many 1/60 s (0-1800, the same time at any frame rate), then the base death runs.
 ---@field template? "beside"|"instead" "beside": the template's think also runs during the sequence.
 
 ---What a hurt_react handler may return (nil: the game's reaction).
@@ -180,7 +196,7 @@
 ---@field display? fun(p: Player, a: integer?, b: integer?) Runs on remote copies (a replay: draw and sounds only).
 ---@field motion_end? fun(p: Player) Runs when the state's motion ends.
 ---@field motion? string One of the character's motion names, played on entry.
----@field cancel? table Which inputs may cancel the state (see the spec's host-character sections).
+---@field cancel? table Does nothing (the log says so once, as the mod loads): leave it out and call hod.set_state from update to end the state early.
 ---@field air? boolean An airborne state.
 ---@field character? string Which host character (left out: the mod's only one).
 ---@field mirror? boolean|"stream"|"buttons" Send the state to remote copies; "stream" / "buttons" every frame (hod.stream).
@@ -188,57 +204,58 @@
 ---hod.hurt_rule's table (host characters, at load only).
 ---@class HurtRuleDef
 ---@field character? string Which host character.
----@field kind? integer|integer[]|"any" The hurt kind(s) 1-13, or "any".
+---@field kind? integer|integer[]|"any" The hurt kind(s) 1-13, or "any" (1-12; 13 is a floor effect: name it).
 ---@field native? integer The native reaction state 26-30.
 ---@field from? string|integer Only from this state (script id or native number).
 ---@field state string|integer The state to go to instead.
 
 ---hod.claim_skill's table.
 ---@class ClaimOpts
----@field kind CastKind The cast kind.
----@field index integer The skill index.
----@field result? CastAnswer The answer while claimed.
----@field mp_cost? number MP cost of the claimed cast.
+---@field kind? CastKind The cast kind. Needed, with index, unless item is given.
+---@field index? integer The skill index, 0-65535.
+---@field item? ItemValue|string `api 2`: the skill's item, a value or a name, instead of kind and index.
+---@field result? CastAnswer The answer while claimed (default "handled").
+---@field mp_cost? number MP the cast takes on top of what the item costs, 0-9999 (default 0).
 ---@field player? Player Only this player (not with character).
 ---@field order? integer Chain order.
 ---@field character? string Only this host character of the mod (not with player, not on an added row).
 
----hod.damage_rule's table: one of cancel, scale, set or absorb.
+---hod.damage_rule's table: one of cancel, scale, set or absorb, or strip_status (alone or with one of them).
 ---@class DamageRuleOpts
 ---@field target Player|Enemy A player, or one of the mod's own live enemies (cancel / scale / set only).
----@field when? {elements?: Elements, status?: Elements} Only hits with these bits.
+---@field when? {elements?: Elements, status?: Elements} Only hits with these bits. {} or 0: no condition. An unknown name, or a status under elements, raises.
 ---@field cancel? boolean The hit is dropped.
----@field scale? number Damage x scale.
----@field set? number Damage set to this.
----@field absorb? boolean Players: the hit heals instead.
----@field strip_status? Elements Status bits removed from the hit.
----@field seconds? number The rule lasts this long.
+---@field scale? number Damage x scale, 0-1e6.
+---@field set? number Damage set to this, 0-1e9.
+---@field absorb? boolean Players: the hit heals instead (not with heals).
+---@field strip_status? Elements Players: status bits removed from the hit (not with heals).
+---@field seconds? number The rule lasts this long, 1/60 s to a year. Left out: until withdrawn; a rule made during a stage also ends with it.
 ---@field order? integer Chain order.
 ---@field after_hit_seconds? number Only within this long (1/60-60 s) after the target's last hit that took HP.
----@field heals? true|"only" Players: also (or only) the heals that reach the damage hook.
+---@field heals? boolean|"only" Players: also (or only) the heals that reach the damage hook (not with when). Default false.
 
 ---hod.attack_rule's table: add_elements or scale is needed.
 ---@class AttackRuleOpts
 ---@field player Player Whose native swings it covers.
 ---@field add_elements? Elements Bits added to each covered hit.
 ---@field scale? number Damage x scale (0-1000).
----@field hits? integer Ends after this many covered swings.
----@field seconds? number Ends after this long.
+---@field hits? integer Ends after this many covered swings, 1-1000000.
+---@field seconds? number Ends after this long, 1/60 s to a year.
 ---@field order? integer Chain order.
 
 ---hod.modifier's table.
 ---@class ModifierOpts
 ---@field stat string "mp_gain", "str", "int", "def", "lck", "atk", "mp_regen", "speed", "jump", "attack_speed", "backdash", "kick", "air_jumps", "can_kick", "air_backdash", "subweapon_cost", "gravity", or "ability.<name or 1-43>".
 ---@field player? Player Only this player.
----@field add? number Added after scale.
----@field scale? number Multiplies the value.
+---@field add? number Added after scale, -1e9 to 1e9 (default 0).
+---@field scale? number Multiplies the value, 0-1e6 (default 1).
 ---@field source? "hit"|"curse"|"item"|"hearts"|"other" mp_gain only: which gains it changes.
----@field weapon? integer atk only: just this weapon index (0-65535).
----@field item? integer subweapon_cost only: just this item id.
+---@field weapon? integer `api 1`, atk only: just this weapon index (0-65535). `api 2` raises: use item.
+---@field item? integer|ItemValue|string subweapon_cost only: just this item id (1-65535). `api 2`: a value or a name, for atk (a weapon) and subweapon_cost.
 ---@field at_least? number The value after this modifier is held at or above this.
 ---@field at_most? number The value after this modifier is held at or below this.
 ---@field round? "none"|"floor"|"ceil"|"nearest" Rounding after scale and add, before the limits.
----@field seconds? number The modifier lasts this long.
+---@field seconds? number The modifier lasts this long, 1/60 s to a year.
 ---@field order? integer Chain order.
 
 ---hod.set_modifier's table.
@@ -251,11 +268,11 @@
 
 ---hod.body_override's table (no table: cleared).
 ---@class BodyOverrideOpts
----@field frame_map? table<integer, integer> {[from] = to}: body frames drawn as other frames.
+---@field frame_map? table<integer, integer> {[from] = to}: body frames drawn as other frames (at most 32 entries; OpenHoD: any).
 ---@field palette? integer Palette row 0-255.
 ---@field palette_of? string Use this loaded resource's palette table (with frame_map frames).
 ---@field hide? boolean Do not draw the body.
----@field tint? integer|table 0xRRGGBB, or {c1, ..., c8, period = seconds}: colours blended in turn.
+---@field tint? integer|table 0xRRGGBB, or {c1, c2, ..., period = seconds}: colours blended in turn (1-8; OpenHoD: any number; period 0.1-60 s, default 1).
 
 ---hod.strike's table. Unknown keys raise.
 ---@class StrikeOpts
@@ -265,10 +282,10 @@
 ---@field hw number Half width (1-4096 px).
 ---@field hh number Half height (1-4096 px).
 ---@field power number The damage the game takes (above 0, at most 1e6; an ally strike: below 0).
----@field elements? Elements Element and status bits.
+---@field elements? Elements Element and status bits, as names ({"fire", "poison"}) or a mask. Not for an ally strike.
 ---@field ["repeat"] number? The repeat-hit window (0-2 s, default 1). A Lua keyword: write ["repeat"] = s.
 ---@field key? integer 0-127: strikes with one key share a target's repeat-hit window.
----@field life? number 0.01-0.5 s (default 0.12).
+---@field life? number 0.01-0.5 s (default 0.12), on the stage's time: a pause doesn't use it up.
 ---@field regions? boolean Clip to the stage, one strike per collision region.
 ---@field target? Enemy Re-centre on this enemy's nearest box each frame (not with regions).
 ---@field min_y? number With target: the box's top is clipped at this y.
@@ -278,8 +295,8 @@
 ---hod.hurtbox's table.
 ---@class HurtboxOpts
 ---@field owner Player Whose box.
----@field box number[] {l, t, r, b} in px from the feet point, y down (replace), or deltas (grow), or the touch box.
----@field crouch? number[] {l, t, r, b} while crouched.
+---@field box number[] {l, t, r, b} in px from the feet point, y down (replace), or deltas (grow), or the touch box; each within 512.
+---@field crouch? number[] {l, t, r, b} while crouched (not with touch).
 ---@field mode? "replace"|"grow"|"touch" Default "replace". "touch" only reports touches (the hurtbox_touch event).
 ---@field team? "enemy"|"player" touch: who touches it (default "enemy": the players' attacks).
 ---@field ["repeat"] number? touch: one source once in this time (0-5 s, default 0.5). Write ["repeat"] = s.
@@ -287,8 +304,9 @@
 ---hod.cast_skill's table. Unknown keys raise.
 ---@class CastSkillOpts
 ---@field player Player This machine's player, from its own update.
----@field kind CastKind The cast kind ("martial_art" performs the character's own art and returns true).
----@field index integer 0-0xFFFF.
+---@field kind? CastKind The cast kind ("martial_art" performs the character's own art and returns true). Needed, with index, unless item is given.
+---@field index? integer 0-0xFFFF.
+---@field item? ItemValue|string `api 2`: the skill's item, a value or a name, instead of kind and index.
 ---@field level? integer 0-98, 0-based (default 0).
 ---@field x? number Default p.x.
 ---@field y? number Default p.y.
@@ -304,8 +322,8 @@
 ---@field opacity? number 0..1.
 ---@field flip? boolean Mirror the frame.
 ---@field tint? integer 0xRRGGBB.
----@field pivot_x? number Pivot x (texels).
----@field pivot_y? number Pivot y (texels).
+---@field pivot_x? integer Pivot shift x in the frame's own pixels, -4096 to 4096.
+---@field pivot_y? integer Pivot shift y in the frame's own pixels, -4096 to 4096.
 ---@field depth? number -1e6..1e6; never below the body's own depth.
 ---@field list? integer Render list 0-6; raised only, never lowered (not with layer).
 ---@field layer? DrawLayer An exact layer (not with list).
@@ -329,8 +347,8 @@
 
 ---hod.menu_draw's options.
 ---@class MenuDrawOpts
----@field screen MenuScreenName The menu screen ("select-confirm" raises).
----@field name? string The row's key on that screen (default "1"; the same key replaces).
+---@field screen MenuScreenName|integer The menu screen, a name or a hod.menu_screens code ("select-confirm" raises).
+---@field name? string The row's key on that screen, 1-31 characters without spaces (default "1"; the same key replaces).
 ---@field depth? number Relative to the menu's own sprites.
 ---@field scale_x? number As hod.draw.
 ---@field scale_y? number As hod.draw.
@@ -340,8 +358,8 @@
 ---@field tint? integer As hod.draw.
 ---@field blend? "alpha"|"add" As hod.draw.
 ---@field palette? integer As hod.draw.
----@field pivot_x? number As hod.draw.
----@field pivot_y? number As hod.draw.
+---@field pivot_x? integer As hod.draw.
+---@field pivot_y? integer As hod.draw.
 
 ---hod.sprite's options.
 ---@class SpriteOpts
@@ -366,27 +384,31 @@
 
 ---hod.enemy_shot's table.
 ---@class EnemyShotOpts
----@field id integer The shot id.
----@field category? integer Default 11.
+---@field id? integer The shot id, 0-0xFFFF. Needed unless shot or item is given.
+---@field shot? string `api` 2, OpenHoD: one of this mod's own shot lines (v0.78), instead of id and category.
+---@field item? ItemValue|string `api 2`: a skill's item, instead of id and category.
+---@field category? integer 0-11, default 11 (`api 2`: not given; id alone is a game enemy shot).
 ---@field x? number Default: the enemy's x.
 ---@field y? number Default: the enemy's y.
----@field power? number Default 1.
----@field attributes? integer Default 0x40000000.
+---@field power? number 0-1000, default 1.
+---@field attributes? integer 0-0xFFFFFFFF, default 0x40000000.
 ---@field marker? integer Default 0 (read back as the shot's marker).
 
----hod.spawn_shot's table. kind and id are needed.
+---hod.spawn_shot's table. `api 1`: kind and id are needed. `api 2`: item or shot.
 ---@class SpawnShotOpts
----@field kind integer The game's skill kind 0-11.
----@field id integer 0-0xFFFF.
+---@field kind? integer The game's skill kind 0-11 (not a hod.cast_kinds number).
+---@field id? integer 0-0xFFFF.
+---@field shot? string `api` 2, OpenHoD: one of this mod's own shot lines, a category 11 shot only (v0.78); a skill's shot by `item`.
+---@field item? ItemValue|string `api 2`: the skill's item, a value or a name.
 ---@field x? number Default s.x.
 ---@field y? number Default s.y.
 ---@field dir? integer Default s's direction, or 1.
----@field level? integer Default s.level.
+---@field level? integer 0-98, default s.level.
 
 ---hod.actors's table.
 ---@class ActorsOpts
 ---@field kind "enemy"|"shot"|"actor"|"player" Which objects ("actor" = gimmicks).
----@field max? integer 1-96 (default 96).
+---@field max? integer 1-96 (default 96); OpenHoD with mod-lists-grow: 1-65536 (default: every one).
 
 ---hod.enemy_boxes's table.
 ---@class EnemyBoxesOpts
@@ -405,7 +427,64 @@
 ---@field y1 number Bounds, world.
 ---@field kind "rect"|"circle"|"quad" The shape (the bounds enclose it).
 ---@field guard boolean A hit there does no damage.
----@field part integer 1-255, stable per body part this session.
+---@field part integer from 1, stable per body part this session.
+
+---hod.things's table (OpenHoD, feature grab-things). All four are needed; unknown fields raise.
+---@class ThingsOpts
+---@field x number Centre x.
+---@field y number Centre y.
+---@field hw number Half width 0-4096.
+---@field hh number Half height 0-4096.
+
+---One of hod.things's results.
+---@class ThingInfo
+---@field thing Actor Its handle, for hod.grab.
+---@field kind "candle" What it is: a candle, lamp, torch, urn, clock ... (the game has one code for all).
+---@field x number The middle of its bottom edge, world.
+---@field y number Its bottom edge, world.
+---@field w number The width of what can be hit of it, px; the picture can be larger.
+---@field h number The height of that, px.
+---@field grabbable boolean Whether a grab would take it now.
+---@field why? string Why not: "held", "not active" or "not all players can".
+
+---hod.enemy_info's result (OpenHoD, feature enemy-info).
+---@class EnemyInfo
+---@field uuid? string The enemy type's UUID: compare this, not the names.
+---@field record? string Its record name.
+---@field base? string A copy's source record name; else as record.
+---@field boss boolean A boss, or a copy of one.
+---@field object? boolean A level's own thing (a barrel, a table), no enemy (feature maker-objects; nil on an older build). A script that counts deaths leaves these out; hod.nearest_enemy does.
+---@field number? integer Its number in the stage, the same on every PC (feature maker-objects).
+---@field flying? boolean The game's gravity does not pull it now; nil until it has started.
+---@field w? number Its usual width, px (nil before its first hurt shape).
+---@field h? number Its usual height, px.
+---@field box? number[] {l, t, r, b} of its body now, px from its position; nil when nothing can be hit.
+---@field grabbable boolean Whether a grab would take it now.
+---@field why? string Why not, a word of hod.grab's why list.
+
+---hod.grab's options (OpenHoD, feature enemy-grab). Unknown fields raise.
+---@class GrabOpts
+---@field mode? "carry"|"ride" carry (default): the enemy is held at x, y from p's feet. ride: p sits on it.
+---@field x? number px, -512 to 512; carry: mirrored with p's facing.
+---@field y? number px, y down, -512 to 512.
+---@field time? number Seconds until it gets free, 0.02-30 (default 5).
+---@field freeze? boolean Its picture stands still (default true).
+---@field keep_on_hurt? boolean A hit on p doesn't make p let go (default false).
+---@field grab_damage? number To the grabbed enemy, once, as a strike's power, 0-1e6 (default 0).
+
+---hod.throw's options (OpenHoD, feature enemy-grab). Unknown fields raise.
+---@class ThrowOpts
+---@field vx? number px/s, -1200 to 1200 (not mirrored: use p.facing).
+---@field vy? number px/s, y down, -1200 to 1200.
+---@field gravity? number 0-4 times the game's (default 1).
+---@field time? number Seconds of flight at most, 0.02-3 (default 3).
+---@field bounce? number 0-1: the share of the speed kept at the first wall, once.
+---@field through? boolean Flies on through enemies it hits (default true).
+---@field elements? Elements Element and status bits of the hit on other enemies, as names or a mask.
+---@field throw_damage? number To the thrown enemy, at the throw.
+---@field land_damage? number|{floor?: number, wall?: number, ceiling?: number} To the thrown enemy, once, at its landing.
+---@field hit_damage? number To the thrown enemy, for each enemy it hits.
+---@field target_damage? number To each enemy it hits.
 
 ---One of hod.collision_boxes's results.
 ---@class CollisionBox
@@ -451,8 +530,8 @@
 ---@field player Player This machine's player.
 ---@field first "jump"|integer The press held back ("jump" = 0x10).
 ---@field with "down"|integer The press it waits for ("down" = 0x8).
----@field window? integer 1-3 reads.
----@field when {airborne?: boolean, states?: integer[]} Required: airborne, or one of 1-8 states.
+---@field window integer 1-3 reads. Required.
+---@field when {airborne?: boolean, states?: integer[]} Required: airborne = true, or states = a list of 1-8 state numbers; not both.
 
 ---hod.last_stop's result.
 ---@class StopRecord
@@ -489,7 +568,7 @@
 ---| "anim" # A player's body animation clip or drawn frame changed
 ---| "draw_body" # A player's body is about to be drawn (a notice; register at load only)
 ---| "menu" # A menu screen draws (hod.menu_screens code; character on the equipment screen)
----| "store" # The store is ready: "loaded", or "profile" after a profile change
+---| "store" # The mod's save store is ready; reason is always "loaded"
 ---| "think" # One of the mod's own enemies thinks (instead of or beside its base think)
 ---| "dying" # One of the mod's own enemies starts dying (once)
 ---| "shot_think" # One of the mod's own shots thinks
@@ -503,6 +582,17 @@
 ---| "pickup" # An item is about to be given (x, y: the player's position)
 ---| "hurt_react" # A host character's native hurt reaction is chosen (Lua only)
 ---| "hurtbox_touch" # A touch-mode hod.hurtbox was touched: kind "weapon", "subweapon", "strike", "shot", "enemy", "player
+---| "grabbed" # A player holds an enemy now (OpenHoD, feature enemy-grab; every PC).
+---| "thrown" # The held enemy flies (OpenHoD).
+---| "throw_land" # The thrown enemy's landing, once per throw (OpenHoD).
+---| "throw_hit" # The thrown enemy hit another one, once per enemy; the thrower's PC only (OpenHoD).
+---| "grab_end" # The grab or throw is over: "released", "landed", "wall", "hit", "time", "hurt", "player_died", "enem
+---| "room_changed" # A player is in another room (OpenHoD)
+---| "boss_defeated" # A boss is defeated (OpenHoD).
+---| "stage_cleared" # The stage is cleared (OpenHoD)
+---| "gimmick" # A stage gimmick gets a message (OpenHoD).
+---| "switched" # A named lever, plate, search zone or enemy switch of the level changed, on every PC in the same orde
+---| "boss_room" # A level's boss room starts its fight or is done (OpenHoD, feature boss-rooms).
 
 ---The behaviour API: every call a Lua behaviour script can make.
 ---@class hod
@@ -513,7 +603,7 @@ hod = {}
 ---@return Handle[]?
 function hod.actors(opts) end
 
----Awards 1-16 mastery points (subweapon, glyph, spirit, beast only).
+---Awards 1-16 mastery points (subweapon, glyph, spirit, beast only). `api 2`: (p, item, points).
 ---@param p Player
 ---@param kind CastKind
 ---@param index integer
@@ -521,14 +611,14 @@ function hod.actors(opts) end
 ---@return boolean
 function hod.add_mastery(p, kind, index, points) end
 
----Gives the status at p's drain with the game's checks; seconds 1/60-3600 sets its timer.
+---Gives the status at p's drain with the game's checks; seconds 1/60-3600 sets its timer. An unknown option raises.
 ---@param p Player
 ---@param status Status
 ---@param seconds? number|{seconds: number}
 ---@return boolean
 function hod.add_status(p, status, seconds) end
 
----Runs fn once after s seconds (1/60 s up to a year); returns the timer id.
+---Runs fn once after s seconds (1/60 s up to a year); returns the timer id. Any number on OpenHoD; 256 live timers a mod on the older proxy.
 ---@param s number
 ---@param fn function
 ---@return integer
@@ -538,7 +628,7 @@ function hod.after(s, fn) end
 ---@return table[]
 function hod.ai_view() end
 
----Holds this machine's player at (x, y) for up to 600 s; hod.anchor(p) releases.
+---Holds this machine's player's body middle (p.x, p.y) at (x, y) for seconds (needed, up to 600); a nil x or y: where p is now. hod.anchor(p) releases.
 ---@param p Player
 ---@param x? number
 ---@param y? number
@@ -546,7 +636,7 @@ function hod.ai_view() end
 ---@return boolean
 function hod.anchor(p, x, y, seconds) end
 
----The API version.
+---The script's own API version: 1, or 2 for an `api 2` script on OpenHoD.
 ---@type integer
 hod.api = 1
 
@@ -574,6 +664,11 @@ function hod.body_override(p, opts) end
 ---@param p Player
 ---@return Sprite?
 function hod.body_sprite(p) end
+
+---A level's own thing (hod.enemy_info's object) breaks at its next frame: its last pictures, its sound, its drops and the death event, without a blow or a number (OpenHoD, feature maker-objects). false: no such thing, or broken already. Online ask on one PC, the one hod.owns names; the others hear of its end as of any enemy's.
+---@param e Enemy
+---@return boolean
+function hod.break_thing(e) end
 
 ---One of the mod's `bins` files, read-only. Unknown names raise.
 ---@param name string
@@ -684,9 +779,9 @@ function hod.cell_runs(x0, y0, x1, y1, classes) end
 ---@return integer?
 function hod.cells(x0, y0, x1, y1) end
 
----The mod's local name for p's character, or nil.
----@param p Player
----@return string?
+---The mod's local name for p's character, or nil. `api 2` (OpenHoD, SCRIPT_VALUES.md): a character value, for a player or a name ("hero", "game:character/shanoa", a UUID); nil for a name nothing has.
+---@param p Player|string|CharacterValue
+---@return string|CharacterValue|nil
 function hod.character(p) end
 
 ---Claims a skill row: casts of it answer the claim's result.
@@ -701,6 +796,15 @@ function hod.claim_skill(opts) end
 ---@return number
 function hod.clamp(x, lo, hi) end
 
+---Takes the blocks of an area away: no picture, no collision (OpenHoD, feature stage-blocks). As hod.copy_blocks.
+---@param x0 number
+---@param y0 number
+---@param x1 number
+---@param y1 number
+---@return boolean?
+---@return string?
+function hod.clear_blocks(x0, y0, x1, y1) end
+
 ---At p's drain, removes enemy shots within radius (1-256 px) of p's position + (dx, dy).
 ---@param p Player
 ---@param radius number
@@ -709,13 +813,28 @@ function hod.clamp(x, lo, hi) end
 ---@return boolean
 function hod.clear_enemy_shots(p, radius, dx, dy) end
 
+---Clears the running stage (OpenHoD): the boss chest appears, opening it ends the stage; the level needs one. false: already asked or clearing, or Survival.
+---@return boolean
+function hod.clear_stage() end
+
 ---Forgets the last_stop record; true when there was one.
 ---@return boolean
 function hod.clear_stop() end
 
----The collision shapes of the last complete frame (up to 1024); the first call after a pause is empty.
+---The collision shapes of the last complete frame (up to 1024; OpenHoD: all); the first call after a pause is empty.
 ---@return CollisionBox[]
 function hod.collision_boxes() end
+
+---Copies an area of the level as it was made (picture and collision) so that its left top corner is at (x, y) (OpenHoD, feature stage-blocks). true, or nil and why. Whole 16 px cells. Online only the host, and every PC does it. Only in a level the Level Editor built for a script that changes blocks.
+---@param x0 number
+---@param y0 number
+---@param x1 number
+---@param y1 number
+---@param x number
+---@param y number
+---@return boolean?
+---@return string?
+function hod.copy_blocks(x0, y0, x1, y1, x, y) end
 
 ---Debug mode only: this handler entry's script CPU so far in ms; nil otherwise.
 ---@return number?
@@ -853,7 +972,7 @@ function hod.dist(x1, y1, x2, y2) end
 ---@return boolean
 function hod.drain_hp(p, hp) end
 
----Draws one frame this frame; only from a player's own update. False when the list is full.
+---Draws one frame this frame; only from a player's own update (its frame, tick, before_update, after_update, equip, anim or cast handlers; elsewhere it raises). False when the list is full.
 ---@param sprite Sprite
 ---@param frame integer
 ---@param x number
@@ -862,7 +981,7 @@ function hod.drain_hp(p, hp) end
 ---@return boolean
 function hod.draw(sprite, frame, x, y, opts) end
 
----Draws textured quads (2048 vertices a frame).
+---Draws textured quads (2048 vertices a frame; the same handlers as hod.draw).
 ---@param opts DrawQuadsOpts
 ---@return boolean
 function hod.draw_quads(opts) end
@@ -912,6 +1031,12 @@ hod.elements.stone = 0x8000
 ---@type integer
 hod.elements.strike = 0x40
 
+---Ends the running Survival round (OpenHoD, feature survival-end), for everyone: nothing: the players' scores decide; a player: this one wins; {[p.index] = points}: the most points win. true, or nil and why. Points 0-99999 take the scores' place, on the results page too; a player left out has none; equal most points: all of them win; nobody has any, or {}: a draw. Online only the host's call counts; no player has to be alive. End the round before the game's 180 s are up. Take p.index from the player: online it is 32 or more.
+---@param result? Player|{[integer]: integer}
+---@return boolean?
+---@return string?
+function hod.end_survival(result) end
+
 ---Starts the boss fight and its music for the mod's own enemy.
 ---@param e Enemy
 ---@return boolean
@@ -929,6 +1054,11 @@ function hod.enemy_boxes(opts) end
 ---@return boolean
 function hod.enemy_fill(e, colour, seconds) end
 
+---What an enemy is, how big, and whether it can be grabbed (OpenHoD, feature enemy-info). nil when it is gone.
+---@param e Enemy
+---@return EnemyInfo?
+function hod.enemy_info(e) end
+
 ---The mod's own live enemy dies the game's way (drops, kill count).
 ---@param e Enemy
 ---@return boolean
@@ -941,7 +1071,7 @@ function hod.enemy_kill(e) end
 ---@return boolean
 function hod.enemy_move(e, vx, vy) end
 
----One frame along the level's patrol path: vx, vy and the step.
+---One frame along the level's patrol path: vx, vy and the step. speed 0-4800 px/s (0 or none: the path's own).
 ---@param e Enemy
 ---@param speed? number
 ---@param flying? boolean
@@ -962,7 +1092,7 @@ function hod.enemy_shot(e, opts) end
 ---@return boolean
 function hod.enemy_sprite(e, opts) end
 
----Puts item (0: the slot's default) into slot 0-14 at p's drain, with the game's checks.
+---Puts item (0: the slot's default) into slot 0-14 at p's drain, with the game's checks. Item 0-8330; on OpenHoD also a mod item's extension id (refused at the drain when no loaded mod has it). `api 2`: item is a value, a name or nil (empty the slot); slot may be a name.
 ---@param p Player
 ---@param slot integer
 ---@param item integer
@@ -1007,6 +1137,21 @@ function hod.frame_rect(sprite, frame) end
 ---@return any
 function hod.get(h, field) end
 
+---This PC's player grabs or rides an enemy, or carries a thing of hod.things (OpenHoD, feature enemy-grab): true, or false and why. Done at the next stage update. why: "no stage", "no player", "not all players can" (online), "boss", "parts", "fixed", "dying", "hidden", "stoned", "not active", "held", "busy", "hands full" or "not allowed".
+---@param p Player
+---@param e Enemy|Actor
+---@param opts? GrabOpts
+---@return boolean
+---@return string?
+function hod.grab(p, e, opts) end
+
+---Moves the held enemy from p's feet; a ride becomes a carry (OpenHoD).
+---@param p Player
+---@param x number
+---@param y number
+---@return boolean
+function hod.grab_offset(p, x, y) end
+
 ---On the ground; nil when p is not one of the mod's host characters.
 ---@param p Player
 ---@return boolean?
@@ -1032,11 +1177,17 @@ function hod.has_status(p, status) end
 ---@return boolean
 function hod.heal(p, hp) end
 
+---The enemy or thing p holds, or its last throw that still flies; any player (OpenHoD).
+---@param p Player
+---@return (Enemy|Actor)?
+---@return ("held"|"thrown")?
+function hod.held(p) end
+
 ---Adds a hurt reaction rule for a host character; at load only.
 ---@param def HurtRuleDef
 function hod.hurt_rule(def) end
 
----Hurts this machine's player through the game's damage path at its drain. The hurt and hit events see source == target. reaction defaults to true, lethal to false.
+---Hurts this machine's player through the game's damage path at its drain. An unknown option raises. The hurt and hit events see source == target. reaction defaults to true, lethal to false.
 ---@param p Player
 ---@param amount number
 ---@param opts? {reaction?: boolean, lethal?: boolean, elements?: Elements, from?: "front"|"back"}
@@ -1055,9 +1206,9 @@ hod.input = {}
 ---@return {held: integer, pressed: integer}[]?
 function hod.input.history(p, n) end
 
----Holds back a press up to a window so it arrives together with a second one.
+---Holds back a press up to a window so it arrives together with a second one: a number for hod.input.release (not for hod.withdraw); nil when none is left or p is not this machine's.
 ---@param opts HoldForOpts
----@return Rule?
+---@return integer?
 function hod.input.hold_for(opts) end
 
 ---Adds these buttons to p's next reads (0-3600); 0 ends it.
@@ -1068,7 +1219,7 @@ function hod.input.hold_for(opts) end
 function hod.input.inject(p, buttons, reads) end
 
 ---Ends a hold_for.
----@param handle Rule
+---@param handle integer
 ---@return boolean
 function hod.input.release(handle) end
 
@@ -1079,13 +1230,18 @@ function hod.input.release(handle) end
 ---@return boolean
 function hod.input.suppress(p, buttons, reads) end
 
----False only on an online guest.
+---False only on an online guest. Right from stage_start on, also in spawn while the stage loads.
 ---@return boolean
 function hod.is_host() end
 
 ---True inside a display handler (a remote copy: draw and sounds only; the store is read-only).
 ---@return boolean
 function hod.is_replay() end
+
+---`api 2` (OpenHoD, SCRIPT_VALUES.md): the item called so: the mod's own id, "game:<kind>/<name>" or a UUID; nil for a name nothing has.
+---@param name string|ItemValue
+---@return ItemValue?
+function hod.item(name) end
 
 hod.item_kinds = {}
 ---Item type: armour.
@@ -1144,19 +1300,19 @@ hod.item_kinds.subweapon = 5
 ---@type integer
 hod.item_kinds.weapon = 3
 
----The item's name: a game text id or 1-63 ASCII characters; nil the game's own.
+---The item's name: a game text id or 1-63 ASCII characters; nil the game's own. Item 0-8330. `api 2`: (item, a string or hod.text(key)).
 ---@param item integer
 ---@param name? integer|string
 ---@return boolean
 function hod.item_name(item, name) end
 
----The item's description as a game text id; nil withdraws.
+---The item's description as a game text id; nil withdraws. Item 0-8330. `api 2`: (item, a string or hod.text(key)).
 ---@param item integer
 ---@param text_id? integer
 ---@return boolean
 function hod.item_text(item, text_id) end
 
----The key or pad button is held now ("F1", "A", "SPACE", "PAD_A", ...). Keys count only while the game's window is in front.
+---The key or pad button is held now ("F1", "A", "SPACE", "PAD_A", ...). Keys count only while the game's window is in front. Names: A-Z, 0-9, F1-F24, NUM0-NUM9, SHIFT, CTRL, ALT, SPACE, TAB, ENTER, ESC, BACKSPACE, INSERT, DELETE, HOME, END, PAGEUP, PAGEDOWN, UP, DOWN, LEFT, RIGHT; PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_START, PAD_BACK, PAD_LS, PAD_RS, PAD_LB, PAD_RB, PAD_A, PAD_B, PAD_X, PAD_Y. Another name raises.
 ---@param name string
 ---@return boolean
 function hod.key(name) end
@@ -1177,7 +1333,7 @@ function hod.lerp(a, b, t) end
 ---@param ... any
 function hod.log(level, ...) end
 
----Mastery points in this machine's save (who: its player or character 1-16).
+---Mastery points in this machine's save (who: its player or character 1-16). Index 0-49; on OpenHoD also 50 and up and mod skills (OpenHoD's own store). `api 2`: (who, item), who a player, a character value or a name.
 ---@param who Player|integer
 ---@param kind CastKind
 ---@param index integer
@@ -1194,7 +1350,7 @@ function hod.mastery(who, kind, index) end
 function hod.menu_draw(sprite, frame, x, y, opts) end
 
 ---Withdraws this mod's menu_draw rows (on one screen or all); the count.
----@param screen? MenuScreenName
+---@param screen? MenuScreenName|integer
 ---@return integer
 function hod.menu_draw_clear(screen) end
 
@@ -1245,13 +1401,13 @@ hod.menu_screens.select = 0
 ---@type integer
 hod.menu_screens["select-confirm"] = 7
 
----A retained text row, e.g. "martial.<art>" (16 bytes, "{attack}" allowed); nil withdraws.
+---A retained text row, "martial.<art>" with art 0-63 (16 bytes, "{attack}" allowed); nil withdraws. `api 2`: slot is the martial art's item.
 ---@param slot string
 ---@param text? string
 ---@return boolean
 function hod.menu_text(slot, text) end
 
----A number shown on the status pages only ("str", "atk", "resist.fire", ...); nil withdraws.
+---A number (-99999 to 99999) shown on the status pages only; nil withdraws. No character: every one; `api 2`: a player, a character value or a name. name: "hp", "mp", "hp_max", "mp_max", "atk", "atk1", "atk2", "def", "str", "int", "con", "mnd", "lck", or "resist." and slash, strike, pierce, fire, ice, lightning, holy, dark, poison, curse or stone.
 ---@param name string
 ---@param value? integer|{set?: integer, add?: integer}
 ---@param character? integer
@@ -1271,12 +1427,16 @@ function hod.mirror(p, a, b) end
 ---@return integer?
 function hod.mirrored(p) end
 
+---The installed mod characters on a template body, with the tag hod.voice_language takes (OpenHoD).
+---@return {uuid: string, voice: string}[]
+function hod.mod_characters() end
+
 ---A stat modifier the game applies whenever it reads the stat.
 ---@param opts ModifierOpts
 ---@return Rule?
 function hod.modifier(opts) end
 
----Gives (1-9) or takes (-1 to -9) copies of an item the mod declares, at p's drain. Forms: (p, item, change) or (p, kind, index, change). Permanent in the save.
+---Gives (1-9) or takes (-1 to -9) copies of an item the mod declares, at p's drain. Forms: (p, item, change) or (p, kind, index, change). Permanent in the save. `api 2`: (p, item, change) only.
 ---@param p Player
 ---@param item_or_kind integer|ItemKind
 ---@param index_or_change integer
@@ -1284,7 +1444,7 @@ function hod.modifier(opts) end
 ---@return boolean
 function hod.modify_item(p, item_or_kind, index_or_change, change) end
 
----{[motion id] = anim}: which animation a native motion plays (at most 16; nil: all back).
+---{[motion id] = anim}: which animation a native motion plays (at most 512, on the older proxy 16; nil: all back).
 ---@param p Player
 ---@param map? table<integer, integer>
 ---@return boolean
@@ -1311,7 +1471,7 @@ hod.mp_sources.item = 3
 ---@type integer
 hod.mp_sources.other = 0
 
----Switches this machine's music: true switching or playing, false no such track, nil not now (ask later).
+---Switches this machine's music: true switching or playing, false no such track, nil not now (ask later). 4 calls a frame.
 ---@param cue string
 ---@return boolean?
 function hod.music(cue) end
@@ -1326,7 +1486,7 @@ function hod.music_now() end
 ---@return boolean
 function hod.mute_native_voice(p, on) end
 
----Turns a native move group off or on ("subweapon", "weapon_y", "whip", "action_53").
+---Turns a native move group off or on ("subweapon", "weapon_y", "whip", "action_53"). A group the template needs off can't be turned on (false); an unknown one raises.
 ---@param p Player
 ---@param group string
 ---@param off boolean
@@ -1348,14 +1508,20 @@ hod.net = {}
 ---@param fn fun(sender: Player, value: integer)
 function hod.net.on(name, fn) end
 
----Sends value (0-65535) under name ([a-z0-9_-], 1-40) to every machine running the mod; from p's own update, 4 a second.
+---Sends value (0-65535) under name ([a-z0-9_-], 1-40) to every machine running the mod; from p's own update, 4 a second. OpenHoD: also how many players it doesn't reach.
 ---@param p Player
 ---@param name string
 ---@param value integer
 ---@return boolean
+---@return integer?
 function hod.net.send(p, name, value) end
 
----Adds a handler (see the event lines). Only while the mod loads or in stage_start; 64 a mod.
+---The chapter that starts once this stage is cleared (OpenHoD, feature next-chapter), by its UUID, over the level's own setting; nil: none, the menus open. The last call counts. false: Survival, or no stage. The save and the results come first. A chapter that isn't installed gives the player a notice, and the menus open. Online the host's choice counts, and the room goes on together from the preparation page: call it from code every PC runs.
+---@param uuid string|nil
+---@return boolean
+function hod.next_chapter(uuid) end
+
+---Adds a handler (see the event lines). Only while the mod loads or in stage_start. Any number on OpenHoD; 64 a mod on the older proxy.
 ---@overload fun(event: "frame", fn: fun(p: Player?, dt: number), opts?: OnOpts)
 ---@overload fun(event: "tick", fn: fun(p: Player?, dt: number), opts?: OnOpts)
 ---@overload fun(event: "before_update", fn: fun(p: Player, dt: number), opts?: OnOpts)
@@ -1394,6 +1560,17 @@ function hod.net.send(p, name, value) end
 ---@overload fun(event: "pickup", fn: (fun(p: Player, kind: integer, index: integer, x: number, y: number, src: Handle?): CastAnswer?), opts?: OnOpts)
 ---@overload fun(event: "hurt_react", fn: (fun(p: Player, kind: integer, native: integer, from: integer): HurtReactAnswer?), opts?: OnOpts)
 ---@overload fun(event: "hurtbox_touch", fn: fun(h: Rule, attacker: Handle?, kind: string), opts?: OnOpts)
+---@overload fun(event: "grabbed", fn: fun(p: Player, e: Enemy?), opts?: OnOpts)
+---@overload fun(event: "thrown", fn: fun(p: Player, e: Enemy?), opts?: OnOpts)
+---@overload fun(event: "throw_land", fn: fun(p: Player, e: Enemy?, surface: "floor"|"wall"|"ceiling"), opts?: OnOpts)
+---@overload fun(event: "throw_hit", fn: fun(p: Player, e: Enemy?, target: Enemy?), opts?: OnOpts)
+---@overload fun(event: "grab_end", fn: fun(p: Player, e: Enemy?, reason: string), opts?: OnOpts)
+---@overload fun(event: "room_changed", fn: fun(p: Player, room: integer, from: integer), opts?: OnOpts)
+---@overload fun(event: "boss_defeated", fn: fun(e: Enemy), opts?: OnOpts)
+---@overload fun(event: "stage_cleared", fn: fun(how: "boss"|"rules"|"script"), opts?: OnOpts)
+---@overload fun(event: "gimmick", fn: fun(g: Actor, message: "trigger"|"on"|"off", sender: Handle?), opts?: OnOpts)
+---@overload fun(event: "switched", fn: fun(name: string, on: boolean), opts?: OnOpts)
+---@overload fun(event: "boss_room", fn: fun(room: integer, state: "fight"|"done"), opts?: OnOpts)
 ---@param event HodEvent|string
 ---@param fn function
 ---@param opts? OnOpts
@@ -1425,17 +1602,22 @@ function hod.overlay.text(x, y, str, opts) end
 ---@return number
 function hod.overlay.text_width(str, opts) end
 
----Copies owned in this machine's save, by item id or by (kind, index). p nil: this machine's save.
+---Copies owned in this machine's save, by item id or by (kind, index). p nil: this machine's save. Item 1-8330; on OpenHoD also a mod item's extension id, or a (kind, index) past the kind's stock range (0 for an id no mod has). `api 2`: (p or nil, item).
 ---@param p Player?
 ---@param item_or_kind integer|ItemKind
 ---@param index? integer
 ---@return integer?
 function hod.owned(p, item_or_kind, index) end
 
----True when this machine decides for enemy e (offline; the host on the proxy); nil when e is gone.
+---True when this machine decides for enemy e (offline; the host on the proxy; its R1 owner on OpenHoD); nil when e is gone. Right from stage_start on.
 ---@param e Enemy
 ---@return boolean?
 function hod.owns(e) end
+
+---The game's own button hint with "Pick up", in its language, at this PC's player (OpenHoD, feature maker-objects). Ask every update, else it goes. "busy": a chest's, a mirror's or a switch's hint stands there, and the button is theirs. nil: the player can't act now, or no handler that may call the game (after_update may).
+---@param p Player
+---@return "shown"|"busy"|nil
+function hod.pick_up_hint(p) end
 
 ---Plays one of the character's motions on any copy of p.
 ---@param p Player
@@ -1447,7 +1629,7 @@ function hod.play_motion(p, name) end
 ---@return Player[]
 function hod.players() end
 
----Asks the game to load a skill's resources this stage: true asked, false 16 asks already, nil not possible here.
+---Asks the game to load a skill's resources this stage: true asked, false 16 asks already, nil not possible here. category: a hod.cast_kinds name, or the game's skill kind 0-11 (not a hod.cast_kinds number). `api 2`: (item), or ({shot = "<name>"}).
 ---@param category integer|CastKind
 ---@param id integer
 ---@return boolean?
@@ -1472,10 +1654,24 @@ function hod.rand_int(a, b) end
 ---@return any
 function hod.ray_cell(x0, y0, x1, y1, classes) end
 
+---Puts the enemy p holds down (OpenHoD).
+---@param p Player
+---@return boolean
+function hod.release(p) end
+
 ---The game's own attack reset (no state change); use with hod.set_state to end a native attack early.
 ---@param p Player
 ---@return boolean
 function hod.reset_attack(p) end
+
+---The blocks of an area as the level was made (OpenHoD, feature stage-blocks). As hod.copy_blocks.
+---@param x0 number
+---@param y0 number
+---@param x1 number
+---@param y1 number
+---@return boolean?
+---@return string?
+function hod.restore_blocks(x0, y0, x1, y1) end
 
 ---Gives MP through the game's recovery at p's drain.
 ---@param p Player
@@ -1506,7 +1702,7 @@ function hod.rooms(x0, y0, x1, y1) end
 ---@return integer?
 function hod.rule_uses(h) end
 
----The item in character 1-16's slot 0-14 in this machine's save (0 empty).
+---The item in character 1-16's slot 0-14 in this machine's save (0 empty). `api 2`: (who, slot) gives an item value or nil.
 ---@param character integer
 ---@param slot integer
 ---@return integer?
@@ -1519,7 +1715,7 @@ function hod.saved_equip(character, slot) end
 ---@return boolean
 function hod.set(h, field, v) end
 
----Changes a modifier.
+---Changes a modifier. Raises when at_least would be above at_most, with the limits it already has.
 ---@param h Rule
 ---@param opts SetModifierOpts
 ---@return boolean
@@ -1537,7 +1733,7 @@ hod.shared = {}
 ---@return any
 function hod.shared.get(key) end
 
----Copies a value in (key 1-64 bytes); nil deletes it.
+---Copies a value in (key 1-64 bytes; a boolean, number, string up to 4 KB or flat table; the older proxy takes tables up to 256 entries); nil deletes it.
 ---@param key string
 ---@param value any
 function hod.shared.set(key, value) end
@@ -1580,7 +1776,12 @@ function hod.shot_place(s, x, y) end
 ---@return boolean
 function hod.shot_sprite(s, opts) end
 
----The game's power formula for a skill at level (0-based); a heal is negative.
+---Whether the running stage goes on when every player is a skeleton (OpenHoD, feature skeletons-go-on), over the level's own setting, until the stage ends; nothing: true. false: Survival, or no stage. Then no time is lost for a beaten skeleton, a lone player comes back as one too, and at the clear skeletons become themselves again. Online call it from code every PC runs.
+---@param on? boolean
+---@return boolean
+function hod.skeletons_go_on(on) end
+
+---The game's power formula for a skill at level (0-based, 0-255); a heal is negative. `api 2`: (p, item, level).
 ---@param p Player
 ---@param kind CastKind
 ---@param index integer
@@ -1616,7 +1817,7 @@ function hod.solid_clear(owner, x0, y0, x1, y1) end
 ---@return Handle?
 function hod.soul_orb(from, to, x, y) end
 
----Plays a loaded bank's cue at (x, y); false over the 4 ms sound budget a frame.
+---Plays a loaded bank's cue at (x, y), on this machine: quieter with the distance, silent far away (the tools put the distance in every bank a mod makes or brings); false when it didn't play, past 16 sounds a frame (not on OpenHoD) or past the mod's 4 ms of sound work a frame.
 ---@param cue string
 ---@param x number
 ---@param y number
@@ -1624,16 +1825,31 @@ function hod.soul_orb(from, to, x, y) end
 ---@return SoundHandle?
 function hod.sound(cue, x, y) end
 
----Queues a sound bank with every stage.
+---Queues a sound bank ("data/sound/<name>.xsb" and ".xwb") with every stage. While the mod loads only.
 ---@param xsb string
 ---@param xwb string
 ---@return boolean
 function hod.sound_bank(xsb, xwb) end
 
+---Plays a loaded bank's cue with no place, as loud all over the map, on this machine (OpenHoD, feature sound-everywhere; test type(hod.sound_everywhere)). Else as hod.sound.
+---@param cue string
+---@return boolean
+---@return SoundHandle?
+function hod.sound_everywhere(cue) end
+
 ---The cue is still playing.
 ---@param h SoundHandle
 ---@return boolean?
 function hod.sound_playing(h) end
+
+---Asks for an enemy at a stage point (OpenHoD, feature spawn-enemy): a ticket for hod.spawned, or nil and why. kind: an enemy record name or UUID the stage has (placed there, or listed to spawn); no bosses, no official chapters, online only the host.
+---@param kind string
+---@param x number
+---@param y number
+---@param opts? {facing?: integer, param?: integer}
+---@return integer?
+---@return string?
+function hod.spawn_enemy(kind, x, y, opts) end
 
 ---A shot from the game's skill factory, owned by s's owner; only from s's shot_think.
 ---@param s Shot
@@ -1641,13 +1857,19 @@ function hod.sound_playing(h) end
 ---@return Shot?
 function hod.spawn_shot(s, opts) end
 
----Takes MP now, from p's own update; false when p has too little.
+---A spawn's enemy; nil while it waits; false and why when refused or gone (OpenHoD).
+---@param ticket integer
+---@return (Enemy|false)?
+---@return string?
+function hod.spawned(ticket) end
+
+---Takes MP now (above 0, at most 1e6), from p's own update; false when p has too little.
 ---@param p Player
 ---@param mp number
 ---@return boolean
 function hod.spend_mp(p, mp) end
 
----A sprite file by game path ("data/....opd"); while the mod loads only (999 a mod, 65536 in all; was 64 / 255 in 0.10.0; the game's file table must keep 128 records free, else not loaded: one log line).
+---A sprite file by game path ("data/....opd"); while the mod loads only (999 a mod, 65536 in all; before OpenHoD's file-table-any the game's file table must keep 128 records free, else not loaded: one log line).
 ---@param path string
 ---@param opts? SpriteOpts
 ---@return Sprite
@@ -1667,6 +1889,10 @@ function hod.stage() end
 ---@return number?
 function hod.stage_size() end
 
+---`api 2` (OpenHoD, SCRIPT_VALUES.md): the UUID of the running stage's chapter, or nil.
+---@return string?
+function hod.stage_uuid() end
+
 ---Declares a script state of a host character; at load only.
 ---@param def StateDef
 function hod.state(def) end
@@ -1677,17 +1903,19 @@ function hod.state(def) end
 function hod.stop_sound(h) end
 
 hod.store = {}
----Empties the store.
+---Empties the store; false and "newer mod version" when the data is a newer mod version's.
 ---@return boolean
+---@return string?
 function hod.store.clear() end
 
 ---Writes the store now: only in stage_end and menu handlers, at most once per 10 s.
 ---@return boolean
 function hod.store.flush() end
 
----A copy of the stored value, or nil.
+---A copy of the stored value, or nil. `api 2`: nil and "not installed" for an item or character that isn't there this start.
 ---@param key string
 ---@return any
+---@return string?
 function hod.store.get(key) end
 
 ---The keys, sorted.
@@ -1705,9 +1933,10 @@ function hod.store.ready() end
 ---@return string?
 function hod.store.set(key, value) end
 
----Sets the data version (set it last when migrating).
+---Sets the data version, 0 or more (set it last when migrating); false and "newer mod version" as clear.
 ---@param n integer
 ---@return boolean
+---@return string?
 function hod.store.set_version(n) end
 
 ---Bytes used and bytes allowed.
@@ -1750,18 +1979,46 @@ function hod.strike(opts) end
 ---@return boolean
 function hod.strike_touched(s) end
 
+---Works a door, lever, lift or the like that the level gives this name (OpenHoD, feature stage-orders): true opens, starts or lights it, false shuts, stops or puts it out, nothing: the other way round. true, or nil and why. A level's own script only; online only the host, and every PC does it. An unknown name raises. A lift stops at the next point of its path.
+---@param name string
+---@param on? boolean
+---@return boolean?
+---@return string?
+function hod.switch(name, on) end
+
+---Whether a named lever is on, a plate is pressed, a search zone is found or an enemy switch has fired; of anything else what was last asked for; nil: not known (OpenHoD, feature stage-orders).
+---@param name string
+---@return boolean?
+function hod.switched(name) end
+
+---`api 2` (OpenHoD, SCRIPT_VALUES.md): one of the mod's own text_keys, for the calls that take a text; nil when the mod has no such key.
+---@param key string
+---@return any
+function hod.text(key) end
+
 ---One of the mod's assets.textures: its sprite and frame. Unknown ids raise.
 ---@param id string
 ---@return Sprite
 ---@return integer
 function hod.texture(id) end
 
+---The game's own breakable things (candles, lamps, urns, clocks ...) whose box meets the area, nearest first (OpenHoD, feature grab-things). hod.grab takes them; one breaks when its grab ends.
+---@param opts ThingsOpts
+---@return ThingInfo[]
+function hod.things(opts) end
+
+---Throws the enemy p holds (OpenHoD).
+---@param p Player
+---@param opts? ThrowOpts
+---@return boolean
+function hod.throw(p, opts) end
+
 ---Logs the named fields of a player after each of its next updates. False: 16 traces already.
 ---@param opts TraceOpts
 ---@return boolean
 function hod.trace(opts) end
 
----The object's own table (players, enemies, actors, shots); players keep it across death.
+---The object's own table (players, enemies, actors, shots); players keep it across death. All are dropped at each stage's start and end.
 ---@param h Handle
 ---@return Vars
 function hod.vars(h) end
@@ -1784,7 +2041,7 @@ function hod.wall(x, y) end
 ---@return boolean
 function hod.watch(name, value) end
 
----While p's whip-kind weapon attacks, play animation clip of its sprite instead (nil or -1: native).
+---While p swings a hand weapon, play animation clip of its sprite instead (nil or -1: native).
 ---@param p Player
 ---@param clip? integer
 ---@param weapon? integer

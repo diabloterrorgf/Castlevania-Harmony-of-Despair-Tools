@@ -6,6 +6,7 @@
 <title>Enemy Maker</title>
 <link rel="stylesheet" href="/static/editor.css">
 <link rel="stylesheet" href="/static/enemies.css">
+<link rel="stylesheet" href="/static/luaedit.css">
 <link rel="stylesheet" href="/static/enemies_own.css">
 <link rel="stylesheet" href="/static/enemies_timeline.css">
 </head>
@@ -16,6 +17,7 @@
   <span class="grow"></span>
   <select id="em-kind" title="How the new enemy is made">
     <option value="own">From scratch</option>
+    <option value="thing">Object to throw or break</option>
     <optgroup label="Start from an existing enemy…">
       <option value="clone">Own module (clone)</option>
       <option value="variant">Variant (no module)</option>
@@ -25,10 +27,10 @@
     <select id="em-base" title="The enemy (a DLC enemy, or a base-game one) whose code (movement and attacks) the new enemy uses"></select>
   </label>
   <button id="em-new">New enemy</button>
+  <button id="em-rom" class="hidden" title="An enemy of another Castlevania, out of your own copy of that game: its pictures, its strength and how it behaves">From another game…</button>
   <button id="em-variant" title="A new enemy from an existing one in one step: its own name, colours and stats, the same moves, animations and sounds">Make variant…</button>
   <label class="btn-like" title="Add an enemy someone shared (.hodenemy)">Import…<input type="file" id="em-import" accept=".hodenemy,.zip" hidden></label>
-  <button id="em-kit" class="hidden" title="Get what building cloned enemies' modules needs for the game in use (Wrexxial's release build tools), with a question before each download">Set up clone building…</button>
-  <button id="em-cleanup" title="Remove built modules that no enemy in your library, no level and no installed package uses (each one holds one of the 64 guest addresses for cloned enemies)">Clean up builds</button>
+  <button id="em-cleanup" title="Remove built modules that no enemy in your library, no level and no installed package uses (each one holds one of the 64 guest addresses for cloned enemies; on OpenHoD they hold none)">Clean up builds</button>
   <a href="/" class="small">Level editor</a>
   <a href="/music" class="small">Music packs</a>
   <a href="/hodmods" class="small">HoD Mods</a>
@@ -37,15 +39,15 @@
   <aside class="em-list">
     <div class="em-h">Your enemies <span class="muted small" id="em-count"></span></div>
     <ul id="em-list"></ul>
-    <p class="muted small em-help">
+    <p class="muted small em-help" data-hostwords>
       <b>From scratch:</b> a brand-new enemy with your own pictures (PNG frames or one sheet), packed into the game's
       sprite pages, with its frames (pivots and boxes), animations and behaviour (stand still, the built-in patrol or
-      your AI). Build modules makes its own module for each recomp; players need the HoD proxy (dxgi.dll).<br>
-      <b>Own module (clone):</b> a copy of the base's code at a guest address of its own. It gets its own name,
-      colours, repainted sprite pages and bestiary entry, and can share a stage with the original. Its module is
+      your AI). <span data-other-game>Build modules makes its own module for each recomp; players need the HoD proxy (dxgi.dll).</span><br>
+      <b>Own module (clone):</b> a copy of the base's code, as a module of its own. It gets its own name,
+      colours, repainted sprite pages and bestiary entry, and can share a stage with the original. <span data-other-game>Its module is
       built for each recomp (Build modules), and players need the HoD proxy (dxgi.dll), which the editor and the Mod
-      Loader put next to the game.<br>
-      <b>Variant:</b> borrows the base's code under a case-flipped name, with no module (up to 5 per base in a level).
+      Loader put next to the game. An OpenHoD that runs copies on the official DLC's own code needs no build.</span><br>
+      <b>Variant:</b> borrows the base's code under a case-flipped name, with no module<span data-other-game> (up to 5 per base in a level)</span>.
       Its colours belong to the base's sprite files, so they are shared with other variants of that base in a level.<br>
       <b>Base game:</b> made from a base-game enemy. No module and nothing to build: the HoD proxy runs it on both recomps,
       with an AI beside the original's (or instead of it, for a few), and colours of its own in most cases.
@@ -53,22 +55,22 @@
   </aside>
   <section class="em-edit" id="em-edit">
     <div id="em-empty" class="muted em-empty">Make a new enemy, or pick one from your list.</div>
-    <form id="em-form" class="hidden" autocomplete="off" onsubmit="return false">
+    <form id="em-form" class="hidden" autocomplete="off">
       <div class="em-row">
         <label>Name <input id="f-name" maxlength="40"></label>
         <span class="tag" id="f-kind"></span>
         <span class="muted small" id="f-base"></span>
       </div>
-      <label class="em-wide">Bestiary text <input id="f-desc" maxlength="120"></label>
+      <label class="em-wide" data-enemy-only>Bestiary text <input id="f-desc" maxlength="120"></label>
       <p class="muted small hidden" id="f-locked-note"></p>
       <p class="small hidden" id="f-fuma-note"></p>
       <div class="em-h">Stats</div>
       <div class="em-grid" id="f-stats">
         <label>HP <input type="number" data-k="hp" min="1" max="999999"></label>
-        <label>Attack <input type="number" data-k="attack" min="0" max="9999"></label>
+        <label data-enemy-only>Attack <input type="number" data-k="attack" min="0" max="9999"></label>
         <label>Defence <input type="number" data-k="defense" min="0" max="999"></label>
-        <label>Magic defence <input type="number" data-k="defense2" min="0" max="999"></label>
-        <label>Points <input type="number" data-k="points" min="0" max="999999"></label>
+        <label title="The game stores this number and does nothing with it. Against spells use the resistances">Magic defence <input type="number" data-k="defense2" min="0" max="999"></label>
+        <label data-enemy-only>Points <input type="number" data-k="points" min="0" max="999999"></label>
       </div>
       <div class="em-h">Drops</div>
       <div class="em-grid em-drops">
@@ -79,13 +81,18 @@
         <label>Soul <select data-k="soul"></select></label>
         <label>Chance % <input type="number" data-c="soul_chance" min="0" max="100" step="0.1"></label>
       </div>
-      <div class="em-h">Resistances <span class="muted small">(−100 weak … 100 immune)</span></div>
+      <div class="em-h">Resistances <span class="muted small">(−100: double damage … 100: only 1 HP a blow; poison, curse, stone: −100 always, 0 or more never)</span></div>
       <div class="em-grid em-resist" id="f-resist"></div>
-      <div class="em-h">Monster Compendium</div>
-      <div class="em-row">
+      <div class="em-h" data-enemy-only>Monster Compendium</div>
+      <div class="em-row" data-enemy-only>
         <label><input type="checkbox" id="f-bestiary"> listed</label>
         <label>Picture <select id="f-portrait"></select></label>
         <label class="btn-like">Upload…<input type="file" id="f-portrait-file" accept=".png,.jpg,.jpeg" hidden></label>
+      </div>
+      <div class="em-h" data-enemy-only>Grab</div>
+      <div class="em-row" data-enemy-only>
+        <label title="Whether a player can grab this enemy (OpenHoD's enemy grab). Default follows the game's own rule (normal enemies yes, bosses and a few special ones not yet). A placement in the Level Editor can overrule this for one enemy. Yes does not open a kind the game keeps closed for now (bosses)">Can be grabbed
+          <select id="f-grab"><option value="">Default</option><option value="yes">Yes</option><option value="no">No</option></select></label>
       </div>
       <div id="f-grav-sec" class="hidden">
         <div class="em-h">Gravity</div>
@@ -131,7 +138,7 @@
           <span class="em-tabs" id="ai-tabs">
             <button type="button" data-level="rules" title="Simple rules: when something is true, do something">Rules</button>
             <button type="button" data-level="graph" title="States (patrol, chase, attack…) and the arrows between them">State machine</button>
-            <button type="button" data-level="script" title="HoD Script, the full language">Script</button>
+            <button type="button" data-level="lua" title="Its behaviour written out in Lua: everything the other pages can do, and more">Script</button>
             <button type="button" data-level="timeline" title="Attack patterns as blocks on a time line (wind-up, attack, cooldown, move...), in phases">Timeline</button>
           </span>
           <select id="ai-preset" title="Start from a ready-made AI (replaces this one)"><option value="">Start from…</option></select>
@@ -139,7 +146,7 @@
         <p class="muted small" id="ai-note"></p>
         <div id="ai-own" class="ai-own hidden">
           <div class="em-row"><b id="ai-own-title">Its own AI</b><span id="ai-own-fid" class="tag fid hidden"></span><span class="grow"></span>
-            <button type="button" id="ai-own-show" class="ghost small" title="Its AI written in HoD Script (read-only)">Show original AI</button>
+            <button type="button" id="ai-own-show" class="ghost small" title="Its AI written in Lua (read-only)">Show original AI</button>
             <button type="button" id="ai-own-copy" class="ghost small" title="Copy that script into this enemy's own AI (like Start from…)">Copy to my AI</button></div>
           <p id="ai-own-beside" class="small hidden">Your AI runs beside this one each frame: add to it (an extra attack on a timer, say) rather than repeat it.</p>
           <ul id="ai-own-summary" class="small"></ul>
@@ -150,15 +157,38 @@
             <div id="ai-own-ne" class="small"></div>
           </div>
         </div>
+        <div class="ai-page"><div class="ai-both">
+        <div class="ai-write">
         <div id="ai-rules" class="hidden"></div>
         <div id="ai-graph" class="hidden"></div>
         <div id="ai-timeline" class="hidden"></div>
+        <div id="ai-cant" class="ai-cant hidden"></div>
         <div id="ai-script" class="hidden">
-          <textarea id="ai-text" spellcheck="false" rows="16" placeholder="state idle:&#10;    move stop"></textarea>
-          <details class="small"><summary>HoD Script reference</summary><pre id="ai-ref"></pre></details>
+          <div class="em-row small">
+            <a id="lua-guide" href="/static/enemy_guide.html" target="_blank" rel="noopener" title="Make an enemy step by step, from zero; answers to 'How do I…?'; every call">Guide</a>
+            <select id="lua-example" title="A small finished enemy to start from and change"><option value="">Start from an example…</option></select>
+            <button type="button" id="lua-what" class="ghost small" title="Everything an enemy can do, sense and show, with a button that writes it for you">What can I write?</button>
+            <button type="button" id="ai-sounds" class="ghost small" title="The game's own sound effects: listen, and put one into the script">Sounds…</button>
+            <button type="button" id="lua-pic" class="ghost small" title="A picture of its states and where each one leads">Show its states</button>
+          </div>
+          <p id="lua-banner" class="small lua-banner hidden"></p>
+          <div id="lua-map" class="hidden"></div>
+          <div class="lua-cols">
+            <div class="lua-main">
+              <p id="lua-empty" class="small muted">An enemy is made of <b>states</b> (walking, chasing, biting…). A state's lines run again and again, 60 times a second, until a line says <code>return "another state"</code>. Pick an example above to see one at work, or begin with the <a href="/static/enemy_guide.html" target="_blank" rel="noopener">guide</a>: it needs no knowledge of programming.</p>
+              <textarea id="ai-text" aria-label="Its script in Lua"></textarea>
+            </div>
+            <aside id="lua-ref" class="lua-ref hidden"><input type="search" id="lua-find" placeholder="Search: jump, shoot, wall…" aria-label="Search what can be written"><div id="lua-ref-list"></div></aside>
+          </div>
+          <ul id="lua-list" class="le-list"></ul>
         </div>
         <div class="em-row"><span id="ai-status" class="small"></span><span class="grow"></span>
-          <button type="button" id="ai-to-script" class="ghost small" title="Turn this into HoD Script to change it freely">Edit as script</button></div>
+          <button type="button" id="ai-to-script" class="ghost small" title="Go on in the Script tab, from what this page holds">Change it in Lua</button></div>
+        <details id="ai-as-lua" class="small"><summary>The same in Lua</summary>
+          <p class="muted">What this page makes, written out. It changes with the page.</p>
+          <textarea id="ai-lua-text" readonly aria-label="This page's behaviour in Lua"></textarea></details>
+        </div>
+        <div class="ai-see">
         <div class="em-sim">
           <canvas id="ai-sim" width="640" height="360"></canvas>
           <div class="em-row small"><button type="button" id="ai-run" class="ghost small">Run again</button>
@@ -175,10 +205,12 @@
           <div class="small" id="ai-game-status"></div>
           <div class="muted small" id="ai-game-note"></div>
         </div>
+        </div>
+        </div></div>
       </section>
       <div class="em-actions">
         <button id="em-save" class="primary">Save</button>
-        <button id="em-build" title="Build its module for each recomp that can build here (about 40 s)">Build modules</button>
+        <button id="em-build" data-openhod-title="Build its module for the game (about 40 s)" title="Build its module for each recomp that can build here (about 40 s)">Build modules</button>
         <button id="em-test" title="Start the game in a small test room with this enemy (saves first)">Test in game</button>
         <button id="em-dup" title="A copy of this enemy under a new name and identity (not for enemies with a module of their own)">Duplicate</button>
         <button id="em-export">Export .hodenemy</button>
@@ -202,6 +234,7 @@
       <label>Hue <input type="range" id="a-hue" min="-180" max="180" step="5"><span id="a-hue-v"></span></label>
       <label>Saturation <input type="range" id="a-sat" min="0" max="200" step="5"><span id="a-sat-v"></span></label>
       <label>Light <input type="range" id="a-light" min="40" max="160" step="5"><span id="a-light-v"></span></label>
+      <label title="Its own size (an own module of some DLC enemies): its sprite, hit boxes and body box rewritten at install">Size <select id="a-size"><option value="0.5">50 %</option><option value="0.75">75 %</option><option value="1" selected>100 %</option><option value="1.25">125 %</option><option value="1.5">150 %</option><option value="2">200 %</option><option value="2.5">250 %</option><option value="3">300 %</option></select></label>
       <button id="a-reset" class="ghost small">Reset colours</button>
     </div>
     <div id="a-swatches" class="em-swatches"></div>
@@ -210,16 +243,50 @@
   </section>
   <section class="em-look em-own hidden" id="em-own">
     <span class="em-tabs" id="own-tabs">
+      <button type="button" data-tab="thing" class="hidden" title="What it is, and what throwing and breaking it does">Object</button>
       <button type="button" data-tab="art" class="on">Art</button>
       <button type="button" data-tab="frames" title="Each frame's pivot (where the game stands it) and boxes (box 0: its body)">Frames</button>
       <button type="button" data-tab="anims" title="Animations: frames, how long each shows, loop or play once; a preview at game speed">Animations</button>
       <button type="button" data-tab="behaviour" title="How it moves: stand still, the built-in patrol or your AI; its gravity and collision box">Behaviour</button>
       <button type="button" data-tab="shots" title="Its own projectiles: drawn with its animations, fired by shoot in its AI">Shots</button>
+      <button type="button" data-tab="more" title="Enemies it lets go, and more bodies of its own: swords that circle it, a shield">Others and parts</button>
     </span>
     <div class="em-row own-start" id="own-start" title="Optional: fill one part of this enemy from an enemy of the base game or a DLC installed here; only that part is replaced">
       <label class="small">Start from <select id="own-start-base"></select></label>
       <button type="button" id="own-start-go" class="ghost small">Art from it…</button>
       <button type="button" id="own-start-stats" class="ghost small" title="Its HP, attack, defences, points, drops and resistances">Stats from it…</button>
+    </div>
+    <div id="own-thing" class="hidden">
+      <div class="th-two">
+        <div class="th-pics">
+          <div id="th-pic" class="th-pic"></div>
+          <label class="btn-like" title="How it stands there: one PNG with a transparent background (several: an animation)">Picture…<input type="file" id="th-pic-file" accept=".png,image/png" multiple hidden></label>
+          <div id="th-break" class="th-strip"></div>
+          <div class="em-row"><label class="btn-like" title="Shown one after another, once, where it breaks: PNG pictures in the order of their names">Breaking pictures…<input type="file" id="th-break-file" accept=".png,image/png" multiple hidden></label>
+          <button type="button" id="th-break-clear" class="ghost small">None</button></div>
+          <p class="muted small" id="th-break-note"></p>
+        </div>
+        <div>
+          <p class="muted small">Its health, drops and resistances are on the left. With 1 HP the first blow breaks it. It is no enemy: no Compendium page, no kill counted there.</p>
+          <label><input type="checkbox" id="th-lift"> Can be picked up</label>
+          <p class="muted small">Only in levels with "Players can pick up things" (Level settings in the Level Editor).</p>
+          <div id="th-throw">
+            <label title="Off: it can be thrown again and again"><input type="checkbox" id="th-breaks"> Breaks when it lands or hits something after a throw</label>
+            <div class="em-row"><label>Damage to an enemy it is thrown at <input type="number" id="th-hit" min="0" max="9999"></label></div>
+          </div>
+          <label title="Off: it stays where it is placed, in the air too"><input type="checkbox" id="th-gravity"> Falls (gravity)</label>
+          <div class="em-h"><label><input type="checkbox" id="th-blast"> Explodes when it breaks</label></div>
+          <div id="th-blast-box">
+            <div class="em-row"><label>Size <input type="number" id="th-size" min="8" max="512"></label> <span class="muted small">pixels to each side of its middle (a block is 16)</span></div>
+            <div class="em-row"><label>Damage to enemies <input type="number" id="th-enemies" min="0" max="9999"></label> <label>to players <input type="number" id="th-players" min="0" max="9999"></label></div>
+            <label title="Off: it leaves a player with 1 HP"><input type="checkbox" id="th-deadly"> Can kill a player</label>
+            <p class="muted small">Another object in it takes the damage to enemies, so one barrel can set off the next.</p>
+          </div>
+          <div class="em-h">Sounds</div>
+          <div class="em-row" id="th-snd"><label class="small">When hit <span id="th-snd-hurt"></span></label> <label class="small">When it breaks <span id="th-snd-death"></span></label></div>
+        </div>
+      </div>
+      <div id="th-msgs" class="own-msgs"></div>
     </div>
     <div id="own-art">
       <div class="em-h">Pictures <span class="muted small" id="own-src-note"></span></div>
@@ -273,6 +340,12 @@
             <label title="Box 1 of each frame becomes its attack box: it hurts players and can't be hit (a sword, a bite, a breath). Frames without a box 1 don't attack."><input type="checkbox" id="of-attack"> Box 1 is its <b>attack box</b></label>
             <label title="Off: touching its body doesn't hurt (players still hit it there); only its attack box and shots hurt."><input type="checkbox" id="of-touch" checked> Its body hurts on touch</label>
           </div>
+          <div id="of-kinds">
+            <div class="em-row small ab-kinds"><b>Its body hurts by</b> <span id="of-touch_element"></span></div>
+            <div class="em-row small ab-kinds"><b>Its attack box by</b> <span id="of-attack_element"></span></div>
+            <p class="muted small">None ticked: of no kind, as most enemies. The body's kinds count for its parts too, the attack box's also for those of <code>me:attack_box</code>. What the player wears against a kind makes its blows weaker. <b>Poison, curse and stone take hold with every hit</b>: use them rarely.</p>
+            <p class="small ab-old hidden" id="of-kinds-old"></p>
+          </div>
           <p class="muted small">Box 0 is its <b>body</b>: what players hit (and, unless turned off above, what hurts them on touch). With the attack box on, box 1 is where it hurts players from without being hittable there. The other boxes are kept for later.</p>
           <div id="of-msgs" class="own-msgs"></div>
         </div>
@@ -292,7 +365,7 @@
         <div class="of-edit">
           <div class="em-row">
             <label class="small">Name <input type="text" id="oa-name" maxlength="15" style="width:10em" title="Up to 15 plain characters (rename here)"></label>
-            <label class="small" title="On: it repeats. Off: it plays once and stops on its last frame, and the AI's anim_done turns true"><input type="checkbox" id="oa-loop"> Loops</label>
+            <label class="small" title="On: it repeats. Off: it plays once and stops on its last frame, and the AI can wait for its end"><input type="checkbox" id="oa-loop"> Loops</label>
             <span class="muted small" id="oa-total"></span>
           </div>
           <table class="oa-keys small"><thead><tr><th>#</th><th>Frame</th><th title="How long it shows, in 1/60 s (the game runs 60 a second)">Length (1/60 s)</th><th></th></tr></thead><tbody id="oa-keys"></tbody></table>
@@ -306,31 +379,63 @@
           <div class="em-preview"><canvas id="oa-cv" width="200" height="160"></canvas></div>
           <div class="muted small" id="oa-at"></div>
           <div id="oa-msgs" class="own-msgs"></div>
+          <div class="em-row" id="oa-death-row">
+            <label class="small" title="One of its animations, played once where it died; then it is gone">When it dies it shows <select id="oa-death"></select></label>
+            <button type="button" id="oa-death-show" class="ghost small" title="Plays it in the preview">Show it</button>
+          </div>
+          <p class="muted small" id="oa-death-help">It needs an animation of its own, which plays once. Meanwhile the enemy can't be hit, hurts nobody and stays where it died, in the air too.</p>
+          <p class="small ab-old hidden" id="oa-death-old"></p>
+          <div id="oa-death-msgs" class="own-msgs"></div>
         </div>
       </div>
     </div>
     <div id="own-shots" class="hidden">
       <div class="em-h">Its own projectiles <span class="muted small" id="os-note"></span></div>
-      <p class="muted small">Up to 8. Each one is drawn with one of this enemy's animations, round and round; box 0 of
-        each of its frames is what hurts players. Its AI fires one with <code>shoot "NAME" speed S angle A</code>
-        (S in px a frame, A in degrees, up is positive; it flies the way the enemy faces). They all go into one shot
-        module of its own, built with the enemy.</p>
+      <p class="muted small">Up to 64. Each one is drawn with one of this enemy's animations, round and round; every box of
+        each of its frames hurts players. Its script fires one with <code>me:shoot("NAME", {speed = 180, angle = 20})</code>
+        (pixels a second; degrees, up is positive; it flies the way the enemy faces). <b>More…</b> has what else it can do:
+        slow down, wait, come after the player, burn.</p>
       <div class="em-row"><button type="button" id="os-add" class="small">Add a projectile</button></div>
       <table class="os-list small" id="os-list"></table>
       <div id="os-msgs" class="own-msgs"></div>
+      <p class="small ab-old hidden" id="os-old"></p>
+      <div id="os-more" class="ab-more small hidden"></div>
+      <div id="os-more-msgs" class="own-msgs"></div>
+      <div class="em-h">How many at most</div>
+      <p class="muted small">What this enemy may make, however fast its script is; one more does nothing. Empty: as usual (the grey number). For a volley or a rain of projectiles, raise the first row.</p>
+      <table class="os-list small ab-table" id="os-limits"></table>
+      <p class="muted small" id="os-limits-note"></p>
+    </div>
+    <div id="own-more" class="hidden">
+      <div class="em-h">Enemies it lets go</div>
+      <p class="muted small">Another enemy that its script lets go: an owl that flies off its shoulder, bats out of a cloak. It has a life of its own, counts as a kill and drops what it has. Bosses and objects can't be let go. A level takes them along by itself.</p>
+      <div class="em-row"><button type="button" id="ab-let-add" class="small">Add an enemy</button></div>
+      <table class="os-list small ab-table" id="ab-lets"></table>
+      <p class="small ab-old hidden" id="ab-lets-old"></p>
+      <div id="ab-lets-msgs" class="own-msgs"></div>
+      <div class="em-h">Its parts</div>
+      <p class="muted small">More bodies of its own, each with a picture, a box and HP: swords that circle it, a shield it holds. A blow on a part takes nothing from the enemy. Its script shows them and says where they are; the examples do that ready to use.</p>
+      <div class="em-row"><button type="button" id="ab-part-add" class="small">Add a part</button></div>
+      <table class="os-list small ab-table" id="ab-parts"></table>
+      <p class="small ab-old hidden" id="ab-parts-old"></p>
+      <div id="ab-parts-msgs" class="own-msgs"></div>
     </div>
     <div id="own-behaviour" class="hidden">
       <div class="em-h">How it moves</div>
       <div class="em-row" id="ob-think">
         <label class="small" title="It stays where it is placed, playing animation 0"><input type="radio" name="ob-think" value="idle"> Stand still</label>
         <label class="small" title="The built-in walker: it walks, turns at walls (and ledges), pauses now and then"><input type="radio" name="ob-think" value="patrol"> Patrol (built in)</label>
-        <label class="small" title="Your own AI (rules, a state machine or HoD Script), compiled into its module"><input type="radio" name="ob-think" value="ai"> My AI</label>
+        <label class="small" title="Your own AI: rules, a state machine, a timeline or a script in Lua"><input type="radio" name="ob-think" value="ai"> My AI</label>
       </div>
       <p class="muted small" id="ob-note"></p>
       <div class="em-h">Gravity and collision box</div>
       <div class="em-row">
         <label class="small" title="The game pulls it down onto floors (needs a collision box)"><input type="checkbox" id="ob-gravity"> Gravity</label>
         <span class="muted small" id="ob-gravity-note"></span>
+      </div>
+      <div class="em-row" id="ob-hangs-row">
+        <span class="muted small" id="ob-hangs-note"></span>
+        <button type="button" id="ob-hangs" class="small" title="Writes me:gravity(false) at the top of its script's first state">Let it hang in the air</button>
       </div>
       <div class="em-row small">
         <label title="The box the game stands it on floors with and stops it at walls (not what players hit: that is box 0)">Collision box
@@ -386,14 +491,22 @@
 </dialog>
 <footer class="em-status" id="status"></footer>
 <dialog id="own-rom-dlg" class="em-kitdlg own-romdlg">
-  <h3>From a ROM</h3>
-  <p class="small muted">An enemy of a GBA or DS game: its frames and animations are drawn from your own copy of the game.
-    They are never shared: a level, chapter or share pack records the need, and each player who builds or installs it
-    chooses their own copy (in the Mod Loader).</p>
+  <h3>From another game</h3>
+  <p class="small muted">Enemies of other Castlevania games, drawn from your own copy of the game. Its pictures are never shared:
+    a level, a mod or a .hodenemy only records which game it needs, and each player chooses their own copy.</p>
+  <p class="small muted"><b>Import</b> makes a new enemy that moves and attacks as in its game. You can change everything about it, also its script.
+    Enemies marked <b>Looks only</b> have no behaviour yet: <b>Use</b> puts their pictures and animations on the enemy you have open.</p>
   <div class="em-row">
     <label class="small">Game <select id="rom-table"></select></label>
     <span class="small" id="rom-state"></span>
     <button type="button" id="rom-take" class="ghost small" title="Your ROM (.gba, .nds, or a .zip holding one): the files these enemies use are read from it once and kept on this PC">Choose your copy…</button>
+    <span class="grow"></span>
+    <label class="small" id="rom-strength-l">Strength <select id="rom-strength" title="Other games count HP and damage in other numbers">
+      <option value="hod">like HoD's enemies</option><option value="own">as in its own game</option></select></label>
+  </div>
+  <div class="em-row hidden" id="rom-import">
+    <span id="rom-import-text"></span><progress id="rom-import-bar" class="grow"></progress>
+    <button type="button" id="rom-import-stop" class="ghost small">Stop</button>
   </div>
   <div id="rom-enemies" class="own-romgrid"></div>
   <div id="rom-snd" class="hidden">
@@ -422,7 +535,9 @@
     </select></label>
   </div>
   <p class="muted small" id="var-kind-note"></p>
-  <div class="em-row"><label>Name <input id="var-name" maxlength="40"></label></div>
+  <div class="em-row"><label>Name <input id="var-name" maxlength="40"></label>
+    <label title="Its own size: at install its sprite, hit boxes and body box are rewritten at this size about its feet (whole sizes keep exact pixels). Its speed, jumps and shot points stay its base's">Size <select id="var-size"><option value="0.5">50 %</option><option value="0.75">75 %</option><option value="1" selected>100 %</option><option value="1.25">125 %</option><option value="1.5">150 %</option><option value="2">200 %</option><option value="2.5">250 %</option><option value="3">300 %</option></select></label>
+    <span class="muted small" id="var-size-note"></span></div>
   <div class="em-vargrid">
     <div>
       <div class="em-h">Colours <span class="muted small" id="var-art-note"></span></div>
@@ -443,48 +558,15 @@
       <div id="var-stats" class="em-varstats"></div>
       <div class="em-h">Drops</div>
       <div id="var-drops" class="em-varstats"></div>
-      <div class="em-h">Resistances <span class="muted small">(−100 weak … 100 immune)</span></div>
+      <div class="em-h">Resistances <span class="muted small">(−100: double damage … 100: only 1 HP a blow; poison, curse, stone: −100 always, 0 or more never)</span></div>
       <div class="em-grid em-resist" id="var-resist"></div>
       <p class="muted small" id="var-locked" hidden></p>
     </div>
   </div>
-  <p class="muted small">Size can't be changed: the game draws a bigger picture, but its hit boxes and the walls it bumps
-    into stay its base's (Enemy Maker docs, "Quick variants").</p>
+  <p class="muted small">Size: an own module (clone) of some DLC enemies only. Its picture, hit boxes and body grow
+    together; its speed, jumps, shot points and AI distances stay its base's (Enemy Maker docs, "Quick variants").</p>
   <p class="small" id="var-msg"></p>
   <menu><span class="grow"></span><button type="button" id="var-cancel">Cancel</button><button type="button" class="primary" id="var-make">Make it</button></menu>
-</dialog>
-<dialog id="kit-dlg" class="em-kitdlg">
-  <h3>Clone building for <span id="kit-game"></span></h3>
-  <p class="muted small">A cloned enemy's module is compiled with the same tools as the game. Wrexxial's setup removes
-    its build tools once the game is built, so they are fetched again here from the game's own release (nothing is
-    installed in Windows): each download and Microsoft's license is asked first, and nothing goes online before you say
-    yes. It takes a few minutes and keeps about <span id="kit-mb">230</span> MB in <span id="kit-dir" class="mono"></span>,
-    and the release's two zips it is made from (about <span id="kit-zips-mb">170</span> MB) next to it for a Repair.
-    Without the C++ tools of Visual Studio 2022 or newer, Microsoft's C++ components are needed too
-    (<span id="kit-msvc-text">a 300-500 MB download, about 1.3 GB on disk once unpacked</span>). If they or the kit's
-    files go missing later (Visual Studio removed, folders moved or deleted), Repair gets them again.</p>
-  <ol id="kit-steps" class="em-kitsteps"></ol>
-  <div id="kit-ask" class="em-kitask hidden">
-    <p id="kit-question"></p>
-    <p id="kit-license" class="hidden small">Microsoft's license: <a id="kit-license-link" target="_blank" rel="noopener"></a></p>
-    <div class="em-row"><button id="kit-yes" class="primary">Yes</button><button id="kit-no">No</button></div>
-  </div>
-  <div class="small" id="kit-progress"></div>
-  <pre class="em-log" id="kit-log"></pre>
-  <div id="kit-pc" class="small hidden">
-    <h4>Clone kits on this PC</h4>
-    <p class="muted">Kits and downloads of other releases (or with another game in use), downloads of no known release,
-      and Microsoft's components no kit uses (a kit set up partly uses them too). Removing one doesn't touch Wrexxial's
-      own setup files or modules already built.</p>
-    <ul id="kit-pc-list" class="em-kitsteps"></ul>
-  </div>
-  <menu>
-    <button id="kit-remove" class="danger hidden" title="Delete the kit, its downloads (partial ones too) and Microsoft's C++ components downloaded for it when no other kit uses them (set it up again to build clones)">Remove the kit</button>
-    <span class="grow"></span>
-    <button id="kit-cancel" class="hidden">Cancel</button>
-    <button id="kit-start" class="primary">Start</button>
-    <button id="kit-close">Close</button>
-  </menu>
 </dialog>
 <dialog id="ai-own-dlg" class="em-kitdlg">
   <form method="dialog">
@@ -497,13 +579,19 @@
     </menu>
   </form>
 </dialog>
+<script src="/static/msruntime.js"></script>
+<script src="/static/hostwords.js"></script>
 <script src="/static/spriteanim.js"></script>
 <script src="/static/enemies.js"></script>
 <script src="/static/enemies_variant.js"></script>
+<script src="/static/luaedit.js"></script>
 <script src="/static/enemies_ai.js"></script>
 <script src="/static/bh_graph.js"></script>
 <script src="/static/enemies_timeline.js"></script>
+<script src="/static/enemies_script.js"></script>
 <script src="/static/enemies_preview.js"></script>
 <script src="/static/enemies_own.js"></script>
+<script src="/static/enemies_abilities.js"></script>
+<script src="/static/enemies_thing.js"></script>
 </body>
 </html>

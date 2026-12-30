@@ -50,7 +50,7 @@ FRAMES = (
     ("sword_trail", "SwordTrailFrame"),
 )
 
-# Dana's numbers for the TU2 P_ARU_00.OPD (Wrexxial v0.6.0, the file their package was made from): another game
+# Dana's numbers for the TU2 P_ARU_00.OPD (HarmonyRecomp v0.6.0, the file their package was made from): another game
 # version's P_ARU_00 gives others. And the sha256 of the familiars.dat their alucard_familiar_art.h packs to.
 TU2_FRAMES = {"ghost_first": 284, "ghost_orb": 304, "bat_first": 305, "demon_first": 315, "sword_first": 332,
               "sword_upgraded": 333, "sword_trail": 334}

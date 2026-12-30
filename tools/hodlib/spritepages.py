@@ -12,6 +12,7 @@ import struct
 
 import numpy as np
 
+from . import saveio
 from .sprites import CSR_PIXELS, Opd, parse_col, read_csr
 
 
@@ -111,4 +112,4 @@ def apply_pages(folder, pages, src_dir):
         raw = open(path, "rb").read()
         w, h = struct.unpack_from(">HH", raw, 0x20)
         idx = png_indices(open(os.path.join(src_dir, pic), "rb").read(), w or 128, h or 128)
-        open(path, "wb").write(csr_with(raw, idx))
+        saveio.write_new(path, csr_with(raw, idx))

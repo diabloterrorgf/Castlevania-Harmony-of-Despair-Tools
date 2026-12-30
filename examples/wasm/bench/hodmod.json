@@ -10,12 +10,12 @@
  "online": "safe",
  "needs": ["behaviour"],
  "builds": [
-  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
-  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+  {"name": "harmonyrecomp-v0.6.0-2d977c2", "family": "harmonyrecomp", "tested": false},
+  {"name": "harmonyrecomp-v0.6.0", "family": "harmonyrecomp", "tested": false}
  ],
  "behaviour": {
   "api": 1,
-  "families": ["wrexxial"],
+  "families": ["harmonyrecomp"],
   "scripts": [{"id": "bench", "wasm": "files/behaviour/main.wasm"}],
   "data": {"settings": "files/behaviour/settings.json"}
  }

@@ -1,46 +1,49 @@
 {
-  "_about": "The Mod Loader's Credits & License dialog (loader.js, the Credits & License button) shows these sections in order. Each section can have: title, intro, points (a list of lines), credits (a list of {name, handle, what}) and note. Text is plain; `backticks` show as file names. NOTICE.md is the source of truth for the licenses: change it first, then this.",
+  "_about": "The Mod Loader's Credits & License dialog (loader.js, the Credits & License button) shows these sections in order. Each section can have: title, intro, points (a list of lines), texts (buttons that show a text of hodlib/legaltexts.py), credits (a list of {name, handle, what}) and note. Text is plain; `backticks` show as file names. NOTICE.md is the source of truth for the licenses: change it first, then this.",
   "sections": [
     {
       "title": "License",
       "intro": "In short (the full texts are in `LICENSE.txt`, `LICENSE-docs.txt` and `NOTICE.txt` in the package):",
       "points": [
         "The tools' code is under the GNU GPL, version 3 or later. You may use, change and share it. If you share a program that contains or is built from this code, you must share that program's source under the GPLv3 too.",
+        "OpenHoD, the game itself, is a fork of HarmonyRecomp on the ReXGlue SDK (with parts of Xenia), both under the BSD 3-Clause License; what we added to HarmonyRecomp is under the GPLv3, like the tools. It uses FFmpeg and libmspack (LGPL); the program that translates the game contains GNU code (GPL 2 or later). `NOTICE.txt` lists every part.",
         "The docs and research data (the user guide, the .hodmod guides, the research notes and their data, the enemy behaviour summaries) are under CC BY-SA 4.0 (`LICENSE-docs.txt`): credit \"the HoD Tools authors\" and share what you make from them under the same license. The code examples in the two .hodmod guides are free to copy without any conditions.",
-        "The parts ported from Dana's CVHDmods (Nathan Graves, the CotM enemies, Glyphs, Shield Rod and Familiars) are under Dana's MIT License, not the GPLv3.",
+        "The parts ported from Dana's CVHDmods (Nathan Graves, Rusty, the CotM enemies, Glyphs, Shield Rod and Familiars) are under Dana's MIT License, not the GPLv3.",
         "Lua 5.4 and wasm3, built into the HoD proxy's behaviour engine, are under the MIT License.",
-        "The bundled Python runtime, NumPy, Pillow, pefile, Nuitka and Microsoft's WebView2 keep their own licenses (copied into `HoD Editor Files\\licenses`).",
+        "The bundled Python runtime, NumPy, Pillow, pefile, Nuitka, Microsoft's WebView2 and Microsoft's C++ runtime files keep their own licenses (copied into `HoD Editor Files\\licenses`; `NOTICE.txt` says which).",
         "What you make with the tools is yours: levels, chapters, music packs, enemies and mods. Share them under any terms you like.",
-        "Versions up to and including 0.5.5-SUPERALPHA were released under the BSD Zero Clause License (0BSD), and those copies stay under it.",
+        "Versions up to and including 0.5.5 were released under the BSD Zero Clause License (0BSD), and those copies stay under it.",
         "Castlevania: Harmony of Despair is Konami's. This is an unofficial fan tool, not affiliated with or endorsed by Konami, and it includes no game files: it works with your own copy of the game."
       ]
+    },
+    {
+      "title": "Terms and privacy",
+      "intro": "By using the tools you accept the Terms of Service. The Privacy Policy says what the programs store and send. Both are in the package too (`TERMS.txt`, `PRIVACY.txt`).",
+      "texts": [{"key": "terms", "name": "Terms of Service"}, {"key": "privacy", "name": "Privacy Policy"}]
     },
     {
       "title": "People",
       "credits": [
         {
           "name": "Wrexxial",
-          "what": "Made HarmonyRecomp, the PC recompilation of the game that all these tools run on (a separate project with its own license).",
+          "what": "Made HarmonyRecomp, the PC recompilation of the game that OpenHoD is a fork of.",
           "handle": "HarmonyRecomp"
         },
         {
           "name": "Dana",
-          "handle": "Discord: danacrysalis",
-          "what": "CVHDmods: Nathan Graves, the Circle of the Moon enemies, the Refectio and Arma Custos glyphs, the Shield Rod and the Familiars, ported here with permission; the consent for the Catacombs monster code; the idea for Charlotte's triple jump."
+          "handle": "GitHub: DanaCrysalis",
+          "what": "CVHDmods: Nathan Graves, Rusty, the Circle of the Moon enemies, the glyphs, the Shield Rod and the Familiars, updated for OpenHoD with permission; the consent for the Catacombs monster code; the idea for Charlotte's triple jump."
         },
         {
           "name": "REDRUM",
-          "handle": "Discord: redrum0127",
           "what": "Made the Catacombs stage and allows the use of its compiled maps; suggested the idea for Extended collision (half and quarter blocks)."
         },
         {
           "name": "Rocher",
-          "handle": "Discord: rocher_",
           "what": "Our first tester, from the CV:HoD and HarmonyRecomp Discord servers."
         },
         {
           "name": "Jonblu",
-          "handle": "Discord: galaxybluejohn",
           "what": "Made Blue Custom Music Pack 1, the custom music pack that inspired the Music Packs feature; we used it as the reference for how to make one, and it is the older pack the music pack tests use. The original idea for music packs, from the HarmonyRecomp Discord server."
         }
       ]
@@ -50,22 +53,18 @@
       "credits": [
         {
           "name": "Ecks",
-          "handle": "Discord: ecks.",
           "what": "The original idea that started this project."
         },
         {
           "name": "Kreis",
-          "handle": "Discord: morbusperthes",
           "what": "Moderator on the HarmonyRecomp Discord server."
         },
         {
           "name": "Grady219",
-          "handle": "Discord: grady219",
           "what": "Runs the CV:HD Discord server."
         },
         {
           "name": "Ender Belmont",
-          "handle": "Discord: end3rbr0",
           "what": "Bug reports and the notes from building the M-308 Gunner mod, which led to many script and Mod Loader fixes."
         }
       ]

@@ -1,0 +1,54 @@
+[submodule "recomps/hodfork/gns"]
+	path = recomps/hodfork/gns
+	url = https://github.com/ValveSoftware/GameNetworkingSockets.git
+[submodule "recomps/hodfork/protobuf"]
+	path = recomps/hodfork/protobuf
+	url = https://github.com/protocolbuffers/protobuf.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/FFmpeg"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/FFmpeg
+	url = https://github.com/wmarti/FFmpeg.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/Vulkan-Headers"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/Vulkan-Headers
+	url = https://github.com/KhronosGroup/Vulkan-Headers.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/VulkanMemoryAllocator"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/VulkanMemoryAllocator
+	url = https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/catch2"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/catch2
+	url = https://github.com/catchorg/Catch2.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/cli11"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/cli11
+	url = https://github.com/CLIUtils/CLI11
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/excrypt"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/excrypt
+	url = https://github.com/emoose/ExCrypt.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/glslang"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/glslang
+	url = https://github.com/KhronosGroup/glslang.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/inja"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/inja
+	url = https://github.com/pantor/inja.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/libmspack"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/libmspack
+	url = https://github.com/kyz/libmspack.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/sdl3"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/sdl3
+	url = https://github.com/libsdl-org/SDL
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/simde"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/simde
+	url = https://github.com/simd-everywhere/simde.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/spdlog"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/spdlog
+	url = https://github.com/gabime/spdlog.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/tlsf"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/tlsf
+	url = https://github.com/mattconte/tlsf.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/tomlplusplus"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/tomlplusplus
+	url = https://github.com/marzer/tomlplusplus.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/tracy"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/tracy
+	url = https://github.com/wolfpld/tracy.git
+[submodule "recomps/hodfork/rexglue-sdk/thirdparty/xxHash"]
+	path = recomps/hodfork/rexglue-sdk/thirdparty/xxHash
+	url = https://github.com/Cyan4973/xxHash.git

@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from hodlib import cotm_enemy_audio as cea  # noqa: E402
 from hodlib import cotm_nathan_audio as cna  # noqa: E402
-from hodlib import resrecipes, romsound  # noqa: E402
+from hodlib import resrecipes, romsound, xact  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 COTM_ZIP = os.path.join(ROOT, "Castlevania - Circle of the Moon (USA).zip")
@@ -261,10 +261,96 @@ def synthetic():
     out = romsound.run(pp, Files({"data/sound_data.sdat": sdat}))
     check(sorted(out) == sorted(romsound.outputs(pp)), "run: every output")
     cea.verify(out["VXJ_ENEMY_TEST.xsb"], out["VXJ_ENEMY_TEST.xwb"], ["VXJ_T_A", "VXJ_T_B", "VXJ_T_W"],
-               [7, 7, 9], 110, 1)
+               [7, 7, 9], 110, 1, True)
+    # who hears it (B-tools-mod-sounds-no-distance): the game's distance block on every cue but music's and menus', or as said
+    def heard(change):
+        q = json.loads(json.dumps(p))
+        change(q["banks"][0])
+        got = romsound.run(romsound.parse(q), Files({"data/sound_data.sdat": sdat}))
+        rows = [[(s.flags & 2, s.volume, s.rpc) for s in xact.read_soundbank(got[n], check_crc=False).sounds]
+                for n in ("VX_ENEMY_TEST.xsb", "VXJ_ENEMY_TEST.xsb")]
+        check(rows[0] == rows[1], "heard: the twin the same")
+        return ["near" if r == (2, 140, cea.DISTANCE_RPC) else "far" if r == (0, 110, b"") else r for r in rows[0]]
+    check(heard(lambda b: None) == ["near"] * 3, "heard: near by default")
+    check(heard(lambda b: b.update(heard="everywhere")) == ["far"] * 3, "heard: a whole bank everywhere")
+    check(heard(lambda b: b["cues"][1].update(heard="everywhere")) == ["near", "far", "near"], "heard: one cue everywhere")
+    check(heard(lambda b: (b.update(heard="everywhere"), b["cues"][0].update(heard="near"))) == ["near", "far", "far"],
+          "heard: a cue's own word before its bank's")
+    check(heard(lambda b: (b["cues"][0].update(category=17), b["cues"][1].update(category=5))) == ["far", "far", "near"],
+          "heard: menu and music categories everywhere by default")
+    check(heard(lambda b: (b["cues"][0].update(category=17, heard="near"))) == ["near"] * 3, "heard: said near, whatever the category")
+    check(heard(lambda b: (b["cues"][0].update(loop=True), b["cues"][2].update(loop=True, heard="everywhere"))) ==
+          ["near", "near", "far"], "heard: looping cues too")
+
+    # an older mod's sha256 names the bank without the block: still the bank it was tested with
+    from hodlib import hodmod
+    for loops in (None, [(0, 10), None, None]):
+        waves = [(b"\0\1" * 20, 20)] * 3
+        now = romsound.write_bank("VX_P", waves, ["VX_P_A", "VX_P_B", "VX_P_C"], 22050, 1, [7, 7, 9], 110, loops, [True, False, True])
+        was = romsound.write_bank("VX_P", waves, ["VX_P_A", "VX_P_B", "VX_P_C"], 22050, 1, [7, 7, 9], 110, loops)
+        pin = hashlib.sha256(was["VX_P.xsb"]).hexdigest()
+        check(romsound.without_distance(now["VX_P.xsb"]) == [was["VX_P.xsb"]] and now["VX_P.xwb"] == was["VX_P.xwb"] and
+              hodmod._as_pinned("data/sound/VX_P.xsb", now["VX_P.xsb"], pin) and
+              not hodmod._as_pinned("data/sound/VX_P.xsb", now["VX_P.xsb"], "0" * 64) and
+              romsound.without_distance(was["VX_P.xsb"]) == [], "an old pin still names the bank%s" % (" with a loop" if loops else ""))
+
+    def heard_cvhd(change):
+        q = json.loads(json.dumps(p))
+        q["banks"][0]["layout"] = "cvhd"
+        change(q["banks"][0])
+        got = romsound.run(romsound.parse(q), Files({"data/sound_data.sdat": sdat}))["VX_ENEMY_TEST.xsb"]
+        return got, [(s.flags, s.volume, len(s.rpc)) for s in xact.read_soundbank(got).sounds]
+    plain, rows = heard_cvhd(lambda b: None)
+    check(rows == [(2, 110, 23)] * 3 and heard_cvhd(lambda b: b.update(heard="near"))[0] == plain,
+          "heard: a cvhd bank as before by default")
+    check(heard_cvhd(lambda b: b["cues"][1].update(heard="everywhere"))[1] == [(2, 110, 23), (0, 110, 0), (2, 110, 23)],
+          "heard: one cue of a cvhd bank everywhere")
+    for where in (lambda q: q["banks"][0], lambda q: q["banks"][0]["cues"][0]):
+        q = json.loads(json.dumps(p))
+        where(q)["heard"] = "far"
+        refused(lambda: romsound.parse(q), "heard is near or everywhere", "heard: another word")
     check(out["VX_ENEMY_TEST.xwb"][148:] == out["VXJ_ENEMY_TEST.xwb"][148:], "the twin holds the same waves")
     dur = struct.unpack_from(">I", out["VX_ENEMY_TEST.xwb"], 148 + 24)[0] >> 4
     check(dur <= int(0.05 * 22050), "cut: cue B at most 0.05 s (%d frames)" % dur)
+    # loop points (T-recomp-fork-api-sound-play): "loop": true (the whole wave) or {start, end} in frames after cut
+    lp = json.loads(json.dumps(p))
+    lp["banks"][0]["cues"][0]["loop"] = True
+    lp["banks"][0]["cues"][2]["loop"] = {"start": 100, "end": 700}
+    lpp = romsound.parse(lp)
+    lout = romsound.run(lpp, Files({"data/sound_data.sdat": sdat}))
+    sb, wb = xact.read_soundbank(lout["VX_ENEMY_TEST.xsb"]), xact.read_wavebank(lout["VX_ENEMY_TEST.xwb"])
+    check([c.name for c in sb.cues] == ["VX_T_A", "VX_T_B", "VX_T_W"], "loop: the cue names")
+    a, b, w = sb.sounds
+    check(a.complex and a.clips[0].events[0].play_wave()["loop_count"] == 255 and
+          a.clips[0].events[0].play_wave()["track"] == 0, "loop: cue A is a complex sound looping for ever")
+    check(not b.complex and b.track == 1 and wb.entries[1].loop_length == 0, "loop: cue B stays a simple sound")
+    check(w.complex and w.clips[0].events[0].play_wave()["track"] == 2 and w.category == 9, "loop: cue W loops")
+    check((wb.entries[0].loop_start, wb.entries[0].loop_length) == (0, wb.entries[0].duration),
+          "loop true: the whole wave is the loop region")
+    check((wb.entries[2].loop_start, wb.entries[2].loop_length) == (100, 600), "loop {100, 700}: region 100 + 600")
+    check(lout["VX_ENEMY_TEST.xwb"][148:] == lout["VXJ_ENEMY_TEST.xwb"][148:] and
+          xact.read_soundbank(lout["VXJ_ENEMY_TEST.xsb"]).sounds[0].complex, "loop: the twin loops the same")
+    for i, cname in enumerate(["VX_T_A", "VX_T_B", "VX_T_W"]):
+        check(lout["VX_ENEMY_TEST.xwb"][148 + 24 * i:148 + 24 * i + 16] == out["VX_ENEMY_TEST.xwb"][148 + 24 * i:
+              148 + 24 * i + 16], "loop: wave %s's other fields as without a loop" % cname)
+    bad = json.loads(json.dumps(p))
+    bad["banks"][0]["cues"][2]["loop"] = {"start": 700, "end": 700}
+    refused(lambda: romsound.parse(bad), "start < end", "loop: an empty region")
+    bad["banks"][0]["cues"][2]["loop"] = {"start": 0, "end": 10 ** 6}
+    refused(lambda: romsound.run(romsound.parse(bad), Files({"data/sound_data.sdat": sdat})), "past the wave",
+            "loop: an end past the wave as cut")
+    bad["banks"][0]["cues"][2]["loop"] = 1
+    refused(lambda: romsound.parse(bad), "loop is true", "loop: not true or a region")
+    bad["banks"][0]["cues"][2]["loop"] = {"start": 0}
+    refused(lambda: romsound.parse(bad), "loop", "loop: a region without end")
+    cv = json.loads(json.dumps(p))
+    cv["banks"][0]["layout"] = "cvhd"
+    cv["banks"][0]["cues"][0]["loop"] = True
+    refused(lambda: romsound.parse(cv), "loop", "loop: not in a cvhd bank")
+    lp["banks"][0]["cues"][0]["loop"] = False
+    lp["banks"][0]["cues"][2].pop("loop")
+    check(romsound.run(romsound.parse(lp), Files({"data/sound_data.sdat": sdat})) == out,
+          "loop false: the banks as without the key")
     # through resrecipes
     rp = resrecipes.parse("rom-sound", p)
     check(resrecipes.capability("rom-sound", rp) == "ooe-convert" and
@@ -344,6 +430,36 @@ def synthetic():
     bad_s(lambda q: q["banks"][0].pop("layout"), "unknown key", "a cue volume needs the cvhd layout")
 
 
+def mixes():
+    """Several of a ROM's sounds as one ("mix")."""
+    one = lambda at, **k: dict({"format": "sdat-strm", "sdat": "a.sdat", "strm": "A", "at": at}, **k)
+    params = lambda of, **k: {"rom": "YR9E", "sounds": {"m": dict({"format": "mix", "of": of}, **k)}, "banks": [{"name": "B", "to": "file:data/sound/", "cues": [{"name": "C", "sound": "m"}]}]}
+    p = romsound.parse(params([one([30, 0], seconds=1), one([60], sdat="b.sdat", seconds=1, gain_db=-6)]))
+    check(p["sounds"]["m"]["of"][0]["at"] == [0, 30] and p["sounds"]["m"]["seconds"] == 2, "a mix: its times in order, as long as its last sound")
+    check(romsound.rom_spec(p)["inputs"] == ("a.sdat", "b.sdat"), "a mix reads the files of all its sounds")
+    for of, part, what in (([], "1 to 8", "a mix of nothing"), ([one([0])] * 9, "1 to 8", "too many sounds"), ([one([])], "at is", "a sound that never begins"),
+                           ([one([601])], "at is", "one that begins too late"), ([one([True])], "at is", "a time that is no number"), ([one(3)], "at is", "a time without its list"),
+                           ([one([0] * 60), one([0] * 41)], "100 times", "too many times"), ([{"format": "mix", "of": [one([0])], "at": [0]}], "a mix in a mix", "a mix in a mix"),
+                           ([{"format": "m4a-song", "song": 1, "at": [0]}], "format is one of", "another ROM's sound"), ([one([0], seconds=21)], "seconds", "a sound that is too long"),
+                           ("A", "1 to 8", "no list")):
+        refused(lambda: romsound.parse(params(of)), part, what)
+    refused(lambda: romsound.parse(params([one([0])], seconds=3)), "unknown key", "a mix has no length of its own")
+    refused(lambda: romsound.parse(dict(params([one([0], seconds=20)] * 8), sounds={"m%d" % i: params([one([0], seconds=20)] * 8)["sounds"]["m"] for i in range(4)})), "seconds at most", "all sounds of all mixes count")
+    refused(lambda: romsound.parse(dict(params([one([0])]), sounds={"m%d" % i: params([one([0] * 100, seconds=1)])["sounds"]["m"] for i in range(3)})), "200 times", "all mixes together begin too often")
+    q, long, loud = {"channels": 1, "rate": 6000, "fade": False}, array("h", [1000] * 6000), array("h", [30000] * 600)
+    got = romsound._mixed([{"at": [6]}, {"at": [30]}], [long, array("h", [500] * 600)], [(None, None)] * 2, q)
+    check(list(got[:600]) == [0] * 600 and got[600] == got[2999] == 1000 and got[3000] == 1500 and got[3600] == 1000 and len(got) == 6636,
+          "each begins at its tick (what is quiet before the first stays) and they are added")
+    got = romsound._mixed([{"at": [0, 6, 12]}], [long], [("p", 2)], q)
+    check((got[300], got[900], got[1190], got[1300], got[6500], len(got)) == (1000, 2000, 2000, 2000, 2000, 7236), "one more than its player plays at once ends the oldest, not the newest")
+    got = romsound._mixed([{"at": [0]}, {"at": [30]}], [long, array("h", [500] * 600)], [("p", 1)] * 2, q)
+    check(got[2999] == 1000 and got[3100] == 500 and len(got) == 3636, "two sounds of one player: the later one ends the earlier")
+    got = romsound._mixed([{"at": [0, 0, 0]}], [long], [("p", 1)], q)
+    check(set(got[:6000]) == {1000}, "of one player's sounds in one tick only the last is heard")
+    got = romsound._mixed([{"at": [0]}, {"at": [0]}], [loud, loud], [(None, None)] * 2, q)
+    check(set(got[:600]) == {32767}, "too loud together: turned down as a whole, not cut")
+
+
 # ------------------------------------------------------------------------------------------------ golden
 def golden_cotm():
     print("-- Circle of the Moon: Nathan's banks, the CotM voice banks")
@@ -391,8 +507,17 @@ def golden_ooe():
             check(n > 2205 and peak > 1000, "%s: a real sound (over 0.1 s, not silent)" % name)
             check(rough < 0.6, "%s: smooth like a voice, not noise (a wrong decode is about 1 or more)" % name)
         out = romsound.run(p, rom)
-        cea.verify(out["VX_OOE_TEST.xsb"], out["VX_OOE_TEST.xwb"], ["VX_OOE_A01", "VX_OOE_W0"], 7, 110, 1)
+        cea.verify(out["VX_OOE_TEST.xsb"], out["VX_OOE_TEST.xwb"], ["VX_OOE_A01", "VX_OOE_W0"], 7, 110, 1, True)
         check(True, "an OoE bank: writes and verifies")
+        from hodlib import nds_sseq
+        sd = nds_sseq.Sdat(rom.read_file("data/sound_data.sdat"))
+        seq = {"format": "sdat-seq", "sdat": "data/sound_data.sdat", "ssar": "SAR_SE_00", "index": next(i for i in range(4096) if sd.effect_name(0, i) == "SAR_EN_SCWNG_BON")}
+        of = [seq, {"format": "sdat-strm", "sdat": "data/sound_data.sdat", "strm": "STRM_SHA_A01"}]
+        check([most for _, most in romsound._players(rom, of)] == [3, 1], "the archive says it: three of the enemies' effects at once, one stream")
+        q = romsound.parse(dict(p, trim=True, sounds={"one": of[1], "m": {"format": "mix", "of": [dict(of[1], at=[0, 5]), dict(of[1], at=[60])]}},
+                                banks=[{"name": "M", "to": "file:data/sound/", "cues": [{"name": "A", "sound": "one"}, {"name": "B", "sound": "m"}]}]))
+        got = romsound.sounds(q, rom)
+        check(got["one"] == clips["a"] and 22050 < len(got["m"]) <= 22050 + len(clips["a"]) + 200, "a mix beside a sound of its own, which stays as it is")
     finally:
         d.close()
 
@@ -420,6 +545,7 @@ def golden_sotn():
 
 def main():
     synthetic()
+    mixes()
     if "--quick" not in sys.argv:
         golden_cotm()
         golden_ooe()

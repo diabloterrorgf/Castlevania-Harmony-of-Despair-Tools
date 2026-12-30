@@ -93,18 +93,18 @@ int main() {
   // 1. the image as it is: one line, no warning
   g_logtext.clear();
   hub::guest_check(base);
-  CHECK(g_logtext == "features: game code: " + all_n + " are Wrexxial v0.6.0's (title update 2)\n",
+  CHECK(g_logtext == "features: game code: " + all_n + " are HarmonyRecomp v0.6.0's (title update 2)\n",
         "the TU2 image: every table function matches");
 
   // 2. one byte of sub_8244CA98 changed: a warning per feature, once each, in the loader's form
   base[0x8244CA98 + 0x100] ^= 0x40;
   g_logtext.clear();
   hub::guest_check(base);
-  CHECK(count(g_logtext, "features: warning: a: sub_8244CA98: the game's own code is not Wrexxial v0.6.0's") == 1 &&
+  CHECK(count(g_logtext, "features: warning: a: sub_8244CA98: the game's own code is not HarmonyRecomp v0.6.0's") == 1 &&
             count(g_logtext, "features: warning: b: sub_8244CA98: ") == 1 && count(g_logtext, "warning") == 2,
         "a changed function: one warning per feature");
   CHECK(count(g_logtext, "features: game code: " + std::to_string(nent - 1) + " of " + std::to_string(nent) +
-                             " hooked functions are Wrexxial v0.6.0's (title update 2); 1 differ, "
+                             " hooked functions are HarmonyRecomp v0.6.0's (title update 2); 1 differ, "
                          "0 could not be read, 0 not in the table") == 1,
         "a changed function: the summary");
   std::regex warn_re(R"(^features: warning: ([a-z0-9-]+): (.+?)\s*$)");   // (hodmods.py PROXY_WARN_RE)
@@ -113,7 +113,7 @@ int main() {
   std::string first = g_logtext.substr(0, g_logtext.find('\n'));
   CHECK(std::regex_match(first, m, warn_re) && m[1] == "a" && m[2].str().find("sub_8244CA98") == 0,
         "the warning matches the Mod Loader's PROXY_WARN_RE");
-  CHECK(first.find("differs from Wrexxial") == std::string::npos,
+  CHECK(first.find("differs from HarmonyRecomp") == std::string::npos,
         "the warning avoids the Setup wording's key (the loader's old note applies)");
   base[0x8244CA98 + 0x100] ^= 0x40;
 
@@ -129,7 +129,7 @@ int main() {
   hub::g_ngpairs = 1;
   g_logtext.clear();
   hub::guest_check(base2);
-  CHECK(g_logtext == "features: game code: 0 of 1 hooked functions are Wrexxial v0.6.0's (title update 2); 0 differ, "
+  CHECK(g_logtext == "features: game code: 0 of 1 hooked functions are HarmonyRecomp v0.6.0's (title update 2); 0 differ, "
                      "1 could not be read, 0 not in the table (not checked)\n",
         "unreadable guest code: counted, no warning");
 
@@ -139,7 +139,7 @@ int main() {
   hub::g_ngpairs = 2;
   g_logtext.clear();
   hub::guest_check(base);
-  CHECK(count(g_logtext, "1 of 2 hooked functions are Wrexxial v0.6.0's (title update 2); 0 differ, 0 could not be read, "
+  CHECK(count(g_logtext, "1 of 2 hooked functions are HarmonyRecomp v0.6.0's (title update 2); 0 differ, 0 could not be read, "
                          "1 not in the table") == 1 && count(g_logtext, "warning") == 0,
         "a function the table lacks: counted, no warning");
 

@@ -1,0 +1,3 @@
+// The program's only icon: Explorer, shortcuts, the taskbar and Discord show it, and SDL gives it to the game's window.
+// HoD Tools' tools/recompfork/icon/make_icon.py makes openhod.ico and window_icon.inc.
+1 ICON "openhod.ico"

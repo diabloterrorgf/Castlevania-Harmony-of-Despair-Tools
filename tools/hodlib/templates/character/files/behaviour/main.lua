@@ -1,12 +1,11 @@
--- {{title}}: a starter character script (made by hodtools new). It runs for the character on Simon's host; the
--- character's own logic goes here. Players are objects you reach with hod.players() and events' first argument;
--- p.character is the character's game id (the seat the Mod Loader gave it at this start: hod.data("characters")).
+-- {{title}}: a starter character script (made by hodtools new). The character's own logic goes here. Players are
+-- objects you reach with hod.players() and events' first argument; p.character is who a player plays, a value.
 -- Starter behaviour: a little healing after each revive, and a log line at the start of every stage.
 
-local CH = hod.data("characters")   -- the start's ids for the mod's characters: CH.hero.id, .bit, .index, .base, .uuid
-assert(CH.hero and math.type(CH.hero.id) == "integer", "characters: hero")
+local HERO = hod.character("hero")   -- the mod's character (its "id" in hodmod.json), compared with ==
+assert(HERO, "characters: hero")
 
-local function mine(p) return p.character == CH.hero.id end
+local function mine(p) return p.character == HERO end
 
 hod.on("revive", function(p)
   if mine(p) then hod.heal(p, 50) end

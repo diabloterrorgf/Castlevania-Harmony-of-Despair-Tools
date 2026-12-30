@@ -15,6 +15,8 @@ Everything comes from what the loader already reads and builds; nothing is guess
   touches       manifest "touches", "conflicts_with" (and legacy "conflicts"): hodmod.conflicts refuses such a pair
   item tables   itemslots.declared_tables: one item index made by two mods (table_clashes: the upper keeps it, the
                 lower can't be on)
+                one item or character in two mods, one of them of format 2 (mod2check: the upper keeps it, the lower
+                can't be on)
   skill rows, enemy slots, motions
                 a behaviour mod's rows, enemy / shot clone slots and base-module motions (behaviourmod.row_clashes,
                 enemy_clashes, motion_clashes: the upper keeps it, Start refuses the pair)
@@ -36,7 +38,7 @@ zones belong to its own stages, so chapters have no pairs here.
 """
 import json
 
-from hodlib import behaviourmod, cotmkit, hodmod, identity, itemslots, kinds
+from hodlib import behaviourmod, cotmkit, hodmod, identity, itemslots, kinds, mod2check
 
 KINDS = ("files", "memory", "touches", "items", "rows", "enemies", "motions", "kits", "features", "engine-kinds",
          "characters", "hosts", "music")
@@ -180,6 +182,35 @@ def _items(P, on):
                         P.add(ma["id"], mb["id"], "items", "%s index %s" % (k1, lo if hi - lo == 1 else "%d-%d" % (
                             lo, hi - 1)), "%s keeps it (upper in the list); %s can't be on" % (
                             P.title[ma["id"]], P.title[mb["id"]]), True)
+
+
+def _format2(P, on, act):
+    """Pairs with a format 2 mod: one item or character in both, and two drawings for one slot of a game character."""
+    ids = {m["id"] for m in act}
+    for x in range(len(on)):
+        a = on[x]["patch"].m
+        for y in range(x + 1, len(on)):
+            b = on[y]["patch"].m
+            if not (a.get("mod2") or b.get("mod2")) or on[x]["id"] not in ids:   # (a mod that can't be on keeps nothing)
+                continue
+            mine, other = mod2check.claimed(a), mod2check.claimed(b)
+            for u in sorted(set(mine) & set(other)):
+                P.add(on[x]["id"], on[y]["id"], "characters" if mine[u].startswith("character ") else "items",
+                      "%s (one uuid)" % mine[u], "%s keeps it (upper in the list); %s can't be on" % (
+                          P.title[on[x]["id"]], P.title[on[y]["id"]]), True)
+            if a.get("mod2") and b.get("mod2") and on[y]["id"] in ids:
+                icons = {(c.character, s) for c in a["mod2"].character_changes for s in c.slot_icons}
+                for c in b["mod2"].character_changes:
+                    for s in c.slot_icons:
+                        if (c.character, s) in icons:
+                            P.add(on[x]["id"], on[y]["id"], "engine-kinds", "menu icon %s for %s" % (s, c.character),
+                                  "%s's is shown (lower in the list)" % P.title[on[y]["id"]])
+                heads = {(c.character, s): t.langs for c in a["mod2"].character_changes for s, t in c.slot_names.items()}
+                for c in b["mod2"].character_changes:
+                    for s, t in c.slot_names.items():
+                        if heads.get((c.character, s), t.langs) != t.langs:
+                            P.add(on[x]["id"], on[y]["id"], "engine-kinds", "equipment list header %s for %s" % (s, c.character),
+                                  "%s's is shown (lower in the list)" % P.title[on[y]["id"]])
 
 
 def _behaviour(P, act):
@@ -326,7 +357,8 @@ def _hosts(P, on):
     hs = []
     for m in on:
         try:
-            hs.append((m, hodmod.host_characters(m["patch"].m)))
+            hs.append((m, [] if m["patch"].m.get("mod2") else hodmod.host_characters(m["patch"].m)))   # (format 2
+            #                                                          characters share one image: nothing to tell)
         except Exception:  # noqa: BLE001
             hs.append((m, []))
     for x in range(len(hs)):
@@ -366,6 +398,7 @@ def overlaps(mods, stack=None, music=None):
     notes = []
     for name, fn in (("game files", lambda: _files(P, act, stack)), ("memory", lambda: _memory(P, act)),
                      ("touches", lambda: _touches(P, act)), ("item tables", lambda: _items(P, on)),
+                     ("format 2", lambda: _format2(P, on, act)),
                      ("behaviour", lambda: _behaviour(P, act)), ("enemy kits", lambda: _kits(P, on)),
                      ("features", lambda: _features(P, act)), ("engine kinds", lambda: _engine_kinds(P, act)),
                      ("characters", lambda: _characters(P, on, stack)), ("character hosts", lambda: _hosts(P, on))):

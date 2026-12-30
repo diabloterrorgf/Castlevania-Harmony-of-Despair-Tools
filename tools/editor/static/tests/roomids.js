@@ -1,4 +1,4 @@
-// Rooms past 255 (T-le-room-id-reuse, docs/research/ROOM_ID_REUSE.md section 2): the editor keeps its own room numbers
+// Rooms past 255 (T-le-room-id-reuse, docs/research/OPENHOD_ROOM_IDS.md section 2): the editor keeps its own room numbers
 // (collision layer cells are u32: room << 8 | code); a level with a room above 255 saves "hit32" and is level format 12,
 // one with 255 or fewer saves the u16 "hit" exactly as before. Run on a freshly loaded editor page (needs the level
 // suite_ch1, which tests/testlevel.js copies from Chapter 1):

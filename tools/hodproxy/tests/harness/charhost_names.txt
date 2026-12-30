@@ -2,3 +2,8 @@
 # attack_speed's "attacking" test (B-proxy-attack-speed-state53): the template's action state 53 counts
 behaviour_tmpl_quiet
 behaviour_attacking
+# the gravity modifier in mid-air (B-api-gravity-midair-body)
+g_grav
+g_grav_lk
+g_grav_n
+behaviour_gravity

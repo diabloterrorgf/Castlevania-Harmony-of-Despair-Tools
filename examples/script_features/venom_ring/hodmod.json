@@ -1,37 +1,36 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "example-venom-ring",
  "uuid": "bebbaa1b-219c-46a9-b149-7b107a0d84c6",
- "version": 1,
+ "version": 2,
  "title": "Example: venom ring (poison on hit, a cursed wearer)",
- "summary": "Example for mod makers: a ring whose wearer's weapon hits carry poison (the game's own enemy status rules decide who is poisoned), with a drawback: every 20 seconds the wearer is cursed for 3 seconds. Sold in the lobby shop for 1 gold. Needs a HoD proxy newer than 0.7.0 (hod.add_status). Not a finished mod.",
+ "summary": "Example for mod makers: a ring whose wearer's weapon hits carry poison (the game's own enemy status rules decide who is poisoned), with a drawback: every 20 seconds the wearer is cursed for 3 seconds. Sold in the lobby shop for 1 gold. It uses hod.attack_rule and hod.add_status. Not a finished mod.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": ["item-slots", "behaviour"],
- "builds": [
-  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
-  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
- ],
- "item_slots": [
+ "items": [
   {
+   "id": "ring",
    "uuid": "7b25390f-b5ce-4097-820c-51a85434e389",
-   "id": "venom-ring",
    "kind": "armor",
-   "tested_index": 251,
-   "from": "data/player/guardset.dat",
-   "from_sha256": "e00ba6c3ec5caa1380858296be9e2baa33a43014d3d1d1a98611df8d6c6a9050",
-   "row": 104,
-   "check": [[14, "u16", 14], [44, "u16", 1]],
-   "set": [[14, "u16", 0], [44, "u16", 0]],
-   "shop": {"price": 1, "unlock": "always"},
-   "text": {"en": ["Venom Ring", "Its bite poisons your foes.\nIt bites you back now and then."]}
+   "copy_of": "game:armor/thief-ring",
+   "name": "Venom Ring",
+   "description": "Its bite poisons your foes.\nIt bites you back now and then.",
+   "set": {"ability": 0, "ability_value": 0},
+   "shop": {"price": 1, "unlock": "always"}
   }
  ],
- "behaviour": {
-  "api": 1,
-  "families": ["wrexxial"],
-  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
-  "items": {"ring": {"item": "7b25390f-b5ce-4097-820c-51a85434e389"}}
- }
+ "characters": [
+  {"id": "game:character/soma", "equips": {"items": ["ring"]}},
+  {"id": "game:character/alucard", "equips": {"items": ["ring"]}},
+  {"id": "game:character/jonathan", "equips": {"items": ["ring"]}},
+  {"id": "game:character/julius", "equips": {"items": ["ring"]}},
+  {"id": "game:character/richter", "equips": {"items": ["ring"]}},
+  {"id": "game:character/shanoa", "equips": {"items": ["ring"]}},
+  {"id": "game:character/charlotte", "equips": {"items": ["ring"]}},
+  {"id": "game:character/yoko", "equips": {"items": ["ring"]}},
+  {"id": "game:character/maria", "equips": {"items": ["ring"]}},
+  {"id": "game:character/simon", "equips": {"items": ["ring"]}},
+  {"id": "game:character/fuma", "equips": {"items": ["ring"]}}
+ ],
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
 }

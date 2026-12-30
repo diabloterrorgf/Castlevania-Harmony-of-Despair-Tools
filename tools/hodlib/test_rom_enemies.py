@@ -19,13 +19,18 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import dumps, resources, resrecipes, romart, romsound  # noqa: E402
+from hodlib.scratch import ownedit, ownrom  # noqa: E402
 
 TABLES = os.path.join(HERE, "rom_enemies")
 ROMS = os.environ.get("HOD_ROM_DIR") or REPO
-ZIPS = {"AAME": ("gba-rom", "Castlevania - Circle of the Moon (USA).zip"),
+ZIPS = {"ACBE": ("nds-rom", "Castlevania - Portrait of Ruin (USA).zip"),
+        "AAME": ("gba-rom", "Castlevania - Circle of the Moon (USA).zip"),
+        "ACHE": ("gba-rom", "Castlevania - Harmony of Dissonance (USA).zip"),
+        "A2CE": ("gba-rom", "Castlevania - Aria of Sorrow (USA).zip"),
         "YR9E": ("nds-rom", "Castlevania - Order of Ecclesia (USA) (En,Fr).zip"),
         "OOS-J2ME": ("j2me-jar", "Castlevania-Order-of-Shadows_J2ME_EN_v108-Motorola-A1000.jar")}
 ANIMS_IN_CODE = ("j2me-jar",)   # (kinds whose games step their enemies' frames in code: tables list no animations)
+EMPTY = {("ooe", "scarecrow"): [6], ("ooe", "werebat"): [131], ("ooe", "lilith"): [130]}
 FAILS = []
 
 
@@ -57,7 +62,7 @@ def block(t, e):
 
 def shape(name, t):
     what = "table %s" % name
-    check(set(t) == {"game", "table", "label", "kind", "accept", "enemies", "sounds"}, what + ": keys")
+    check(set(t) - {"shared", "code"} == {"game", "table", "label", "kind", "accept", "enemies", "sounds"}, what + ": keys")
     snd = t.get("sounds") or {}   # (2026-12-05: the sounds an author may add, ownrom.table_sounds)
     if snd.get("format") == "m4a-song":
         check(set(snd) == {"format", "songs", "files"} and isinstance(snd["songs"], int) and snd["songs"] > 0
@@ -65,10 +70,12 @@ def shape(name, t):
     elif snd.get("format") == "j2me-midi":
         check(set(snd) == {"format", "midi", "files"} and snd["midi"] and len(snd["files"]) == len(snd["midi"])
               and [key_of(f) for f in snd["files"]] == snd["midi"], what + ": sounds: the .jar's MIDI files, listed")
+    elif name == "por":
+        check(t["sounds"] is None, what + ": no list of its sounds yet")
     else:
-        check(snd.get("format") == "sdat-strm" and set(snd) == {"format", "sdat", "strm", "files"}
+        check(snd.get("format") == "sdat-strm" and set(snd) - {"ssar", "gain_db"} == {"format", "sdat", "strm", "files"}
               and len(snd["files"]) == 1 and key_of(snd["files"][0]) == snd["sdat"] and snd["strm"]
-              and all(romsound.SYMBOL_RE.match(n) and n.startswith("STRM_EN_") for n in snd["strm"]),
+              and all(romsound.SYMBOL_RE.match(n) and n.startswith(("STRM_EN_", "STRM_GM_")) for n in snd["strm"]),
               what + ": sounds: the sdat's enemy streams, its file listed")
     check(t.get("table") == name, what + ": table is its file's name")
     game = t.get("game")
@@ -81,7 +88,7 @@ def shape(name, t):
     check(ids and len(set(ids)) == len(ids), what + ": enemies with distinct ids")
     for e in t["enemies"]:
         w = "%s %s" % (name, e.get("id"))
-        check(set(e) <= {"id", "name", "note", "files", "sources", "frames", "palette", "anims", "sounds"} and
+        check(set(e) <= {"id", "name", "note", "files", "sources", "frames", "palette", "anims", "sounds", "parts"} and
               {"id", "name", "files", "sources", "frames", "palette", "anims"} <= set(e), w + ": keys")
         check(isinstance(e["name"], str) and 0 < len(e["name"]) <= 40, w + ": a name")
         check(romart.SRC_RE.match(e["id"]) is not None, w + ": id is a lower-case slug")
@@ -96,15 +103,27 @@ def shape(name, t):
                   w + ": sources parse again as romart normalised them")
             for s in srcs.values():
                 if s["format"] == "ds-sprite":
-                    keys = sorted(romart._ds_inputs(s))
-                    check(keys == sorted(key_of(f) for f in e["files"]), w + ": files are exactly the sprite's inputs")
+                    keys = sorted({k for q in srcs.values() if q["format"] == "ds-sprite" for k in romart._ds_inputs(q)})
+                    check(keys == sorted(key_of(f) for f in e["files"]), w + ": files are exactly the sprites' inputs")
+            if t.get("shared"):                 # (the sheet all share: a block with it holds all its files, and still parses)
+                both = ownrom.enemy_rom(dict(t, id=t["table"]), e, tuple(t["shared"]["sources"]))
+                need = {k for s in both["sources"].values() for k in romart._ds_inputs(romart._source("s", s, game, False))}
+                check(need == {key_of(f) for f in both["resources"]["files"]}, w + ": with the shared sheet, all files it needs")
+                ownrom.clean(both, w)
         except romart.RomArtError as x:
             check(False, "%s: sources: %s" % (w, x))
             continue
         fr = e["frames"]
+        # (a frame may name another row of colours than the enemy's, or be made of parts: enemy_looks.json)
         check(isinstance(fr, list) and 0 < len(fr) <= romart.MAX_FRAMES and all(
-            set(f) == {"src", "frame"} and f["src"] in srcs and isinstance(f["frame"], int) and f["frame"] >= 0
-            for f in fr), w + ": frames are {src, frame} refs")
+            set(f) == {"parts"} or set(f) - {"palette"} == {"src", "frame"} and f["src"] in srcs and isinstance(f["frame"], int) and f["frame"] >= 0
+            and f.get("palette") != e["palette"] for f in fr), w + ": frames are {src, frame} refs, with a palette only where it differs, or parts")
+        for f in fr:
+            if "parts" in f:
+                try:
+                    check(ownedit._parts(f["parts"], srcs, w) == f["parts"], w + ": a frame of parts as an enemy's own section keeps it")
+                except ownedit.OwnEditError as x:
+                    check(False, str(x))
         check(isinstance(e["palette"], int) and 0 <= e["palette"] <= 255, w + ": palette index")
         an = e["anims"]
         check(isinstance(an, list) and (0 if t["kind"] in ANIMS_IN_CODE else 1) <= len(an) <= romart.MAX_ANIMS,
@@ -159,10 +178,21 @@ def with_rom(name, t):
                 srcs = romart._open_sources({k: romart._source(k, s, t["game"], False) for k, s in e["sources"].items()},
                                             Files(data), {}, t["game"])
                 drawn = 0
-                for fr in e["frames"]:
-                    x, y, wd, ht, px = srcs[fr["src"]].image(fr["frame"])
-                    drawn += any(px)
+                empty = []
+                for n, fr in enumerate(e["frames"]):      # (as an install draws them, each in its colours)
+                    fr = dict(fr)
+                    try:
+                        img, _ = ownrom.draw(srcs, fr, fr.pop("palette", e["palette"]))
+                    except ownrom.RomError:
+                        img = None
+                    if img is not None and (img[..., 3] >= 128).any():
+                        drawn += 1
+                    else:
+                        empty.append(n)
                 check(drawn > 0, w + ": frames draw")
+                # (Ecclesia's three stay: Enemy Import has read its enemies by this table; own_rom_use leaves such a frame out)
+                check(e.get("parts") or empty == EMPTY.get((name, e["id"]), []), w + ": no frame but the known ones shows nothing (%s)" % empty)
+                check(e["anims"] == [] or e["anims"][0]["keys"][0][0] not in empty, w + ": its first animation begins with a picture")
                 for s in srcs.values():
                     check(len(s.palette(e["palette"])) == 16, w + ": its palette reads")
                 print("ok   %s: %d frames drawn (%d with pixels), %d animations" % (
@@ -179,6 +209,8 @@ def with_rom(name, t):
                 except romsound.RomSoundError as x:
                     check(False, "%s: sounds: %s" % (w, x))
         snd = t["sounds"]   # (the picker's sounds: a few decode from the ROM, the sdat matches its sha256)
+        if not snd:         # (Portrait of Ruin: no list of its sounds yet)
+            return
         for f in snd["files"]:
             check(hashlib.sha256(rom.read_file(key_of(f))).hexdigest() == f["sha256"], "%s: %s matches its sha256"
                   % (name, f["name"]))
@@ -202,9 +234,23 @@ def with_rom(name, t):
         d.close()
 
 
+def sisters(tables):
+    """Enemies that share a sheet are told apart: what enemy_looks.json says stands in the tables (measured in the test room, 28 Dec 2026)."""
+    e = {(t, x["id"]): x for t in ("por", "hodis", "aos") for x in tables[t]["enemies"]}
+    for a, b in (("axe_armor", "red_axe_armor"), ("skeleton", "gold_skeleton"), ("zombie", "ghoul"), ("succubus", "lilith"), ("slime", "tanjelly"), ("skelerang", "vice_beetle")):
+        check(e["por", a]["sources"]["body"]["sprite"] == e["por", b]["sources"]["body"]["sprite"] and e["por", a]["palette"] != e["por", b]["palette"],
+              "por: %s and %s: one sheet, two rows of colours" % (a, b))
+    first = [e["por", x]["anims"][0]["name"] for x in ("fake_trevor", "fake_grant", "fake_sypha")]
+    check(len(set(first)) == 3, "por: the three heroes' fakes begin with three animations")
+    check(e["aos", "balore"]["palette"] == 0, "aos: Balore in his own colours, not in the dark he comes out of")
+    check(e["hodis", "pazuzu"]["sources"]["body"]["pages"] == ["0x11BE10", "0x11BE18"] and len(e["hodis", "pazuzu"]["frames"]) == 50, "hodis: Pazuzu's two pages")
+    check({p["palette"] for f in e["aos", "legion"]["frames"] if "parts" in f for p in f["parts"]} == {0, 1}, "aos: Legion whole, shell and core in their colours")
+
+
 def regenerate(tables):
     import rom_enemy_tables as ret
-    for name, make, zname in (("cotm", ret.cotm_table, ZIPS["AAME"][1]), ("ooe", ret.ooe_table, ZIPS["YR9E"][1]),
+    for name, make, zname in (("cotm", ret.cotm_table, ZIPS["AAME"][1]), ("hodis", ret.hodis_table, ZIPS["ACHE"][1]), ("aos", ret.aos_table, ZIPS["A2CE"][1]),
+                              ("ooe", ret.ooe_table, ZIPS["YR9E"][1]), ("por", ret.por_table, ZIPS["ACBE"][1]),
                               ("oos", ret.oos_table, ZIPS["OOS-J2ME"][1])):
         path = os.path.join(ROMS, zname)
         if name in tables and os.path.isfile(path):
@@ -213,10 +259,11 @@ def regenerate(tables):
 
 def main():
     tables = load()
-    check(set(tables) >= {"cotm", "ooe", "oos"}, "the cotm, ooe and oos tables are there")
+    check(set(tables) >= {"cotm", "hodis", "aos", "ooe", "por", "oos"}, "the cotm, hodis, aos, ooe, por and oos tables are there")
     for name, t in tables.items():
         shape(name, t)
         print("shape %s: %d enemies checked" % (name, len(t["enemies"])))
+    sisters(tables)
     for name, t in tables.items():
         with_rom(name, t)
     regenerate(tables)

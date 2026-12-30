@@ -1,6 +1,6 @@
 // Enemy boxes (Familiars G3), owned copies (G5) and a strike with a target (G11) from WebAssembly: test_bh_game's
 // test_boxes_wasm. Player 0's after_update: the boxes near it, two owned counts and a strike on the first box's enemy
-// (logged; repeat keys 127 and 4: 0-127 since 2026-12-05); at its 3rd update enemy_boxes with max 65 (traps: the mod goes off).
+// (logged; repeat keys 127 and 4: 0-127 since 2026-12-05); at its 3rd update enemy_boxes with max 65 (the older proxy traps: the mod goes off).
 #define IMP(n) __attribute__((import_module("hod"), import_name(n)))
 #define EXP(n) __attribute__((export_name(n)))
 

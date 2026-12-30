@@ -19,7 +19,7 @@ import struct
 import subprocess
 import tempfile
 
-from . import library, music, xact
+from . import library, music, saveio, xact
 
 ENCODER_FILE = os.path.join(music.ROOT, "encoder.json")
 ENCODER_NAMES = ("xma2encode.exe",)
@@ -181,7 +181,7 @@ def preview(cue, xwb, out_dir=None):
     tmp = tempfile.mkdtemp(prefix="xma_")
     try:
         src = os.path.join(tmp, "in.wav")
-        open(src, "wb").write(entry_to_riff(e))
+        saveio.write_new(src, entry_to_riff(e))
         out = os.path.join(out_dir, cue + ".mp3")
         r = _run([ff, "-v", "error", "-y", "-i", src, "-c:a", "libmp3lame", "-b:a", "160k", out], timeout=300)
         if r.returncode or not os.path.exists(out):
@@ -206,28 +206,36 @@ def save_track(cue, title, e, filename, source, loop=True, overwrite=False):
         raise XmaError("this XMA track is %.1f MB; XMA music plays from memory only up to 8 MB (XACT's own limit): "
                        "make it shorter or encode it at a lower quality" % (len(e.data) / 1e6))
     os.makedirs(music.ROOT, exist_ok=True)
-    open(os.path.join(music.ROOT, cue + ".xsb"), "wb").write(xsb)
-    open(os.path.join(music.ROOT, cue + ".xwb"), "wb").write(xwb)
-    for old in (cue + ".wav", cue + ".mp3"):   # (a track of the same name replaced: its preview would play the old sound)
-        if os.path.exists(os.path.join(music.ROOT, old)):
-            os.remove(os.path.join(music.ROOT, old))
+    new = music.new_folder()   # (made whole there first: a full disk leaves a replaced track as it was)
     try:
-        has_preview = bool(preview(cue, xwb))
+        _save_in(new, cue, title, e, filename, source, loop, xsb, xwb)
+        music.put_in(new, cue)
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+    return music.track(cue)
+
+
+def _save_in(new, cue, title, e, filename, source, loop, xsb, xwb):
+    """save_track's files, written into folder `new`."""
+    for ext, data in ((".xsb", xsb), (".xwb", xwb)):
+        with open(os.path.join(new, cue + ext), "wb") as f:
+            f.write(data)
+    try:
+        has_preview = bool(preview(cue, xwb, new))
     except Exception:  # noqa: BLE001  (ffmpeg timed out or failed: the track itself is fine)
         has_preview = False
+    if not has_preview and os.path.exists(os.path.join(new, cue + ".mp3")):   # (half a preview)
+        os.remove(os.path.join(new, cue + ".mp3"))
     rate = e.fmt.rate or 1
     info = {"cue": cue, "title": title[:60], "file": os.path.basename(filename)[:80], "preset": "xma",
             "codec": "XMA", "rate": e.fmt.rate, "channels": e.fmt.channels, "seconds": round(e.duration / rate, 3),
             "loop": bool(loop and e.loop_length), "loop_start_s": round(e.loop_start / rate, 3) if loop else 0,
             "loop_end_s": round((e.loop_start + e.loop_length) / rate, 3) if loop and e.loop_length else 0,
-            "bytes": len(xwb), "fits": len(xwb) <= music.STOCK_MUSIC, "source": source,
+            "bytes": len(xwb), "fits": len(xwb) <= music.STOCK_MUSIC, "source": source, "audio": music.audio_id(xwb),
             "preview": "mp3" if has_preview else "", "warning": "" if has_preview else
             "no preview (ffmpeg is missing or could not decode it): the track still plays in the game"}
-    if not info["fits"]:
-        info["warning"] = (music.heap_note(len(xwb)) + (" Also: " + info["warning"] if info["warning"] else ""))
-    with open(os.path.join(music.ROOT, cue + ".json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(new, cue + ".json"), "w", encoding="utf-8") as f:
         json.dump(info, f, indent=1)
-    return music.track(cue)
 
 
 def import_xma(data, filename, title="", cue=None, loop=True, overwrite=False):
@@ -239,7 +247,7 @@ def import_xma(data, filename, title="", cue=None, loop=True, overwrite=False):
     except (struct.error, IndexError, KeyError) as ex:
         raise XmaError("this file is damaged (%s)" % ex)
     title = (title or os.path.splitext(os.path.basename(filename))[0]).strip()[:60] or "Track"
-    cue = (cue or music.cue_for(title)).upper()
+    cue = (cue or music.import_cue(title)).upper()
     return save_track(cue, title, e, filename, what, loop=loop, overwrite=overwrite)
 
 
@@ -268,8 +276,7 @@ def set_encoder(path):
     if path and (not os.path.isfile(path) or os.path.basename(path).lower() not in ENCODER_NAMES):
         raise XmaError("choose xma2encode.exe (it comes with Microsoft's Xbox 360 SDK; these tools can't get it for you)")
     os.makedirs(music.ROOT, exist_ok=True)
-    with open(ENCODER_FILE, "w", encoding="utf-8") as f:
-        json.dump({"path": path}, f)
+    saveio.write_whole(ENCODER_FILE, json.dumps({"path": path}).encode("utf-8"))
     return encoder()
 
 
@@ -315,7 +322,7 @@ def encode(data, filename, title="", cue=None, loop=True, loop_start=None, loop_
         raise XmaError("unsupported file type %s" % ext)
     import_music = _import_music()
     title = (title or os.path.splitext(os.path.basename(filename))[0]).strip()[:60] or "Track"
-    cue = (cue or music.cue_for(title)).upper()
+    cue = (cue or music.import_cue(title)).upper()
     if not music.CUE_RE.match(cue):
         raise XmaError("music names look like BGM_U_MY_SONG (letters, digits, _; at most 31 characters)")
     if cue in import_music._shipped_cues():
@@ -326,11 +333,11 @@ def encode(data, filename, title="", cue=None, loop=True, loop_start=None, loop_
     tmp = tempfile.mkdtemp(prefix="xmaenc_")
     try:
         src = os.path.join(tmp, "in" + ext)
-        open(src, "wb").write(data)
+        saveio.write_new(src, data)
         try:
             pcm, _how, _sf = import_music.load_source(src, rate, 2, soundfont=(False if soundfont == "synth"
                                                                               else soundfont or None))
-        except RuntimeError as e:
+        except (RuntimeError, ValueError) as e:   # (no ffmpeg, a damaged file)
             raise XmaError(str(e))
         frames = len(pcm)
         if frames > MAX_SECONDS * rate:

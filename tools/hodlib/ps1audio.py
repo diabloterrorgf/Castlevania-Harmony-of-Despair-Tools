@@ -319,31 +319,23 @@ def _s16(x):
 def note_to_pitch(center, fine, note, note_fine=0, table=PITCH_TABLE):
     """The PsyQ SDK's note -> pitch register (SotN's 0x8002B13C): 1000h plays the sample at 44.1 kHz.
 
-    fine (the tone's 'shift', 0..127) and note_fine add up, are cut to 1/16 semitone steps (/8), carry whole
-    semitones; the semitone offset note + 60 - center picks a table entry and an octave shift (16-bit, C division).
+    A semitone is 16 table steps and eight fine-tune units are one step; the table covers one octave and the octaves
+    around it are shifts. Counted from 60 semitones below the center, the center's own octave is the sixth (number 5).
+    fine (the tone's 'shift', 0..127) and note_fine are added as 16-bit values. More than 60 semitones below the center
+    the C division leaves a remainder of 0 or less, so mostly whole octaves can be reached there: the rest is refused.
     """
     center, fine, note = _int(center, "center"), _int(fine, "fine tune"), _int(note, "note")
     note_fine = _int(note_fine, "note fine tune")
-    f = ((note_fine & 0xFFFF) + (fine & 0xFFFF)) >> 3
-    carry = 0
-    while _s16(f) >= 16:
-        f = _s16(f - 16)
-        carry += 1
-    if _s16(f) < 0:
-        f = 0
-    v = _s16(note + 60 - center + carry)
-    q = int(v / 12) if v >= 0 else -((-v) // 12)       # C division (toward zero)
-    r = _s16(v - q * 12)
-    idx = r * 16 + _s16(f)
-    if idx < 0:
+    whole, steps = divmod(((note_fine & 0xFFFF) + (fine & 0xFFFF)) // 8, 16)
+    semitones = _s16(note - center + 60 + whole)
+    octave, rest = divmod(abs(semitones), 12)
+    if semitones < 0:
+        octave, rest = -octave, -rest
+    if rest * 16 + steps < 0:
         raise ValueError("note %d is too far below center %d for the SDK table" % (note, center))
-    p = table[idx]
-    shift = _s16(q - 5)
-    if shift > 0:
-        p = p << (shift & 31)
-    elif shift < 0:
-        p = (p & 0xFFFF) >> ((-shift) & 31)
-    return p & 0xFFFF
+    value = table[rest * 16 + steps]
+    places = abs(octave - 5) & 31                 # (a MIPS shift takes five bits)
+    return (value << places if octave > 5 else value >> places) & 0xFFFF
 
 
 def pitch_to_rate(pitch):
@@ -982,7 +974,7 @@ def voice_volumes(volume, pan):
 
 
 def tone_volume(event_volume, program, tone):
-    """Event volume x program volume x tone volume, each /128 (integer), as the SDK and CVHDmods combine them."""
+    """Event volume x program volume x tone volume, each /128 (integer), as CVHDmods combines them."""
     return (((event_volume * program.volume) >> 7) * tone.volume) >> 7
 
 

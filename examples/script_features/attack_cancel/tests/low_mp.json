@@ -1,0 +1,9 @@
+{
+ "name": "under 10 MP a sub-weapon's hit on an enemy is cancelled",
+ "fields": {"mp": 50},
+ "steps": [
+  {"event": "hurt", "of": 1, "by": 1, "amount": 40, "expect": {"amount": 40, "cancel": false}},
+  {"event": "hurt", "of": 1, "by": 1, "amount": 40, "fields": {"mp": 5}, "expect": {"cancel": true}},
+  {"event": "hurt", "of": 1, "amount": 40, "expect": {"amount": 40, "cancel": false}}
+ ]
+}

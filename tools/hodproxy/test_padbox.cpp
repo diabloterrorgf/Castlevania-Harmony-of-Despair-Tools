@@ -77,6 +77,20 @@ static void test_decide() {
   CHECK(padbox::decide(r, &x, false, kA, 2, true) == -1);
   // a different box: masked as well
   CHECK(padbox::decide(r, &y, false, kA | kB, 2, true) == -1);
+  // a_picks false (the hodfork build): A is left to the runtime's navigation, B still picks the last button
+  padbox::Gate fa;
+  CHECK(padbox::decide(fa, &x, true, 0, 2, true, false) == -1);
+  CHECK(padbox::decide(fa, &x, false, kA, 2, true, false) == -1);
+  CHECK(padbox::decide(fa, &x, false, 0, 2, true, false) == -1);
+  CHECK(padbox::decide(fa, &x, false, kB, 2, true, false) == 1);
+  padbox::Gate fb;   // (A and B in one poll: B answers, A stays the runtime's)
+  CHECK(padbox::decide(fb, &x, true, 0, 3, true, false) == -1);
+  CHECK(padbox::decide(fb, &x, false, kA | kB, 3, true, false) == 2);
+  padbox::Gate fc;   // (B held from before the box: masked until let go)
+  CHECK(padbox::decide(fc, &x, true, kB, 2, false, false) == -1);
+  CHECK(padbox::decide(fc, &x, false, kB, 2, true, false) == -1);
+  CHECK(padbox::decide(fc, &x, false, 0, 2, true, false) == -1);
+  CHECK(padbox::decide(fc, &x, false, kB, 2, true, false) == 1);
 }
 
 static void test_check_code() {
@@ -96,6 +110,8 @@ static uint16_t g_pad_now;
 static uint16_t fake_pads() { return g_pad_now; }
 static int g_drawn;
 static void __fastcall fake_draw(void*, void*) { g_drawn++; }
+static int g_navshown;   // (fake ImGui::SetNavCursorVisible(true) calls)
+static void fake_navvis(bool v) { g_navshown += v ? 1 : 0; }
 
 struct alignas(8) Box {
   uint8_t b[0xD8];
@@ -167,6 +183,49 @@ static void test_runtime(const char* path) {
   g_pad_now = kA;
   slot(&f, nullptr);
   CHECK(chosen(f) == 7);
+  // B only (the hodfork build's install): A is drawn (the runtime's navigation presses it), B answers the last
+  CHECK(padbox::install(rt, &logv, false));
+  CHECK(!padbox::g_a_picks);   // (already on: no second line, only the mode changes)
+  CHECK(vt[padbox::kSlot] == (void*)&padbox::on_draw && padbox::g_draw == &fake_draw);
+  // the nav cursor (change 16's A presses the focused button only while it shows): the runtime's export is found,
+  // then a fake stands in (the mapped runtime has no ImGui context)
+  CHECK(padbox::g_navvis != nullptr);
+  padbox::g_navvis = &fake_navvis;
+  Box k = {};
+  set_buttons(k, 2);
+  g_pad_now = 0;
+  g_drawn = 0;
+  slot(&k, nullptr);
+  CHECK(g_navshown == 0);   // (not on screen yet: left alone)
+  k.b[padbox::kOpened] = k.b[padbox::kShown] = 1;
+  g_pad_now = kA;
+  slot(&k, nullptr);
+  CHECK(g_drawn == 2 && !k.b[padbox::kClosePending] && g_navshown == 1);
+  g_pad_now = 0;
+  slot(&k, nullptr);
+  CHECK(g_navshown == 2);   // (each frame on screen)
+  g_pad_now = kB;
+  slot(&k, nullptr);
+  CHECK(g_drawn == 3 && k.b[padbox::kClosePending] == 1 && chosen(k) == 1 && g_navshown == 2);
+  // closing after a click this frame: not drawn by us with the cursor forced
+  Box c = {};
+  set_buttons(c, 2);
+  g_pad_now = 0;
+  slot(&c, nullptr);
+  c.b[padbox::kOpened] = c.b[padbox::kShown] = 1;
+  c.b[padbox::kClosePending] = 1;
+  int before = g_navshown;
+  slot(&c, nullptr);
+  CHECK(g_navshown == before);
+  CHECK(padbox::install(rt, &logv) && padbox::g_a_picks);   // (back to the proxy's A and B for the checks below)
+  before = g_navshown;
+  Box pa = {};
+  set_buttons(pa, 2);
+  g_pad_now = 0;
+  slot(&pa, nullptr);
+  pa.b[padbox::kOpened] = pa.b[padbox::kShown] = 1;
+  slot(&pa, nullptr);
+  CHECK(g_navshown == before);   // (the proxy's mode never touches the nav cursor)
   // broken button list (end before begin): drawn, not answered
   Box q = {};
   uint64_t b0 = 0x1000, e0 = 0x800;

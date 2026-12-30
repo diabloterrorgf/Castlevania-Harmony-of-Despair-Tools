@@ -8,7 +8,7 @@ Part 1 (synthetic, always): every kind's params, outputs and destinations, runs 
 (what each reads, caching, the mod's own files), resources over a made-up 8 MB GBA ROM taken from a zip, a package's
 make by file and by folder through modpackage.assemble, and the features' settings writer.
 Part 2 (real files, skipped when they are not here): the player's Circle of the Moon (USA) ROM zip, the game copy
-work/nathan_spike/build_install.py installed into (recomps/wrexxial/game_nathanspike, else the dev install) and Dana's
+work/nathan_spike/build_install.py installed (recomps/gamefiles) and Dana's
 art (work/cvhdmods_dl): Nathan's package built through modpackage.assemble at the number the loader chose for the spike
 (work/nathan_spike/installed.json), compared file for file with what was installed and played; nathan-dss.dat from the
 same run; card-icon-art on the game's own equipment sprite, twice (Familiars, then Nathan). Reads only; writes only to
@@ -30,6 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
+from hodlib import gamefiles  # noqa: E402
 from hodlib import (card_icon_art as ci, cotm_dss_art as da, cotm_nathan as cn, cotm_nathan_audio as cna,  # noqa: E402
                     gamepaths, hodmod, modpackage, nathan_dss_data as nd, nathan_menu_art as nm, recipes, resources,
                     resrecipes as rr, sotn_sprites as ss, xexclone)
@@ -40,7 +41,7 @@ DANA = os.path.join(REPO, "work", "cvhdmods_dl", "x", "CVHDmods-main")
 DIVE_KICK = os.path.join(DANA, "mods", "nathan", "art", "dive_kick")
 PORTRAIT = os.path.join(DANA, "mods", "nathan", "art", "menu", "nathan_menu_art.png")
 CARD_PNG = os.path.join(DANA, "core", "art", "equip_slot", "card_slot_icon_source.png")
-GAMES = [os.path.join(REPO, "recomps", "wrexxial", g) for g in ("game_nathanspike", "game")]
+GAMES = [gamefiles.GAME]
 MARKET_SUB = ("user", "0000000000000000", "58410A7A", "00000002")
 FILES = {"files/nathan/graves_down_spike.png": "graves_down_spike.png",
          "files/nathan/graves_diagonal_spike.png": "graves_diagonal_spike.png",
@@ -147,7 +148,7 @@ def synthetic(tmp):
     check(set(rr.PACKAGE_KINDS) == {"cotm-nathan-art", "cotm-nathan-bank", "nathan-module", "nathan-menu-art",
                                     "cotm-worm-art", "cotm-cerberus-art", "cotm-bomber-art", "cotm-kit-modules",
                                     "host-weapon-art", "rom-sprite", "rom-sound", "module-clone", "character-menu-art",
-                                    "host-body-art", "host-voice-bank"} and
+                                    "host-body-art", "host-voice-bank", "host-voice-lines"} and
           all(c in hodmod.CAPABILITIES for c in rr.CAPABILITY.values()), "the package kinds; every capability is the "
           "Mod Loader's")
     check([rr.is_game(k) for k in ("cotm-nathan-art", "nathan-module", "nathan-menu-art", "card-icon-art")] ==
@@ -440,8 +441,8 @@ def synthetic(tmp):
           "the mod's settings, Dana's value for the rest (read back as the proxy reads it)")
     raises(lambda: hodmod.hub_settings_text("nathan-dss", {}), hodmod.PatchError, "nathan-dss.txt without the "
            "package's number is refused", "pair_text_first")
-    raises(lambda: hodmod.nathan_dss_computed(64), hodmod.PatchError, "a package above 63 (another package's text)",
-           "0..63")
+    raises(lambda: hodmod.nathan_dss_computed(256), hodmod.PatchError, "a package above 255",
+           "0..255")
     raises(lambda: hodmod.hub_settings("nathan-dss", {"pair_text_first": 5}), hodmod.PatchError,
            "a mod can't give pair_text_first", "unknown setting")
     raises(lambda: hodmod.hub_settings_text("nathan-dss", {"whip_item": 0x6CD}, comp), hodmod.PatchError,
@@ -503,7 +504,7 @@ def synthetic(tmp):
               "card-icon-art as two overlays (one run) needs no resources; its frames go in the plan's feature values")
         stack.commit("nathan", {"plan": {"files": out}})
         pt2 = hodmod.Patch(hodmod.build_patch(dict(cman, id="familiars-test", features=[
-            {"id": "card-icon", "families": ["wrexxial"], "settings": {"character": 2}}]), mod_files))
+            {"id": "card-icon", "families": ["harmonyrecomp"], "settings": {"character": 2}}]), mod_files))
         notes, fvalues = [], {}
         out2, _ = hodmod._overlays(pt2, {}, gd, stack, None, notes, None, {}, {}, {}, ["card-icon"], fvalues)
         check(out2 == out and fvalues["card-icon"] == {"card_frame": 180, "card_dim_frame": 181} and
@@ -520,13 +521,13 @@ def card_manifest(opd_in, opd_out, page_in, page_out, character):
     build = {"kind": "card-icon-art", "params": CARD_PARAMS}
     return {"format": "hodmod", "format_version": 1, "id": "nathan-card", "uuid": "00000007-0000-4000-8000-000000000007", "version": 1, "title": "Card icon test",
             "needs": ["file-overlay", "sprite-edit", "card-icon"],
-            "builds": [{"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial"}],
+            "builds": [{"name": "harmonyrecomp-v0.6.0-2d977c2", "family": "harmonyrecomp"}],
             "overlays": [{"id": "card-opd", "target": "data/opd/menu/p_ui_equip0.opd",
                           "build": dict(build, output="p_ui_equip0.opd"), "expect_sha256": opd_in, "sha256": opd_out},
                          {"id": "card-page", "target": "data/opd/menu/f_ui_equip1a.csr",
                           "build": dict(build, output="f_ui_equip1a.csr"), "expect_sha256": page_in,
                           "sha256": page_out}],
-            "features": [{"id": "card-icon", "families": ["wrexxial"], "settings": {"character": character}}]}
+            "features": [{"id": "card-icon", "families": ["harmonyrecomp"], "settings": {"character": character}}]}
 
 
 # =========================================================================== part 2: real files
@@ -694,7 +695,7 @@ def real(tmp):
     raises(lambda: rr._agree_nathan(outs, dat[:-20]), (rr.RecipeError, nd.NathanDssError),
            "damaged data is refused")
     fake = types.SimpleNamespace(m={"overlays": [], "resources": block, "packages": [spec],
-                                    "features": [{"id": "nathan-dss", "families": ["wrexxial"], "data": [
+                                    "features": [{"id": "nathan-dss", "families": ["harmonyrecomp"], "data": [
                                         {"file": "nathan-dss.dat", "build": dict(output="nathan-dss.dat",
                                                                                  kind="cotm-nathan-art",
                                                                                  params=ART_PARAMS), "sha256": sha(dat)}]}]},
@@ -729,7 +730,7 @@ def real(tmp):
     r = ci.card_icon_from(lambda rel: read("data/" + rel), mod_files["files/card/card_slot_icon_source.png"])
     cman = card_manifest(sha(opd), sha(r["files"][ci.OPD_REL]), sha(page), sha(r["files"][ci.PAGE_REL]), 2)
     fam = hodmod.Patch(hodmod.build_patch(dict(cman, id="familiars-card"), mod_files))
-    nat = hodmod.Patch(hodmod.build_patch(dict(cman, features=[{"id": "card-icon", "families": ["wrexxial"],
+    nat = hodmod.Patch(hodmod.build_patch(dict(cman, features=[{"id": "card-icon", "families": ["harmonyrecomp"],
                                                                 "settings": {"character": 12}}]), mod_files))
     stack = hodmod.Stack(game_data)
     notes, fv1 = [], {}

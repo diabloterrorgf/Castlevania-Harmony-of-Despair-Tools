@@ -94,8 +94,9 @@ function renderEdit() {
     try { await navigator.clipboard.writeText(d.uuid); status('Identity copied: ' + d.uuid); } catch (err) { status('Could not copy: ' + d.uuid, true); }
   };
   $('mp-tracks').innerHTML = d.tracks.map((t, i) => `<tr data-i="${i}"><td class="n">${i + 1}</td>` +
-    `<td><input data-k="title" value="${esc(t.title)}" maxlength="80"></td><td class="cue">${esc(t.cue)}</td>` +
-    `<td>${mmss(t.seconds)}</td><td>${codecTag(t)}${heapTag(t)} <span class="muted small">${t.source === 'library' ? 'library' : t.source === 'rom' ? 'from ' + esc((d.rom || {}).name || 'a game') : 'came with the pack'}</span></td>` +
+    `<td><input data-k="title" value="${esc(t.title)}" maxlength="80">` +
+    `<input data-k="ja" class="ja" lang="ja" value="${esc(jaTitle(t))}" maxlength="80" placeholder="Japanese title (optional)" title="Shown when the game runs in Japanese; without one the title above is shown"><div class="own muted small">${ownTitles(t)}</div></td><td class="cue">${esc(t.cue)}</td>` +
+    `<td>${mmss(t.seconds)}</td><td>${codecTag(t)}${heapTag(t)} <span class="muted small">${t.source === 'library' ? (t.missing ? '<b class="mp-missing" title="No longer in your music library: import it again or take it out">missing</b>' : 'library') : t.source === 'rom' ? 'from ' + esc((d.rom || {}).name || 'a game') : 'came with the pack'}</span></td>` +
     `<td class="lv">${editSummary(t)} <button data-act="edit" class="small" title="Loop points and volume of this track in the pack (listen and test the loop)">${M.openCue === t.cue ? 'Close ▴' : 'Edit ▾'}</button></td>` +
     `<td class="acts"><button data-act="play" title="Listen" ${t.preview ? '' : 'disabled'}>▶</button>` +
     `<button data-act="up" title="Earlier" ${i ? '' : 'disabled'}>▲</button><button data-act="down" title="Later" ${i < d.tracks.length - 1 ? '' : 'disabled'}>▼</button>` +
@@ -268,13 +269,21 @@ async function openTrack(cue) {
   M.openCue = cue; M.openPack = cue && M.cur ? M.cur.id : null;
   renderEdit();
   if (!cue) return;
-  const t = M.cur.tracks.find((x) => x.cue === cue), q = M.tpq;
+  let t = M.cur.tracks.find((x) => x.cue === cue);
+  const q = M.tpq;
   q('.mp-tp-title').textContent = t.title;
   q('.mp-tp-info').textContent = 'reading…';
   try {
     const info = await api(`/api/musicpacks/track?id=${encodeURIComponent(M.cur.id)}&cue=${encodeURIComponent(cue)}`);
     if (tok !== M.tpTok) return;
     M.tpInfo = info;
+    t = M.cur.tracks.find((x) => x.cue === cue) || t;   // (a reload meanwhile made new rows)
+    if (t.source === 'library' && info.audio != null && info.audio !== t.audio) {   // (imported again since this page read it)
+      if (t.edit) { t.edit_dropped = true; status(`${t.title} was imported again with other audio: its loop and volume in this pack were for the old one and are gone`, true); }
+      delete t.edit;
+      t.audio = info.audio; t.seconds = info.seconds; t.loop = info.loop;
+      renderEdit();
+    }
     const base = ((M.state.reference || [])[0] || {}).cue_db;
     M.tpCueRel = base == null ? 0 : info.cue_db - base;   // (its own in-game volume against the imports' / Chapter 1's)
     const e = t.edit;
@@ -333,6 +342,7 @@ function saveTrackEdit() {
   const same = e.loop === info.loop && !e.gain_db && (!e.loop || !info.loop || (Math.abs((e.loop_start_s || 0) - info.loop_start_s) < 0.003 &&
     Math.abs((e.loop_end_s == null ? info.seconds : e.loop_end_s) - info.loop_end_s) < 0.003));
   if (same) delete t.edit; else t.edit = e;
+  t.edit_dropped = false;   // (set again, or left as imported: nothing more to say about the old edit)
   M.tpDirty = false;
   markDirty(); save();
   renderEdit();
@@ -344,6 +354,24 @@ function markDirty() {   // (only the open pack is ever edited; leaveOk() makes 
   M.dirtyPack = M.cur;
   M.edits = (M.edits || 0) + 1;
 }
+// A track's titles: `title` is what every language shows that has none of its own in `titles`.
+const sameTitle = (a, b) => (a || '').trim() === (b || '').trim();
+function jaTitle(t) { const ja = (t.titles || {}).ja || ''; return sameTitle(ja, t.title) ? '' : ja; }
+function setJaTitle(t, text) {
+  t.titles = { ...(t.titles || {}) };
+  if (text.trim()) t.titles.ja = text; else delete t.titles.ja;
+}
+// (a language with a title of its own keeps it; English and the ones that showed the old title follow. `was`: the titles
+// before this edit began, not before this keystroke: a title may read like another language's for a moment)
+function setTitle(t, text, was) {
+  t.titles = Object.fromEntries(Object.entries(was.titles).filter(([lang, own]) => lang !== 'en' && !sameTitle(own, was.title)));
+  t.title = text;
+}
+// The titles of the languages that have no field: shown, so that nothing in the game differs from what the page says.
+function ownTitles(t) {
+  return Object.entries(t.titles || {}).filter(([lang, own]) => lang !== 'ja' && own && !sameTitle(own, t.title)).map(([lang, own]) =>
+    `<span>${esc(lang.toUpperCase())}: ${esc(own)} <button data-act="untitle" data-lang="${esc(lang)}" class="small" title="Take this title out: the game shows the title above in this language too">✕</button></span>`).join(' ');
+}
 function scheduleSave() {
   clearTimeout(M.saveTimer);
   markDirty();
@@ -351,7 +379,25 @@ function scheduleSave() {
 }
 function saveBody(d) {
   return { id: d.id, draft: { title: d.title, author: d.author, summary: d.summary,
-    tracks: d.tracks.map((t) => ({ cue: t.cue, title: t.title, titles: t.titles, source: t.source, edit: t.edit || null })) } };
+    tracks: d.tracks.map((t) => ({ cue: t.cue, title: t.title, titles: t.titles, source: t.source, audio: t.audio, edit: t.edit || null, edit_dropped: t.edit_dropped })) } };
+}
+// The save's reply: a track imported again meanwhile (in the Level Editor, say) is another sound, and what was set for
+// the old one is gone. The page's copy follows, or every later save would send the old one again. -> what to say
+function takeReplaced(sent, draft) {
+  const gone = [];
+  let reopen = false;
+  for (const n of draft.tracks) {
+    const s = sent.draft.tracks.find((x) => x.cue === n.cue), i = M.cur.tracks.findIndex((x) => x.cue === n.cue), t = M.cur.tracks[i];
+    if (!s || !t || n.source !== 'library' || t.audio !== s.audio || n.audio === s.audio) continue;
+    if (t.edit) gone.push(t.title);
+    for (const k of ['audio', 'seconds', 'rate', 'channels', 'codec', 'loop', 'bytes', 'needs_heap', 'preview', 'missing', 'edit_dropped']) t[k] = n[k];
+    delete t.edit;
+    if (M.openCue === t.cue) { reopen = true; continue; }   // (its panel shows the old sound)
+    const lv = $('mp-tracks').querySelector(`tr[data-i="${i}"] td.lv`);   // (only this cell: a title may be being typed)
+    if (lv) lv.firstElementChild.outerHTML = editSummary(t);
+  }
+  if (reopen) { closeTrackPanel(); renderEdit(); }
+  return gone.length ? `Saved, but ${gone.join(', ')} was imported again with other audio: its loop and volume in this pack were for the old one and are gone` : '';
 }
 async function save(closing) {   // -> true when nothing is left unsaved
   clearTimeout(M.saveTimer);
@@ -367,15 +413,17 @@ async function save(closing) {   // -> true when nothing is left unsaved
     if (!M.dirtyId || !d) return true;
     M.dirtyId = null;
     M.dirtyPack = null;
-    let ok = true;
-    M.inflight = api('/api/musicpacks/save', saveBody(d)).then((r) => {
+    let ok = true, gone = '';
+    const sent = saveBody(d);
+    M.inflight = api('/api/musicpacks/save', sent).then((r) => {
       if (M.cur && M.cur.id === r.draft.id) {
+        gone = takeReplaced(sent, r.draft);
         M.cur.warnings = r.draft.warnings;
         renderList();
         $('mp-warn').innerHTML = (r.draft.warnings || []).map((w) => `<div>⚠ ${esc(w)}</div>`).join('');
       }
       M.lastError = null;
-      status('Saved');
+      status(gone || 'Saved', !!gone);
     }, (e) => {
       if (/no longer exists/.test(e.message)) { status('That pack no longer exists (deleted?): its changes are gone', true); return; }
       if (!M.dirtyId) { M.dirtyId = d.id; M.dirtyPack = d; }   // (kept: tried again with the next save)
@@ -421,10 +469,15 @@ $('mp-tracks').addEventListener('input', (e) => {
   const tr = e.target.closest('tr[data-i]');
   if (!tr || !M.cur) return;
   const t = M.cur.tracks[+tr.dataset.i];
-  t.title = e.target.value;
-  t.titles = {};   // (one title in every language once it is edited)
+  if (e.target.dataset.k === 'ja') setJaTitle(t, e.target.value);
+  else {
+    if (!M.titleWas || M.titleWas.t !== t) M.titleWas = { t, title: t.title, titles: { ...(t.titles || {}) } };
+    setTitle(t, e.target.value, M.titleWas);
+    tr.querySelector('.own').innerHTML = ownTitles(t);
+  }
   scheduleSave();
 });
+$('mp-tracks').addEventListener('focusout', () => { M.titleWas = null; });   // (the next edit begins anew)
 $('mp-tracks').addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-act]'), tr = e.target.closest('tr[data-i]');
   if (!b || !tr || !M.cur) return;
@@ -434,6 +487,7 @@ $('mp-tracks').addEventListener('click', async (e) => {
     $('mp-audio').play().catch(() => {});
     return;
   }
+  if (b.dataset.act === 'untitle') { M.titleWas = null; t.titles = { ...t.titles }; delete t.titles[b.dataset.lang]; }
   if (b.dataset.act === 'edit') { await openTrack(M.openCue === t.cue ? null : t.cue); return; }
   if (b.dataset.act === 'up' && i > 0) [ts[i - 1], ts[i]] = [ts[i], ts[i - 1]];
   if (b.dataset.act === 'down' && i < ts.length - 1) [ts[i + 1], ts[i]] = [ts[i], ts[i + 1]];
@@ -622,7 +676,9 @@ function previewFile(f, keepLoop) {   // (a MIDI file is rendered with the sound
 $('mu-sf').addEventListener('change', () => { const f = $('mu-file').files[0]; if (f && /\.midi?$/i.test(f.name)) previewFile(f, true); });   // (same notes: the loop set stays)
 $('mu-file').onchange = () => {
   const f = $('mu-file').files[0];
-  if (f && !$('mu-title').value) $('mu-title').value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+  if (f && (!$('mu-title').value || $('mu-title').value === M.autoTitle)) {   // (a title typed by hand stays)
+    M.autoTitle = $('mu-title').value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+  }
   $('mu-sf').classList.toggle('hidden', !(f && /\.midi?$/i.test(f.name)));
   if (!f) { M.loopEd.clear(); updateLoud(); return; }
   if (f.size > 40 << 20) { M.loopEd.clear(); updateLoud(); $('mu-msg').textContent = 'Files up to 40 MB'; return; }
@@ -753,8 +809,17 @@ async function importTo(path, body, label) {   // a library import, then the tra
     const t = r.draft.tracks.find((x) => x.cue.toLowerCase() === r.track.cue.toLowerCase());
     if (t && !M.cur.tracks.some((x) => x.cue.toLowerCase() === t.cue.toLowerCase())) { M.cur.tracks.push(t); markDirty(); }
   }
+  const same = (t) => t.cue.toLowerCase() === r.track.cue.toLowerCase();
+  const before = M.cur && M.cur.id === id && M.cur.tracks.find(same), edited = !!(before && before.edit);
+  if (M.openCue && same({ cue: M.openCue })) closeTrackPanel();   // (it shows the track that was replaced)
   await save();
   await load(M.cur ? M.cur.id : id);
+  if (edited) {   // (its loop and volume edit in this pack: said, as it goes over the loop just set in the import box)
+    const now = M.cur && M.cur.id === id && M.cur.tracks.find(same);
+    const say = now && now.edit ? 'the same audio, so the loop and volume set for it in this pack stay (Edit changes them)'
+      : 'the loop and volume set in this pack were for the old audio and are gone';
+    r.warning = (r.warning ? r.warning + '; ' : '') + say;
+  }
   $('mu-msg').textContent = `${label} ${r.track.title}: ${mmss(r.track.seconds)}` + (r.track.warning ? ' — ' + r.track.warning : '') +
     (r.warning ? ' — ' + r.warning : '');
 }

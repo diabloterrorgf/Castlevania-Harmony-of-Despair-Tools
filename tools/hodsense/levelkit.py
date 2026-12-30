@@ -55,15 +55,17 @@ def _valid_mirror(g):
 
 def targets(level, diff="normal"):
     """-> (start (x, y) in game px, list of target dicts {kind, name, x, y, ...}, notes)."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from hodlib.stage import g_px, x_px, y_px
     d = level.get(diff) or level.get("normal") or {}
     pl = d.get("players") or [[160, 735]]
-    start = (pl[0][0] / 2.0, float(pl[0][1]))
+    start = (float(x_px(int(pl[0][0]))), float(y_px(int(pl[0][1]))))
     out, notes, wi = [], [], 0
     for e in d.get("enemies") or []:
-        out.append(dict(kind="enemies", name=str(e.get("name") or "enemy"), x=e["x"] / 2.0, y=float(e["y"])))
+        out.append(dict(kind="enemies", name=str(e.get("name") or "enemy"), x=float(x_px(int(e["x"]))), y=float(y_px(int(e["y"])))))
     for g in d.get("gimmicks") or []:
         n = gimmick_name(g)
-        x, y = float(g.get("x", 0)), float(g.get("y", 0))
+        x, y = float(g_px(int(float(g.get("x", 0))))), float(g_px(int(float(g.get("y", 0)))))
         if n == "warpMirror":
             if diff != "normal" or not _valid_mirror(g):
                 continue   # (hs_nav.warps_from_level reads the normal list and skips bad ones: keep its M<n> numbers)
@@ -209,7 +211,9 @@ def main(argv=None):
     if bad:
         raise SystemExit("--only: %s (one of %s)" % (bad, ", ".join(KINDS)))
     try:
-        level = json.load(open(a.level, encoding="utf-8"))
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        from hodlib import gamepieces
+        level = gamepieces.read(a.level)   # (whole, with the parts of the game that its file only names)
     except (OSError, ValueError) as e:
         raise SystemExit("cannot read %s: %s" % (a.level, e))
     out = a.out or os.path.splitext(a.level)[0] + ".kit.json"

@@ -5,6 +5,12 @@ the option tables (`hod.strike{...}`, `hod.modifier{...}`, ...), the event names
 arguments each handler gets, and the constants (`hod.elements`, `hod.item_kinds`, ...). The editor shows them as you
 type, shows the doc text on hover and underlines a wrong argument count or an unknown name.
 
+An enemy's own script (`hod.enemy`, `me:...`, `docs/ENEMY_LUA_GUIDE.md`) is not covered: the editor underlines its names although they are right.
+
+They show the `api 1` form of each call. In a format 2 mod's script (`api 2`) some calls take an item or character by name, and events such as
+`cast` give one table: the hover text says so for the calls, and `docs/research/behaviour_api/SCRIPT_VALUES.md` has the list. The editor may
+underline such a call although it is right. Calls and events marked OpenHoD don't exist on the HoD proxy.
+
 The annotations are made from the API spec (`docs/research/behaviour_api/BEHAVIOUR_API_SPEC.md`, its "API index"
 section) by `tools/hodlib/luals_gen.py`; the file is `luals/hod_api.lua` (in the package: `docs\luals\hod_api.lua`).
 
@@ -43,7 +49,7 @@ sign, publish and keep in step. The annotation files and `.luarc.json` do the sa
 
 ## After the API changes
 
-The annotations follow the spec's API index. A new `hod.*` call (or event, or option key) gets one line there, then:
+The annotations follow the spec's API index. A new `hod.*` call (or event, or option key) gets one line there; a new call or constant also needs `gen_hod_names.py` run first. Then:
 
 ```
 python -I tools/hodlib/luals_gen.py           # rewrites tools/hodlib/luals/hod_api.lua

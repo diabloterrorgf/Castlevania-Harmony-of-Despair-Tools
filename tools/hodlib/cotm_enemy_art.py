@@ -45,7 +45,7 @@ WORM_FRAMES = 20                     # 0-3 the mass hanging, 4-7 a small worm fa
 STEM, SHOT_STEM = "Cm050", "Cw050"   # Dana's names (p_<STEM>.opd, p_<STEM>w.opd, p_<STEM>s.opd; f/c_<SHOT_STEM>)
 PAGE = 128
 
-# The 8-bit DLC's Bat, Dana's template (relative to that DLC's data/ folder). Recorded from Wrexxial v0.6.0's copy
+# The 8-bit DLC's Bat, Dana's template (relative to that DLC's data/ folder). Recorded from HarmonyRecomp v0.6.0's copy
 # of the official DLC (2026-11-24); the report says whether the player's match, other copies are not refused.
 TEMPLATE_FOLDER = "enemy/DLL_FCbat/"
 TEMPLATE_FILES = ("p_FCbat.opd", "c_FCbat.col", "f_FCbat.csr")

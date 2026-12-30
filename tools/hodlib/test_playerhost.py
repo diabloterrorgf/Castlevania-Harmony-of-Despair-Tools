@@ -1,5 +1,5 @@
 """A game mod's player module host library (hodlib/playerhost.py; enemyproxy's player module lines; the Mod Loader's
-"needs clone building" status).
+"can't be built here" status).
 
   .venv/Scripts/python.exe -I tools/hodlib/test_playerhost.py [--quick]
 Always (temp folders, a fake game, proxy and runtime; nothing next to a real game, the real approved.json untouched):
@@ -25,10 +25,14 @@ TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import enemyproxy as ep, playerhost as ph, playermodule as pm  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 FAILS = []
 E = ph.PlayerHostError
 GOOD = {"dll": "data/player/dllTest12.dll", "guest": "data/player/dlltest12.dll"}
+
+
+real_builder = ph.builder
 
 
 def check(ok, what):
@@ -137,7 +141,7 @@ class Game:
         sha = hashlib.sha256(dll).hexdigest()
         d = os.path.join(self.cache, "%s-checkout-%s" % (sha[:16], stamp))
         write(os.path.join(d, pm.LIBRARY), lib)
-        write(os.path.join(d, "%s.wrexxial.json" % pm.NAME), json.dumps({
+        write(os.path.join(d, "%s.harmonyrecomp.json" % pm.NAME), json.dumps({
             "name": pm.NAME, "guest_path": pm.GUEST_PATH, "pe_name": pm.PE_NAME, "library": pm.LIBRARY,
             "image_base": "0x%08X" % pm.IMAGE_BASE, "modules_line": pm.MODULES_LINE}))
         write(os.path.join(d, ph.ENTRY), json.dumps({
@@ -170,11 +174,11 @@ def modules_txt():
         folder = g.package(63)
         ph.place(folder, (g.cached(), json.load(open(os.path.join(g.cached(), ph.ENTRY)))),
                  ep._sha(os.path.join(folder, "data", "player", "dllTest12.dll")))
-        check(os.path.isfile(os.path.join(folder, "hodmods", "wrexxial", pm.LIBRARY))
-              and json.load(open(os.path.join(folder, "hodmods", "wrexxial", "dllTest12.wrexxial.json")))["dll_sha256"]
+        check(os.path.isfile(os.path.join(folder, "hodmods", "harmonyrecomp", pm.LIBRARY))
+              and json.load(open(os.path.join(folder, "hodmods", "harmonyrecomp", "dllTest12.harmonyrecomp.json")))["dll_sha256"]
               == ep._sha(os.path.join(folder, "data", "player", "dllTest12.dll")),
               "place: the library and its description (naming the module file's SHA-256) in the package")
-        check(ep._sha(os.path.join(folder, "hodmods", "wrexxial", pm.LIBRARY)) in ep.approved(),
+        check(ep._sha(os.path.join(folder, "hodmods", "harmonyrecomp", pm.LIBRARY)) in ep.approved(),
               "place: the library let in (approved.json)")
         p = ep.sync(g.exe, g.market)
         lines = g.modules_txt()
@@ -191,7 +195,7 @@ def modules_txt():
         elib = os.path.join(g.root, "enemy", pm.LIBRARY.replace("dlltest12", "DLL_ABCDE"))
         write(elib, b"MZ enemy clone library")
         ep.approve_files([elib])
-        einfo = {"name": "DLL_ABCDE", "profile": "wrexxial", "image_base": 0x86000000,
+        einfo = {"name": "DLL_ABCDE", "profile": "harmonyrecomp", "image_base": 0x86000000,
                  "guest_path": "dll/enemy/dll_abcde.dll", "pe_name": "dll_abcde.dll",
                  "library": "harmonyrecomp_DLL_ABCDE.dll", "imports": ["rex_a"], "engine": None, "xex_sha256": None}
         ep.package_modules = lambda market, prof: [(os.path.join(g.market, "HoDMod_40"), einfo, elib)]
@@ -214,7 +218,7 @@ def modules_txt():
                           ("an enemy module", {"guest_path": "dll/enemy/dll_abcde.dll"}), ("no info", None)):
             raises(lambda bad=bad: ep.player_line(bad), "player_line refuses %s" % what, "not a player module",
                    ValueError)
-        jp = os.path.join(folder, "hodmods", "wrexxial", "dllTest12.wrexxial.json")
+        jp = os.path.join(folder, "hodmods", "harmonyrecomp", "dllTest12.harmonyrecomp.json")
         real = open(jp, encoding="utf-8").read()
         for what, change in (("another guest path", {"guest_path": "data/player/dllsimon.dll"}),
                              ("another image base", {"image_base": "0x83700000"}),
@@ -240,8 +244,8 @@ def modules_txt():
         check(not p["player_modules"] and any("not installed through the editor or the Mod Loader" in x and
                                                "turn its game mod off and on again" in x for x in p["problems"]),
               "a library not let in is not listed (and the fix is said)")
-        ep.approve_files([os.path.join(folder, "hodmods", "wrexxial", pm.LIBRARY)])
-        g.imports[os.path.normcase(os.path.abspath(os.path.join(folder, "hodmods", "wrexxial", pm.LIBRARY)))] = \
+        ep.approve_files([os.path.join(folder, "hodmods", "harmonyrecomp", pm.LIBRARY)])
+        g.imports[os.path.normcase(os.path.abspath(os.path.join(folder, "hodmods", "harmonyrecomp", pm.LIBRARY)))] = \
             {"rexruntime.dll": ["rex_a", "rex_gone"]}
         p = ep.sync(g.exe, g.market)
         check(not p["player_modules"] and any("another version of this game's runtime" in x for x in p["problems"]),
@@ -306,7 +310,7 @@ def caching():
         other = g.package(62)
         check(ph.ensure(other, GOOD, g.exe, cache=g.cache, work=work)["state"] == "ready" and len(built) == 1
               and ph.placed(other, g.rt), "the same module file in another package: from the cache, no build")
-        ph.builder = lambda fresh=False: (None, "clone building is not set up for Wrexxial's v0.6.0")
+        ph.builder = lambda fresh=False: (None, "no compiler")
         write(g.rt, fake_pe(0x6B000000, 0x00D50000))   # (a game update with the same functions)
         ep._SHA.clear()
         third = g.package(61)
@@ -315,8 +319,8 @@ def caching():
         g.exports = {"rex_b"}   # (an update without a function the library needs)
         fourth = g.package(60)
         r = ph.ensure(fourth, GOOD, g.exe, cache=g.cache, work=work)
-        check(r["state"] == "needs-kit" and "Set up clone building" in r["text"] and len(built) == 1,
-              "a runtime without its functions and no kit: needs clone building (%s)" % r["text"])
+        check(r["state"] == "needs-kit" and "can't be built on this PC (no compiler)" in r["text"] and len(built) == 1,
+              "a runtime without its functions and no builder: can't be built here (%s)" % r["text"])
         check(ph.find(g.rt, sha, cache=g.cache) is None, "find: no usable build for that runtime")
         g.exports = {"rex_a", "rex_b"}
         check(ph.find(g.rt, mod=("nathan", "1.0"), cache=g.cache) and ph.find(g.rt, mod=("nathan", "1.1"),
@@ -349,11 +353,11 @@ def caching():
         from hodlib import enemymodule as em
         files = ph.build_step_files(with_patch)
         same = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))  # noqa: E731
-        check(len(files) == 3 and same(files[0], pm.__file__) and same(files[1], em.__file__) and same(files[2], stepf),
-              "build_step_files: playermodule.py, enemymodule.py (its flag handling) and the patch function's file (%s)"
+        check(len(files) == 5 and same(files[0], pm.__file__) and same(files[1], em.__file__) and same(files[4], stepf),
+              "build_step_files: playermodule.py, enemymodule.py, its two helpers and the patch function's file (%s)"
               % files)
-        check(len(ph.build_step_files(extra)) == 2 and len(ph.build_step_files(None)) == 2,
-              "build_step_files: no patch function (or no module code): playermodule.py and enemymodule.py")
+        check(len(ph.build_step_files(extra)) == 4 and len(ph.build_step_files(None)) == 4,
+              "build_step_files: no patch function (or no module code): the tools' own four files")
         p1 = ph.extra_digest(with_patch)
         write(stepf, "def patch(xex):\n    return xex + b''\n")
         check(ph.extra_digest(with_patch) != p1, "extra_digest: a change in the patch function's file changes it")
@@ -409,17 +413,16 @@ def status_checks():
     g = Game()
     try:
         m = {"packages": [{"id": "nathan", "player_module": dict(GOOD)}]}
-        ph.builder = lambda fresh=False: (None, "Clone building is not set up for Wrexxial's v0.6.0 (Enemy Maker: "
-                                                "Set up clone building…)")
+        ph.builder = lambda fresh=False: (None, "no compiler")
         s = ph.status(m, g.exe, g.market, "nathan", "1.0", installed={}, cache=g.cache)
-        check(s and s[0] == ph.STATUS == "needs-clone-building" and "Set up clone building" in s[1],
-              "no kit, nothing cached: needs clone building (%s)" % (s and s[1]))
+        check(s and s[0] == ph.STATUS == "needs-clone-building" and "can't be built on this PC (no compiler)" in s[1],
+              "no builder, nothing cached: can't be built here (%s)" % (s and s[1]))
         check(ph.status({"packages": [{"id": "x"}]}, g.exe, g.market, "x", "1") is None, "no player module: no status")
         g.cached(mod=("nathan", "1.0"))
         check(ph.status(m, g.exe, g.market, "nathan", "1.0", installed={}, cache=g.cache) is None,
               "a build cached for this mod version: it can be turned on without a kit")
         check(ph.status(m, g.exe, g.market, "nathan", "2.0", installed={}, cache=g.cache)[0] == ph.STATUS,
-              "another version: needs clone building again")
+              "another version: can't be built here again")
         folder = g.package(63)
         inst = {("nathan", "nathan"): {"folder": folder}}
         check(ph.status(m, g.exe, g.market, "nathan", "2.0", installed=inst, cache=g.cache) is None,
@@ -455,8 +458,22 @@ def status_checks():
         write(g.exe, b"MZ another program")
         os.remove(g.rt)
         s = ph.status(m, g.exe, g.market, "nathan", "1.0", installed={}, cache=g.cache)
-        check(s and s[0] == "incompatible" and "Wrexxial" in s[1], "not Wrexxial's game: can't be on")
-        check(ph.kit_link()["url"].endswith("/enemies#clone-kit"), "the link opens the Enemy Maker's kit dialog")
+        check(s and s[0] == "incompatible" and "built for OpenHoD" in s[1], "not OpenHoD: can't be on")
+        # OpenHoD with a released copy of the tools: no checkout, so nothing builds here, and the game is still OpenHoD
+        from hodlib import enemymodule
+        write(os.path.join(os.path.dirname(g.exe), "rexkernel.dll"), fake_pe(0x6C000000, 0x00D50000))
+        fork = enemymodule.PROFILES.pop("hodfork", None)
+        own, ph.builder = ph.builder, real_builder
+        ph._BUILDER["key"] = None
+        try:
+            s = ph.status(m, g.exe, g.market, "nathan", "1.0", installed={}, cache=g.cache)
+            check(s and s[0] == ph.STATUS and "can't be built on this PC" in s[1] and "the game in use" not in s[1],
+                  "OpenHoD, tools without its checkout: can't be built here, never another game (%s)" % (s,))
+        finally:
+            ph.builder = own
+            ph._BUILDER["key"] = None
+            if fork:
+                enemymodule.PROFILES["hodfork"] = fork
     finally:
         g.close()
 
@@ -503,7 +520,7 @@ def compiled_program_checks():
         g = Game()
         try:
             mc = {"packages": [{"id": "nathan", "player_module": dict(GOOD, code="nathan")}]}
-            ph.builder = lambda fresh=False: (None, "Clone building is not set up")
+            ph.builder = lambda fresh=False: (None, "no compiler")
             s = ph.status(mc, g.exe, g.market, "nathan", "1.0", installed={}, cache=g.cache)
             check(s and s[0] == "incompatible" and "reinstall the tools" in s[1] and "Errno" not in s[1],
                   "status: Nathan's code missing from the tools: can't be on, said plainly (%s)" % (s and s[1]))
@@ -576,7 +593,10 @@ def pending_checks():
                                    "packages": [{"id": "nathan", "player_module": dict(GOOD)}]}
             return p
 
-        def kit_of(self, mod_id):   # (the built-in cotm-enemies mod: its constants' kit)
+        def by_id(self):
+            return {}
+
+        def kit_of(self, mod_id, mods=None):   # (the built-in cotm-enemies mod: its constants' kit)
             from hodlib import cotmkit
             return (None, cotmkit.cotm_spec()) if mod_id == "cotm-enemies" else (self.patch_of(mod_id), None)
     try:
@@ -698,12 +718,12 @@ def loader_scan():
                             lambda n, v: store.__setitem__(n, v), lambda cfg: os.path.join(g.root, "gd"),
                             lambda cfg: g.market)
         cfg = {"exe": g.exe, "content_root": g.root}
-        ph.builder = lambda fresh=False: (None, "Clone building is not set up for Wrexxial's v0.6.0")
+        ph.builder = lambda fresh=False: (None, "no compiler")
         m = mods.list(cfg)[0]
-        check(m["status"] == ph.STATUS and m["needs_kit"] and m["needs_kit"]["url"] == ph.KIT_URL,
-              "scan: needs clone building, with the Enemy Maker's link (%s)" % m["reason"])
+        check(m["status"] == ph.STATUS and m["needs_kit"] and "no compiler" in m["needs_kit"]["why"],
+              "scan: can't be built here, with why (%s)" % m["reason"])
         raises(lambda: mods.apply(cfg, {"nathan": {"enabled": True}}, None), "apply: it can't be turned on",
-               "can't be turned on: needs clone building", hodmod.PatchError)
+               "can't be turned on: its player character's module can't be built", hodmod.PatchError)
         check(not mods.active(mods.list(cfg)), "not among the mods applied at the start")
         ph.builder = lambda fresh=False: ({"source": "root", "tag": None}, "")
         m = mods.list(cfg)[0]
@@ -721,9 +741,9 @@ def loader_scan():
 # ------------------------------------------------------------------------------------------------ a real build
 def real_build():
     from hodlib import enemymodule
-    why = enemymodule.available("wrexxial")
+    why = enemymodule.available("harmonyrecomp")
     dll = os.path.join(REPO, "work", "nathan_module", "dllTest12.dll")
-    p = None if why else enemymodule.profile("wrexxial")
+    p = None if why else enemymodule.profile("harmonyrecomp")
     rt = pm._game_runtime(p) if p else None
     if why or p.get("source") != "root" or not os.path.isfile(dll) or not rt:
         print("(no development checkout with clone tools, work/nathan_module/dllTest12.dll or game runtime here "
@@ -870,7 +890,7 @@ def seats():
     raises(lambda: pm.patch_id(fake_clone(word1=0x60000000), 13, image_base=0x836C0000), "no blr after it",
            "not li r3,<id>; blr", pm.PlayerModuleError)
     raises(lambda: pm.patch_id(b"XEX2" + b"\0" * 8, 13), "not a plain module", "", pm.PlayerModuleError)
-    raises(lambda: pm.build("wrexxial", "x.dll", "out", seat=13, image_base=pm.IMAGE_BASE), "build: a seat's base only",
+    raises(lambda: pm.build("harmonyrecomp", "x.dll", "out", seat=13, image_base=pm.IMAGE_BASE), "build: a seat's base only",
            "seat 13's module is at 0x85700000", pm.PlayerModuleError)
     real = os.path.join(REPO, "work", "nathan_module", "dllTest12.dll")
     if os.path.isfile(real):
@@ -944,7 +964,7 @@ def seats():
         cd = os.path.join(g.cache, ph.cache_key(sha13, "root", None, g.rt, ph.extra_digest(None), 13))
         check(cd.endswith("-s13-checkout-6AF3B5DA00D40000"), "cache_key: seat 13's has its seat")
         write(os.path.join(cd, t["library"]), lib13)
-        write(os.path.join(cd, "dllTest13.wrexxial.json"), json.dumps({
+        write(os.path.join(cd, "dllTest13.harmonyrecomp.json"), json.dumps({
             "name": "dllTest13", "seat": 13, "guest_path": t["guest_path"], "pe_name": t["pe_name"],
             "library": t["library"], "image_base": "0x85700000", "modules_line": t["modules_line"]}))
         write(os.path.join(cd, ph.ENTRY), json.dumps({
@@ -958,7 +978,7 @@ def seats():
         r = ph.ensure(sec, pm13, g.exe, mod=("second", "1.0"), cache=g.cache)
         check(r["state"] == "ready" and ph.placed(sec, g.rt, seat=13) and not ph.placed(sec, g.rt),
               "ensure: the seat-13 build placed (placed for seat 13, not 12)")
-        info = json.load(open(os.path.join(sec, "hodmods", "wrexxial", "dllTest13.wrexxial.json")))
+        info = json.load(open(os.path.join(sec, "hodmods", "harmonyrecomp", "dllTest13.harmonyrecomp.json")))
         check(info["seat"] == 13 and info["guest_path"] == t["guest_path"] and info["image_base"] == "0x85700000",
               "place: the seat-13 description names its seat and base")
         p = ep.sync(g.exe, g.market)
@@ -1003,7 +1023,7 @@ def seats():
               "two packages with seat 13's module: neither listed, Nathan's still is")
         # a damaged description under another seat's name is not used
         shutil.rmtree(third)
-        jp = os.path.join(sec, "hodmods", "wrexxial", "dllTest13.wrexxial.json")
+        jp = os.path.join(sec, "hodmods", "harmonyrecomp", "dllTest13.harmonyrecomp.json")
         write(jp, json.dumps(dict(info, seat=12, guest_path=pm.GUEST_PATH)))
         ep._SHA.clear()
         p = ep.sync(g.exe, g.market)
@@ -1070,9 +1090,9 @@ def official_templates():
     raises(lambda: xexclone.official_clone(b"XEX2" + b"\0" * 64, 0x85700000, "dlltest13.dll",
                                            unpack=lambda b, n: b"\0" * 16), "no PE after unpacking",
            "did not unpack to a PE image", xexclone.XexCloneError)
-    game = os.path.join(REPO, "recomps", "wrexxial", "game", "assets", "data", "player_dll")
+    game = os.path.join(gamefiles.DATA, "player_dll")
     if not (os.path.isdir(game) and os.path.isfile(enemyclone.HODXEX)):
-        print("skip  the official player modules (no recomps/wrexxial/game or no tools/bin/hodxex.exe)")
+        print("skip  the official player modules (no recomps/gamefiles or no tools/bin/hodxex.exe)")
         return
     for name, cid in sorted(OFFICIAL_IDS.items()):
         with open(os.path.join(game, name), "rb") as fh:
@@ -1200,7 +1220,7 @@ def v091_description(dll_sha, extra_sha):
     extra_sha256, runtime_stamp, runtime_check "checked"; no kit_xex_sha256, engine or layout (an enemy kit module's
     own keys, hodlib/cotmkit.py, read only for those)."""
     sc = pm.seat_constants(12)
-    return {"name": sc["name"], "seat": 12, "profile": "wrexxial", "source": "kit", "guest_path": sc["guest_path"],
+    return {"name": sc["name"], "seat": 12, "profile": "harmonyrecomp", "source": "kit", "guest_path": sc["guest_path"],
             "pe_name": sc["pe_name"], "library": sc["library"], "image_base": "0x%08X" % sc["image_base"],
             "image_size": "0x80000", "text": ["0x836D0000", "0x1BED4"], "code_size": "0x1BED4",
             "code_range": ["0x836D0000", "0x836FBED4"], "table_base": "0x83740000", "table_end": "0x83790000",
@@ -1246,10 +1266,10 @@ def rebuild_loop():
         work = os.path.join(g.root, "work")
         folder = g.package(60)
         sha = ep._sha(os.path.join(folder, "data", "player", "dllTest12.dll"))
-        d = os.path.join(folder, "hodmods", "wrexxial")
+        d = os.path.join(folder, "hodmods", "harmonyrecomp")
         write(os.path.join(d, pm.LIBRARY), real_pe({"rexruntime.dll": ["rex_a"]}, ts=0x6A000000))
         ep.approve_files([os.path.join(d, pm.LIBRARY)])
-        write(os.path.join(d, "dllTest12.wrexxial.json"), json.dumps(v091_description(sha, OLD_DIGEST)))
+        write(os.path.join(d, "dllTest12.harmonyrecomp.json"), json.dumps(v091_description(sha, OLD_DIGEST)))
         check(ph.placed(folder, g.rt) and not ph.placed(folder, g.rt, ph.extra_digest(None)),
               "0.9.1's description is read: in place, but built by tools of another digest")
         p = ep.plan(g.exe, g.market)
@@ -1340,12 +1360,12 @@ def kit_shot_words():
     g = Game()
     try:
         def mod(folder, name, base, imports):
-            lib = os.path.join(g.market, folder, "hodmods", "wrexxial", "harmonyrecomp_%s.dll" % name)
+            lib = os.path.join(g.market, folder, "hodmods", "harmonyrecomp", "harmonyrecomp_%s.dll" % name)
             write(lib, b"MZ " + name.encode())
             ep.approve_files([lib])
             g.imports[os.path.normcase(os.path.abspath(lib))] = {"rexruntime.dll": imports}
             return (os.path.join(g.market, folder), {
-                "name": name, "profile": "wrexxial", "image_base": base, "guest_path": "dll/shot/%s.dll" % name.lower(),
+                "name": name, "profile": "harmonyrecomp", "image_base": base, "guest_path": "dll/shot/%s.dll" % name.lower(),
                 "pe_name": name.lower() + ".dll", "library": "harmonyrecomp_%s.dll" % name, "imports": imports,
                 "engine": None, "xex_sha256": None, "shot": True}, lib)
         kit = mod("HoDGameMod_61", "dllshotPWorm", moduleclone.MODULES["dllshotPWorm"]["slot"], ["rex_a", "rex_gone"])
@@ -1357,7 +1377,8 @@ def kit_shot_words():
               and "its author" not in said[0], "a kit shot module for another runtime: Start or Apply builds it again "
                                                "(%s)" % said)
         said = [x for x in p["problems"] if "dllshotAbcde" in x]
-        check(len(said) == 1 and "its author must build it again" in said[0], "an enemy's own shot module: its author's")
+        check(len(said) == 1 and "build its enemies again" in said[0] and "its author" not in said[0],
+              "an enemy's own shot module: built again on this PC (%s)" % said)
         os.remove(os.path.join(g.root, "approved.json"))
         g.imports.clear()
         p = ep.plan(g.exe, g.market)

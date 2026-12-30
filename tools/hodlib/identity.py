@@ -48,7 +48,7 @@ CATALOG_VERSION = 1
 # Set this False in the release after it: name-based migration and legacy lookups then refuse. UUIDs already computed
 # (written into files, frozen in the catalog) stay valid for ever.
 LEGACY_NAMES = True
-LEGACY_UNTIL = "the next release after 0.5.5-SUPERALPHA"
+LEGACY_UNTIL = "the next release after 0.5.5"
 _HEX_RE = re.compile(r"^[0-9a-f]{32}\Z")
 _SHA_RE = re.compile(r"^[0-9a-f]{64}\Z")
 _WORD_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}\Z")   # a kind word: "glyph", "martial-art", "enemy_record"
@@ -225,6 +225,22 @@ def migrate_level_enemy(level_uuid, local_id):
     return migrate_child(level_uuid, "enemy", local_id)
 
 
+def same_as(c):
+    """The uuid a level's custom enemy (or its installed entry) shares with an enemy of another level: its "same_as",
+    {"uuid", "name"} or the uuid alone, canonical; None without one (or with a damaged one). Its author said so in the Level
+    Editor, so OpenHoD counts the two together (docs/research/OPENHOD_UUID_CONTENT.md 6.6)."""
+    v = c.get("same_as") if isinstance(c, dict) else None
+    v = v.get("uuid") if isinstance(v, dict) else v
+    return parse(v) if is_uuid(v) else None
+
+
+def level_enemy_uuid(level_uuid, c):
+    """What a level's custom enemy is: the enemy of another level it is the same as, else v5(level uuid, "enemy/<local id>")
+    (migrate_level_enemy's value without its legacy switch: a level enemy's uuid always comes from its level's, it is no
+    name id, so it stays after LEGACY_NAMES goes off)."""
+    return same_as(c) or _v5(level_uuid, ["enemy", c["id"]], "custom enemy")
+
+
 def migrate_hodmusic(pack_id):
     """A .hodmusic without a uuid: v5(NS_HOD, "hodmusic/<id>") (the id is already random). Legacy (LEGACY_NAMES)."""
     _legacy("music pack %s" % _show(pack_id))
@@ -244,6 +260,15 @@ def migrate_hodlevel(project_sha256):
 def migrate_hodenemy(enemy_sha256):
     """A .hodenemy from an export pack without a uuid: v5(NS_HOD, "hodenemy/<sha256 of the pack's enemy file>")."""
     return _v5(None, ["hodenemy", _sha(enemy_sha256, "enemy file sha256")], "library enemy")
+
+
+def host_item(character_uuid, k):
+    """An item of a host character's own weapon table (recipes._host_table_row: k = 0 its weapon, 1.. its utility
+    rows): v5(character uuid, "host-item/<k>"). Not legacy: the item has no uuid of its own anywhere else (a raw
+    table row), and OpenHoD declares it by this (forkchars.host_items, T-recomp-fork-uuid-char-seatless T-9)."""
+    if isinstance(k, bool) or not isinstance(k, int) or k < 0:
+        raise IdentityError("host item: k is a whole number (%s)" % _show(k))
+    return _v5(character_uuid, ["host-item", str(k)], "host item %d" % k)
 
 
 def official(kind, number):
@@ -340,16 +365,21 @@ class Catalog:
         """The catalog in `path`; an empty one when there is none. A damaged file (not JSON, not a catalog) gives an
         empty catalog with .problem set: the next save keeps the file as a .damaged copy first. A newer tool's file
         gives an empty catalog with .problem and .newer set: save() refuses (nothing is overwritten). A file that
-        exists but can't be read (locked by another program) is an IdentityError: never taken for an empty one."""
+        exists but can't be read (locked by another program) is an IdentityError: never taken for an empty one. Windows
+        also refuses the read for a moment while another tool swaps the file, so a refused one is tried for 2 s."""
         c = cls()
         c.path = path
-        try:
-            with open(path, "rb") as f:
-                raw = f.read()
-        except FileNotFoundError:
-            return c
-        except OSError as e:
-            raise IdentityError("%s can't be read (%s)" % (path, e))
+        for attempt in range(40):              # (as _save_locked's replace)
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read()
+                break
+            except FileNotFoundError:
+                return c
+            except OSError as e:
+                if attempt == 39 or not isinstance(e, PermissionError) or os.path.isdir(path):
+                    raise IdentityError("%s can't be read (%s)" % (path, e))
+            time.sleep(0.05)
         try:
             d = json.loads(raw.decode("utf-8-sig"))
         except (ValueError, RecursionError) as e:
@@ -661,8 +691,11 @@ def _canon(u):
 
 # ------------------------------------------------------------------ --migrate
 def _read_json_member(path, member):
-    with zipfile.ZipFile(path) as z, z.open(member) as f:
-        data = f.read((1 << 20) + 1)
+    with zipfile.ZipFile(path) as z:   # (not ziputil: this file also runs alone, --migrate)
+        if z.getinfo(member).compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):   # (the others inflate past what is asked for)
+            raise IdentityError("%s in %s uses a compression these tools don't read (re-pack the zip)" % (member, path))
+        with z.open(member) as f:
+            data = f.read((1 << 20) + 1)
     if len(data) > 1 << 20:
         raise IdentityError("%s in %s is over 1 MB" % (member, path))
     return json.loads(data.decode("utf-8"))

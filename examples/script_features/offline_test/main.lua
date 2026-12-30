@@ -1,5 +1,4 @@
--- Example: a mod with offline tests, and a recording of the game for a new one (Behaviour API follow-up B). Needs a
--- HoD proxy and tools newer than 0.7.3-SUPERALPHA.
+-- Example: a mod with offline tests, and a recording of the game made into a new one.
 --
 -- What the mod does (two small rules, so the tests have something to check):
 --   - a second Jump press within 12 ticks of the first reaches the game as Down + Jump (a dive kick in the air);

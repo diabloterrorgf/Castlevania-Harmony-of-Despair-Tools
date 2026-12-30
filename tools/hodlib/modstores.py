@@ -11,7 +11,7 @@ key-value store per game save, kept next to the game save under the content root
         _backups\\*.zip                          copies made before anything here deletes or replaces a store
 
 The HoD proxy is the only writer of store.json while the game runs; everything here holds store.lock for its whole
-length and refuses while any harmonyrecomp.exe runs (any install). Nothing here, and nothing in install, update,
+length and refuses while any OpenHoD.exe runs (any install). Nothing here, and nothing in install, update,
 sweep or a mod's remove, deletes a store, except the player's own Clear / Delete / "also delete its save data", and
 each of those first copies what goes into _backups.
 
@@ -37,6 +37,9 @@ import time
 import uuid as _uuid
 import zipfile
 import zlib
+
+from . import ziputil  # (zips from other people: bounded reads)
+from hodlib import buildtarget, saveio
 
 FORMAT = 1
 FOLDER = "hodmods"                       # in the content root (§9 item 7: the same name as the game folder's, never the
@@ -64,7 +67,7 @@ MAX_STORE_FROM = 4
 TITLE_ID = "58410A7A"
 SAVE_SIZE = 15104
 NO_OWNER = "0000000000000000"
-GAME_IMAGE = "harmonyrecomp.exe"
+GAME_IMAGES = {n.lower() for n in buildtarget.exe_names()}   # (OpenHoD.exe, and its name before 1.0.0)
 BACKUP_DAYS = 90
 REPARSE = 0x400                          # FILE_ATTRIBUTE_REPARSE_POINT
 
@@ -175,7 +178,8 @@ def _whole(v, lo=0):
 
 def decode(raw):
     """A store.json's bytes -> {"header", "data" (the exact bytes), "value" (the object), "newer"}. A file with a newer
-    format is not read further ("newer": True, no data). Raises StoreError for anything the proxy would not load."""
+    format is not read further ("newer": True, no data); one whose check is good as format 1 has only its number damaged,
+    and is read. Raises StoreError for anything the proxy would not load."""
     if len(raw) > FILE_MAX:
         raise StoreError("too big for a store (%d bytes)" % len(raw))
     nl = raw.find(b"\n")
@@ -188,7 +192,15 @@ def decode(raw):
     if not isinstance(head, dict) or not _whole(head.get("format"), 1):
         raise StoreError("the header has no format")
     if head["format"] > FORMAT:
-        return {"header": head, "data": b"", "value": None, "newer": True}
+        try:
+            return decode_1(raw, nl, dict(head, format=FORMAT))
+        except StoreError:
+            return {"header": head, "data": b"", "value": None, "newer": True}
+    return decode_1(raw, nl, head)
+
+
+def decode_1(raw, nl, head):
+    """decode of a file with this header, its line's end at raw[nl]."""
     n, dv, c = head.get("data_bytes"), head.get("data_version"), head.get("crc32")
     if not _whole(n) or not _whole(dv) or not isinstance(c, str) or n > DATA_MAX:
         raise StoreError("the header is incomplete")
@@ -238,7 +250,7 @@ def load(folder):
 # ---------------------------------------------------------------- the lock (§1.6)
 class StoreLock:
     """<root>\\hodmods\\store.lock, opened with no sharing for as long as the `with` lasts: the same lock the running
-    game's proxy holds from boot. Refuses (StoreBusy) while it is held, or while any harmonyrecomp.exe runs (any
+    game's proxy holds from boot. Refuses (StoreBusy) while it is held, or while any OpenHoD.exe runs (any
     install: a game without the lock still rewrites the save). store.lock.info is the proxy's; it is never written
     here. The lock is always released before a game is launched (a `with` around a store action only)."""
 
@@ -248,7 +260,8 @@ class StoreLock:
         self.h = None
 
     def __enter__(self):
-        if self.check_game and game_running(self.running):
+        if self.check_game and game_running(self.running) and not (
+                self.running is None and only_other_test_copies(self.root)):
             raise StoreBusy("close the game first: a game is running (maybe from another HoD Tools install), and it "
                             "may be using these mod saves")
         if not self.root or not os.path.isabs(self.root) or not os.path.isdir(self.root):
@@ -288,9 +301,14 @@ if sys.platform == "win32":
     _INVALID = wintypes.HANDLE(-1).value
 
     def _lock_open(p):
-        h = _k32.CreateFileW(p, 0x80000000 | 0x40000000, 0, None, 4, 0x80, None)   # (read+write, share 0, OPEN_ALWAYS)
-        if h in (None, 0, _INVALID):
+        for _ in range(2):
+            h = _k32.CreateFileW(p, 0x80000000 | 0x40000000, 0, None, 4, 0x80, None)   # (read+write, share 0, OPEN_ALWAYS)
+            if h not in (None, 0, _INVALID):
+                break
             err = ctypes.get_last_error()
+            if err != 5 or saveio._unmark(p) is None:   # (a read-only lock file, of a save folder from a CD or a backup, is no game)
+                break
+        if h in (None, 0, _INVALID):
             if err in (32, 33, 5):   # (sharing violation, lock violation, access denied: held)
                 return None
             raise OSError(err, "store.lock could not be opened", p)
@@ -302,7 +320,12 @@ else:
     import fcntl
 
     def _lock_open(p):
-        fd = os.open(p, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fd = os.open(p, os.O_RDWR | os.O_CREAT, 0o644)
+        except PermissionError:   # (as on Windows, above)
+            if saveio._unmark(p) is None:
+                raise
+            fd = os.open(p, os.O_RDWR | os.O_CREAT, 0o644)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -315,14 +338,41 @@ else:
 
 
 def game_running(running=None):
-    """Whether any harmonyrecomp.exe runs (any install; procs.running). running: a stand-in for tests."""
+    """Whether any OpenHoD.exe runs (any install; procs.running). running: a stand-in for tests."""
     if running is not None:
         return bool(running())
     from hodlib import procs
     try:
-        return procs.running({GAME_IMAGE})
+        return procs.running(GAME_IMAGES)
     except OSError:
         return True   # (can't tell: err on the safe side)
+
+
+TEST_COPIES = "HODSENSE_COPIES"   # (the game copy folders of Game-sense's test runs, os.pathsep between them)
+
+
+def only_other_test_copies(root):
+    """Whether every OpenHoD.exe that runs belongs to a Game-sense test copy (TEST_COPIES) other than the one the
+    save folder `root` is inside of: two test runs at once (hs_slots.py), each copy with its saves in its own folder. False
+    for a save folder outside the test copies (the player's own), and for a process whose path can't be read. The save
+    folder's own store.lock is asked for as always."""
+    from hodlib import procs
+    dirs = [procs.norm_path(d) for d in (os.environ.get(TEST_COPIES) or "").split(os.pathsep) if os.path.isabs(d)]
+
+    def copy_of(p):
+        return next((d for d in dirs if procs.norm_path(p).startswith(d.rstrip("\\/") + os.sep)), None)
+    mine = copy_of(root) if dirs and root and os.path.isabs(root) else None
+    if not mine:
+        return False
+    try:
+        for pid, name in procs.processes():
+            if name.lower() in GAME_IMAGES:
+                path = procs.image_path(pid)
+                if not path or copy_of(path) in (None, mine):
+                    return False
+        return True
+    except OSError:
+        return False
 
 
 def lock_held(root):
@@ -358,10 +408,11 @@ def lock_info(root):
 
 # ---------------------------------------------------------------- the start (§1.5)
 def stores_text(root, tools):
-    """stores.txt's text: format 1, root <absolute path>, tools <version>."""
+    """stores.txt's text: format 1, root <absolute path>, tools <version>. The game compares the root with its own save folder and turns every
+    store off when they differ. On Android its folder has links resolved (SDL: /data/user/0 is /data/data), so there here too; on a PC it is as written."""
     if "\n" in root or "\r" in root or "\n" in tools or "\r" in tools:
         raise StoreError("bad stores.txt value")
-    return "format %d\nroot %s\ntools %s\n" % (FORMAT, os.path.abspath(root), tools)
+    return "format %d\nroot %s\ntools %s\n" % (FORMAT, os.path.realpath(root) if hasattr(sys, "getandroidapilevel") else os.path.abspath(root), tools)
 
 
 def newer_notes(content_root, mods):
@@ -458,7 +509,7 @@ def _write_if_changed(p, b):
         f.write(b)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, p)
+    saveio.replace(tmp, p)
 
 
 # ---------------------------------------------------------------- what is there (§6)
@@ -592,7 +643,8 @@ def _stamp():
 
 def _backup(root, what, paths):
     """A zip in <root>\\hodmods\\_backups\\<what>-<date>.zip of these files and folders (paths relative to hodmods\\
-    inside it). -> its path, or "" when there was nothing to copy."""
+    inside it). One with a profile's store in it is an export too (MANIFEST): Import takes it back.
+    -> its path, or "" when there was nothing to copy."""
     b = base(root)
     files = []
     for p in paths:
@@ -613,8 +665,13 @@ def _backup(root, what, paths):
         dest = os.path.join(out, "%s-%s-%d.zip" % (what, _stamp(), i))
     tmp = dest + ".tmp"
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in files:
-            z.write(f, os.path.relpath(f, b).replace(os.sep, "/"))
+        names = {f: os.path.relpath(f, b).replace(os.sep, "/") for f in files}
+        held = {(m[1], m[2].upper()) for m in map(_BACKUP_RE.match, names.values()) if m}
+        if held:
+            z.writestr(MANIFEST, json.dumps({"format": FORMAT, "backup": True, "stores": [
+                {"uuid32": u, "xuid": x, "name": str(_owner(saves_dir(root, u)).get("name") or "")} for u, x in sorted(held)]}, indent=1, ensure_ascii=False))
+        for f, n in names.items():
+            z.write(f, n)
     os.replace(tmp, dest)
     return dest
 
@@ -639,7 +696,7 @@ def delete_old_backups(root, running=None):
         n = 0
         for e in backups(root):
             if e["old"]:
-                os.remove(os.path.join(base(root), BACKUPS, e["name"]))
+                saveio.remove(os.path.join(base(root), BACKUPS, e["name"]))
                 n += 1
         return n
 
@@ -659,7 +716,7 @@ def clear(root, u=None, xuid=None, running=None):
         dirs = [_folder(root, e["uuid32"], e["xuid"], e["kind"]) for e in es]
         bk = _backup(root, "clear", dirs)
         for d in dirs:
-            shutil.rmtree(d)
+            saveio.rmtree(d)
         return len(dirs), bk
 
 
@@ -676,7 +733,7 @@ def restore_set_aside(root, u, xuid, date, running=None):
         bk = ""
         if os.path.isdir(cur):
             bk = _backup(root, "restore", [cur])
-            shutil.rmtree(cur)
+            saveio.rmtree(cur)
         os.rename(old, cur)
         return bk
 
@@ -688,7 +745,7 @@ def delete_set_aside(root, u, xuid, date, running=None):
         if not os.path.isdir(old) or _is_reparse(old):
             raise StoreError("that set-aside store is not there")
         bk = _backup(root, "delete", [old])
-        shutil.rmtree(old)
+        saveio.rmtree(old)
         return bk
 
 
@@ -701,7 +758,7 @@ def delete_bad(root, u, xuid, name, kind="store", date="", running=None):
         if not os.path.isfile(p):
             raise StoreError("that file is not there")
         bk = _backup(root, "delete", [p])
-        os.remove(p)
+        saveio.remove(p)
         return bk
 
 
@@ -715,7 +772,7 @@ def delete_mod_saves(root, u, running=None):
         if _is_reparse(d):
             raise StoreError("%s is a junction or link: not deleted" % d)
         bk = _backup(root, _u32(u) + SAVES_SUFFIX, [d])
-        shutil.rmtree(d)
+        saveio.rmtree(d)
         return bk
 
 
@@ -776,6 +833,26 @@ def export(root, dest, u=None, xuid=None, running=None):
 
 
 _MEMBER_RE = re.compile(r"^([0-9a-f]{32})-SAVES/([0-9A-Fa-f]{16})/store\.json\Z")
+_BACKUP_RE = re.compile(_MEMBER_RE.pattern.replace(r"\Z", r"(?:\.bak)?\Z"))   # (in a backup: every file as it was)
+
+
+def _backed_up(z):
+    """The stores in a backup (_backup) as the proxy would load them, as export() writes them: {member: its bytes}. One that can't be read
+    is no reason to refuse the others."""
+    out, names = {}, set(z.namelist())
+    for n in sorted(names):
+        m = _BACKUP_RE.match(n)
+        n = m and n.removesuffix(".bak")
+        for part in (n, n + ".bak") if n and n not in out else ():
+            try:
+                if part in names and z.getinfo(part).file_size <= FILE_MAX:
+                    raw = z.read(part)
+                    decode(raw)
+                    out[n] = raw
+                    break
+            except StoreError:
+                continue
+    return out
 
 
 def _read_import(src, u=None, xuid=None, big=True):
@@ -796,7 +873,7 @@ def _read_import(src, u=None, xuid=None, big=True):
         return [(_u32(u), _xuid(xuid), raw, "")]
     out, names = [], {}
     try:
-        z = zipfile.ZipFile(src)
+        z = ziputil.SafeZip(src)
     except zipfile.BadZipFile:
         raise StoreError("not a mod save export (.zip)") from None
     with z:
@@ -809,20 +886,22 @@ def _read_import(src, u=None, xuid=None, big=True):
             raise StoreError("its %s can't be read" % MANIFEST) from None
         if not isinstance(man.get("format"), int) or man["format"] > FORMAT:
             raise StoreError("made by newer tools: update the tools first")
-        for info in z.infolist():
-            m = _MEMBER_RE.match(info.filename)
+        kept = _backed_up(z) if man.get("backup") is True else None
+        sizes = {i.filename: i.file_size for i in z.infolist()}
+        for name in sizes if kept is None else kept:
+            m = _MEMBER_RE.match(name)
             if not m:
                 continue
-            if info.file_size > FILE_MAX:
-                raise StoreError("%s is too big for a store" % info.filename)
-            raw = z.read(info)
+            if kept is None and sizes[name] > FILE_MAX:
+                raise StoreError("%s is too big for a store" % name)
+            raw = z.read(name) if kept is None else kept[name]
             try:
                 got = decode(raw)
             except StoreError as e:
-                raise StoreError("%s: %s" % (info.filename, e)) from None
+                raise StoreError("%s: %s" % (name, e)) from None
             if got["newer"]:
-                raise StoreError("%s was written by newer tools: update the tools first" % info.filename)
-            _fits(got, big, info.filename)
+                raise StoreError("%s was written by newer tools: update the tools first" % name)
+            _fits(got, big, name)
             out.append((m.group(1), m.group(2).upper(), raw, names.get(m.group(1), "")))
     if not out:
         raise StoreError("the export holds no store")
@@ -871,7 +950,7 @@ def import_stores(root, src, u=None, xuid=None, replace=False, running=None, big
             os.makedirs(d, exist_ok=True)
             for n in (BAK, SAVE_ID):
                 try:
-                    os.remove(os.path.join(d, n))
+                    saveio.remove(os.path.join(d, n))
                 except FileNotFoundError:
                     pass
             _write_if_changed(os.path.join(d, STORE), raw)

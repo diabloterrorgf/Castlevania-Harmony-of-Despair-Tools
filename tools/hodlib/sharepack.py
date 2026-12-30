@@ -1,6 +1,8 @@
 """Share packs: one .hodlevel.zip holding a level project and everything only this machine has.
 
   manifest.json                      {"format": "hodlevel", "version": 1, "project": <name>, "uuid": <the level's>,
+                                      "stages": {"stage00_00": <gamepieces.stage_sha>, ...} (the game's stages it uses,
+                                      as they are on the PC that made the pack; 1.0.0 on),
                                       "made_with": {"tool": "HoD Level Editor", "version": ..., "level_format": 2}}
                                      (version 2 or 3 with custom enemies: version.SHARE_PACK_VERSION's notes)
   project.json                       the editor project
@@ -8,7 +10,8 @@
   assets/<file>                      its far-background picture
   music/<CUE>.xsb|.xwb|.json|.wav    imported music it uses (projects/music)
 
-Library stages and DLC are not included: the receiver needs the same game content. Importing never
+Library stages and DLC are not included: the receiver needs the same game content. Rooms copied from them are named in the level, not
+carried (version 19, gamepieces.py), and filled in from the receiver's own game. Importing never
 overwrites: clashing project, tileset and picture names get a numeric suffix and the project is updated to
 match; a music cue that exists with different content is left out (the level falls back to game music).
 """
@@ -21,7 +24,7 @@ import re
 import uuid
 import zipfile
 
-from . import identity, library, music, tilesets, version, ziputil
+from . import identity, library, music, musiczones, saveio, tilesets, version, ziputil
 from . import safejson  # (JSON from outside: depth-checked)
 
 PROJECTS = os.path.join(library.ROOT, "projects")
@@ -105,6 +108,15 @@ def _own_enemies(project):
     return any(isinstance(c, dict) and c.get("base") == "own" for c in (enemies if isinstance(enemies, list) else []))
 
 
+def _addressless_enemies(project):
+    """Whether the level has an enemy with a module of its own that names no guest address (made for OpenHoD): an older
+    editor drops it on load, so such a level is format 16 and its pack version 14. As the editor's ceAddressless."""
+    enemies = project.get("custom_enemies") if isinstance(project, dict) else None
+    return any(isinstance(m, dict) and m.get("image_base") is None
+               for c in (enemies if isinstance(enemies, list) else []) if isinstance(c, dict)
+               for m in (c.get("clone"), c.get("own") if c.get("base") == "own" else None))
+
+
 def _ext_collision(project):
     """Whether a saved level has half or quarter blocks (Extended collision: cell codes 0x11-0x16 in its hit layer)."""
     try:
@@ -144,12 +156,40 @@ def _rom_used(project):
     return False
 
 
+def _same_enemies(project):
+    """Whether an enemy of the level is the same as one of another level ("same_as", identity.same_as): an older editor would
+    drop that on save, and the two would count apart again."""
+    enemies = project.get("custom_enemies") if isinstance(project, dict) else None
+    return any(identity.same_as(c) for c in enemies) if isinstance(enemies, list) else False
+
+
 def _level_format(project):
     """The format a saved level says it has (levels from before formats were written are 1), raised to 5 for a level
     with custom enemies of the newer kinds (version.LEVEL_FORMAT) saved before that number was written for them."""
     f = project.get("format") if isinstance(project, dict) else None
     f = f if isinstance(f, int) and not isinstance(f, bool) and f > 0 else 1
-    from . import ownwalls, enemypaths
+    if project.get("missing_pieces") if isinstance(project, dict) else None:   # (it lacks parts of the game here, noted by name: format 23)
+        return max(f, 23)
+    from . import ownwalls, enemypaths, levelscript, bossrooms, scriptenemies, skeletons, things
+    if things.used(project):   # (players can pick up things, or it has some, OpenHoD: format 22)
+        return max(f, 22)
+    from . import nextchapter
+    if nextchapter.of(project):   # (it leads into another chapter, OpenHoD: format 20)
+        return max(f, 20)
+    if skeletons.on(project):   # (the stage goes on when every player is a skeleton, OpenHoD: format 19)
+        return max(f, 19)
+    if _same_enemies(project):   # (an enemy that is the same as another level's: format 18)
+        return max(f, 18)
+    if scriptenemies.names_of(project):   # (an enemy made from scratch as data and script: format 17)
+        return max(f, 17)
+    if _addressless_enemies(project):   # (an enemy made for OpenHoD, without a guest address: format 16)
+        return max(f, 16)
+    if bossrooms.has_rooms(project):   # (boss rooms, OpenHoD: format 15)
+        return max(f, 15)
+    if levelscript.has_script(project):   # (a level script, OpenHoD: format 14)
+        return max(f, 14)
+    if _cell_shapes(project):   # (per-cell collision shapes, OpenHoD: format 13)
+        return max(f, 13)
     if _room_wide(project):   # (a room number above 255, "hit32": format 12)
         return max(f, 12)
     if _rom_used(project):   # (ROM tiles or a ROM far background: format 11)
@@ -165,10 +205,38 @@ def _level_format(project):
     return max(f, 6) if _newer_enemy_kinds(project) else max(f, 5) if _new_enemy_kinds(project) else f
 
 
+def _cell_shapes(project):
+    """Whether the level has per-cell collision shapes (collision_shape_cells, OpenHoD: more than 16 shapes in a room)."""
+    v = project.get("collision_shape_cells") if isinstance(project, dict) else None
+    return isinstance(v, list) and any(isinstance(r, list) and len(r) == 3 for r in v)
+
+
 def pack_version_of(project):
     """The share pack version for this level (version.SHARE_PACK_VERSION's notes): 3 with custom enemies of the newer
     kinds, 2 with plain variants only, else 1; 4 with the kinds 0.1.1-ALPHA would strip; 5 with own wall pictures."""
-    from . import ownwalls, enemypaths
+    from . import ownwalls, enemypaths, gamepieces, levelscript, bossrooms, scriptenemies, skeletons, things
+    if things.used(project):   # (players can pick up things, or it has some: older editors would drop that)
+        return 20
+    if gamepieces.has_pieces(project) or ownwalls.drawn(project):   # (parts of the game's stages, or a wall painted with its tiles, by
+        #                               name: older editors would show holes)
+        return 19
+    from . import nextchapter
+    if nextchapter.of(project):   # (it leads into another chapter: older editors would drop that)
+        return 18
+    if skeletons.on(project):   # (the stage goes on when every player is a skeleton: older editors would drop that)
+        return 17
+    if _same_enemies(project):   # (an enemy that is the same as another level's: older editors would count it apart)
+        return 16
+    if scriptenemies.names_of(project):   # (an enemy made from scratch as data and script: older editors would drop its description)
+        return 15
+    if _addressless_enemies(project):   # (an enemy without a guest address: older editors would drop it)
+        return 14
+    if bossrooms.has_rooms(project):   # (boss rooms: older editors would drop them)
+        return 13
+    if levelscript.has_script(project):   # (a level script: older editors would drop it)
+        return 12
+    if _cell_shapes(project):   # (per-cell collision shapes: older editors would misread those cells)
+        return 11
     if _room_wide(project):   # (a room number above 255: older editors would read the cells as 16 bits)
         return 10
     if _rom_used(project):   # (ROM tiles: older editors would skip the recipe-only tilesets)
@@ -188,198 +256,6 @@ def pack_version_of(project):
     return 2 if project.get("custom_enemies") else 1
 
 
-def _module_name(c):
-    """The game name whose built modules a level's custom enemy brings: a clone's, or (M4 step 5) one made from
-    scratch's ("" for the others)."""
-    for k in ("clone", "own"):
-        if isinstance(c, dict) and isinstance(c.get(k), dict) and (k == "clone" or c.get("base") == "own"):
-            return str(c[k].get("name", ""))
-    return ""
-
-
-def _own_store_files(name, label=None, notes=None):
-    """[(relative path, full path)] of an enemy made from scratch's build that a share pack carries: its store as
-    ownkind.shared_files gives it (never a game-art build's sprites or drawn portrait: each player's game draws them).
-    A game-art build whose rebuild record or pictures fail ownkind.check_rebuild is left out (M4e), with a note in
-    `notes` (a list)."""
-    from . import customenemies
-    try:
-        from .scratch import ownkind
-    except ImportError:
-        return []
-    st = os.path.join(customenemies.module_store(), name, "own")
-    try:
-        info = ownkind.read_store(st)
-    except (OSError, ValueError, TypeError, AttributeError, RecursionError, customenemies.CustomEnemyError):
-        return []
-    if ownkind.game_art_of(info) or ownkind.rom_of(info):   # (2026-12-05: a ROM block's rebuild record too)
-        try:
-            ownkind.check_rebuild(st, info, label or name)
-        except customenemies.CustomEnemyError as ex:
-            if notes is not None:
-                notes.append("%s's build was left out of the pack (%s)" % (label or name, ex))
-            return []
-    return [(rel, os.path.join(st, *rel.split("/"))) for rel in ownkind.shared_files(st, info)]
-
-
-def _clone_holds(name, store):
-    """(M4d) What holds the game name `name` as a cloned enemy here ("the cloned enemy X in your library", "a cloned
-    enemy's modules for P"), or None: a clone in the enemy library with that name (any case: Windows folders ignore it),
-    or host libraries in the module store under it that no from-scratch build made (no XEX record)."""
-    from . import customenemies
-    from .scratch import ownkind
-    try:
-        from . import enemylib
-        for f in sorted(os.listdir(enemylib.LIB)) if os.path.isdir(enemylib.LIB) else []:
-            if not f.endswith(".json") or not enemylib.ID_RE.match(f[:-5]):
-                continue
-            try:
-                e = enemylib.load(f[:-5])
-            except (enemylib.EnemyLibError, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
-                continue
-            if e.get("kind") == "clone" and str((e.get("clone") or {}).get("name", "")).lower() == name.lower():
-                return "the cloned enemy %s in your library" % " ".join(str(e.get("name") or name).split())[:40]
-    except ImportError:
-        pass
-    base = os.path.join(store or customenemies.module_store(), name)
-    for prof in sorted(os.listdir(base)) if os.path.isdir(base) else []:   # (any layout: an old clone's too)
-        d = os.path.join(base, prof)
-        if prof == "own" or not os.path.exists(os.path.join(d, "harmonyrecomp_%s.dll" % name)):
-            continue
-        ok, xs = ownkind._module_xex_sha(ownkind.module_json(d, name, prof))
-        if xs is None:
-            return "a cloned enemy's modules for %s" % prof
-    return None
-
-
-def _module_names(name, d):
-    """The host libraries in an enemy's module folder d: its own, and (M5) its shot module's when built there."""
-    out = [name]
-    if name.startswith("DLL_"):
-        sn = "dllshot" + name[4:]
-        if os.path.exists(os.path.join(d, "harmonyrecomp_%s.dll" % sn)):
-            out.append(sn)
-    return out
-
-
-def _import_own(z, names, c, store, writes, skipped, renamed, native, pack_clones=()):
-    """A share pack's build of an enemy made from scratch (enemymods/<name>/own/ and its host libraries), checked
-    (ownkind.check_pack_store) and queued in `writes`; a build already here is never replaced. pack_clones: the game
-    names (lower case) of the pack's own cloned enemies (M4e: an own build under one of them is skipped)."""
-    from . import customenemies
-    try:
-        from .scratch import ownkind
-    except ImportError:
-        return
-    name = str(c["own"].get("name", ""))
-    label = " ".join(str(c.get("name") or name).split())[:40] or name
-    if not customenemies.CLONE_NAME_RE.match(name):
-        return
-    try:
-        ib = int(str(c["own"].get("image_base", "")), 16)
-    except ValueError:
-        return
-    pre = "enemymods/%s/own/" % name
-    files = {n[len(pre):]: n for n in names if n.startswith(pre) and not n.endswith("/")}
-    if not files:
-        if not customenemies.module_profiles(name):
-            skipped.append("%s's build (the pack brings none: its author must build it and share again)" % label)
-        return
-    try:
-        blobs = {rel: z.read(n) for rel, n in files.items()}
-        info, xex_sha = ownkind.check_pack_store(blobs, name, ib)
-        for rel, b in blobs.items():
-            if rel.startswith("source/") and not _image_ok(b):
-                raise ValueError("a picture is not usable")
-    except (ValueError, TypeError, KeyError, AttributeError, RecursionError, zipfile.BadZipFile) as ex:
-        skipped.append("%s's build (damaged or not this enemy's: %s)" % (label, ex))
-        return
-    if name.lower() in pack_clones:   # (M4e: a crafted pack with a clone and an own enemy under one game name)
-        skipped.append("%s's build and modules (its game name %s is also a cloned enemy's in this pack: rename one of "
-                       "them, then share and import again)" % (label, name))
-        return
-    if "portrait.dds" in blobs:   # (M4e: the bestiary picture must be one the tools make, before it is installed)
-        from .scratch import records
-        if not records.portrait_dds_ok(blobs["portrait.dds"]):
-            del blobs["portrait.dds"]
-            info.pop("portrait", None)
-            info.pop("portrait_sha256", None)
-            blobs["own.json"] = json.dumps(info, indent=1).encode()
-            skipped.append("%s's bestiary picture (not a %dx%d picture of the kind the tools make: it has none)"
-                           % ((label,) + records.PORTRAIT_SIZE))
-    held = _clone_holds(name, store)   # (M4d: never an own store beside a clone's modules under the same game name)
-    if held:
-        skipped.append("%s's build and modules (its game name %s is %s's here: rename one of them, then share and "
-                       "import again)" % (label, name, held))
-        return
-    st = os.path.join(store, name, "own")
-    if os.path.isdir(st):
-        try:
-            mine = ownkind.read_store(st).get("sha256", {}).get(name + ".xex")
-        except (OSError, ValueError, customenemies.CustomEnemyError):
-            mine = None
-        if mine != xex_sha:
-            skipped.append("%s's build (another build of it is here already: kept that one)" % label)
-            return
-    else:
-        writes.extend((os.path.join(st, *rel.split("/")), b) for rel, b in blobs.items())
-        native.append("%s (made from scratch)" % name)
-        renamed.append("brought the build of %s, made from scratch (its XEX: native code that runs in the game: keep "
-                       "levels like this to people you trust)" % label)
-        game = ownkind.game_art_of(info)
-        if game:
-            from .scratch.ownstart import base_title, needs_text
-            renamed.append("%s uses %s's pictures from the game: installing the level draws them from your game files "
-                           "(it needs %s installed)" % (label, base_title(game["base"]), needs_text(game["base"])))
-        rom = ownkind.rom_of(info)
-        if rom:   # (2026-12-05: drawn from the player's own ROM; never in a pack)
-            renamed.append("%s uses %s from your %s: installing the level needs your copy (choose it in the Mod "
-                           "Loader)" % (label, "pictures and sounds" if rom.get("art") else "sounds", rom["label"]))
-    from .enemyclone import LAYOUT
-    shot = ownkind.shot_of(info)   # (M5: its shot module's host libraries, from this build's shot XEX)
-    mods = [(name, ib, xex_sha)] + ([(shot["name"], shot["image_base"], info["sha256"].get(shot["xex"]))] if shot else [])
-    for (mname, mib, msha), prof in [(m, p) for m in mods for p in ("dojutsu", "wrexxial")]:
-        dll_n, json_n = "enemymods/%s/%s/harmonyrecomp_%s.dll" % (name, prof, mname), "enemymods/%s/%s/%s.%s.json" % (name, prof, mname, prof)
-        if dll_n not in names or json_n not in names:
-            continue
-        try:
-            mi = safejson.loads(z.read(json_n))
-            ok = (isinstance(mi, dict) and mi.get("name") == mname and mi.get("profile") == prof
-                  and int(str(mi.get("image_base", "")), 16) == mib and mi.get("xex_sha256") == msha and mi.get("layout") == LAYOUT)
-        except (ValueError, TypeError, RecursionError):
-            ok = False
-        if not ok:
-            skipped.append("enemy module %s for %s (it does not match its build)" % (name, prof))
-            continue
-        pair = [(os.path.join(store, name, prof, os.path.basename(p)), z.read(p)) for p in (dll_n, json_n)]
-        have = [(p, b) for p, b in pair if os.path.exists(p)]
-        if any(_digest(open(p, "rb").read()) != _digest(b) for p, b in have):
-            skipped.append("enemy module %s for %s (another build of it is here already)" % (name, prof))
-            continue
-        if len(have) == len(pair):
-            continue
-        writes.extend((p, b) for p, b in pair if not os.path.exists(p))
-        native.append("%s for %s" % (name, prof))
-        renamed.append("brought the enemy module %s for %s (native code that runs in the game: keep levels like "
-                       "this to people you trust)" % (name, prof))
-
-
-def _check_modules_shareable(project):
-    """Refuse (ValueError) before anything is written when a cloned enemy's built module the pack would carry holds
-    this machine's user folder or user name (built before the tools mapped paths away)."""
-    from . import customenemies, enemymodule
-    for c in project.get("custom_enemies") or []:   # (one enemy at a time: the message names it; Install says it too)
-        name = _module_name(c)
-        if not customenemies.clone_letters_ok(name):
-            continue
-        files = [os.path.join(d, f) for prof, d in customenemies.module_profiles(name, shared=True).items()
-                 for n in _module_names(name, d) for f in ("harmonyrecomp_%s.dll" % n, "%s.%s.json" % (n, prof))]
-        try:
-            enemymodule.check_shareable(files)
-        except enemymodule.PrivatePathError as e:
-            raise ValueError("%s: its %s" % (" ".join(str(c.get("name") or name).split())[:40] or name, e))
-
-
 def level_uuid(project):
     """The level's uuid as its project holds it (canonical), or "" when it has none or a damaged one."""
     v = project.get("uuid") if isinstance(project, dict) else None
@@ -389,7 +265,7 @@ def level_uuid(project):
 def level_identity(project, fallback):
     """Give a project read from a pack its identity (design UUID_IDENTITY_DESIGN 9.2): its own uuid, else `fallback`
     (the pack's: so two players who import one pack agree); forked_from kept only when it is a {"uuid", "name"}
-    reference; each custom enemy's uuid v5(level uuid, "enemy/<local id>"), as the editor writes it."""
+    reference; each custom enemy's uuid as the editor writes it (identity.level_enemy_uuid)."""
     project["uuid"] = level_uuid(project) or identity.parse(fallback)
     project.pop("same_level_as", None)   # (the sender's file names: the D3 answers are this PC's own)
     try:
@@ -400,30 +276,80 @@ def level_identity(project, fallback):
     ces = project.get("custom_enemies")
     for c in ces if isinstance(ces, list) else []:
         if isinstance(c, dict) and isinstance(c.get("id"), str) and re.match(r"^[A-Za-z0-9]{1,12}\Z", c["id"]):
-            # (identity.migrate_level_enemy's value, worked out without its legacy switch: a level enemy's uuid always
-            # comes from its level's, it is no name id, so it stays after identity.LEGACY_NAMES goes off)
-            c["uuid"] = identity._v5(project["uuid"], ["enemy", c["id"]], "custom enemy")
+            if "same_as" in c and not identity.same_as(c):   # (damaged: an enemy of its own)
+                del c["same_as"]
+            c["uuid"] = identity.level_enemy_uuid(project["uuid"], c)
     return project
 
 
-def export(name, out=None, notes=None):
-    """Write work/exports/<name>.hodlevel.zip (or `out`); returns its path. notes (a list): gets what was left out."""
+def export(name, out=None, private=False, notes=None):
+    """Write work/exports/<name>.hodlevel.zip (or `out`); returns its path. Its enemies made from
+    scratch go in as data and script (hodlib/scriptenemies.py); a level with one that can't be is refused (levelmodules.share_refusal)
+    unless `private`: a pack that stays on this PC (an Install's). No pack holds code. A level file that is damaged is a
+    ValueError that says so, and an export that stops leaves no half-written pack (nor takes the last good one).
+    notes: a list that gets what the maker should know."""
     if not NAME_RE.match(name):
         raise ValueError("bad project name")
-    project = json.load(open(os.path.join(PROJECTS, name + ".json")))
-    _check_modules_shareable(project)
+    part = []
+    try:
+        return _export(name, out, private, part, [] if notes is None else notes)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError, TypeError, AttributeError, KeyError, IndexError) as e:
+        raise ValueError("no file was written: the level %s is damaged (%s: %s)" % (name, type(e).__name__, e)) from e
+    finally:
+        if part and os.path.exists(part[0]):
+            os.remove(part[0])
+
+
+def _export(name, out, private, part, notes):
+    with open(os.path.join(PROJECTS, name + ".json"), encoding="utf-8") as f:
+        project = json.load(f)
+    if not isinstance(project, dict):
+        raise TypeError("it holds no level")
+    from . import gamepieces, levelmodules, levelrefs, ownwalls, scriptenemies
+    project = levelrefs.complete(gamepieces.refill(gamepieces.fill(project)))
+    notes.extend(n for n in scriptenemies.let_go_missing(project) if n not in notes)
+    why = "" if private else levelmodules.share_refusal(project)
+    if why:
+        raise ValueError(why)
+    wrong = tilesets.rom_troubles(project)
+    if wrong:   # (never a file with other tiles than the author painted)
+        raise ValueError("no file was written: " + ". ".join(wrong))
+    from . import customenemies
+    placed = set() if private else customenemies.placed_ids(project)
+    for c in project.get("custom_enemies") or []:   # (one made from scratch can't be drawn without each of its pictures)
+        for p in scriptenemies.pictures(scriptenemies.def_of(c)) if isinstance(c, dict) and c.get("id") in placed else ():
+            if not os.path.isfile(os.path.join(ASSETS, os.path.basename(p))):
+                raise ValueError("no file was written: %s's picture %s is missing: add it again in the Enemy Maker's Art tab" % (c.get("name"), p))
     if isinstance(project.get("format"), int) and not isinstance(project["format"], bool) and project["format"] < _level_format(project):
         project["format"] = _level_format(project)   # (saved before format 5 was written for its enemies: older editors warn)
+    lacking = gamepieces.lacking(project)
+    over = gamepieces.built_over(project) if lacking else []
+    if set(lacking) - set(over):
+        notes.append("The level lacks parts of %s here; they are only named in the file" % gamepieces.owners(k for k in lacking if k not in over))
+    if over:
+        notes.append("Parts of %s are not in the file: something of yours stands in their places" % gamepieces.owners(over))
+    if project.get("missing_pieces") and not lacking:
+        notes.append("The level lacks parts of the game here that can't be placed any more: they are not in the file")
+    sent = _named(project, notes)
+    sent, undrawn = ownwalls.without_drawn(sent, ASSETS)   # (a wall painted with the game's tiles: the other editor draws it)
+    try:
+        shas = gamepieces.stage_shas(project)
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):   # (a damaged layer goes as it is)
+        shas = {}
+    if gamepieces.changed(shas):
+        notes.append("%s on this PC isn't the original one: in other players' editors the level's tiles from it may look wrong, and rooms copied from it stay empty" % gamepieces.owners(gamepieces.changed(shas)))
     os.makedirs(EXPORTS, exist_ok=True)
     out = out or os.path.join(EXPORTS, name + ".hodlevel.zip")
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    part.append("%s.%s.part" % (out, uuid.uuid4().hex))
+    with zipfile.ZipFile(part[0], "w", zipfile.ZIP_DEFLATED) as z:
         # (the level's uuid repeated: what it is on every PC; a level saved before uuids has none, and an importer
         # then derives one from its project.json, the same for everyone)
-        z.writestr("manifest.json", json.dumps({"format": "hodlevel", "version": pack_version_of(project), "project": name,
+        z.writestr("manifest.json", json.dumps({"format": "hodlevel", "version": pack_version_of(sent), "project": name,
+                                                **({"stages": shas} if shas else {}),
                                                 **({"uuid": level_uuid(project)} if level_uuid(project) else {}),
                                                 "made_with": version.made_with(version.EDITOR, level_format=_level_format(project))}))
-        z.writestr("project.json", json.dumps(project))
-        for key in project.get("tilesets", []):
+        z.writestr("project.json", json.dumps(sent))
+        for key in sent.get("tilesets", []):
             if key.startswith("custom:"):
                 t = key[7:]
                 try:   # (made from a ROM: only its recipe goes; the receiver's own ROM draws the tiles, romtiles.py)
@@ -441,8 +367,9 @@ def export(name, out=None, notes=None):
         for a in [c.get("art") for c in project.get("custom_enemies") or [] if isinstance(c, dict)] + list((project.get("enemy_art") or {}).values()):
             if isinstance(a, dict) and isinstance(a.get("pages"), dict):   # (repainted sprite pages, from the Enemy Maker)
                 pics |= {os.path.basename(str(p)) for p in a["pages"].values()}
-        from . import ownwalls
-        pics |= ownwalls.asset_names(project)   # (the level's own wall pictures)
+        pics |= {os.path.basename(p) for c in project.get("custom_enemies") or [] if scriptenemies.def_of(c)   # (what one made from
+                 for p in scriptenemies.pictures(scriptenemies.def_of(c))}                                       # scratch is drawn from)
+        pics |= ownwalls.asset_names(project) - (undrawn - pics)   # (the level's own wall pictures)
         for pic in pics:
             if pic and pic != far and ASSET_RE.match(pic) and os.path.exists(os.path.join(ASSETS, pic)):   # (bestiary pictures, pages)
                 z.write(os.path.join(ASSETS, pic), "assets/" + pic)
@@ -451,25 +378,67 @@ def export(name, out=None, notes=None):
                     for s in (c.get("sounds") if isinstance(c.get("sounds"), list) else []) if isinstance(s, dict)}:
             if enemysounds.FILE_RE.match(snd) and os.path.exists(os.path.join(ASSETS, snd)):
                 z.write(os.path.join(ASSETS, snd), "sounds/" + snd)
-        from . import customenemies   # cloned enemies' built modules (native code: the importer is told)
-        for c in project.get("custom_enemies") or []:
-            name = _module_name(c)
-            if not customenemies.clone_letters_ok(name):
-                continue
-            if c.get("base") == "own":   # (made from scratch: its build, never its game pictures: _own_store_files)
-                for rel, full in _own_store_files(name, " ".join(str(c.get("name") or name).split())[:40], notes):
-                    z.write(full, "enemymods/%s/own/%s" % (name, rel))
-            for prof, d in customenemies.module_profiles(name, shared=True).items():
-                for n in _module_names(name, d):   # (M5: an own enemy's shot module beside its own)
-                    for f in ("harmonyrecomp_%s.dll" % n, "%s.%s.json" % (n, prof)):
-                        z.write(os.path.join(d, f), "enemymods/%s/%s/%s" % (name, prof, f))
-        for cue in {project.get("bgm"), project.get("bgm_boss")}:
+        # (an enemy's code is never carried, compiled for a PC or for the Xbox: hodlib/levelmodules.py)
+        for cue in {project.get("bgm"), project.get("bgm_boss"), *musiczones.cues(musiczones.project_zones(project))}:
             if cue and CUE_RE.match(cue):
                 for ext in (".xsb", ".xwb", ".json", ".mp3"):   # (.mp3: an XMA track's preview; a PCM track's .wav is made again on import)
                     p = os.path.join(MUSIC, cue + ext)
-                    if os.path.exists(p):
+                    if os.path.exists(p) and os.path.getsize(p):   # (an emptied preview: none)
                         z.write(p, "music/" + cue + ext)
+    from . import chapterpack
+    chapterpack.retry(os.replace, part[0], out)   # (a virus scanner may hold the old one for a moment)
     return out
+
+
+def _named(project, notes):
+    """The level with its copies of the game's own stages named instead (gamepieces.strip); a level that this can't read goes as it is."""
+    from . import gamepieces
+    try:
+        return gamepieces.strip(project, notes=notes)
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, MemoryError) as e:
+        print("the copied rooms of the level %s could not be named: %s" % (project.get("name"), e), flush=True)
+        notes.append("Rooms copied from the game could not be named: the file carries their tiles")
+        return gamepieces.with_missing(project, project, notes)
+
+
+def _with_pieces(project, skipped, notes, stages=None):
+    """A pack's level with the parts of the game it names, from this PC's game. What this PC hasn't got stays empty, is said, and is
+    noted in the level (gamepieces.refill). stages: the manifest's "stages", what the maker's stages are
+    (gamepieces.stage_sha); one that is another here isn't taken for a part."""
+    from . import gamelinks, gamepieces
+    missing, stages = [], gamepieces.clean_shas(stages)
+    if gamepieces.has_pieces(project):
+        project = gamepieces.fill(project, missing=missing, shas=stages)
+    elif project.get("missing_pieces") is not None:   # (a note that an older editor passed on)
+        project = gamepieces.refill(project)
+        missing = gamepieces.lacking(project)
+    if missing:
+        other = [k for k in missing if gamepieces.stage_sha(k)]      # (it is here, but another copy than the one the parts are from)
+        gone = [k for k in missing if k not in other]
+        if gone:
+            skipped.append("the parts of %s, which this PC doesn't have: their places are empty, and are filled in when the level is opened once it's there" % gamepieces.owners(gone))
+        if other:
+            skipped.append("the parts of %s: this PC's copy isn't the one they are from, so their places are empty" % gamepieces.owners(other))
+    try:
+        used = set(gamelinks.stages_of(project)) if stages else set()
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):   # (a damaged level: the editor says it)
+        used = set()
+    here = {k: gamepieces.stage_sha(k) for k in stages if k in used or k in missing}
+    try:
+        tiles, far = gamepieces.absent_tiles(project), gamepieces.absent_far(project)
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+        tiles, far = {}, ""
+    if tiles:
+        skipped.append("%d single tile%s of %s, which this PC doesn't have: they stay in the level, but nothing is seen there until it's here" % (
+            sum(tiles.values()), "" if sum(tiles.values()) == 1 else "s", gamepieces.owners(tiles)))
+    if far:
+        skipped.append("the far background from %s, which this PC doesn't have: pick another one in the level's settings to play or install the level" % gamepieces.stage_owner(far))
+    gone = [k for k, v in here.items() if not v and k not in missing and k not in tiles and k != far]
+    if gone:
+        skipped.append("the tiles or background of %s, which this PC doesn't have" % gamepieces.owners(gone))
+    for k in [k for k, v in here.items() if v and v != stages[k]][:5]:
+        notes.append("%s here is not the one this level was made with: its tiles may look wrong" % gamepieces.stage_owner(k))
+    return project
 
 
 def _free(name, exists, limit=64):
@@ -578,16 +547,17 @@ def _track_meta(raw, cue):
             "loop_end_s": _fin(t.get("loop_end_s") or 0), "bytes": int(_fin(t.get("bytes", 0))), "fits": bool(t.get("fits")),
             "source": str(t.get("source", ""))[:20], "soundfont": str(t.get("soundfont") or "")[:64],
             "codec": "XMA" if t.get("codec") == "XMA" else "PCM", "preview": "mp3" if t.get("preview") == "mp3" else "wav",
-            "warning": str(t.get("warning", ""))[:400]}
+            "audio": str(t.get("audio") or "")[:16], "warning": str(t.get("warning", ""))[:400]}
 
 
-class NativeCodeQuestion(ValueError):
-    """The pack brings enemy modules (native code): the person importing must agree first (import_pack again with
-    allow_native=True). .modules: ["name for profile"]."""
+# (where packs of tools before 2026-12-22 kept enemy DLLs, and the builds of enemies made from scratch: nothing there is read)
+OLD_MODULE_RE = re.compile(r"enemymods/[^/]+/(?!own/)[^/]+/[^/]+\Z")
+OLD_CODE_RE = re.compile(r"enemymods/[^/]+/own/[^/]+\.xex\Z", re.I)
+OLD_CODE_LEFT_OUT = "%s: the enemy's code in the file was left out, it can't be used from a shared file"
 
-    def __init__(self, modules):
-        super().__init__("this level brings enemy modules (native code): confirm the import")
-        self.modules = modules
+
+def _old_code(n):
+    return bool(OLD_MODULE_RE.match(n) or OLD_CODE_RE.match(n))
 
 
 CHAPTER_EDITOR_PART = "editor/level.hodlevel.zip"   # inside a .hodchapter: the level as the editor opens it
@@ -601,7 +571,7 @@ def chapter_level(data):
     (the built game files) and its manifest are never used for the import. Raises ValueError for a chapter without
     an editor copy, or one too large or damaged."""
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
+        with ziputil.SafeZip(io.BytesIO(data)) as z:
             if not any(n.startswith("package/") for n in z.namelist()):   # (share packs have no package/)
                 return None
             if CHAPTER_EDITOR_PART not in z.namelist():
@@ -617,16 +587,15 @@ def chapter_level(data):
         return None
 
 
-def import_any(data, allow_native=False):
+def import_any(data):
     """Share import of a share pack or of a .hodchapter's level (chapter_level). As import_pack; the result's
     "notes" list says when the level came from a .hodchapter (its game files are not used)."""
     inner = chapter_level(data)
     fallback, legacy = None, False
     if inner is not None:   # (a .hodchapter: its manifest's uuid is the level's; one without: from its pack hash)
         fallback, legacy = _chapter_uuid(data)
-    res = import_pack(data if inner is None else inner, allow_native=allow_native, fallback_uuid=fallback,
-                      fallback_legacy=legacy)
-    res["notes"] = [] if inner is None else [CHAPTER_NOTE]
+    res = import_pack(data if inner is None else inner, fallback_uuid=fallback, fallback_legacy=legacy)
+    res["notes"] = ([] if inner is None else [CHAPTER_NOTE]) + res["notes"]
     return res
 
 
@@ -634,19 +603,20 @@ def _chapter_uuid(data):
     """(the level uuid a .hodchapter (bytes) names in its manifest, False), else (v5(NS_HOD,
     "hodchapter/<pack_sha256>"), True: a pack made before uuids, legacy)."""
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
+        with ziputil.SafeZip(io.BytesIO(data)) as z:
             m = safejson.loads(z.read("manifest.json"))
         if isinstance(m, dict) and identity.is_uuid(m.get("uuid")):
             return identity.parse(m["uuid"]), False
     except Exception:  # noqa: BLE001  (a damaged manifest: the pack hash still names it)
         pass
     from modloader import modlist   # (the pack hash every PC computes alike)
-    return identity.migrate_hodchapter(modlist.pack_hash(data)), True
+    return identity.migrate_hodchapter(modlist.pack_hash(data, settings=False)), True
 
 
-def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=False):
-    """Unpack a share pack; returns {"project": new name, "renamed": [...], "skipped": [...]}. Raises
-    NativeCodeQuestion before writing anything when it would bring enemy modules and allow_native is false.
+def import_pack(data, fallback_uuid=None, fallback_legacy=False):
+    """Unpack a share pack; returns {"project": new name, "renamed": [...], "skipped": [...],
+    "code_left_out": the names of its enemies made from scratch, whose code is never taken}. Enemy DLLs and Xbox code in it (older
+    tools' exports) are ignored; a program anywhere else is refused.
 
     Everything is read and checked first; files are written only once the whole pack is known to be good.
     """
@@ -661,6 +631,11 @@ def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=Fa
         raise ValueError("not a level share pack")
     if sum(i.file_size for i in z.infolist()) > 4 * MAX_PACK:
         raise ValueError("pack expands too large")
+    from . import levelmodules
+    bad = levelmodules.hidden_programs(z, _old_code)
+    if bad:
+        raise ValueError("the pack holds a program where none belongs (%s): not imported" % bad[0])
+    dlls = sum(1 for n in names if OLD_MODULE_RE.match(n) and n.lower().endswith((".dll", ".so")))
     man = safejson.loads(z.read("manifest.json"))
     if not isinstance(man, dict) or man.get("format") != "hodlevel":
         raise ValueError("not a level share pack")
@@ -672,10 +647,12 @@ def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=Fa
         made = version.describe(version.read_made_with(man.get("made_with")))
         raise ValueError("made with a newer version of the tools%s: update them to open it" % (" (%s)" % made if made else ""))
     project = safejson.loads(z.read("project.json"))
-    if not isinstance(project, dict) or not isinstance(project.get("tilesets", []), list):
+    if not isinstance(project, dict) or not isinstance(project.get("tilesets", []), list) or not all(isinstance(k, str) for k in project.get("tilesets", [])):
         raise ValueError("the pack's level is damaged")
     _check_level(project)
     renamed, skipped, writes = [], [], []          # writes: (path, bytes) done at the end
+    notes = []
+    project = _with_pieces(project, skipped, notes, man.get("stages"))
     previews = []   # (music tracks whose preview is made here once their banks are written)
     # custom tilesets: same name + same content -> reuse; else a free name
     key_map, taken = {}, set()
@@ -713,6 +690,11 @@ def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=Fa
             key_map[key] = "custom:" + new
             renamed.append("tileset %s → %s" % (t, new))
     project["tilesets"] = [key_map.get(k, k) for k in project.get("tilesets", [])]
+    roms = {"custom:" + json.loads(b)["name"]: json.loads(b).get("rom") for p, b in writes if os.path.basename(p) == "tileset.json"}
+    project["rom_tilesets"] = {k: r for k, r in roms.items() if r}   # (which pictures the level was painted with, under the names here)
+    project["rom_tilesets"] = tilesets.rom_record(project)
+    if not project["rom_tilesets"]:
+        del project["rom_tilesets"]
     # far picture
     far = os.path.basename(str(project.get("far_image") or ""))
     if far:
@@ -755,6 +737,38 @@ def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=Fa
             c["portrait"] = pics[pic]
         else:
             c.pop("portrait", None)
+    # the pictures of enemies made from scratch (hodlib/scriptenemies.py): without one the enemy can't be drawn, so its description
+    # is left out whole and the enemy is as one of an old file
+    from . import scriptenemies
+    for c in project.get("custom_enemies") or [] if isinstance(project.get("custom_enemies"), list) else []:
+        d = scriptenemies.def_of(c)
+        if not d:
+            continue
+        if not isinstance(d.get("own"), dict):   # (damaged: as one of an old file)
+            c["own"] = {k: v for k, v in c["own"].items() if k != "def"}
+            skipped.append("the enemy %s (its description is damaged)" % (c.get("name"),))
+            continue
+        where = {}
+        for name in scriptenemies.pictures(d):
+            pic = os.path.basename(name)
+            if pic not in pics:
+                blob = z.read("assets/" + pic) if ASSET_RE.match(pic) and "assets/" + pic in names else None
+                new = None
+                if blob is not None and _image_ok(blob):
+                    here, new = os.path.join(ASSETS, pic), pic
+                    if not (os.path.exists(here) and _digest(open(here, "rb").read()) == _digest(blob)):
+                        stem, ext = os.path.splitext(pic)
+                        new = _free(stem, lambda n: os.path.exists(os.path.join(ASSETS, n + ext)) or any(w[0] == os.path.join(ASSETS, n + ext) for w in writes), 58) + ext
+                        writes.append((os.path.join(ASSETS, new), blob))
+                        if new != pic:
+                            renamed.append("picture %s → %s" % (pic, new))
+                pics[pic] = new
+            where[name] = pics[pic]
+        if all(where.values()):
+            c["own"] = dict(c["own"], **{"def": scriptenemies.with_pictures(d, where)})
+        else:
+            c["own"] = {k: v for k, v in c["own"].items() if k != "def"}
+            skipped.append("the enemy %s (the file lacks its picture %s)" % (c.get("name"), next(k for k, v in where.items() if not v)))
     # custom enemies' own sounds (WAV files, sounds/ in the pack): like the pictures; one that is missing or not a usable
     # WAV is left out (a script naming it is refused when the level is built)
     from . import enemysounds
@@ -766,7 +780,7 @@ def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=Fa
         kept = []
         for s in c["sounds"]:
             if isinstance(s, dict) and s.get("rom") is not None:   # (from the player's ROM: no file, decoded on install)
-                kept.append({"name": s.get("name"), "rom": s["rom"]})
+                kept.append(dict({"name": s.get("name"), "rom": s["rom"]}, **{k: s[k] for k in ("heard",) if k in s}))
                 continue
             f = os.path.basename(str(s.get("file") or "")) if isinstance(s, dict) else ""
             if f not in snds:
@@ -784,7 +798,7 @@ def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=Fa
                             renamed.append("sound %s → %s" % (f, new))
                     snds[f] = new
             if snds[f]:
-                kept.append({"name": s["name"], "file": snds[f]})
+                kept.append(dict({"name": s["name"], "file": snds[f]}, **{k: s[k] for k in ("heard",) if k in s}))
         if kept:
             c["sounds"] = kept
         else:
@@ -824,6 +838,7 @@ def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=Fa
             a["pages"] = {k: v for k, v in ((k, page_pic(v)) for k, v in a["pages"].items()) if v}
     # the level's own wall pictures (like the pictures above; a missing one leaves its entry empty, so the numbers of
     # the others stay: a wall using it is refused when the level is built)
+    from . import gamepieces, ownwalls
     own = project.get("own_walls")
     wall_seen = {}   # (its own names: a page that failed under the same name must not empty a good wall picture)
     if isinstance(own, dict):
@@ -831,10 +846,14 @@ def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=Fa
         for kind in ("ewall", "bwall"):
             lst = own.get(kind) if isinstance(own.get(kind), list) else []
             out = []
-            for e in lst[:32]:
+            for e in lst:   # (all of them: what the game takes is checked when the level is built)
                 pic = os.path.basename(str(e.get("image") or "")) if isinstance(e, dict) else ""
                 new = None
-                if pic and pics.get(pic):   # (already taken as a portrait or page under this name)
+                if pic and isinstance(e, dict) and e.get("drawn") is True and isinstance(e.get("cells"), dict) and ASSET_RE.match(pic):
+                    # (painted with the game's tiles: drawn here from its painting, once its tilesets are written)
+                    e = dict(e, cells=dict(e["cells"], ts=[key_map.get(k, k) if isinstance(k, str) else k for k in e["cells"]["ts"]] if isinstance(e["cells"].get("ts"), list) else None))
+                    new = ownwalls.drawn_name(pic, e["cells"])
+                elif pic and pics.get(pic):   # (already taken as a portrait or page under this name)
                     new = pics[pic]
                 elif pic and pic in wall_seen:
                     new = wall_seen[pic]
@@ -855,86 +874,61 @@ def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=Fa
                 entry = {"image": new} if new else {}
                 if new and isinstance(e.get("cells"), dict):
                     entry["cells"] = e["cells"]   # (the editor's painting; the editor checks it when it opens the level)
+                    if e.get("drawn") is True:
+                        shas = {**gamepieces.clean_shas(man.get("stages")), **gamepieces.clean_shas(e.get("stages"))}   # (its own maker's first)
+                        entry["stages"] = {k: shas[k] for k in sorted(ownwalls.stages_in(e["cells"], project.get("tilesets"))) if k in shas}
+                    elif isinstance(e["cells"].get("ts"), list):   # (its tilesets as they are called here)
+                        entry["cells"] = dict(e["cells"], ts=[key_map.get(k, k) if isinstance(k, str) else k for k in e["cells"]["ts"]])
                 out.append(entry)
             clean[kind] = out
         project["own_walls"] = clean
     elif "own_walls" in project:
         project.pop("own_walls")
-    # cloned enemies' modules: kept in projects/enemymods/<name>/<profile> (an identical copy may be there already;
-    # a different build under the same name is not replaced)
-    from . import customenemies
-    store = customenemies.module_store()
-    native = []
-    seen_clones = set()
-    for c in project.get("custom_enemies") or []:   # (each recomp's pair as one; checked against the level's clone)
-        cl = c.get("clone") if isinstance(c, dict) else None
-        if not isinstance(cl, dict) or not customenemies.CLONE_NAME_RE.match(str(cl.get("name", ""))):
-            continue
-        name = cl["name"]
-        if name.lower() in seen_clones:   # (one clone used by several enemies: its module goes in once)
-            continue
-        seen_clones.add(name.lower())
-        try:
-            ib = int(str(cl.get("image_base", "")), 16)
-        except ValueError:
-            continue
-        for prof in ("dojutsu", "wrexxial"):
-            dll_n, json_n = "enemymods/%s/%s/harmonyrecomp_%s.dll" % (name, prof, name), "enemymods/%s/%s/%s.%s.json" % (name, prof, name, prof)
-            if dll_n not in names or json_n not in names:
-                continue
-            try:
-                info = safejson.loads(z.read(json_n))
-                from .enemyclone import LAYOUT
-                ok = isinstance(info, dict) and info.get("name") == name and info.get("profile") == prof and int(str(info.get("image_base", "")), 16) == ib                     and info.get("layout") == LAYOUT
-            except (ValueError, TypeError, RecursionError):
-                ok = False
-            if not ok:
-                skipped.append("enemy module %s for %s (it does not match the level's enemy, or is from an older version)" % (name, prof))
-                continue
-            pair = [(os.path.join(store, name, prof, os.path.basename(p)), z.read(p)) for p in (dll_n, json_n)]
-            have = [(p, b) for p, b in pair if os.path.exists(p)]   # (never replace any part of a build that is here)
-            if any(_digest(open(p, "rb").read()) != _digest(b) for p, b in have):
-                skipped.append("enemy module %s for %s (another build of it is here already)" % (name, prof))
-                continue
-            if len(have) == len(pair):
-                continue
-            writes.extend((p, b) for p, b in pair if not os.path.exists(p))
-            native.append("%s for %s" % (name, prof))
-            renamed.append("brought the enemy module %s for %s (native code that runs in the game: keep levels like "
-                           "this to people you trust)" % (name, prof))
-    # enemies made from scratch (M4 step 5): their build (store) and host libraries, like clones' modules
-    pack_clones = {str(c["clone"].get("name", "")).lower() for c in project.get("custom_enemies") or []
-                   if isinstance(c, dict) and isinstance(c.get("clone"), dict)}   # (as the loop above takes them)
-    seen_own = set()
-    for c in project.get("custom_enemies") or []:
-        if isinstance(c, dict) and c.get("base") == "own" and isinstance(c.get("own"), dict):
-            key = str(c["own"].get("name") or "").lower()
-            if key in seen_own:   # (one build used by several enemies: it goes in once)
-                continue
-            seen_own.add(key)
-            _import_own(z, names, c, store, writes, skipped, renamed, native, pack_clones)
+    # (enemies' libraries are built on this PC, and the code of one made from scratch only comes from this PC's own Enemy
+    # Maker: none is taken from a pack, hodlib/levelmodules.py)
+    if dlls:
+        renamed.append(levelmodules.ignored_note(dlls))
+    own = [i for i in levelmodules.items(project.get("custom_enemies")) if i["kind"] == "own"]
+    left_out = [i["label"] for i in own if levelmodules.own_code(i)]
+    if left_out:
+        renamed.append(OLD_CODE_LEFT_OUT % ", ".join(left_out))
+    mine = [i["label"] for i in own if i["label"] not in left_out]
+    if mine and any(OLD_CODE_RE.match(n) for n in names):
+        renamed.append("%s: the enemy's code in the file was left out, the build of it on this PC is used" % ", ".join(mine))
     # music: only the editor's own imported tracks (BGM_U_*), complete, never a game cue name
-    for field in ("bgm", "bgm_boss"):
-        cue = project.get(field)
-        if not isinstance(cue, str) or not cue.startswith("BGM_U_") or not CUE_RE.match(cue):
+    zones = [q for q in project.get("music_zones") or [] if isinstance(q, dict)] \
+        if isinstance(project.get("music_zones"), list) else []
+    dropped = set()   # (tracks that don't come in: a music zone that plays one is taken out below)
+    seen_cues, kept = set(), set()   # (kept: a zone's track that is here already)
+    from . import musicpack
+    for cue in [project.get("bgm"), project.get("bgm_boss")] + [q.get("cue") for q in zones]:
+        if not isinstance(cue, str) or not cue.startswith("BGM_U_") or not CUE_RE.match(cue) or cue in seen_cues:
             continue
+        seen_cues.add(cue)
         parts = {ext: "music/%s%s" % (cue, ext) for ext in (".xsb", ".xwb", ".json")}
         if not all(n in names for n in parts.values()):
-            skipped.append("music %s (incomplete)" % cue)
-            project[field] = "BGM_1_1" if field == "bgm" else ""
+            # (packs from before the zones' tracks were in them: a zone keeps a track that is here already)
+            here = os.path.exists(os.path.join(MUSIC, cue + ".xwb")) or cue.lower() in {
+                t["cue"].lower() for t in musicpack.installed_tracks(library.CONTENT)}
+            main = cue in (project.get("bgm"), project.get("bgm_boss"))
+            if main or not here:
+                skipped.append("music %s (incomplete)" % cue)
+                dropped.add(cue)
+            if here:
+                kept.add(cue)
             continue
         xwb = z.read(parts[".xwb"])
         here = os.path.join(MUSIC, cue + ".xwb")
         if os.path.exists(here):
             if _digest(open(here, "rb").read()) != _digest(xwb):
                 skipped.append("music %s (a different track with that name exists)" % cue)
-                project[field] = "BGM_1_1" if field == "bgm" else ""
+                dropped.add(cue)
             continue
         try:
             meta = _track_meta(z.read(parts[".json"]), cue)
         except (ValueError, TypeError, OverflowError, AttributeError):
             skipped.append("music %s (damaged)" % cue)
-            project[field] = "BGM_1_1" if field == "bgm" else ""
+            dropped.add(cue)
             continue
         writes += [(os.path.join(MUSIC, cue + ".xsb"), z.read(parts[".xsb"])), (here, xwb),
                    (os.path.join(MUSIC, cue + ".json"), json.dumps(meta, indent=1).encode())]
@@ -944,12 +938,21 @@ def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=Fa
             writes.append((os.path.join(MUSIC, cue + ".mp3"), z.read("music/%s.mp3" % cue)))
         else:
             previews.append((cue, xwb))
-    for field in ("bgm", "bgm_boss"):   # (a level made before the example theme got this installation's name)
-        if isinstance(project.get(field), str):
-            project[field] = music.current_cue(project[field])
+    if dropped:
+        for field, instead in (("bgm", "BGM_1_1"), ("bgm_boss", "")):
+            if project.get(field) in dropped:
+                project[field] = instead
+        lost = [q for q in zones if q.get("cue") in dropped - kept]
+        if lost:
+            project["music_zones"] = [q for q in project["music_zones"] if not any(q is x for x in lost)]
+            skipped.append("%d music zone%s that played %s" % (len(lost), "" if len(lost) == 1 else "s",
+                                                               ", ".join(sorted({q["cue"] for q in lost}))))
+    for q, k in [(project, "bgm"), (project, "bgm_boss")] + [(q, "cue") for q in zones]:
+        if isinstance(q.get(k), str):   # (a level made before the example theme got this installation's name)
+            q[k] = music.current_cue(q[k])
     # project name, and a fresh id: an imported level is a new level here
     name = str(project.get("name") or man.get("project") or "imported")
-    name = re.sub(r"[^A-Za-z0-9_\- ]", "_", name)[:64] or "imported"
+    name = re.sub(r"[^A-Za-z0-9_\- ()]", "_", name)[:64] or "imported"
     new = _free(name, lambda n: os.path.exists(os.path.join(PROJECTS, n + ".json")))
     if new != name:
         renamed.append("level %s → %s" % (name, new))
@@ -971,14 +974,14 @@ def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=Fa
         blob = json.dumps(project, allow_nan=False).encode()
     except ValueError:
         raise ValueError("the pack's level is damaged (a number that is not finite)")
-    writes.append((os.path.join(PROJECTS, new + ".json"), blob))
-    if native and not allow_native:
-        raise NativeCodeQuestion(native)
     for path, blob in writes:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
-            f.write(blob)
+        saveio.write_whole(path, blob)
+    late = ownwalls.draw_missing(project, ASSETS)
+    if late:
+        skipped.append("%d wall picture%s not drawn yet (the tiles aren't here, or there were too many at once): it is tried again whenever the level is opened" % (len(late), "s" if len(late) > 1 else ""))
+    saveio.write_whole(os.path.join(PROJECTS, new + ".json"), json.dumps(project, allow_nan=False).encode())
     for cue, _ in previews:
         if not music.make_preview(cue):
             skipped.append("a preview of music %s (it plays in the game; it can't be listened to in the editor)" % cue)
-    return {"project": new, "renamed": renamed, "skipped": skipped, "no_uuid": no_uuid}
+    return {"project": new, "renamed": renamed, "skipped": skipped, "notes": notes, "no_uuid": no_uuid, "code_left_out": left_out}

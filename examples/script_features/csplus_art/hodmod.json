@@ -1,18 +1,65 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "example-csplus-art",
  "uuid": "5b7e2c90-3d4f-4a81-9c6e-2f8a1d4b7c01",
- "version": 1,
+ "version": 2,
  "title": "Example: art from Cave Story+ (Steam)",
- "summary": "Example for mod makers: the resources block that reads files from the player's own installed Cave Story+ (Steam) (the player picks CaveStory+.exe; the game is told by the sheet's sha256, files are read by path), a rom-sprite recipe that turns Quote's first four 32x32 cells of MyChar01.1.png (the 2x art) into a HoD sprite in a package (png-sheet, one palette a frame). Item icons: ../csplus_lamulana_icons. Nothing is shipped: the player takes the files from their own install, which is only read. Not a finished mod.",
+ "summary": "Example for mod makers: Quote's first four 32x32 cells of MyChar01.1.png from the player's own Cave Story+ (Steam): a png-game source (the player picks CaveStory+.exe) and a rom-sprite recipe reading a picture sheet by cells (png-sheet, one palette a frame). A ring carries the sprite, and main.lua draws it beside whoever wears it. Nothing of the other game is shipped: the player takes the files from their own copy, which is only read. Not a finished mod.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": [
-  "resources",
-  "packages",
-  "csplus-convert"
+ "items": [
+  {
+   "id": "ring",
+   "uuid": "e8507d28-d18f-56a9-835f-d01cfa86ec23",
+   "kind": "armor",
+   "copy_of": "game:armor/gold-ring",
+   "name": "Quote Ring",
+   "description": "Quote stands by you\nwhile you wear it.",
+   "art": {"art": "quote"},
+   "shop": {"price": 1, "unlock": "always"}
+  }
  ],
+ "characters": [
+  {"id": "game:character/soma", "equips": {"items": ["ring"]}},
+  {"id": "game:character/alucard", "equips": {"items": ["ring"]}},
+  {"id": "game:character/jonathan", "equips": {"items": ["ring"]}},
+  {"id": "game:character/julius", "equips": {"items": ["ring"]}},
+  {"id": "game:character/richter", "equips": {"items": ["ring"]}},
+  {"id": "game:character/shanoa", "equips": {"items": ["ring"]}},
+  {"id": "game:character/charlotte", "equips": {"items": ["ring"]}},
+  {"id": "game:character/yoko", "equips": {"items": ["ring"]}},
+  {"id": "game:character/maria", "equips": {"items": ["ring"]}},
+  {"id": "game:character/simon", "equips": {"items": ["ring"]}},
+  {"id": "game:character/fuma", "equips": {"items": ["ring"]}}
+ ],
+ "art": [
+  {
+   "id": "quote",
+   "kind": "rom-sprite",
+   "params": {
+    "rom": "CSPLUS-STEAM",
+    "sources": {"s": {"format": "png-sheet", "file": "data/MyChar/MyChar01.1.png", "cell": [32, 32], "palette": "cell"}},
+    "template": {"opd": "opd/skill/rbc/p_rbc08.opd", "csr": "opd/skill/rbc/f_rbc08.csr", "col": "opd/skill/rbc/c_rbc08.col"},
+    "sprites": [
+     {
+      "opd": "p_quote.opd",
+      "pages": "f_quote",
+      "col": "c_quot.col",
+      "to": "package:data/csplus/",
+      "pack": "rows",
+      "palettes": [{"src": "s", "index": 0}, {"src": "s", "index": 1}, {"src": "s", "index": 2}, {"src": "s", "index": 3}],
+      "frames": [
+       {"src": "s", "frame": 0, "palette": 0},
+       {"src": "s", "frame": 1, "palette": 1},
+       {"src": "s", "frame": 2, "palette": 2},
+       {"src": "s", "frame": 3, "palette": 3}
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
  "resources": {
   "sources": [
    {
@@ -24,9 +71,7 @@
       "id": "steam",
       "label": "Steam",
       "game_code": "CSPLUS-STEAM",
-      "files": {
-       "data/MyChar/MyChar01.1.png": "57abeb4eeb2c8c79a41948cd45cea1cb27191760a0a57e9fdcfbd768c41f2972"
-      }
+      "files": {"data/MyChar/MyChar01.1.png": "57abeb4eeb2c8c79a41948cd45cea1cb27191760a0a57e9fdcfbd768c41f2972"}
      }
     ]
    }
@@ -35,93 +80,10 @@
    {
     "name": "raw/csplus/MyChar01.1.png",
     "from": "csplus",
-    "get": {
-     "path": "data/MyChar/MyChar01.1.png"
-    },
+    "get": {"path": "data/MyChar/MyChar01.1.png"},
     "sha256": "57abeb4eeb2c8c79a41948cd45cea1cb27191760a0a57e9fdcfbd768c41f2972"
    }
   ],
   "make": []
- },
- "packages": [
-  {
-   "id": "ex-csplus-art",
-   "uuid": "5b7e2c90-3d4f-4a81-9c6e-2f8a1d4b7c02",
-   "title": "Example Quote art",
-   "built_package": 17,
-   "make": {
-    "data/csplus/": {
-     "kind": "rom-sprite",
-     "params": {
-      "rom": "CSPLUS-STEAM",
-      "sources": {
-       "s": {
-        "format": "png-sheet",
-        "file": "data/MyChar/MyChar01.1.png",
-        "cell": [
-         32,
-         32
-        ],
-        "palette": "cell"
-       }
-      },
-      "template": {
-       "opd": "opd/skill/rbc/p_rbc08.opd",
-       "csr": "opd/skill/rbc/f_rbc08.csr",
-       "col": "opd/skill/rbc/c_rbc08.col"
-      },
-      "sprites": [
-       {
-        "opd": "p_quote.opd",
-        "pages": "f_quote",
-        "col": "c_quot.col",
-        "to": "package:data/csplus/",
-        "pack": "rows",
-        "palettes": [
-         {
-          "src": "s",
-          "index": 0
-         },
-         {
-          "src": "s",
-          "index": 1
-         },
-         {
-          "src": "s",
-          "index": 2
-         },
-         {
-          "src": "s",
-          "index": 3
-         }
-        ],
-        "frames": [
-         {
-          "src": "s",
-          "frame": 0,
-          "palette": 0
-         },
-         {
-          "src": "s",
-          "frame": 1,
-          "palette": 1
-         },
-         {
-          "src": "s",
-          "frame": 2,
-          "palette": 2
-         },
-         {
-          "src": "s",
-          "frame": 3,
-          "palette": 3
-         }
-        ]
-       }
-      ]
-     }
-    }
-   }
-  }
- ]
+ }
 }

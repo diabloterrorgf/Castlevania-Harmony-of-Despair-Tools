@@ -22,6 +22,7 @@ stack: the header of `..\bh_wasm_aot.h`. The gas pass: `..\bh_wasminject.h`.
 | `src/`, `vendor_wamr.py` | WAMR 2.4.6's AOT runtime files and headers, unchanged, with its `LICENSE` (Apache-2.0 WITH LLVM-exception) |
 | `build_wamrc.cmd`, `wamrc_shims.cmake` | builds `wamrc.exe` from the full WAMR source (`work\wamr_src_2.4.6`, git-ignored) against the repo's LLVM 20 |
 | `hod_wamr_platform.c` | the WAMR platform layer instead of WAMR's Windows files: **W2** (no TLS: the stack boundary read per call), **W3** (`MMAP_MAP_32BIT` maps below 2 GB), SRW-lock mutexes, no sockets/files/threads |
+| `hod_wamr_platform_posix.c` | the same layer for OpenHoD builds on Linux and Android (pthread, `mmap`; flushes the instruction cache, which WAMR's own POSIX file leaves out and arm64 needs); which WAMR files such a build compiles: `vendor_wamr.py` `sources_for(target)` |
 | `hod_wamr_glue.c` | a function instance by index; memory.grow's ceiling (WAMR internals) |
 | `hod_m3_glue.c` | a wasm3 function's index (wasm3 internals) |
 | `hodwasmprep.cpp` | the proxy's precheck + gas pass as a command: `<module.wasm> <folder>` writes `<folder>\<key>.wasm` |

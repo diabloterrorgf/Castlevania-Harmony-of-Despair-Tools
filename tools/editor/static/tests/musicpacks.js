@@ -33,12 +33,11 @@
     S.index.music_packs = [];
     fillMusicSelects();
     ok('without the pack it shows as missing', /missing/.test($('l-bgm').selectedOptions[0].textContent), $('l-bgm').selectedOptions[0].textContent);
-    if ((S.index.music_big || {}).BGM_007) {   // (the game's own BGM_007 is larger than the stock music room)
-      S.project.bgm = 'BGM_007';
-      const w = checkLevel().filter((x) => /BGM_007/.test(x.msg || x.text || JSON.stringify(x)));
-      ok('a level on BGM_007 is told it needs the Bigger sound and object memory game mod', w.length === 1 && /game mod/.test(JSON.stringify(w)), w);
-      S.project.bgm = 'BGM_1_1';
-    }
+    S.project.bgm = 'BGM_007';   // (the menus' music: not in the game's table, so no stage plays it)
+    const menu = checkLevel().filter((x) => /BGM_007/.test(x.msg || x.text || JSON.stringify(x)));
+    ok('the list leaves the menus\' music out, and the check says that no level can play it',
+      !S.index.music.some((m) => /^BGM_0/.test(m)) && menu.length === 1 && /no level can play it/.test(JSON.stringify(menu)), menu);
+    S.project.bgm = 'BGM_1_1';
     S.index.music_packs = ['constructor', 'toString', '__proto__'].map((k, i) =>
       ({ cue: 'BGM_MP98_0' + i, title: 'T' + i, pack_id: 'abcdef01234' + i, pack_title: k, package: 57 + i }));
     let threw = '';
@@ -46,6 +45,15 @@
     const g2 = [...$('l-bgm').querySelectorAll('optgroup')].map((g) => g.label);
     ok('packs titled like Object members ("constructor") still list', !threw && g2.includes('Music pack: constructor') && g2.includes('Music pack: __proto__'), threw || g2);
     S.index.music_packs = [];
+    // the music import's title follows the picked file until it is typed
+    const pick = (name) => { const dt = new DataTransfer(); dt.items.add(new File(['x'], name)); $('mu-file').files = dt.files; $('mu-file').onchange(); };
+    $('mu-title').value = '';
+    pick('wrong_song.mp3'); pick('right_song.mp3');
+    ok('another music file picked: its own title', $('mu-title').value === 'right song', $('mu-title').value);
+    $('mu-title').value = 'Typed';
+    pick('third.mp3');
+    ok('a typed music title stays', $('mu-title').value === 'Typed', $('mu-title').value);
+    $('mu-title').value = ''; $('mu-file').value = '';
     const r = await (await fetch('/api/music')).json();
     ok('/api/music lists installed packs', Array.isArray(r.packs), Object.keys(r));
   } catch (e) {

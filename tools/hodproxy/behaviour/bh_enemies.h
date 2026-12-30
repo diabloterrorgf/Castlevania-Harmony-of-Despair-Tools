@@ -10,18 +10,42 @@
 // whose module objects get a vtable copy with the shot think (s9) as the enemies get theirs (bh_events.h
 // ev_shot_think); enemies and shots share the table, the slot space and the per-mod count.
 // The table is filled at load, on the boot thread, before any hook can run, and is read-only afterwards (no lock).
+// T-recomp-fork-nolimit-script-tables (c): the table grows (bh::Stable: its elements never move, a reader reads the
+// published count, then the element); there is no count of declarations of its own. The real bound is the clone slots:
+// every enemy or shot line names its own slot and no two declarations share one (bh_loader.h), so there are at most
+// kEnemySlotCount (64) declarations in all and in one mod, in lines that name a slot.
+// T-recomp-fork-enemy-slots step 6.2 (OpenHoD only): `enemy|shot <id> module <guest path> beside|instead` names the
+// module's file instead of a slot (dll/enemy/... or dll/shot/..., lower case). Such a module may run at any guest
+// address, another one at each load, so an object's module is asked for by the handle the game keeps beside it
+// (g_module_of), never by its address. These lines have no bound.
+// Step 6.3 (OpenHoD only): `preload <enemy id> shot <shot id>` names one of the mod's own shot lines, above or below it;
+// what the game calls that shot this start (enemy_shot_key) is asked when an enemy is made, never kept. An enemy has any
+// number of preload lines.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include "bh_fields.h"
+#include "bh_grow.h"
+#include "bh_stable.h"
+#ifdef HOD_FORK_HOST
+#include "../../../bh_values.h"   // (OpenHoD only: what the game's shot list has a shot line's module under, g_shot_of)
+#endif
 
 namespace bh {
 
-static const int kMaxEnemiesPerMod = 16;
-static const int kMaxEnemyDecls = 48;   // (the proxy keeps one vtable copy each: enemies 1236 bytes in one 64 KB block, shots up to 1536 in two)
 static const uint32_t kEnemySlotSize = 0x100000u;   // (the 64 slots: enemy_slot_ok, the same rule as modlines.h's)
+// The two runs of clone slots (hodlib/enemyclone.SLOTS; OpenHoD src/hod/slots.h kRun0 / kRun1, kCount 64): their first
+// and last slot
+static const uint32_t kEnemySlotRun0 = 0x86000000u, kEnemySlotRun0Last = 0x87F00000u;
+static const uint32_t kEnemySlotRun1 = 0x89F00000u, kEnemySlotRun1Last = 0x8BE00000u;
+static const int kEnemySlotCount = (int)((kEnemySlotRun0Last - kEnemySlotRun0) / kEnemySlotSize + 1 +
+                                         (kEnemySlotRun1Last - kEnemySlotRun1) / kEnemySlotSize + 1);
+static_assert(kEnemySlotCount == 64, "the 64 clone slots");
+// (a mod's enemy and shot lines have no count of their own either: each names a slot of its own, so the slots are the
+//  bound; bh_loader.h's Manifest keeps them in a list that grows)
 static const int kMaxDeathTicks = 1800;   // (a death sequence: 30 s at 60 fps; Cerberus's is 450)
 
 // Templates (spec v0.30 A): the DLC module classes a clone may be made from are the generated table
@@ -36,7 +60,8 @@ static const int kMaxDeathTicks = 1800;   // (a death sequence: 30 s at 60 fps; 
 enum EnemyOptionBit : uint16_t {
   EOPT_BANK = 32,               // vtable s103 answers the sound bank's name
   EOPT_OWN_SHOTS_ONLY = 64,     // (part E, B1) while a death sequence runs with the template beside: the module's shot
-                                //  requests are cut to those its preload lines name, after the template's think
+                                //  requests are cut to those its preload lines name, after the template's think,
+                                //  and the sprite pieces it threw are taken back
 };
 struct EnemyOptions {
   uint8_t tmpl;          // a bhtmpl::kTemplates row (>= 2), 0 none
@@ -46,27 +71,37 @@ struct EnemyOptions {
   //  `option <shot id> path_args <p0>,<p1>,<p2>` its constants (0,0,0 without); path_fn: its index among the mod's
   //  pure lines, set by the manifest's check)
   char path[41];
-  int8_t path_fn;
+  int32_t path_fn;
   bool has_args;
   double path_args[3];
 };
 
-static const int kMaxPreloads = 4;   // per enemy
-static const uint32_t kMaxShotCategory = 11, kMaxShotId = 0xFFFF;
+#ifndef HOD_FORK_HOST
+static const int kMaxPreloads = 4;   // per enemy (the proxy's own rule; OpenHoD has none)
+#endif
+static const uint32_t kMaxShotCategory = 11, kMaxShotId = 0xFFFF;   // (of a number in a line or a script: a named shot's id lies above)
+// One preload line. A Manifest (bh_loader.h) has them in the file's order; g_enemy_preloads has each enemy's together.
+// No pointer and no gap in it: a reload compares the bytes
 struct ShotPreload {
-  uint32_t category, id;
+  uint32_t category, id;   // (0, 0 where it names a shot)
+  int32_t enemy;           // its enemy line's place in the Manifest
+  int32_t shot;            // the shot line it names: its place in the Manifest, in g_enemy_preloads its declaration; -1: a number's
+  char name[44];           // that line's id; "" for a number's
 };
+static_assert(sizeof(ShotPreload) == 60, "no gap");
 struct EnemyDecl {
   char id[41];
   uint16_t mod;     // the declaring mod's load index
-  uint32_t slot;    // the clone's image base
+  uint32_t slot;    // the clone's image base; 0 for a module line
+  char module[96];  // a module line's guest path ("dll/enemy/dll_exbat.dll"), zero filled; "" for a slot line
   bool instead;     // the template's think doesn't run while the enemy lives (else: beside, after it)
   bool shot;        // a shot line (a DLL shot module clone: its think is the update, s9), not an enemy line
   EnemyOptions o;
   int npreload;     // the enemy's preload lines (part C)
-  ShotPreload preload[kMaxPreloads];
+  int first_preload;   // the first one's place in g_enemy_preloads, the others follow (0 in a Manifest)
   int nfields;      // its field lines (spec v0.30 B), in markup order
-  FieldLine fields[kMaxFieldLines];
+  int fields_cap;
+  FieldLine* fields;   // [nfields] (malloc'd and grown: the Manifest's until its declaration is made, then that one's for good)
 };
 
 // One option line's name and value ("" when none) into o (shot: the line names a shot line's id). why: the refusal.
@@ -150,48 +185,132 @@ static inline bool enemy_options_check(const EnemyOptions& o, char* why, size_t 
 static inline bool enemy_field_add(EnemyDecl* d, const char* tail, char* why, size_t whyn) {
   if (d->shot) return snprintf(why, whyn, "field lines are for enemy lines (shots: recipes and reads)"), false;
   if (d->nfields >= kMaxFieldLines) return snprintf(why, whyn, "more than %d field lines", kMaxFieldLines), false;
+  if (!array_room(d->fields, d->fields_cap, d->nfields + 1)) return snprintf(why, whyn, "no memory for its field lines"), false;
   if (!field_line_parse(&d->fields[d->nfields], d->o.tmpl, bhtmpl::kBaseEnemy, tail, false, why, whyn)) return false;
   d->nfields++;
   return true;
 }
-static EnemyDecl g_enemy_decls[kMaxEnemyDecls];
-static int g_nenemy_decls;
+// Declarations 0 .. g_nenemy_decls - 1 (load index order). The loader writes an element, then publishes the count; a
+// reader checks d < g_nenemy_decls first, then reads g_enemy_decls[d]. Tests that fill it by hand write through at().
+static Stable<EnemyDecl> g_enemy_decls;
+static std::atomic<int> g_nenemy_decls{0};
+// The preload lines of all declarations: written before their declaration is published, then only read (enemy_preload)
+static Stable<ShotPreload> g_enemy_preloads;
+static int g_nenemy_preloads;   // (the loading thread's)
+static inline const ShotPreload& enemy_preload(const EnemyDecl& d, int k) { return g_enemy_preloads[(size_t)d.first_preload + (size_t)k]; }
 
 // One of the 64 clone slots (hodlib/enemyclone.SLOTS): 0-31 at 0x86000000..0x87F00000, 32-63 at 0x89F00000..0x8BE00000
 static inline bool enemy_slot_ok(uint32_t slot) {
   if (slot & (kEnemySlotSize - 1)) return false;
-  return (slot >= 0x86000000u && slot <= 0x87F00000u) || (slot >= 0x89F00000u && slot <= 0x8BE00000u);
+  return (slot >= kEnemySlotRun0 && slot <= kEnemySlotRun0Last) || (slot >= kEnemySlotRun1 && slot <= kEnemySlotRun1Last);
 }
-// One preload line's values into d (an enemy line's declaration). why: the refusal.
-static inline bool enemy_preload_parse(EnemyDecl* d, const char* category, const char* id, char* why, size_t whyn) {
+// A module line's path: dll/enemy/ (an enemy) or dll/shot/ (a shot), then a plain lower-case file name with .dll. The
+// same text the game's runtime keeps for a loaded module
+static inline bool enemy_module_ok(const char* path, bool shot) {
+  const char* dir = shot ? "dll/shot/" : "dll/enemy/";
+  const size_t n = strlen(path), dn = strlen(dir);
+  if (n >= sizeof EnemyDecl::module || n <= dn + 4 || strncmp(path, dir, dn) || strcmp(path + n - 4, ".dll")) return false;
+  for (const char* p = path + dn; p < path + n - 4; p++)
+    if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_' || *p == '-')) return false;
+  return true;
+}
+// One preload line's values into out, for d, an enemy line's declaration and the `enemy`th of its Manifest, whose n lines
+// so far are list. (OpenHoD: the category "shot" makes id a shot line's, looked up once the whole file is read.) why: the refusal.
+static inline bool enemy_preload_parse(EnemyDecl* d, int enemy, const ShotPreload* list, int n, const char* category, const char* id,
+                                       ShotPreload* out, char* why, size_t whyn) {
+  memset(out, 0, sizeof *out);
+  out->enemy = enemy, out->shot = -1;
+#ifdef HOD_FORK_HOST
+  if (!strcmp(category, "shot")) {
+    if (!*id || strlen(id) >= sizeof EnemyDecl::id) return snprintf(why, whyn, "preload: shot <the id of one of the mod's shot lines>"), false;
+    if (d->shot) return snprintf(why, whyn, "preload: %s is a shot line, not an enemy line", d->id), false;
+    for (int k = 0; k < n; k++)
+      if (list[k].enemy == enemy && !strcmp(list[k].name, id)) return snprintf(why, whyn, "preload listed twice"), false;
+    memcpy(out->name, id, strlen(id) + 1);
+    d->npreload++;
+    return true;
+  }
+#endif
   char* e1 = nullptr;
   char* e2 = nullptr;
   unsigned long c = strtoul(category, &e1, 0), i = strtoul(id, &e2, 0);
   if (!*category || !*id || *e1 || *e2 || *category == '-' || *id == '-' || c > kMaxShotCategory || i > kMaxShotId)
     return snprintf(why, whyn, "preload: <enemy id> <category 0-11> <shot id 0-0xFFFF>"), false;
   if (d->shot) return snprintf(why, whyn, "preload: %s is a shot line, not an enemy line", d->id), false;
-  for (int k = 0; k < d->npreload; k++)
-    if (d->preload[k].category == c && d->preload[k].id == i) return snprintf(why, whyn, "preload listed twice"), false;
+  for (int k = 0; k < n; k++)
+    if (list[k].enemy == enemy && !list[k].name[0] && list[k].category == c && list[k].id == i)
+      return snprintf(why, whyn, "preload listed twice"), false;
+#ifndef HOD_FORK_HOST
   if (d->npreload >= kMaxPreloads) return snprintf(why, whyn, "preload: more than %d for %s", kMaxPreloads, d->id), false;
-  d->preload[d->npreload++] = {(uint32_t)c, (uint32_t)i};
+#endif
+  out->category = (uint32_t)c, out->id = (uint32_t)i;
+  d->npreload++;
   return true;
 }
 // The declaration whose slot holds guest address a (a module object's vtable), or -1
 static inline int enemy_decl_of_addr(uint32_t a) {
-  for (int i = 0; i < g_nenemy_decls; i++)
-    if (a >= g_enemy_decls[i].slot && a - g_enemy_decls[i].slot < kEnemySlotSize) return i;
+  for (int i = 0, n = g_nenemy_decls.load(); i < n; i++)
+    if (g_enemy_decls[i].slot && a >= g_enemy_decls[i].slot && a - g_enemy_decls[i].slot < kEnemySlotSize) return i;
   return -1;
+}
+// A module of the game as its runtime has it loaded now. path: the guest path it was loaded by, lower case ("" for one
+// too long for a module line); fixed: built for one clone slot and registered there (not merely loaded at that address)
+struct LoadedModule {
+  char path[sizeof EnemyDecl::module];
+  uint32_t base, size;
+  bool fixed;
+};
+// The module of a guest module handle (the word the game's LoadModule gave), or false. Null: a host whose modules all
+// sit at their slots (the HoD proxy); an object's address names its declaration then
+static bool (*g_module_of)(uint8_t* base, uint32_t hmodule, LoadedModule* out) = nullptr;
+// A shot that has no module (OpenHoD's own object for a mod's shot, src/hod/scriptenemy/modshots.h): the path its line names
+// ("dll/shot/<name>.dll", no such file is there) and the template whose behaviour and fields it has (a kTemplates name).
+// false: another object. Null: a host without such shots
+static bool (*g_own_shot)(uint8_t* base, uint32_t obj, char path[sizeof EnemyDecl::module], const char** tmpl) = nullptr;
+// A copy of a DLC enemy that runs on the official module (OpenHoD src/hod/scriptenemy/dlccopy.h): the path its line names
+// ("dll/enemy/<name>.dll", no such file is there), and the module's own vtable (the object's is the copy's). false: another
+// object. Null: a host without such copies
+static bool (*g_copy_of)(uint32_t obj, char path[sizeof EnemyDecl::module], uint32_t* vtable) = nullptr;
+// The declaration of a module line's path, or -1
+static inline int enemy_decl_of_path(const char* path) {
+  for (int i = 0, n = path[0] ? g_nenemy_decls.load() : 0; i < n; i++)
+    if (!strcmp(g_enemy_decls[i].module, path)) return i;
+  return -1;
+}
+// The declaration of a loaded module: the line that names its path, else the slot line of a fixed module's own slot (a
+// module that runs at any address may be given an unclaimed slot's memory: no slot line means it), or -1
+static inline int enemy_decl_of_module(const LoadedModule& m) {
+  const int d = enemy_decl_of_path(m.path);
+  return d >= 0 || !m.fixed ? d : enemy_decl_of_addr(m.base);
 }
 // The declaration of mod's enemy id (shot: of its shot id), or -1
 static inline int enemy_decl_of_id(uint16_t mod, const char* id, bool shot = false) {
-  for (int i = 0; i < g_nenemy_decls; i++)
+  for (int i = 0, n = g_nenemy_decls.load(); i < n; i++)
     if (g_enemy_decls[i].mod == mod && g_enemy_decls[i].shot == shot && !strcmp(g_enemy_decls[i].id, id)) return i;
   return -1;
 }
 static inline bool enemy_mod_has_any(uint16_t mod, bool shot = false) {
-  for (int i = 0; i < g_nenemy_decls; i++)
+  for (int i = 0, n = g_nenemy_decls.load(); i < n; i++)
     if (g_enemy_decls[i].mod == mod && g_enemy_decls[i].shot == shot) return true;
   return false;
+}
+#ifdef HOD_FORK_HOST
+// The category and id the game's shot list has shot line d's module under: for a module line a key of this start, above
+// every number a script may write (kMaxShotId); for a slot line the module's own. false: the game doesn't have it now.
+// May take a lock of the host: not under g_bh_enemy_lk
+static inline bool enemy_shot_key(uint8_t* base, int d, uint32_t* category, uint32_t* id) {
+  const EnemyDecl& s = g_enemy_decls[d];
+  return bhfork::g_shot_of && bhfork::g_shot_of(base, s.slot, s.module, category, id) && *category <= kMaxShotCategory &&
+         (s.module[0] || *id <= kMaxShotId);
+}
+#endif
+// What a preload line asks the game for now. false: it names a shot the game doesn't have now
+static inline bool enemy_preload_key(uint8_t* base, const ShotPreload& p, uint32_t* category, uint32_t* id) {
+#ifdef HOD_FORK_HOST
+  if (p.shot >= 0) return enemy_shot_key(base, p.shot, category, id);
+#endif
+  *category = p.category, *id = p.id;
+  return true;
 }
 
 }  // namespace bh

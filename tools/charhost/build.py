@@ -29,7 +29,7 @@ in the clone, data patches only):
      find the id function answering the seat through the template's vtable.
 
 The clone stays on the player's PC (Konami's code is never shipped): hodlib/playerhost.ensure_host compiles its host
-library (playermodule.build, through the development checkout's build tree or the clone kit), caches both under
+library (playermodule.build, through the development checkout's build tree), caches both under
 host_key(t, seat) and puts them into the character's installed package.
 
 host_key(t, seat) is the design's cache key: the template's name, its module's sha256, the seat, the patches as the
@@ -40,7 +40,7 @@ the seat is not in it: changing the character on a seat needs a new start, not a
   .venv/Scripts/python.exe -I tools/charhost/build.py --seat 13 [--template simon] [--module <dllSimon.dll>]
                                                        [--out <dllTest13.dll>] [--library]
 makes the clone (default module: the development checkout's DLC 15 copy) and checks it; --out writes it, --library
-also builds its host library into playerhost's cache (minutes; needs clone building and the game's runtime).
+also builds its host library into playerhost's cache (minutes; needs a builder and the game's runtime).
 """
 import hashlib
 import json
@@ -168,6 +168,88 @@ def host_key(t, seat, values=None):
     return h.hexdigest()
 
 
+# ---------------------------------------------------------------- OpenHoD "char-modules": one image per template
+def image_values(t, values):
+    """The values a template image bakes in (OPENHOD_CHAR_MODULES.md E-3): `values` ({name: int}, e.g. the one value
+    every character on the image shares) limited to the template's host_values; {} keeps every stock immediate."""
+    need = T.host_values(t)
+    return {k: v for k, v in (values or {}).items() if k in need and v is not None}
+
+
+def image_clone(t, source, image_base, unpack=None, values=None):
+    """The template image data/player/dllh<template>.dll at player slot `image_base` (OpenHoD "char-modules",
+    OPENHOD_CHAR_MODULES.md T-3) from the template module's bytes -> (plain XEX2 bytes, report). As clone(), but with
+    no seat: the id function answers T.SEATLESS_ID (the fork answers vt 143/144 per player), the body / bank / cue
+    strings stay stock (the fork answers vt 152 / 274 / 276 from the character's tag), and only the character-free
+    patches are made (package_files' vtable word, Fuma's words; `values`: imm16 / weapon_art values every character on
+    the image shares, image_values). HostBuildError when a check fails."""
+    from hodlib import charmodules
+    m = t["module"]
+    if not isinstance(source, (bytes, bytearray)) or _sha(bytes(source)) != m["sha256"]:
+        raise HostBuildError("not the template's module %s (sha256 differs)" % m["file"])
+    if image_base not in [b for b, _ in charmodules.PLAYER_SLOTS]:
+        raise HostBuildError("0x%X is not a player slot base" % (image_base,))
+    values = image_values(t, values)
+    pe_name = charmodules.template_guest(t["template"]).rpartition("/")[2]
+    size = T.num(m["image_size"])
+    try:
+        out, rep = xexclone.official_clone(bytes(source), image_base, pe_name, unpack=unpack or xexclone.unpack_bytes,
+                                           name=m["file"])
+    except xexclone.XexCloneError as e:
+        raise HostBuildError(str(e)) from None
+    pe = _image_offset(out)
+    if len(out) - pe != size:
+        raise HostBuildError("the clone's image is 0x%X bytes, the template's %s" % (len(out) - pe, m["image_size"]))
+    errs = T.check_image(t, out[pe:], image_base=image_base)
+    if errs:
+        raise HostBuildError("the moved module doesn't match the %s template: %s" % (t["template"], "; ".join(errs[:4])))
+    try:
+        patches = T.seat_patches(t, None, image_base, values, seatless=True)
+    except T.TemplateError as e:
+        raise HostBuildError(str(e)) from None
+    try:
+        out, rows = xexclone.apply_patches(out, tuple((pe + p["rva"], _sha(p["stock"]), p["new"].hex(), p["name"])
+                                                      for p in patches))
+    except xexclone.XexCloneError as e:
+        raise HostBuildError(str(e)) from None
+    errs = T.check_image(t, out[pe:], image_base=image_base, values=values, seatless=True)
+    if errs:
+        raise HostBuildError("the %s template image doesn't hold after its patches: %s" % (t["template"],
+                                                                                         "; ".join(errs[:4])))
+    try:
+        at, now = playermodule.id_function(out, image_base, T.num(m["vtable_rva"]))
+    except playermodule.PlayerModuleError as e:
+        raise HostBuildError("the %s template image: %s" % (t["template"], e)) from None
+    if (at, now) != (image_base + T.id_address_rva(t), T.SEATLESS_ID):
+        raise HostBuildError("the %s template image: its id function at 0x%08X answers %d" % (t["template"], at, now))
+    report = {"template": t["template"], "seat": None, "image_base": "0x%08X" % image_base, "pe_name": pe_name,
+              "source_sha256": m["sha256"], "from": rep["from"], "to": rep["to"], "lis": rep["lis"],
+              "words": rep["words"], "patches": [dict(r, name=r["what"]) for r in rows], "values": values,
+              "sha256": _sha(out), "size": len(out)}
+    return out, report
+
+
+def image_key(t, image_base, values=None):
+    """The cache key of the template image of `t` at player slot `image_base` (hex, 64): (template, its module's sha,
+    the base, the baked values, the tools' build code), as host_key's (T-3: cached per template, base and tools
+    digest). image_base charmodules.ANY: an image that runs at any address (relocmodule.py is in its key too)."""
+    from hodlib import charmodules, playerhost
+    h = hashlib.sha256()
+    anywhere = image_base == charmodules.ANY
+    h.update(("charhost-image %d|%s|%s|%s|" % (VERSION, t["template"], t["module"]["sha256"],
+                                               charmodules.ANY if anywhere else "0x%08X" % image_base)).encode())
+    h.update(json.dumps([t["module"]["image_base"], t["module"]["vtable_rva"], t["patches"]], sort_keys=True).encode())
+    h.update(json.dumps(image_values(t, values), sort_keys=True).encode())
+    steps = [os.path.join(HERE, "build.py"), os.path.join(HERE, "template.py")]
+    if anywhere:
+        steps.append(os.path.join(os.path.dirname(HERE), "hodlib", "relocmodule.py"))
+    for f in steps:
+        h.update(os.path.basename(f).encode() + b"\0")
+        h.update(playerhost._step_file_digest(f))
+    h.update(playerhost.extra_digest(None).encode())
+    return h.hexdigest()
+
+
 def main(argv):
     import argparse
     ap = argparse.ArgumentParser(description="Make (and check) a seat's character host module.")
@@ -214,7 +296,7 @@ def main(argv):
         with open(os.path.join(os.path.dirname(TOOLS), "paths.json"), encoding="utf-8") as f:
             runtime = playerhost.runtime_of(json.load(f).get("exe"))
         if not runtime:
-            print("BAD  no Wrexxial game runtime to build against (paths.json's exe)")
+            print("BAD  no game runtime to build against (paths.json's exe)")
             return 1
         d = tempfile.mkdtemp(prefix="charhost_")
         src = os.path.join(d, "dllTest%d.dll" % a.seat)

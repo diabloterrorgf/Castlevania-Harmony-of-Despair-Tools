@@ -4,7 +4,7 @@ jonathan, alucard, axearmor. The game runs the patched code (the SDK applies dat
 the module), so a base player of those six never matched the plain image's fingerprints (FAIL EM2, 2026-12-03).
 
 Nothing in the checkout applies a .dllp, so the TU2 words are rebuilt: the plain image's words (hodlib.xexclone) with
-each relative branch re-aimed at the target the TU2 recompile names (recomps/wrexxial/HarmonyRecomp/generated/dll<name>,
+each relative branch re-aimed at the target the TU2 recompile names (recomps/gamefiles/code/generated/dll<name>,
 one `// <instruction>` comment per guest word) and each `addi` immediate taken from it (TryHurt's word 65: a code
 address, moved by the same shift). Every rebuilt word is then disassembled at its TU2 address (capstone) and must equal
 the recompile's comment for that address, so the result is the TU2 code itself. The start is the one TU2 address whose
@@ -13,7 +13,7 @@ run of comments matches the plain function (branch targets and lis/addi immediat
 usage: py -3 -I tools/hodproxy/find_tu2_sigs.py [--check | --selftest] [--words <header>]   (--check: exit 1 unless gen_charhost.TU2
        matches; --selftest: the method on maria/richter/julius, no .dllp, must give back their plain fingerprints;
        --words: write work/behaviour_dev/out/test_tu2_words.h, test_charhost's vectors: game code, never committed)
-needs capstone and the Wrexxial checkout (HarmonyRecomp assets + generated).
+needs capstone and the older PC build checkout (HarmonyRecomp assets + generated).
 """
 import json
 import os
@@ -25,18 +25,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, HERE)
-from hodlib import xexclone           # noqa: E402
+from hodlib import gamefiles, xexclone   # noqa: E402
 from charhost import template as T    # noqa: E402
 import gen_charhost as G              # noqa: E402
 
-RECOMP = os.path.join(ROOT, "recomps", "wrexxial", "HarmonyRecomp")
 MODULES = ("soma", "charlotte", "shanoa", "jonathan", "alucard", "axearmor")
 FACTS = ("ctor", "tryhurt")
 
 
 def recomp_asm(name):
     """{guest address: instruction text} from the TU2 recompile's comments."""
-    path = os.path.join(RECOMP, "generated", "dll" + name, "harmonyrecomp_recomp.0.cpp")
+    path = os.path.join(gamefiles.RECOMPILED, "dll" + name, "harmonyrecomp_recomp.0.cpp")
     asm, cur = {}, None
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:

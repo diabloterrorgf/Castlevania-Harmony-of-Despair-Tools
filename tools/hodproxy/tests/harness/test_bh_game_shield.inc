@@ -60,7 +60,7 @@ static void test_shield_a() {
   lua_State* L = m->lua->L;
   sprite_set_state(0, true, 16);
   sprite_set_ready(0, true);
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();   // (the players' handles)
   g_p[0].guard = 1, g_p[0].held = 0x60, g_p[1].guard = 0, g_p[1].held = 0x20;
   g_calls.clear();
@@ -228,16 +228,71 @@ static void test_shield_c() {
     lua_pop(m->lua->L, 1);
     return v;
   };
-  CHECK(gb("b1") && gb("b2") && g_nbanks.load() == 3 && !strcmp(g_banks[0].xsb, "D:\\data\\sound\\SE_SHIELDROD.xsb") &&
+  CHECK(gb("b1") && gb("b2") && g_nbanks.load() == 4 && !strcmp(g_banks[0].xsb, "D:\\data\\sound\\SE_SHIELDROD.xsb") &&
             !strcmp(g_banks[0].xwb, "D:\\data\\sound\\SE_SHIELDROD.xwb"),
         "shield C: banks registered as game paths, the same one once");
   std::string pathmsg = "hod.sound_bank: the paths must be data/sound/<name>.xsb and data/sound/<name>.xwb ([A-Za-z0-9_], 1-40)";
   CHECK(gstr(m, "e_b1") == pathmsg && gstr(m, "e_b2") == pathmsg && gstr(m, "e_b3") == pathmsg,
         "shield C: bad bank paths raise");
-  CHECK(gstr(m, "e_b4") == "hod.sound_bank: at most 4 banks per mod", "shield C: 4 banks per mod");
+  CHECK(gstr(m, "e_b4") == "ok" && g_nbanks.load() == 4 && m->mod.nbanks == 5, "shield C: a 5th hod.sound_bank of one mod (no count per mod)");
+  {   // (T-recomp-fork-nolimit-script-tables d: 100 mods with 5 banks each, no count in all; 16 and 4 a mod before)
+    static Mod fake[100];
+    int ok = 0, before = g_nbanks.load();
+    for (int i = 0; i < 100; i++) {
+      fake[i].loading = true;
+      for (int k = 0; k < 5; k++) {
+        char x[64], w[64];
+        snprintf(x, sizeof x, "data/sound/M%03d_%d.xsb", i, k), snprintf(w, sizeof w, "data/sound/M%03d_%d.xwb", i, k);
+        const char* why = nullptr;
+        ok += sound_bank_add(fake[i], x, strlen(x), w, strlen(w), &why);
+      }
+    }
+    CHECK(ok == 500 && g_nbanks.load() == before + 500 && !strcmp(g_banks[before + 499].xsb, "D:\\data\\sound\\M099_4.xsb"),
+          "shield C: 100 mods with 5 sound banks each all registered");
+    g_nbanks.store(before);
+  }
+  {   // (review 1 of d: 5,000 banks keep their order and are found; the same paths again are the same bank, found by
+      // one look (sound_bank_add walked every bank before: about 12.5 million compares for these 5,000 x 2 calls))
+    static Mod many;
+    many.loading = true;
+    const int N = 5000, before = g_nbanks.load();
+    int ok = 0, again = 0;
+    char x[64], w[64];
+    const char* why = nullptr;
+    LARGE_INTEGER f, t0, t1, t2;
+    QueryPerformanceFrequency(&f), QueryPerformanceCounter(&t0);
+    for (int i = 0; i < N; i++) {
+      snprintf(x, sizeof x, "data/sound/P%04d.xsb", i), snprintf(w, sizeof w, "data/sound/P%04d.xwb", i);
+      ok += sound_bank_add(many, x, strlen(x), w, strlen(w), &why);
+    }
+    QueryPerformanceCounter(&t1);
+    for (int i = N - 1; i >= 0; i--) {
+      snprintf(x, sizeof x, "data/sound/P%04d.xsb", i), snprintf(w, sizeof w, "data/sound/P%04d.xwb", i);
+      again += sound_bank_add(many, x, strlen(x), w, strlen(w), &why);
+    }
+    QueryPerformanceCounter(&t2);
+    bool order = g_nbanks.load() == before + N;
+    for (int i = 0; order && i < N; i++) {
+      snprintf(x, sizeof x, "D:\\data\\sound\\P%04d.xsb", i);
+      order = !strcmp(g_banks[before + i].xsb, x);
+    }
+    CHECK(ok == N && order, "shield C: 5,000 banks registered in their order");
+    CHECK(again == N && g_nbanks.load() == before + N && many.nbanks == 2 * N, "shield C: the same 5,000 again: no new bank");
+    snprintf(x, sizeof x, "data/sound/P%04d.xsb", 4321), snprintf(w, sizeof w, "data/sound/P%04d.xwb", 4321);
+    const char* w2 = "data/sound/P4322.xwb";
+    CHECK(sound_bank_add(many, x, strlen(x), w2, strlen(w2), &why) && g_nbanks.load() == before + N + 1,
+          "shield C: the same xsb with another xwb is another bank");
+    CHECK(sound_bank_select(x, strlen(x), w, strlen(w), false) == before + 4321 &&
+              sound_bank_select(x, strlen(x), w2, strlen(w2), false) == before + N,
+          "shield C: a select voice's bank found among 5,000");
+    printf("shield C: 5,000 banks added in %.0f us, the same again in %.0f us\n",
+           (t1.QuadPart - t0.QuadPart) * 1e6 / f.QuadPart, (t2.QuadPart - t1.QuadPart) * 1e6 / f.QuadPart);
+    g_nbanks.store(before);
+    many.loading = false;
+  }
   CHECK(!gb("at_load"), "shield C: no sound at load (no game scope)");
   g_cues.clear();
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   lua_pushinteger(m->lua->L, 1);
   lua_setglobal(m->lua->L, "step");
   frame();
@@ -247,7 +302,11 @@ static void test_shield_c() {
             gstr(m, "e_c2") == gstr(m, "e_c1") && gstr(m, "e_c3") == "hod.sound: x and y must be numbers",
         "shield C: bad cues and positions raise");
   CHECK(gstr(m, "e_late") == "hod.sound_bank: only while the mod loads", "shield C: banks only at load");
+#ifdef HOD_FORK_HOST
+  CHECK(gi("n_ok") == 20 && g_cues.size() == 22, "shield C: more than 16 cues a frame (the time for sounds is the bound)");
+#else
   CHECK(gi("n_ok") == 14 && g_cues.size() == 16, "shield C: 16 cues per frame per mod");
+#endif
   lua_pushinteger(m->lua->L, 2);
   lua_setglobal(m->lua->L, "step");
   frame();
@@ -255,8 +314,23 @@ static void test_shield_c() {
   CHECK(!m->mod.off.load(), "shield C: still on");
   ev_stage_end();
   g_nbanks.store(0);
+  // (review 1 of d) each hod.sound_bank costs kSoundBankCost of the entry's budget: a mod that names banks in a loop
+  // at load fails at the load budget after about kLoadBudget / kSoundBankCost of them (before: tens of thousands)
+  std::string f = mod_dir("sbflood");
+  write_text(f + "\\behaviour.txt", "api 1\nlua main\n");
+  write_text(f + "\\main.lua",
+             "for i = 1, 1000000 do hod.sound_bank(\"data/sound/F\" .. i .. \".xsb\", \"data/sound/F\" .. i .. \".xwb\") end\n");
+  const int made = run("sbflood"), banks = g_nbanks.load();
+  CHECK(made == 0 && banks > 0 && banks <= kLoadBudget / kSoundBankCost + 1,
+        "shield C: hod.sound_bank in a loop at load: the mod fails at its load budget, the banks cost it");
+  printf("shield C: a flood of hod.sound_bank at load: %d banks before the budget ran out\n", banks);
+  g_nbanks.store(0);
 }
 
+#ifdef HOD_FORK_HOST   // (OpenHoD: a message is no game call, has no count a second and takes any value)
+static int g_net_out;   // the messages for the other PCs
+static uint32_t g_net_out_tag;
+#endif
 // --- parts F, G, H: hod.net, hod.strike / strike_touched, hod.guard_box, hod.nearest_enemy --------------------------------
 // Mod shieldf sends and receives; shieldf2 (another id) listens to the same names; shieldg strikes and probes.
 static const char kShieldFLua[] = R"(
@@ -455,23 +529,40 @@ static void test_shield_fgh() {
         "net.on: a bad name and a non-function raise");
   CHECK(net_mod_tag(mf->mod) != net_mod_tag(mf2->mod), "net: the two test mods' id tags differ");
 
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();   // (the players' handles; P0, P1 set)
   g_calls.clear();
 
+#ifdef HOD_FORK_HOST
+  g_net_out = 0;
+  g_net_data_send = [](uint32_t tag, const char*, size_t, const uint8_t*, size_t) { return g_net_out++, g_net_out_tag = tag, 0; };
+#endif
   // --- F: net --------------------------------------------------------------------------------------------------------
   setstep(mf, 1), setstep(mf2, 1);
   frame();   // ("frame" global handler: outside the player's own update; mod 2 sends from its own update)
   CHECK(boolean(mf, "s_outside") == 0, "net.send: false outside the player's own update (a global handler)");
+#ifdef HOD_FORK_HOST
+  CHECK(g_net_out == 1 && g_net_out_tag == net_mod_tag(mf2->mod) && !count(GF_SPAWN_EVENT) && boolean(mf2, "sent2") == 1,
+        "net: the second mod's send went out once");
+  g_net_out = 0;
+#else
   CHECK(count(GF_SPAWN_EVENT) == 1 && boolean(mf2, "sent2") == 1, "net: the second mod's send went out once");
+#endif
   setstep(mf, 2), setstep(mf2, 2);
   g_calls.clear();
   frame();
   CHECK(boolean(mf, "r1") == 1 && boolean(mf, "r2") == 1 && boolean(mf, "r3") == 1 && boolean(mf, "r4") == 1,
         "net.send: true for the first four sends of a second");
+#ifdef HOD_FORK_HOST
+  CHECK(boolean(mf, "r5") == 1, "net.send: no fixed count a second");
+#else
   CHECK(boolean(mf, "r5") == 0, "net.send: the 5th send within a second is false (rate limit 4/s per player per mod)");
+#endif
   CHECK(boolean(mf, "s_remote") == 0 && boolean(mf, "s_other") == 0,
         "net.send: false for a remote player, and for another player's handle from p's update");
+#ifdef HOD_FORK_HOST
+  CHECK(g_net_out == 9 && !count(GF_SPAWN_EVENT) && g_net_out_tag == net_mod_tag(mf->mod), "net.send: nine messages, only the local player's");
+#else
   CHECK(count(GF_SPAWN_EVENT, 0x1000) == 4 && count(GF_SPAWN_EVENT, 0x2000) == 0, "net.send: four game calls, only for the local player");
   bool nargs = false;
   int seen = 0;
@@ -480,12 +571,18 @@ static void test_shield_fgh() {
       nargs = c.n == 8 && c.a[0] == 0x1000 && c.a[1] == 123 && c.a[2] == 11 && c.a[3] == 1 &&
               c.a[6] == net_mod_tag(mf->mod) && (c.a[6] & 0x8000) && c.a[7] == net_name_tag("ping", 4) && c.ctx == &g_ctx_tag;
   CHECK(nargs, "net.send: the spawn event (player, value, kind 11, sub 1, ..., mod tag with bit 15, name tag)");
+#endif
   CHECK(has_s(mf, "e_n1", "name must be") && has_s(mf, "e_n2", "name must be") && has_s(mf, "e_n3", "name must be") &&
             has_s(mf, "e_n4", "name must be"),
         "net.send: bad names raise ([a-z0-9_-], 1-40)");
+#ifdef HOD_FORK_HOST
+  CHECK(gstr(mf, "e_v1") == "ok" && gstr(mf, "e_v2") == "ok" && gstr(mf, "e_v3") == "ok" && gstr(mf, "e_v4") == "ok",
+        "net.send: any number and a table");
+#else
   CHECK(has_s(mf, "e_v1", "from 0 to 65535") && has_s(mf, "e_v2", "from 0 to 65535") && has_s(mf, "e_v3", "from 0 to 65535") &&
             has_s(mf, "e_v4", "from 0 to 65535"),
         "net.send: bad values raise (integer 0-65535)");
+#endif
   CHECK(has_s(mf, "e_p", "must be a player"), "net.send: a non-player raises");
   // (delivered at the next frame's drain, not the same frame; only the sending mod's handlers of that name)
   setstep(mf, 3), setstep(mf2, 3);
@@ -494,21 +591,29 @@ static void test_shield_fgh() {
   frame();
   luaL_dostring(L, "n_pings2 = #pings; pv1, pv2, pv3 = pings[1] and pings[1].v, pings[2] and pings[2].v, pings[3] and pings[3].v;"
                    "p1ok = pings[1] ~= nil and pings[1].s == P0 and pings[1].loc == true and pings[1].idx == 0 and pings[1].n == 0");
-  CHECK(num(mf, "n_pings2") == 3 && num(mf, "ping2") == 3, "net: three 'ping's delivered the next frame to both of this mod's 'ping' handlers");
+#ifdef HOD_FORK_HOST
+  static const int kPings = 8;
+#else
+  static const int kPings = 3;
+#endif
+  CHECK(num(mf, "n_pings2") == kPings && num(mf, "ping2") == kPings, "net: three 'ping's delivered the next frame to both of this mod's 'ping' handlers");
   CHECK(num(mf, "pv1") == 123 && num(mf, "pv2") == 65535 && num(mf, "pv3") == 0, "net: values arrive in send order");
   CHECK(boolean(mf, "p1ok") == 1, "net: handler gets (sender handle = the player, value); sender.is_local");
   CHECK(num(mf, "others") == 0, "net: a different name ('pong', 'other') does not match");
   luaL_dostring(mf2->lua->L, "n_got = #got; g1 = got[1]");
   CHECK(num(mf2, "n_got") == 1 && num(mf2, "g1") == 42, "net: the other mod got only its own message");
-  CHECK(num(mf, "n_pings2") == 3, "net: the first mod did not get the other mod's 'ping'");
+  CHECK(num(mf, "n_pings2") == kPings, "net: the first mod did not get the other mod's 'ping'");
   // the rate window frees after a second
   Sleep(1100);
   setstep(mf, 4), setstep(mf2, 4);
   frame();
   CHECK(boolean(mf, "r_again") == 1, "net.send: true again after the second has passed");
   frame();
-  luaL_dostring(L, "n_pings3 = #pings; pv4 = pings[4] and pings[4].v");
-  CHECK(num(mf, "n_pings3") == 4 && num(mf, "pv4") == 77, "net: the new send is delivered too");
+  luaL_dostring(L, "n_pings3 = #pings; pv4 = pings[#pings] and pings[#pings].v");
+#ifdef HOD_FORK_HOST
+  g_net_data_send = nullptr;
+#endif
+  CHECK(num(mf, "n_pings3") == kPings + 1 && num(mf, "pv4") == 77, "net: the new send is delivered too");
 
   // --- G: strike -----------------------------------------------------------------------------------------------------
   g_strikes_made.clear();
@@ -576,7 +681,7 @@ static void test_shield_fgh() {
   ev_stage_end();
   CHECK(!strike_live(pk1, 0x1000, nullptr) && !strike_live(pk2, 0x1000, nullptr) && strike_handle_of(pk1) == 0,
         "strike_live: false after the stage's end (strikes_clear)");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   setstep(mg, 4);
   g_strike_made = 0;
@@ -589,8 +694,22 @@ static void test_shield_fgh() {
   frame();
   frame();
   frame();
+#ifdef HOD_FORK_HOST   // (OpenHoD: any number; each one is found by its tag)
+  for (int i = 0; i < 40; i++) g_strike_us.store(0), frame();   // (43 x 257; their life never ends)
+  CHECK(num(mg, "n_live") == 11051 && boolean(mg, "last_nil") == 0 && g_strikes_made.size() == before + 11051, "strike: 11,051 live in one mod");
+  {
+    std::set<uint64_t> handles;
+    for (size_t i = before; i < g_strikes_made.size(); i++) {
+      float life1 = 0;
+      const uint64_t h = strike_handle_of(g_strikes_made[i].packed);
+      if (h && strike_live(g_strikes_made[i].packed, 0x1000, &life1)) handles.insert(h);
+    }
+    CHECK(handles.size() == 11051, "strike: each has a tag and a handle of its own");
+  }
+#else
   CHECK(num(mg, "n_live") == 768 && boolean(mg, "last_nil") == 1, "strike: 768 live per mod, the 769th is nil (a failed call freed its slot)");
   CHECK(g_strikes_made.size() == before + 768, "strike: 768 reached the game");
+#endif
 
   // --- the hit event's 5th argument ----------------------------------------------------------------------------------
   uint32_t first = g_strikes_made.size() > before ? g_strikes_made[before].packed : 0;
@@ -633,7 +752,7 @@ static void test_shield_fgh() {
 
   // --- DSS G5: ally strikes ------------------------------------------------------------------------------------------
   ev_stage_end();   // (step 5's 768 are still live)
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   g_strikes_made.clear();
   setstep(mg, 9);

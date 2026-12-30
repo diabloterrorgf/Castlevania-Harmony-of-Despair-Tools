@@ -49,8 +49,14 @@ BASES = {12: 0x836C0000,           # (the gap after the official player images, 
 SLOT_SIZE = 0x200000               # (one pool slot: the largest official player image and its call table)
 AS = ("id", "bit", "index", "base")
 REF_KEYS = {"character", "as", "plus", "name", "tested"}
-ENTRY_KEYS = {"uuid", "name", "seat", "pin"}   # (what this module reads of a "characters" entry; the rest is S2's)
-MAX_PER_MOD = len(SEATS)
+ENTRY_KEYS = {"uuid", "name", "seat", "pin", "hidden", "equips", "weapon_sprites"}   # (what this module reads of a
+#   "characters" entry; the rest is S2's. hidden, equips and weapon_sprites: OpenHoD only, OPENHOD_UUID_CONTENT §4a.3,
+#   OPENHOD_CHAR_MODULES.md §6)
+EQUIPS_KEYS = ("like", "items", "kinds")   # (a character's "equips": forkchars.equips_decl)
+MAX_EQUIPS_ITEMS = 4096
+MAX_PER_MOD = 256                  # (no limit of the game's, as hodmod2.MAX_CHARACTERS: only so that a broken file is
+#                                    refused. On OpenHoD characters need no seat; with seats, assign() refuses a mod with
+#                                    more of them than the game has)
 PARKING = tuple(range(17, 32))     # (bench parking ids, CHARACTER_ROSTER_DESIGN §7: 17.. in UUID order, the id mask's
 #                                    limit 31; 16 stays Axe Armor's)
 MAX_NAME = 80
@@ -101,8 +107,7 @@ def parse_block(v, what="characters", builtin=False):
     if not isinstance(v, list) or not v:
         raise SeatError("%s is a list of characters" % what)
     if len(v) > MAX_PER_MOD:
-        raise SeatError("%s: a mod adds at most %d characters (there are %d seats, %s)" % (
-            what, MAX_PER_MOD, len(SEATS), _seat_range(list(SEATS))))
+        raise SeatError("%s: %d characters in one mod (at most %d)" % (what, len(v), MAX_PER_MOD))
     out = []
     for i, e in enumerate(v):
         w = "%s entry %d" % (what, i + 1)
@@ -127,12 +132,76 @@ def parse_block(v, what="characters", builtin=False):
             if PINS.get(u) != pin:
                 raise SeatError("%s: pin %r is not this character's (charseats.PINS gives it %s)" % (
                     w, pin, PINS.get(u, "none")))
-        out.append({"uuid": u, "name": name.strip(), "seat": seat, "pin": pin})
+        c = {"uuid": u, "name": name.strip(), "seat": seat, "pin": pin}
+        if "hidden" in e:   # (OpenHoD's: only when given, so a proxy-route entry parses as it always did)
+            if not isinstance(e["hidden"], bool):
+                raise SeatError("%s: hidden is true or false" % w)
+            c["hidden"] = e["hidden"]
+        if e.get("equips") is not None:
+            c["equips"] = parse_equips(e["equips"], w)
+        if e.get("weapon_sprites") is not None:
+            c["weapon_sprites"] = parse_weapon_sprites(e["weapon_sprites"], w)
+        out.append(c)
     try:
         identity.check_unique([(c["uuid"], c["name"] or "entry %d" % (i + 1)) for i, c in enumerate(out)], what)
     except identity.IdentityError as err:
         raise SeatError(str(err)) from None
     return out
+
+
+def parse_equips(v, what="character"):
+    """A character's "equips" (OpenHoD, OPENHOD_UUID_CONTENT §4a.3; the proxy route ignores it): None, or
+    {"like": official character uuid (its equipment-mask bit is used), "items": [item uuids it may equip],
+    "kinds": [item kind words (itemslots.KINDS) whose every item it may equip]}, each key optional, canonical uuids.
+    A character may equip an item when `like`'s bit is set, or the item is in `items`, or its kind is in `kinds`.
+    SeatError on anything else; {} (no key) is kept as {} (nothing beyond what no `like` gives: no item)."""
+    if v is None:
+        return None
+    if not isinstance(v, dict):
+        raise SeatError("%s: equips is an object (%s)" % (what, ", ".join(EQUIPS_KEYS)))
+    bad = sorted(set(v) - set(EQUIPS_KEYS))
+    if bad:
+        raise SeatError("%s: equips has no %s (it takes %s)" % (what, ", ".join(map(repr, bad))[:90],
+                                                               ", ".join(EQUIPS_KEYS)))
+    out = {}
+    try:
+        if "like" in v:
+            out["like"] = identity.parse(v["like"], what + " equips.like")
+        if "items" in v:
+            if not isinstance(v["items"], list) or len(v["items"]) > MAX_EQUIPS_ITEMS:
+                raise SeatError("%s: equips.items is a list of at most %d item uuids" % (what, MAX_EQUIPS_ITEMS))
+            out["items"] = sorted({identity.parse(x, what + " equips.items") for x in v["items"]})
+    except identity.IdentityError as err:
+        raise SeatError(str(err)) from None
+    if "kinds" in v:
+        from . import itemslots   # (itemslots imports this module)
+        k = v["kinds"]
+        if not isinstance(k, list) or any(not isinstance(x, str) or x not in itemslots.KINDS for x in k):
+            raise SeatError("%s: equips.kinds is a list of item kinds (%s)" % (what, ", ".join(itemslots.KINDS)))
+        out["kinds"] = sorted(set(k))
+    return out
+
+
+OFFICIAL_CHARACTER_IDS = tuple(range(1, 12)) + (16,)   # (the fork's official character ids: 1-11 and Axe Armor's 16)
+
+
+def parse_weapon_sprites(v, what="character"):
+    """A character's "weapon_sprites" (OpenHoD, OPENHOD_CHAR_MODULES.md §6; the proxy route ignores it): None, or
+    {"like": <official character uuid>}: the character's weapons draw with that official character's sprite slot of
+    each weapon row (and its path forms), not the slot of the seat it runs in. Explicit only: no default from
+    equips.like. SeatError on anything else, or a `like` that is not an official character's."""
+    if v is None:
+        return None
+    if not isinstance(v, dict) or set(v) != {"like"}:
+        raise SeatError("%s: weapon_sprites is {\"like\": <official character uuid>}" % what)
+    try:
+        like = identity.parse(v["like"], what + " weapon_sprites.like")
+    except identity.IdentityError as err:
+        raise SeatError(str(err)) from None
+    if like not in {identity.official("character", n) for n in OFFICIAL_CHARACTER_IDS}:
+        raise SeatError("%s: weapon_sprites.like is an official character's uuid (ids %s)" % (
+            what, ", ".join(map(str, OFFICIAL_CHARACTER_IDS))))
+    return {"like": like}
 
 
 def _label(c):
@@ -252,6 +321,10 @@ def assign(wanted, known=None, roster=False, templates=None):
             ok[m] = mods[m]
         else:
             full.append(m)
+    for m in [m for m in full if not roster and len(mods[m]) > len(SEATS)]:   # (no other mod's fault)
+        s.errors[m] = ("it adds %d characters, and this game has %d character seats (%s): only OpenHoD takes more" % (
+            len(mods[m]), len(SEATS), _seat_range(list(SEATS))))
+        full.remove(m)
     at = _place(ok)[0]
     s.templates = {u: templates[u] for cs in mods.values() for u in (c["uuid"] for c in cs) if u in templates}
     if roster and full:   # (rule step 4: the bench)

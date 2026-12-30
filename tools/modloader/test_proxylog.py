@@ -15,6 +15,81 @@ def check(cond, what):
         FAILS.append(what)
 
 
+def fork():
+    """OpenHoD's game logs (B-ml-livelog-openhod)."""
+    head = b"2026-12-21 00:47:55.241 I core       t44596 "
+    with tempfile.TemporaryDirectory() as d:
+        data, exe = os.path.join(d, "loader_data"), os.path.join(d, "game", "harmonyrecomp.exe")
+        mine, beside = os.path.join(data, "game_logs", "1"), os.path.join(d, "game", "logs")
+        os.makedirs(mine)
+        os.makedirs(beside)
+        r = proxylog.read_fork(proxylog.fork_logs(exe, data))
+        check(not r["exists"] and r["lines"] == [], "OpenHoD: no log")
+
+        def put(folder, name, body, when):
+            p = os.path.join(folder, name)
+            with open(p, "wb") as f:
+                f.write(body)
+            os.utime(p, (when, when))
+            return p
+        put(mine, "harmonyrecomp.prev.log", head + b"openhod: before\r\n", 1000)
+        put(beside, "crash_1.txt", b"x", 5000)
+        put(beside, "harmonyrecomp_001.log", head + b"openhod: played\n", 2000)
+        log = put(mine, "harmonyrecomp.log", head + b"module loaded\n" + head +
+                  b"openhod: jumpy: [info] 0.5 t=1 p1 tick main:1: a openhod: b\n" + (head + b"noise\n") * 50 +
+                  head + b"openhod: behaviour: up\n" + head + b"noise\n", 3000)
+        logs = proxylog.fork_logs(exe, data)
+        check([n for n, _ in logs] == ["game_logs/1/harmonyrecomp.log", "logs/harmonyrecomp_001.log",
+                                       "game_logs/1/harmonyrecomp.prev.log"], "OpenHoD: the starts' logs, newest first")
+        r = proxylog.read_fork(logs, 0, 0, {"jumpy"}, limit=300)
+        check([x["msg"] for x in r["lines"]] == ["a openhod: b"] and r["lines"][0]["mod"] == "jumpy" and
+              r["lines"][0]["level"] == "info", "OpenHoD: the engine's lines only, without the log's head")
+        r = proxylog.read_fork(logs, 0, r["offset"], {"jumpy"}, r["file"], limit=300)
+        check([x["text"] for x in r["lines"]] == ["behaviour: up"] and not r["reset"],
+              "OpenHoD: parts without an engine line are read over")
+        r = proxylog.read_fork(logs, 0, r["offset"], {"jumpy"}, r["file"], limit=300)
+        check(r["lines"] == [] and r["offset"] == r["size"] == os.path.getsize(log), "OpenHoD: no lines only at the end")
+        check(proxylog.read_fork(logs, 2)["lines"][0]["text"] == "before", "OpenHoD: 2 starts back")
+        put(beside, "harmonyrecomp_002.log", head + b"openhod: a new start " + b"x" * 9000 + b"\n", 4000)
+        r = proxylog.read_fork(proxylog.fork_logs(exe, data), 0, r["offset"], {"jumpy"}, r["file"])
+        check(r["reset"] and len(r["lines"]) == 1 and r["lines"][0]["text"].startswith("a new start"),
+              "OpenHoD: a newer start's file is read from its start, though it is longer")
+
+
+def route():
+    """GET /api/proxylog through the Mod Loader's own handler, on both kinds of game."""
+    import json
+    import threading
+    import urllib.request
+    from modloader import modloader as ml
+    with tempfile.TemporaryDirectory() as d:
+        exe = os.path.join(d, "harmonyrecomp.exe")
+        for p, body in (("harmonyrecomp.exe", b"MZ"), ("hodmods/hodproxy.log", b"jumpy: limit: of the proxy\n"),
+                        ("logs/harmonyrecomp_001.log", b"2026 I core t1 openhod: jumpy: limit: of OpenHoD\n")):
+            os.makedirs(os.path.dirname(os.path.join(d, p)), exist_ok=True)
+            with open(os.path.join(d, p), "wb") as f:
+                f.write(body)
+        keep = ml.config, ml.DATA
+        ml.config, ml.DATA = lambda: {"exe": exe}, os.path.join(d, "data")
+        srv = ml.Server(("127.0.0.1", 0), ml.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def get():
+            with urllib.request.urlopen("http://127.0.0.1:%d/api/proxylog?mods=jumpy&file=x" % srv.server_address[1], timeout=20) as r:
+                return json.loads(r.read())
+        try:
+            r = get()
+            check([x["msg"] for x in r["lines"]] == ["limit: of the proxy"] and not r.get("openhod"), "the route, proxy game: hodproxy.log")
+            with open(os.path.join(d, "openhod.json"), "w") as f:
+                f.write("{}")
+            r = get()
+            check([x["msg"] for x in r["lines"]] == ["limit: of OpenHoD"] and r["openhod"], "the route, OpenHoD: the game log")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            ml.config, ml.DATA = keep
+
+
 def main():
     p = proxylog.parse_line("jumpy: [info] 12.345 t=901 p2 after_update main:7: hi\tthere", {"jumpy"})
     check(p["mod"] == "jumpy" and p["level"] == "info" and p["tick"] == 901 and p["owner"] == "p2"
@@ -63,6 +138,20 @@ def main():
             check(False, "start 5 refused")
         except ValueError:
             check(True, "start 5 refused")
+    with tempfile.TemporaryDirectory(prefix="Jörg 김 ゲーム ") as d:   # (the modules a start left out)
+        log = os.path.join(d, "OpenHoD.log")
+        check(proxylog.modules_left_out(log) == [], "left out: no log, nothing said")
+        with open(log, "wb") as f:
+            f.write("[I] openhod: modules: registered data/player/dllc11.dll -> C:/ü/x\n"
+                    "[W] openhod: modules: game:\\data\\enemy\\em01.dll left out: its clone slot 0x82000000 is taken\n"
+                    "[I] openhod: modules: data/player/dllc12345678.dll: host library missing (é)\r\n"
+                    "[I] openhod: modules: data/player/dllhsoma.dll is offered at two player slots: none registered\n"
+                    "[I] openhod: modules: 3 modules\n".encode())
+        got = proxylog.modules_left_out(log)
+        check([n for n, _ in got] == ["dllc12345678.dll", "dllhsoma.dll", "em01.dll"] and got[2][1].startswith("its clone slot")
+              and got[0][1] == "host library missing (é)", "left out: each module once, with why")
+    fork()
+    route()
     print("%d failed" % len(FAILS))
     return 1 if FAILS else 0
 

@@ -1,21 +1,11 @@
 {
  "format": "hodmod",
- "format_version": 1,
+ "format_version": 2,
  "id": "example-attack-cancel",
  "uuid": "862a0d62-bf6d-4842-8f25-80276fc677fb",
- "version": 1,
+ "version": 2,
  "title": "Example: cancel a hit",
  "summary": "Example for mod makers: drops a whip hit and a native sub-weapon hit with the attack and hurt answers. Not a finished mod.",
  "author": "HoD Map Editor",
- "online": "safe",
- "needs": ["behaviour"],
- "builds": [
-  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
-  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
- ],
- "behaviour": {
-  "api": 1,
-  "families": ["wrexxial"],
-  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
- }
+ "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
 }

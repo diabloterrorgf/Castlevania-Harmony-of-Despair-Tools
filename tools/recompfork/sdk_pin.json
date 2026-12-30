@@ -1,0 +1,6 @@
+{
+  "tag": "v0.15.0",
+  "upstream_commit": "173734e08603ea5890e5c731fb9526e51424553e",
+  "branch": "sdk-newest",
+  "game_check_cmd": ["py", "-3", "-I", "tools/recompfork/sdk_game_check.py"]
+}

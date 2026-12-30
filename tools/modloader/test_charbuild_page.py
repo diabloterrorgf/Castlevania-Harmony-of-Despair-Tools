@@ -17,7 +17,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
-sys.path.insert(0, os.path.join(ROOT, "docs", "start_here", "enemy_maker_scripts"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, HERE)
 from cdpshot import WS, EDGE  # noqa: E402
 from test_charviewer_page import PY, free_port, wait_for  # noqa: E402
@@ -33,6 +33,9 @@ def post(base, path, body):
 
 
 def main():
+    folder = os.environ.get("HOD_ROM_DIR") or ROOT   # (the player's own dumps: the ROM body part is skipped without them)
+    roms = {"dos": os.path.join(folder, "Castlevania - Dawn of Sorrow (USA).zip"),
+            "por": os.path.join(folder, "Castlevania - Portrait of Ruin (USA).zip")}
     lp, dbg = free_port(), free_port()
     fails = []
     proc = edge = None
@@ -44,7 +47,8 @@ def main():
             fails.append(w)
     try:
         proc = subprocess.Popen([PY, os.path.join(TOOLS, "modloader", "modloader.py"), "--no-browser", "--port", str(lp)],
-                                cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                env=dict(os.environ, HOD_TEST_GAME_LIBRARY=os.path.join(profile, "your_games")))   # (never the player's list)
         base = "http://127.0.0.1:%d" % lp
         page = wait_for(base + "/charbuild")
         check(page is not None and b"charbuild.js" in page and b"/charviewer.css" in page, "the Mod Loader serves /charbuild")
@@ -55,6 +59,23 @@ def main():
         check(len(urllib.request.urlopen(base + "/charbuild.js").read()) > 2000, "serves /charbuild.js")
         fr = json.loads(urllib.request.urlopen(base + "/api/charbuild/frames").read())
         check(len(fr["frames"]) == 12 and fr["schema"] == "hod-charparts/1", "the frames list")
+        cues = json.loads(urllib.request.urlopen(base + "/api/charbuild/cues").read())["names"]
+        check(len(cues) > 5000 and {"SE_PL_ATK_SWORD", "SE_SYS_OK1"} <= set(cues) and "SE_SWING" not in cues, "the names of the game's sounds")
+        check(b"CharFields" in urllib.request.urlopen(base + "/charbuild_fields.js").read(), "serves /charbuild_fields.js")
+        check(b"CharCostumes" in urllib.request.urlopen(base + "/charbuild_costumes.js").read(), "serves /charbuild_costumes.js")
+        check(b"CharVoice" in urllib.request.urlopen(base + "/charbuild_voice.js").read(), "serves /charbuild_voice.js")
+        check(b"CharMech" in urllib.request.urlopen(base + "/charbuild_mechanics.js").read(), "serves /charbuild_mechanics.js")
+        try:
+            its = json.loads(urllib.request.urlopen(base + "/api/charbuild/items").read())
+        except urllib.error.HTTPError as e:
+            its = json.loads(e.read())
+        if "items" in its:
+            ids = {x["id"]: x for x in its["items"]}
+            check(len(its["items"]) > 400 and ids.get(1551, {}).get("kind") == "subweapon" and
+                  all(51 <= x["id"] < 7321 + 12 for x in its["items"]), "the item list: global ids, kinds, names")
+            mi = its.get("mod_items")
+            check(isinstance(mi, list) and mi and all(len(x["uuid"]) == 36 and x["kind"] and x["name"] and x["mod"]["uuid"]
+                                                      for x in mi), "... and the Mod Loader's mods' items, by UUID (%d)" % len(mi or []))
         pl = post(base, "/api/charbuild/plan", {"frame": "jonathan", "donor": "alucard"})
         if pl.get("error"):
             print("skip: the game's files are not set up (%s)" % pl["error"])
@@ -64,6 +85,14 @@ def main():
         check("has no animation" in bad.get("error", ""), "a pick past the art is refused")
         bad = post(base, "/api/charbuild/plan", {"frame": "jonathan", "donor": "alucard", "pick": [1, 2]})
         check("JSON objects" in bad.get("error", ""), "a pick that is not an object is refused cleanly")
+        home = urllib.request.urlopen(base + "/").read()
+        check(b"btn-characters" in home and b"romchar" not in home and b"Character from a ROM" not in home,
+              "the old Character from a ROM button is gone")
+        check(len(fr.get("rom_bodies", [])) == 8, "the bodies a DS ROM gives are listed")
+        bad = post(base, "/api/charbuild/rom", {"path": EDGE[0]})
+        check(bad.get("error") and "ROM" in bad["error"], "a file that is no DS ROM is refused (%s)" % bad.get("error"))
+        bad = post(base, "/api/charbuild/rom_view", {"path": "", "character": "soma-dos"})
+        check("Dawn of Sorrow" in bad.get("error", ""), "no ROM chosen: says which is needed")
         bad = post(base, "/api/charbuild/make", {"parts": {"frame": "nobody", "name": "x"}})
         check("frame" in bad.get("error", ""), "make refuses bad parts before anything is added")
         req = urllib.request.Request(base + "/api/charbuild/check", b"{}", {"Content-Type": "application/json"})
@@ -100,6 +129,7 @@ def main():
                     break
                 time.sleep(0.2)
             src = open(os.path.join(TOOLS, "editor", "static", "tests", suite), encoding="utf-8").read()
+            src = "window.__roms = %s;\n" % json.dumps({k: p for k, p in roms.items() if os.path.isfile(p)}) + src
             r = ws.call("Runtime.evaluate", expression=src, awaitPromise=True, returnByValue=True, timeout=120000)
             val = r.get("result", {}).get("value")
             if not isinstance(val, list):

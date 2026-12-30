@@ -45,6 +45,8 @@ const wchar_t kClass[] = L"HoDToolsHost";
 const wchar_t kTitle[] = L"HoD Level Editor and Mod Loader " HOD_VERSION;
 const UINT WM_APP_LINE = WM_APP + 1;   // lParam: Line* from a reader thread
 const UINT WM_APP_EXIT = WM_APP + 2;   // wParam: tool index; its process ended
+const DWORD kTermsClosed = 77;   // (hodlib/termsgate.py CLOSED)
+const int kOpenButton = 101;     // (the plain window's button to the browser)
 const UINT_PTR kTimer = 1;
 const UINT_PTR kCloseTimer = 2;   // (a page that never answers the close question: ask without its answer)
 
@@ -69,7 +71,10 @@ struct Tool {
   ComPtr<ICoreWebView2Controller> controller;
   ComPtr<ICoreWebView2> view;
   bool creating = false;
+  bool no_view = false;      // (WebView2 is there, but this tab's view could not open: shown as without WebView2)
   bool script_set = false;   // (the tab-link script is in place: its pages may load)
+  std::wstring terms;        // (the page with the Terms of Service its process waits for: hodlib/termsgate.py)
+  bool terms_shown = false;  // (this tab was sent there)
   std::wstring pending;      // (an address of its page asked for before it could load: shown when it can)
 };
 
@@ -99,13 +104,14 @@ Tool g_tools[kTools] = {
 const int kEditor = 1, kEnemies = 2, kMusic = 3;   // (g_tools indexes of the level editor, Enemy Maker, Music Packs)
 
 HINSTANCE g_inst;
-HWND g_win = nullptr, g_tabs = nullptr, g_text = nullptr;   // g_text: the log view when WebView2 is missing
+HWND g_win = nullptr, g_tabs = nullptr, g_text = nullptr, g_open = nullptr;   // g_text, g_open: the messages
+                                            // and the button to the browser when WebView2 can't show the pages
 HANDLE g_job = nullptr;
 HFONT g_font = nullptr;
 std::wstring g_root;   // this program's folder
 ComPtr<ICoreWebView2Environment> g_env;
 bool g_env_failed = false, g_env_pending = true, g_close_ok = false, g_close_playing = false;
-bool g_close_kit = false, g_close_build = false;   // (the Enemy Maker sets up clone building / builds a module)
+bool g_close_build = false;   // (the Enemy Maker builds a module)
 int g_current = 0, g_close_pending = 0;
 std::vector<std::wstring> g_close_dirty;   // (the tabs that answered "dirty", in tab order)
 
@@ -217,6 +223,50 @@ void AddLog(int i, const std::wstring& s) {
     if (&o == &t || &g_tools[o.server] == &t) o.status_dirty = true;   // (and the tabs this process serves)
 }
 
+// A tab without a view of its own: its page opens in the browser, and the window shows its messages as plain text.
+bool Plain(int i) { return g_env_failed || g_tools[i].no_view; }
+
+std::wstring ErrorCode(HRESULT hr) {
+  wchar_t s[16];
+  swprintf(s, ARRAYSIZE(s), L"0x%08X", (unsigned)hr);
+  return s;
+}
+
+// The page the button to the browser opens: the Terms of Service while they wait for an answer, else the tab's own page
+// once its server is up; empty while there is none.
+std::wstring BrowserUrl(const Tool& t) {
+  const std::wstring& terms = g_tools[t.server].terms;
+  if (t.ended) return L"";
+  if (t.ready) return Url(t);
+  return terms;
+}
+
+void PlacePlain() {
+  if (!g_text) return;
+  RECT rc = ViewRect();
+  const int pad = 8, h = MulDiv(30, GetDpiForSystem(), 96), w = MulDiv(220, GetDpiForSystem(), 96);
+  MoveWindow(g_open, rc.left + pad, rc.top + pad, w, h, TRUE);
+  const int top = rc.top + 2 * pad + h;
+  MoveWindow(g_text, rc.left + pad, top, std::max(0L, rc.right - rc.left - 2 * pad), std::max(0L, rc.bottom - top - pad), TRUE);
+}
+
+// Shows the plain messages and the button for a tab without a view, and hides them for one that has its page.
+void ShowPlain(int i) {
+  if (Plain(i) && !g_text) {
+    g_open = CreateWindowExW(0, L"BUTTON", L"Open the page in your browser", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10,
+                             g_win, (HMENU)(INT_PTR)kOpenButton, g_inst, nullptr);
+    g_text = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 10, 10,
+                             g_win, nullptr, g_inst, nullptr);
+    SendMessageW(g_open, WM_SETFONT, (WPARAM)g_font, TRUE);
+    SendMessageW(g_text, WM_SETFONT, (WPARAM)g_font, TRUE);
+    PlacePlain();
+  }
+  if (!g_text) return;
+  ShowWindow(g_text, Plain(i) ? SW_SHOW : SW_HIDE);
+  ShowWindow(g_open, Plain(i) ? SW_SHOW : SW_HIDE);
+  EnableWindow(g_open, !BrowserUrl(g_tools[i]).empty());
+}
+
 std::wstring LogText(const Tool& t) {
   std::wstring out;
   for (const auto& l : g_tools[t.server].log) out += l + L"\r\n";   // (the messages of the process that serves it)
@@ -227,11 +277,28 @@ std::wstring LogText(const Tool& t) {
 void ShowStatus(int i) {
   Tool& t = g_tools[i];
   t.status_dirty = false;
-  std::wstring head = t.ended ? std::wstring(t.label) + L" stopped" : L"Starting the " + std::wstring(t.label) + L"…";
+  const std::wstring& terms = g_tools[t.server].terms;
+  if (terms.empty() || t.ended) {
+    t.terms_shown = false;
+  } else if (Plain(i)) {
+    if (i == g_current && !t.terms_shown) {   // (no WebView2: in the browser, once)
+      t.terms_shown = true;
+      ShellExecuteW(nullptr, L"open", terms.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+  } else {
+    if (t.view && !t.ready && !t.terms_shown) {
+      t.terms_shown = true;
+      t.view->Navigate(terms.c_str());
+    }
+    return;
+  }
+  std::wstring head = t.ended ? std::wstring(t.label) + L" stopped" : L"Starting the " + std::wstring(t.label) + L"\u2026";
   std::wstring note = t.ended ? L"Its messages below say why. Close this window and start HoD Tools again to retry."
                               : std::wstring(t.starting);
-  if (g_text) {   // (no WebView2: a plain text view)
-    if (i == g_current) SetWindowTextW(g_text, (head + L"\r\n" + note + L"\r\n\r\n" + LogText(t)).c_str());
+  if (Plain(i)) {   // (no WebView2: a plain text view)
+    if (i != g_current) return;
+    ShowPlain(i);
+    if (g_text) SetWindowTextW(g_text, (head + L"\r\n" + note + L"\r\n\r\n" + LogText(t)).c_str());
     return;
   }
   if (!t.view || t.ready) return;
@@ -287,7 +354,7 @@ void StartTool(int i) {
   si.hStdInput = nul;
   si.hStdOutput = wr;
   si.hStdError = wr;
-  std::wstring cmd = L"\"" + exe + L"\" " + t.command + L" --no-browser";
+  std::wstring cmd = L"\"" + exe + L"\" " + t.command + L" --no-browser --ask-terms";
   std::vector<wchar_t> buf(cmd.begin(), cmd.end());
   buf.push_back(0);
   // (each line as it is printed: Python buffers output to a pipe otherwise)
@@ -407,7 +474,10 @@ void ShowTool(int i) {
   if (g_tabs) TabCtrl_SetCurSel(g_tabs, i);
   StartTool(i);
   Tool& t = g_tools[i];
-  if (g_env_failed) {   // (no WebView2: the page opens in the browser once the server is up)
+  ShowPlain(i);
+  if (Plain(i)) {   // (no WebView2: the page opens in the browser once the server is up)
+    for (int k = 0; k < kTools; k++)
+      if (g_tools[k].controller) g_tools[k].controller->put_IsVisible(FALSE);
     ShowStatus(i);
     if (t.ready && !t.opened_externally) {
       t.opened_externally = true;
@@ -431,13 +501,17 @@ void ShowTool(int i) {
     return;
   }
   t.creating = true;
-  g_env->CreateCoreWebView2Controller(
+  HRESULT asked = g_env->CreateCoreWebView2Controller(
       g_win, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                  [i](HRESULT hr, ICoreWebView2Controller* c) -> HRESULT {
                    Tool& t = g_tools[i];
                    t.creating = false;
+                   if (hr == E_ABORT && g_close_ok) return S_OK;   // (this window is closing)
                    if (FAILED(hr) || !c) {
-                     AddLog(i, L"WebView2 could not open (error " + std::to_wstring((unsigned)hr) + L").");
+                     t.no_view = true;   // (else the window stays empty)
+                     AddLog(i, L"(WebView2 could not open this page here, error " + ErrorCode(FAILED(hr) ? hr : E_POINTER) +
+                                   L": it opens in your browser.)");
+                     if (i == g_current) ShowTool(i);
                      return S_OK;
                    }
                    t.controller = c;
@@ -449,12 +523,18 @@ void ShowTool(int i) {
                    return S_OK;   // (the first page: once ConfigureView's script is in place)
                  })
                  .Get());
+  if (FAILED(asked)) {   // (its handler never runs)
+    t.creating = false;
+    t.no_view = true;
+    AddLog(i, L"(WebView2 could not open this page here, error " + ErrorCode(asked) + L": it opens in your browser.)");
+    ShowTool(i);
+  }
 }
 
 // A page of the tools opened from another tab: show its tab; when that tab already shows its page (with what was being
 // edited there), it stays as it is. Only an address beyond the tab's own page (a query or hash) is navigated to.
 void OpenInTab(int k, const wchar_t* uri) {
-  if (g_env_failed) {   // (no WebView2: the page opens in the browser)
+  if (Plain(k)) {   // (no WebView2: the page opens in the browser)
     ShellExecuteW(nullptr, L"open", uri, nullptr, nullptr, SW_SHOWNORMAL);
     return;
   }
@@ -483,7 +563,7 @@ void Resize() {
   RECT rc = ViewRect();
   for (auto& t : g_tools)
     if (t.controller) t.controller->put_Bounds(rc);
-  if (g_text) MoveWindow(g_text, rc.left + 8, rc.top + 8, rc.right - rc.left - 16, rc.bottom - rc.top - 16, TRUE);
+  PlacePlain();
 }
 
 void Poll() {
@@ -492,7 +572,7 @@ void Poll() {
     if (t.server != i && t.started && !t.ready) t.ended = g_tools[t.server].ended;   // (its server stopped)
     if (t.started && !t.ready && !t.ended && (t.server != i ? g_tools[t.server].ready : PortAnswers(t.port))) {
       t.ready = true;
-      if (i == g_current || g_env_failed) {
+      if (i == g_current || Plain(i)) {
         if (i == g_current) ShowTool(i);
       } else if (t.view && t.script_set) {
         t.view->Navigate(NextUrl(t).c_str());
@@ -522,9 +602,6 @@ void CloseAnswered(bool timed_out) {
       who += (k == 0 ? L"" : k + 1 == g_close_dirty.size() ? L" and the " : L", the ") + g_close_dirty[k];
     msg = L"The " + who + (g_close_dirty.size() > 1 ? L" have" : L" has") + L" changes that are not saved or installed yet.\n\n";
   }
-  if (g_close_kit)
-    msg += L"The Enemy Maker is setting up clone building: closing stops it (\"Set up clone building\" picks it up "
-           L"later with Resume or Repair).\n\n";
   if (g_close_build)
     msg += L"The Enemy Maker is building an enemy's module: closing stops the build.\n\n";
   if (g_close_playing)
@@ -548,7 +625,7 @@ void AskClose() {
   g_close_pending = 0;
   g_close_dirty.clear();
   g_close_playing = false;
-  g_close_kit = g_close_build = false;
+  g_close_build = false;
   for (auto& t : g_tools)
     if (t.view && t.ready) g_close_pending++;
   if (!g_close_pending) return FinishClose();
@@ -566,7 +643,6 @@ void AskClose() {
         g_close_dirty.insert(at, g_tools[i].label);
       }
       if (SUCCEEDED(hr) && r && wcsstr(r, L"playing")) g_close_playing = true;
-      if (SUCCEEDED(hr) && r && wcsstr(r, L"busy-kit")) g_close_kit = true;
       if (SUCCEEDED(hr) && r && wcsstr(r, L"busy-build")) g_close_build = true;
       if (--g_close_pending == 0) CloseAnswered(false);
       return S_OK;
@@ -574,6 +650,11 @@ void AskClose() {
     HRESULT hr = t.view->ExecuteScript(t.dirty_js, Callback<ICoreWebView2ExecuteScriptCompletedHandler>(answered).Get());
     if (FAILED(hr)) answered(hr, nullptr);   // (the page's browser is gone: it answers nothing)
   }
+}
+
+void NoWebView2(HRESULT hr) {
+  g_env_failed = true;
+  AddLog(g_current, L"(WebView2 is not available here, error " + ErrorCode(hr) + L": the pages open in your browser.)");
 }
 
 void CreateEnvironment() {
@@ -587,26 +668,13 @@ void CreateEnvironment() {
         } else {
           g_env = env;
         }
-        if (g_env_failed && !g_text) {
-          RECT rc = ViewRect();
-          g_text = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
-                                   rc.left + 8, rc.top + 8, rc.right - rc.left - 16, rc.bottom - rc.top - 16, g_win, nullptr,
-                                   g_inst, nullptr);
-          SendMessageW(g_text, WM_SETFONT, (WPARAM)g_font, TRUE);
-          AddLog(g_current, L"(WebView2 is not available here: the pages open in your browser.)");
-        }
+        if (g_env_failed) NoWebView2(FAILED(hr) ? hr : E_POINTER);
         ShowTool(g_current);
         return S_OK;
       }).Get());
   if (FAILED(hr)) {   // (no runtime at all)
     g_env_pending = false;
-    g_env_failed = true;
-    RECT rc = ViewRect();
-    g_text = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
-                             rc.left + 8, rc.top + 8, rc.right - rc.left - 16, rc.bottom - rc.top - 16, g_win, nullptr, g_inst,
-                             nullptr);
-    SendMessageW(g_text, WM_SETFONT, (WPARAM)g_font, TRUE);
-    AddLog(g_current, L"(WebView2 is not available here: the pages open in your browser.)");
+    NoWebView2(hr);
     ShowTool(g_current);
   }
 }
@@ -616,6 +684,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE:
       Resize();
       return 0;
+    case WM_COMMAND:
+      if (LOWORD(wp) == kOpenButton && HIWORD(wp) == BN_CLICKED) {
+        const std::wstring url = BrowserUrl(g_tools[g_current]);
+        if (!url.empty()) ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+      }
+      return 0;
     case WM_GETMINMAXINFO:
       ((MINMAXINFO*)lp)->ptMinTrackSize = {640, 420};
       return 0;
@@ -624,12 +698,27 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_APP_LINE: {
       Line* l = (Line*)lp;
-      AddLog(l->tool, l->text);
+      const std::wstring mark = L"[terms] ";   // (hodlib/termsgate.py LINE: the page's address, then "answered")
+      if (l->text.rfind(mark, 0) == 0) {
+        const std::wstring rest = l->text.substr(mark.size());
+        g_tools[l->tool].terms = rest.rfind(L"http://localhost:", 0) == 0 ? rest : L"";
+        for (int k = 0; k < kTools; k++)
+          if (g_tools[k].server == l->tool && g_tools[k].started && !g_tools[k].ready) ShowStatus(k);
+      } else {
+        AddLog(l->tool, l->text);
+      }
       delete l;
       return 0;
     }
     case WM_APP_EXIT: {
       Tool& t = g_tools[(int)wp];
+      DWORD code = 0;
+      if (t.process && WaitForSingleObject(t.process, 2000) == WAIT_OBJECT_0 && GetExitCodeProcess(t.process, &code) &&
+          code == kTermsClosed) {   // ("Close" on the page with the Terms of Service: nothing is running or unsaved)
+        g_close_ok = true;
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        return 0;
+      }
       if (!t.ready || !PortAnswers(t.port)) {
         for (int k = 0; k < kTools; k++) {   // (and the tabs it serves)
           Tool& o = g_tools[k];
@@ -716,7 +805,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
   wc.hInstance = inst;
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
   wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
-  wc.hIconSm = wc.hIcon;
+  wc.hIconSm = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+                                             GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));   // (the icon's own small drawing)
   wc.hbrBackground = CreateSolidBrush(RGB(0x1b, 0x1d, 0x22));
   wc.lpszClassName = kClass;
   RegisterClassExW(&wc);

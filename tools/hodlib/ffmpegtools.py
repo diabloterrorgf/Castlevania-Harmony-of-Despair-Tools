@@ -18,7 +18,7 @@ import threading
 import urllib.request
 import zipfile
 
-from . import library, ziputil
+from . import library, saveio, ziputil
 
 VERSION = "9.0.2"
 FILE = "ffmpeg-%s-essentials_build.zip" % VERSION
@@ -72,14 +72,24 @@ def path():
     return find()["path"] or None
 
 
+# What ffmpeg may take a file somebody else made for. It looks at the content, not the name: a DASH, HLS or concat list
+# named .mp3 would make it open the files (and network shares) the list names, whatever -protocol_whitelist says.
+SOUND_FORMATS = ("aac,ac3,adx,aiff,amr,ape,asf,au,avi,caf,eac3,dts,flac,flv,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,mpeg,"
+                 "mpegts,ogg,oma,tta,voc,w64,wav,wv,xma,xwma")
+
+
+def input_args(path, formats=SOUND_FORMATS):
+    """The arguments that name an input file: only that file, only as one of `formats`."""
+    return ["-protocol_whitelist", "file", "-format_whitelist", formats, "-i", "file:" + path]
+
+
 def set_path(p):
     """The player's own ffmpeg: ffmpeg.exe or its folder ("" forgets it)."""
     p = str(p or "").strip().strip('"')
     if p and not _exe_in(p):
         raise FfmpegError("no ffmpeg.exe there: choose ffmpeg.exe itself, or the folder (or its bin folder) holding it")
     os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
-    with open(SETTINGS, "w", encoding="utf-8") as f:
-        json.dump({"path": p}, f)
+    saveio.write_whole(SETTINGS, json.dumps({"path": p}).encode("utf-8"))
     return find()
 
 

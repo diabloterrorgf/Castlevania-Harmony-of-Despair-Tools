@@ -83,7 +83,7 @@ def release(tag, assets=(("glyphs.hodmod", ASSET),)):
 def man(version=1, published=None):
     m = {"format": "hodmod", "format_version": 1, "id": "glyphs", "version": version, "title": "Glyphs", "author": "Ann",
          "uuid": identity.migrate_hodmod("glyphs", "Ann"), "needs": ["memory-patch"],
-         "groups": [{"id": "g", "when": "module:dllCharlotte.dll", "families": ["wrexxial"],
+         "groups": [{"id": "g", "when": "module:dllCharlotte.dll", "families": ["harmonyrecomp"],
                      "writes": [{"id": "w", "target": {"kind": "guest-module", "module": "dllCharlotte.dll",
                                                        "rva": "0x30F8"}, "expect": "00", "write": "01"}]}]}
     if published is not None:

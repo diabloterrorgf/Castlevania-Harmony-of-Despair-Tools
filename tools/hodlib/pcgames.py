@@ -953,7 +953,7 @@ def to_wav(data, what, seconds=20.0):
         with open(inp, "wb") as f:
             f.write(data)
         try:
-            r = subprocess.run([exe, "-v", "error", "-nostdin", "-y", "-i", inp, "-t", "%.3f" % (seconds + 1),
+            r = subprocess.run([exe, "-v", "error", "-nostdin", "-y", *ffmpegtools.input_args(inp, "ogg"), "-t", "%.3f" % (seconds + 1),
                                 "-map_metadata", "-1", "-c:a", "pcm_s16le", "-f", "wav", out],
                                capture_output=True, timeout=120,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

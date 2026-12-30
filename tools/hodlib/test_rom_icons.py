@@ -10,12 +10,14 @@ import io
 import os
 import struct
 import sys
+import zipfile
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.dirname(HERE))
 from hodlib import cotm_gfx as cg, hodmod, item_icons as ii, pc98, resrecipes  # noqa: E402
+from hodlib import gamefiles  # noqa: E402
 
 FAILS = []
 SUB = "gimmick/icon/icon00_sub.dds"
@@ -355,17 +357,22 @@ def visible(data, cell):
 def real_tests():
     from PIL import Image
     from hodlib import dumps
-    subp = os.path.join(REPO, "recomps", "wrexxial", "game", "assets", "data", "gimmick", "icon", "icon00_sub.dds")
+    subp = os.path.join(gamefiles.DATA, "gimmick", "icon", "icon00_sub.dds")
     if not os.path.isfile(subp):
         print("skip  the real images (no dev game sub sheet)")
         return
     s = open(subp, "rb").read()
     check(all(ii.cell_is_empty(s, c) for c in (48, 49, 50, 51, 80)), "the game's sub sheet: cells 48-51 and 80 free")
     roms = glob.glob(os.path.join(REPO, "work", "cotm_rom", "*.gba"))
-    if not roms:
-        print("skip  the real CotM ROM (work/cotm_rom/*.gba not here)")
+    packed = os.path.join(REPO, "Castlevania - Circle of the Moon (USA).zip")   # (beside the checkout)
+    if not roms and not os.path.isfile(packed):
+        print("skip  the real CotM ROM (neither work/cotm_rom/*.gba nor the .zip beside the checkout)")
     else:
-        rom = open(roms[0], "rb").read()
+        if roms:
+            rom = open(roms[0], "rb").read()
+        else:
+            with zipfile.ZipFile(packed) as z:
+                rom = z.read(next(n for n in z.namelist() if n.lower().endswith(".gba")))
         p = resrecipes.parse("rom-icon", {"rom": "AAME", "sheet": "sub", "icons": [CARD]})
         out = resrecipes.run("rom-icon", p, RomFiles(rom), lambda rel: s)["icon00_sub.dds"]
         im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))   # (nathan_card_icons.drop_sprite's steps)

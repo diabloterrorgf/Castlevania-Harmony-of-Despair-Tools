@@ -4,8 +4,10 @@
 // (writes out\game_tmp).
 #include <windows.h>
 #include <cmath>
+#include <set>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 #include "../../../../tools/hodproxy/behaviour/bh_thread.h"
 #include "../../../../tools/hodproxy/behaviour/bh_engine.h"
@@ -343,7 +345,7 @@ static void test_calls() {
   LoadedMod* m = find("gapi");
   if (!m || !m->lua) return;
   CHECK(gstr(m, "e_kind").find("must be a player") != std::string::npos, "skill_power: a player is required");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();   // (the players' handles)
   g_p[0].equip[3] = 188, g_p[0].equip[14] = 7, g_p[0].equip[0] = 0xC4;
   CHECK(cast(0, 1, 2) == CAST_HANDLED, "calls: the cast handler answers");
@@ -486,7 +488,7 @@ static void test_refectio() {
   CHECK(run("proof-refectio") == 1, "refectio: the proof mod loads");
   LoadedMod* m = find("proof-refectio");
   if (!m || !m->lua) return printf("%s", g_log.c_str()), (void)0;
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(cast(0, 7, 0) == CAST_NATIVE, "refectio: another glyph is not its");
   g_p[0].hp = 50;
@@ -529,7 +531,7 @@ static void test_refectio() {
   // the stage's end drops it
   cast(0, 8, 0);
   ev_stage_end();
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   g_calls.clear();
   for (int i = 0; i < 60 * 2; i++) frame();
   CHECK(count(GF_RECOVER) == 0, "refectio: the stage's end ends it");
@@ -552,7 +554,7 @@ static void test_package_row() {
   std::string bt = mod_dir("proof-refectio") + "\\behaviour.txt";
   write_text(bt, read_text(bt) + "row 6 8\n");   // (the row the Mod Loader derives for the glyph item)
   CHECK(run("proof-refectio") == 1, "package row: the proof loads with its glyph's row");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   g_p[0].hp = 50;
   CHECK(cast(0, 8, 1) == CAST_HANDLED, "package row: the refused row is claimed handled by the proof");
@@ -567,7 +569,7 @@ static void test_renumbered() {
   copy_proof("proof-refectio", nullptr, 12);
   copy_proof("proof-arma-custos", nullptr, 12);
   CHECK(run("proof-refectio,proof-arma-custos") == 2, "renumbered: both proofs load");
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   g_p[0].hp = 50;
   CHECK(cast(0, 8, 1) == CAST_NATIVE && cast(0, 9, 1) == CAST_NATIVE, "renumbered: glyphs 8 and 9 are the game's now");
@@ -594,7 +596,7 @@ static void test_arma() {
   CHECK(run("proof-arma-custos") == 1, "arma: the proof mod loads");
   LoadedMod* m = find("proof-arma-custos");
   if (!m || !m->lua) return printf("%s", g_log.c_str()), (void)0;
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   g_p[0].hp = 200;
   CHECK(cast(0, 9, 3) == CAST_HANDLED, "arma: its glyph is handled");
@@ -638,7 +640,7 @@ static void test_arma() {
   // the stage's end drops the modifier
   cast(0, 9, 0);
   ev_stage_end();
-  ev_stage_start();
+  ev_stage_enter(); ev_stage_start();
   frame();
   CHECK(str_of(0x1000) == 100, "arma: the stage's end ends it");
   CHECK(!m->mod.off.load(), "arma: still on");
@@ -713,6 +715,10 @@ int main() {
   test_srmod();
   test_shield_fgh();
   test_box_table();
+  test_box_table_many(5000);
+#ifdef HOD_FORK_HOST
+  test_size_table_many(5000);
+#endif
   test_boxes_lua();
   test_boxes_wasm();
   test_skills_lua();
@@ -738,6 +744,9 @@ int main() {
   test_hurtbox_lua();
   test_hurtbox_wasm();
   test_hurtbox_touch_lua();
+#ifdef HOD_FORK_HOST
+  test_hurtbox_touch_many();
+#endif
   test_hurtbox_touch_wasm();
   test_smallcalls_lua();
   test_smallcalls_wasm();
